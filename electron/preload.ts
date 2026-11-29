@@ -279,8 +279,6 @@ const IpcChannels = {
   LEARNING_CLEAR_PENDING_PROPOSAL: 'learning:clear-pending-proposal',
 
   // ========== Agent 能力域 (W3 新增) ==========
-  AGENT_THINK: 'agent:think',
-  AGENT_SPAWN: 'agent:spawn',
   AGENT_LIST: 'agent:list',
 
   // ========== Channel 能力域 (W3 新增) ==========
@@ -320,15 +318,7 @@ const IpcChannels = {
   MODEL_USAGE_TOP: 'model:usage-top',
   MODEL_USAGE_TOTAL: 'model:usage-total',
 
-  // ========== P7 Sandbox 能力域 (W3 新增) ==========
-  SANDBOX_DETECT: 'sandbox:detect',
-  SANDBOX_RUN: 'sandbox:run',
-  SANDBOX_PREVIEW: 'sandbox:preview',
-  SANDBOX_STOP: 'sandbox:stop',
-
   // ========== Insight 能力域 (W3 新增) ==========
-  INSIGHT_TRACE_START: 'insight:trace:start',
-  INSIGHT_TRACE_END: 'insight:trace:end',
   INSIGHT_COST_TODAY: 'insight:cost:today',
   // 【M4-H】模型定价(用户可维护自己的模型单价)
   INSIGHT_GET_PRICING: 'insight:getPricing',
@@ -1344,11 +1334,8 @@ const electronAPI = {
   },
 
   // ========== Agent 能力域 (W3 新增) ==========
+  // agent.think/spawn 的 stub 方法已删除（真实决策走主进程 LlmAgentBrain，不经 IPC）
   agent: {
-    think: (ctx: Record<string, unknown>): Promise<IpcResponse<{ action: string; payload: unknown; stub: boolean }>> =>
-      ipcRenderer.invoke(IpcChannels.AGENT_THINK, ctx),
-    spawn: (subtask: { instruction: string; parentTaskId?: string }): Promise<IpcResponse<{ id: string; stub: boolean }>> =>
-      ipcRenderer.invoke(IpcChannels.AGENT_SPAWN, subtask),
     list: (): Promise<IpcResponse<any[]>> =>
       ipcRenderer.invoke(IpcChannels.AGENT_LIST)
   },
@@ -1418,16 +1405,9 @@ const electronAPI = {
       ipcRenderer.invoke(IpcChannels.PERMISSION_REVOKE, args)
   },
 
-  // ========== P7 Sandbox 能力域 (W3 新增) ==========
+  // ========== Sandbox 档位配置（真实实现） ==========
+  // detect/run/preview/stop 四个 stub 方法已删除，档位配置是真实实现，保留：
   sandbox: {
-    detect: (): Promise<IpcResponse<{ platform: NodeJS.Platform; arch: string; dockerAvailable: boolean; sandboxRoot: string; stub: boolean }>> =>
-      ipcRenderer.invoke(IpcChannels.SANDBOX_DETECT),
-    run: (cmd: string, opts?: { cwd?: string; env?: Record<string, string>; timeoutMs?: number }): Promise<IpcResponse<{ exitCode: number; stdout: string; stderr: string; durationMs: number; stub: boolean }>> =>
-      ipcRenderer.invoke(IpcChannels.SANDBOX_RUN, cmd, opts),
-    preview: (): Promise<IpcResponse<{ url: string; port: number; expiresAt: number; stub: boolean }>> =>
-      ipcRenderer.invoke(IpcChannels.SANDBOX_PREVIEW),
-    stop: (): Promise<IpcResponse<{ stub: boolean }>> =>
-      ipcRenderer.invoke(IpcChannels.SANDBOX_STOP),
     /** M4.9：Codex 式砂箱档位 / 自动审查配置 */
     getApprovalConfig: (): Promise<IpcResponse<{
       tier: 'read-only' | 'workspace' | 'full'
@@ -1443,11 +1423,8 @@ const electronAPI = {
   },
 
   // ========== Insight 能力域 (W3 新增) ==========
+  // traceStart/traceEnd 的假 span 方法已删除（零消费者）；成本/定价是真实实现，保留：
   insight: {
-    traceStart: (name: string, attrs?: Record<string, unknown>): Promise<IpcResponse<{ spanId: string; name: string; startMs: number; attrs: Record<string, unknown>; stub: boolean }>> =>
-      ipcRenderer.invoke(IpcChannels.INSIGHT_TRACE_START, name, attrs),
-    traceEnd: (spanId: string): Promise<IpcResponse<{ spanId: string; endMs: number; stub: boolean }>> =>
-      ipcRenderer.invoke(IpcChannels.INSIGHT_TRACE_END, spanId),
     /**
      * 【M3-E】今日成本 —— 此前 handler 是**硬编码 0 的 stub**,
      * 而 CostTracker 一直在真实记账。现返回真数据。

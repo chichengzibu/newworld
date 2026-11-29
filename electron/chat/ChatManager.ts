@@ -655,21 +655,23 @@ export class ChatManager {
       // #006.5 R-2 口径声明 (buildMemoryPrompt 内容清单 = HermesMemory.ts:182-201, 仅 2 段):
       //   段1 "## 用户核心记忆" — getCoreMemory() 读 USER.md 全文 (HermesMemory.ts:183/188-190)
       //   段2 "## 相关历史记忆" — retrieveRelevantMemories() 按 importance-时间 排序 (HermesMemory.ts:184/192-198)
-      // R-2 降级声明: 第 3 段 "## 相关记忆 (管线召回)" 为 #006.5 叠加, stub embedding 管线验收口径
-      //   (stub 伪向量余弦, 非真实语义排序; 真 embedding 接 DEV-027 同批后阈值语义重审);
+      // 第 3 段 "## 相关记忆" 为 #006.5 叠加:召回方式由 HermesAdapter 按 embedding 配置自动选
+      //   (无 embedding → 中文 bigram 关键词召回,零配置可用;配了真 embedding → 双路 RRF 融合);
       //   前 2 段【本体内容零动】 + 【其他消费者零动】 (S2 实查: 生产调用方仅本处 ChatManager.ts:437)
       const memoryPromptBase = hermes.buildMemoryPrompt(content);
       let memoryPrompt = memoryPromptBase;
       try {
         const adapter = HermesAdapter.getInstance();
-        const recalled = await adapter.recall(content, { topK: 3, minScore: RECALL_CHAT_MIN_SCORE, useVector: true, useKeyword: false });
+        // useKeyword/useVector 不再在此硬关关键词路 —— 由 adapter 按当前 embedding 模式集中决策,
+        // 否则未配置 embedding 的用户会因为伪向量过不了阈值而拿不到任何记忆。
+        const recalled = await adapter.recall(content, { topK: 3, minScore: RECALL_CHAT_MIN_SCORE });
         if (recalled.length > 0) {
-          const vecMem = recalled.map(m => `- ${m.content}`).join('\n');
-          memoryPrompt = `${memoryPrompt}\n## 相关记忆 (管线召回, stub 口径)\n${vecMem}\n`.trim();
+          const relatedMem = recalled.map(m => `- ${m.content}`).join('\n');
+          memoryPrompt = `${memoryPrompt}\n## 相关记忆\n${relatedMem}\n`.trim();
         }
       } catch (e) {
         // R-2 容错: recall 失败不阻塞活跃链 chat 流 — 降级为仅前 2 段 (memoryPromptBase)
-        this.log.warn('[ChatManager] #006.5 R-2 recall 降级: 管线召回段失败, 核心记忆+历史记忆段仍生效', e);
+        this.log.warn('[ChatManager] #006.5 R-2 recall 降级: 相关记忆段失败, 核心记忆+历史记忆段仍生效', e);
       }
 
       let systemPrompt = '你是New World智能助手，一个专业的AI自动化助手，内置OpenClaw本地执行引擎。';

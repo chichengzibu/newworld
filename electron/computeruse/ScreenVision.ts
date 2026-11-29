@@ -282,7 +282,7 @@ export interface VisionUnderstanding {
 export interface AnalyzeOptions {
   ocr?: boolean
   understand?: boolean
-  model?: 'stub-rule-based' | 'ollama-llava' | 'openai-gpt4v'
+  model?: 'ollama-llava' | 'openai-gpt4v'
   /** 视觉理解的关注点（如「读出弹窗按钮文字」） */
   prompt?: string
 }

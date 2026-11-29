@@ -83,7 +83,10 @@ vi.mock('../../electron/hermes/EmbeddingService', () => ({
         embedCalls.push(m.content)
         return fakeVector(m.content)
       },
-      getActiveModelName: () => 'stub-deterministic',
+      // 本文件验的是【向量路】的 id 对齐与缓存复用 → mock 成真向量模型,
+      // 让 recall 真的走向量路。零配置 stub 模式现在走关键词路,由
+      // tests/unit/memory-zero-config.test.ts 单独覆盖。
+      getActiveModelName: () => 'ollama-nomic',
     }),
   },
 }))

@@ -243,7 +243,6 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
   it('对照 A/B:真向量的改写召回命中率显著高于伪向量', async () => {
     if (!ollamaAvailable) return
     const svc = EmbeddingService.getInstance()
-    const adapter = HermesAdapter.getInstance() as any
 
     // 8 条记忆,只有 1 条与查询相关;查询是目标记忆的【改写】(用词不同)
     const TARGET = '用户习惯把桌面上的 PDF 文档统一归档到 D:/Documents/PDF 目录'
@@ -266,27 +265,27 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
     ]
 
     const all = [TARGET, ...DISTRACTORS]
-    const ids = all.map((_, i) => `m-${i}`)
 
-    /** 跑一轮:返回 top-1 命中目标的次数 */
+    /**
+     * 跑一轮:纯 embedding 层的 top-1 命中次数。
+     *
+     * 【为什么绕过 HermesAdapter】零配置记忆修复后,adapter.recall() 在
+     * stub 模式下会跳过向量路改走关键词召回(那才是用户真正该用的行为)。
+     * 但本用例要对比的是【两种 embedding 向量本身的召回质量】,不能被
+     * adapter 的选路策略干扰 —— 故直接在 embedding 层算余弦取 top-1。
+     */
     const runOnce = async (): Promise<number> => {
-      // 清空后重记(每次跑的是同一批记忆,只有嵌入后端不同)
-      //   注意 HermesAdapter.store() 生成的记忆 id 与传入的 id 不同
-      //   (它走 HermesMemory.addExperienceMemory,那边自生成 id),
-      //   故断言用【内容】比对而非 id。
-      // HermesMemory.clearAllMemories() 会重写 USER.md —— 目录被测试清理过,
-      // 先确保它在,否则 ENOENT。
-      const memDir = path.join(getHost().getPath('userData'), 'hermes-memory')
-      fs.mkdirSync(memDir, { recursive: true })
-      ;(adapter as any).legacy.clearAllMemories()
-      await (adapter as any).vectorStore.reset()
-      for (let i = 0; i < all.length; i++) {
-        await adapter.store({ id: ids[i], content: all[i], score: 50, createdAt: Date.now() })
-      }
+      const vectors = await Promise.all(all.map(c => svc.embedText(c, { cache: false })))
       let hit = 0
       for (const q of QUERIES) {
-        const hits = await adapter.recall(q, { topK: 3, minScore: -1, useVector: true, useKeyword: false })
-        if (hits.length > 0 && hits[0].content === TARGET) hit++
+        const qv = await svc.embedText(q, { cache: false })
+        let best = -Infinity
+        let bestIdx = -1
+        for (let i = 0; i < vectors.length; i++) {
+          const s = cosine(qv, vectors[i])
+          if (s > best) { best = s; bestIdx = i }
+        }
+        if (bestIdx === 0) hit++
       }
       return hit
     }

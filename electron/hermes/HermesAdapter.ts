@@ -14,9 +14,10 @@ export interface AdapterRecallOptions extends RecallOptions {
 
 /**
  * #006.5 阈值常量 (顶层 const, 非模块态 let — 红线沿用 #005 模块态零新增)
- * 口径: 此处"相关度过滤"为【管线验收口径】— stub embedding 下 score 为伪向量余弦,
- *       不构成真实语义排序; 真 embedding 接入后 (DEV-027 同批) 重新裁定阈值语义。
- * 禁"语义检索"措辞: 全单统一用 "相关度过滤 / 管线召回"。
+ * 口径: minScore 是【向量路的相似度门】,只在真 embedding 下生效;
+ *       stub 伪向量模式下 recall() 已跳过向量路、改走关键词召回(零配置可用),
+ *       该常量不参与过滤。真 embedding 接入后阈值语义按实际模型重新裁定。
+ * 禁"语义检索"措辞: 全单统一用 "相关度过滤 / 召回"。
  */
 export const RECALL_DEFAULT_TOPK = 5
 
@@ -115,8 +116,22 @@ export class HermesAdapter implements HermesMemoryInterface {
     const adapterOpts = opts
     const topK = opts.topK ?? RECALL_DEFAULT_TOPK
     const minScore = opts.minScore ?? RECALL_DEFAULT_MIN_SCORE
-    const useVector = adapterOpts.useVector !== false
-    const useKeyword = adapterOpts.useKeyword !== false
+
+    /**
+     * 【零配置记忆修复】没配 embedding 时记忆必须照样能用。
+     *
+     * stub-deterministic 是 SHA-256 伪随机向量:64 维随机余弦均值≈0、标准差≈0.125,
+     * 过不了活跃链的 0.7 阈值 → "没配 embedding = 召回恒空",用户完全感知不到记忆。
+     * 而项目本来就有零依赖的中文 bigram 关键词召回(KeywordRetriever),只是
+     * ChatManager 活跃链传了 useKeyword:false 把它关掉了。
+     *
+     * 决策集中在这里(调用方无需各自改参数):
+     *   stub 伪向量 → 跳过向量路(噪声)、强制开关键词路(真实字面命中)
+     *   真 embedding → 按调用方开关,双路 RRF 融合
+     */
+    const isStubEmbedding = this.embeddingModel() === 'stub-deterministic'
+    const useVector = !isStubEmbedding && adapterOpts.useVector !== false
+    const useKeyword = isStubEmbedding || adapterOpts.useKeyword !== false
 
     const legacyMemories = this.legacy.getAllMemories()
     const candidates: Memory[] = legacyMemories.map(m => ({
@@ -166,8 +181,8 @@ export class HermesAdapter implements HermesMemoryInterface {
        *
        * 现象：MemoryVectorStore 持久化只存 id/vector/norm（不存 content），
        * 进程重启 loadFromDisk 后 entry.memory.content 是 `''`。
-       * 而 ChatManager 的活跃链（:655）用的是 `useKeyword: false` —— 只走向量路，
-       * 于是重启后每一轮 memoryPrompt 都注入 `- ` 这种空条目。
+       * 真 embedding 模式下向量路是唯一语义来源时，重启后每一轮 memoryPrompt
+       * 都会注入 `- ` 这种空条目。
        *
        * 修法：从文本真源（legacy）按 id 回填 content；回填不到的（孤儿向量）直接丢弃，
        * 不把空条目喂给模型。

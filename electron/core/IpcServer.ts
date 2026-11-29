@@ -2688,27 +2688,8 @@ export class IpcServer {
     });
 
     // ========== Agent 能力域 (W3 新增) ==========
-    ipcMain.handle('agent:think', async (_, ctx: any) => {
-      try {
-        // W5 才实现 AgentBrain,本期先 stub
-        this.log.debug('agent:think stub', { ctx });
-        return { success: true, data: { action: 'think', payload: ctx, stub: true } };
-      } catch (error) {
-        this.log.error('agent:think 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('agent:spawn', async (_, subtask: any) => {
-      try {
-        this.log.debug('agent:spawn stub', { subtask });
-        return { success: true, data: { id: `agent-stub-${Date.now()}`, stub: true } };
-      } catch (error) {
-        this.log.error('agent:spawn 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
+    // 注：agent:think / agent:spawn 曾在这里返回 stub:true 假决策，零消费者，已删除。
+    // 真实 agent 决策走 LlmAgentBrain / SubtaskOrchestrator（不经 IPC）。
     ipcMain.handle('agent:list', async () => {
       try {
         const reg = require('../contracts/CapabilityRegistry').CapabilityRegistry.getInstance();
@@ -3107,81 +3088,12 @@ export class IpcServer {
       }
     });
 
-    ipcMain.handle('sandbox:detect', async () => {
-      try {
-        // W9 才实现 SandboxBuilder,本期先 stub:返回 host 平台 + docker 是否可用(用 which 探测)
-        const { execSync } = require('node:child_process');
-        let dockerAvailable = false;
-        try {
-          execSync('docker --version', { stdio: 'ignore' });
-          dockerAvailable = true;
-        } catch {}
-        return {
-          success: true,
-          data: {
-            platform: process.platform,
-            arch: process.arch,
-            dockerAvailable,
-            sandboxRoot: require('node:os').homedir() + '/.newworld/sandbox',
-            stub: true
-          }
-        };
-      } catch (error) {
-        this.log.error('sandbox:detect 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('sandbox:run', async (_, cmd: string, opts: any) => {
-      try {
-        this.log.debug('sandbox:run stub', { cmd, opts });
-        return { success: true, data: { exitCode: 0, stdout: 'sandbox:run stub', stderr: '', durationMs: 0, stub: true } };
-      } catch (error) {
-        this.log.error('sandbox:run 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('sandbox:preview', async () => {
-      try {
-        return { success: true, data: { url: '', port: 0, expiresAt: 0, stub: true } };
-      } catch (error) {
-        this.log.error('sandbox:preview 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('sandbox:stop', async () => {
-      try {
-        return { success: true, data: { stub: true } };
-      } catch (error) {
-        this.log.error('sandbox:stop 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // 注：sandbox:detect/run/preview/stop 四个纯 stub handler 已删除（零消费者，
+    // 返回的是假 docker 探测/假 exitCode）。真实沙箱档位走 sandbox:get/set-approval-config，
+    // 执行走 electron/sandbox/ 下的 WebContainerRunner / JupyterRunner。
+    // insight:trace:start/end 也曾返回假 span，零消费者，已删除。
 
     // ========== Insight 能力域 (W3 新增) ==========
-    ipcMain.handle('insight:trace:start', async (_, name: string, attrs: Record<string, unknown>) => {
-      try {
-        const spanId = `span-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        this.log.debug(`insight:trace:start ${spanId}`, { name, attrs });
-        return { success: true, data: { spanId, name, startMs: Date.now(), attrs, stub: true } };
-      } catch (error) {
-        this.log.error('insight:trace:start 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('insight:trace:end', async (_, spanId: string) => {
-      try {
-        this.log.debug(`insight:trace:end ${spanId}`);
-        return { success: true, data: { spanId, endMs: Date.now(), stub: true } };
-      } catch (error) {
-        this.log.error('insight:trace:end 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
     /**
      * 【M3-E】今日成本 —— 此前是**硬编码 0 的 stub**。
      *
