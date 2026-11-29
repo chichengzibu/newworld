@@ -1,6 +1,7 @@
 import { LogManager } from '../../core/LogManager'
 import type { LlmConfig, LlmRequest, LlmResponse } from '../types'
 import { DEFAULT_API_BASE, DEFAULT_MODELS } from '../types'
+import { toAnthropicParts } from '../multimodal'
 
 export class AnthropicAdapter {
   private log = LogManager.getInstance()
@@ -11,8 +12,8 @@ export class AnthropicAdapter {
     const model = req.model || config.defaultModel || DEFAULT_MODELS.anthropic
     try {
       // Anthropic 格式:system 单独字段 + messages [{role, content}]
-      const systemMsg = req.messages.find(m => m.role === 'system')
-      const msgs = req.messages.filter(m => m.role !== 'system').map(m => ({ role: m.role, content: m.content }))
+      // toAnthropicParts:无图片时与原实现逐字节一致;有图片时转 image source block。
+      const { system, messages: msgs } = toAnthropicParts(req.messages)
       const res = await fetch(`${baseUrl}/messages`, {
         method: 'POST',
         headers: {
@@ -22,7 +23,7 @@ export class AnthropicAdapter {
         },
         body: JSON.stringify({
           model,
-          system: systemMsg?.content,
+          system,
           messages: msgs,
           temperature: req.temperature ?? 0.7,
           max_tokens: req.maxTokens ?? 2048,

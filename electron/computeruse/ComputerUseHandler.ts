@@ -70,11 +70,11 @@ export class ComputerUseHandler {
     this.log.info(`ComputerUseHandler: 启动 task ${taskId} (${task.instruction.slice(0, 40)})`)
     void this.bus.publish('computeruse:task:start', { taskId, instruction: task.instruction })
 
-    // 【v4.12】能力前置校验：屏幕理解未实现时直接拒绝，不让它"看起来跑了"。
+    // 【v4.14】能力前置校验：屏幕理解已接视觉模型，但仍需实测可用性。
     //
-    // 原实现在这里会拿着 understandFrame() 返回的占位文案（"待 W9 接入 Ollama Vision"）
-    // 当屏幕内容拼进 LLM prompt —— 模型据此决策等于在瞎猜，还会返回 ok:true
-    // 让用户以为任务真的执行了。这比"明确说没实现"危险得多。
+    // 这里真截一帧 + 真调视觉模型探测（不是查开关）：视觉模型没配 / 配置错 /
+    // 屏幕权限被拒 都会让 available=false，此时明确拒绝并说明原因，绝不
+    // 拿占位文案拼进 prompt 让模型"瞎猜后返回 ok:true"。
     try {
       const probe = await this.vision.captureAndAnalyze({ ocr: false, understand: true })
       if (!probe.understanding?.available) {
@@ -89,9 +89,9 @@ export class ComputerUseHandler {
           hitMaxSteps: false,
           error:
             `Computer Use 暂不可用：${reason}。` +
-            '当前版本没有实现屏幕理解与 OCR，无法根据屏幕内容自主决策。' +
-            '截屏本身可用，但"看懂屏幕"这一步缺失。' +
-            '请改用具体工具（Read/Edit/Bash/web_fetch）完成任务。',
+            '请先确认：①系统已授予屏幕录制权限；②已配置支持图片输入的视觉模型' +
+            '（设置 → 模型管理 → 视觉模型）。' +
+            '操作网页请优先用 browser 工具（应用内浏览器，无需屏幕权限）。',
         }
       }
     } catch (e) {

@@ -280,6 +280,17 @@ export interface NWElectronAPI {
     [key: string]: unknown
   }
 
+  // ========== 应用内浏览器面板(v4.16) ==========
+  browser: {
+    setBounds: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ ok?: boolean; error?: string }>
+    state: () => Promise<{ open: boolean; url: string; title: string }>
+    go: (url: string) => Promise<{ ok: boolean; result?: string; error?: string }>
+    close: () => Promise<{ ok: boolean; message?: string; error?: string }>
+    onShow: (cb: () => void) => () => void
+    onHide: (cb: () => void) => () => void
+    onNavigated: (cb: (info: { url: string; title: string }) => void) => () => void
+  }
+
   // ========== 渐进迁移兜底: 其余命名空间(skills/channel/gateway/nova/hermes/mcp/...) ==========
   // 未精确收编前保持 any-ish 调用可用; 收编一个就把签名挪进上面的接口。
   [key: string]: unknown

@@ -8,6 +8,7 @@ import { LogManager } from '../../core/LogManager'
 import type { LlmConfig, LlmRequest, LlmResponse, LlmToolCall, LlmStreamChunk, LlmUsage } from '../types'
 import { DEFAULT_API_BASE, DEFAULT_MODELS } from '../types'
 import { parseOpenAiUsage } from '../usage'
+import { toOpenAiMessages } from '../multimodal'
 
 export class OpenAiAdapter {
   private log = LogManager.getInstance()
@@ -19,7 +20,7 @@ export class OpenAiAdapter {
     try {
       const body: Record<string, unknown> = {
         model,
-        messages: req.messages,
+        messages: toOpenAiMessages(req.messages),
         temperature: req.temperature ?? 0.7,
         max_tokens: req.maxTokens ?? 4096,
       }
@@ -107,7 +108,7 @@ export class OpenAiAdapter {
     const model = req.model || config.defaultModel || DEFAULT_MODELS.openai
     const body: Record<string, unknown> = {
       model,
-      messages: req.messages,
+      messages: toOpenAiMessages(req.messages),
       temperature: req.temperature ?? 0.7,
       max_tokens: req.maxTokens ?? 4096,
       stream: true,

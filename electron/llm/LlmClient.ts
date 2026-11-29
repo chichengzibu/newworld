@@ -17,6 +17,7 @@ import { OpenAiCompatibleAdapter } from './adapters/openai-compatible'
 import { AnthropicAdapter } from './adapters/anthropic'
 import { ZhipuAdapter } from './adapters/zhipu'
 import type { LlmConfig, LlmRequest, LlmResponse, LlmProvider, LlmStreamChunk, LlmMessage } from './types'
+import { hasImages } from './multimodal'
 
 export class LlmClient {
   private static instance: LlmClient
@@ -130,5 +131,47 @@ export class LlmClient {
     if (opts.system) messages.push({ role: 'system', content: opts.system })
     messages.push({ role: 'user', content: prompt })
     return this.chat({ model: '', messages, provider: opts.provider, maxTokens: opts.maxTokens, temperature: opts.temperature })
+  }
+
+  /**
+   * 【v4.14 多模态】视觉补全:把 prompt + 一张/多张图片交给视觉模型。
+   *
+   * 【为什么要单独入口】
+   * 视觉模型通常与文本模型不同（Ollama llava / GPT-4o / Claude Vision），
+   * 且调用方（屏幕理解 / 浏览器截图）不关心 tool-call / 历史装载。
+   * 这里构造最小 messages（可选 system + 一条带 images 的 user），
+   * 复用 chat() 的 provider 选择 + 配置解析 + 事件上报，零重复逻辑。
+   *
+   * 【model/provider 显式覆盖】
+   * 传了就用指定的（配合 visionSettings 让用户挑视觉模型）；
+   * 不传则走 LlmConfigStore 当前激活的文本 provider —— 前提是它支持图片。
+   * 失败由调用方（understandFrame）降级为 available:false，不谎报。
+   */
+  async visionComplete(
+    prompt: string,
+    images: Array<{ dataUrl: string }>,
+    opts: {
+      provider?: LlmProvider
+      model?: string
+      system?: string
+      maxTokens?: number
+      temperature?: number
+      config?: LlmRequest['config']
+    } = {},
+  ): Promise<LlmResponse> {
+    const messages: LlmMessage[] = []
+    if (opts.system) messages.push({ role: 'system', content: opts.system })
+    messages.push({ role: 'user', content: prompt, images })
+    if (!hasImages(messages)) {
+      return { ok: false, provider: opts.provider ?? 'openai', content: '', model: opts.model ?? '', durationMs: 0, error: 'visionComplete: 无有效图片' }
+    }
+    return this.chat({
+      model: opts.model ?? '',
+      messages,
+      provider: opts.provider,
+      config: opts.config,
+      maxTokens: opts.maxTokens ?? 1024,
+      temperature: opts.temperature ?? 0.2,
+    })
   }
 }

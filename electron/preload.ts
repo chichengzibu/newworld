@@ -50,6 +50,15 @@ const IpcChannels = {
   WINDOW_SHOW_MINI: 'window:showMini',
   WINDOW_HIDE_TO_TRAY: 'window:hideToTray',
 
+  // 应用内浏览器面板（v4.16，WebContentsView 嵌入主窗）
+  BROWSER_PANEL_SHOW: 'browser:panel:show',
+  BROWSER_PANEL_HIDE: 'browser:panel:hide',
+  BROWSER_PANEL_NAVIGATED: 'browser:panel:navigated',
+  BROWSER_PANEL_SET_BOUNDS: 'browser:panel:set-bounds',
+  BROWSER_PANEL_STATE: 'browser:panel:state',
+  BROWSER_PANEL_GO: 'browser:panel:go',
+  BROWSER_PANEL_CLOSE: 'browser:panel:close',
+
 
 
   // 网关管理
@@ -1595,6 +1604,34 @@ const electronAPI = {
     /** 回执确认结果 (允许/拒绝)。 */
     replyConfirm: (opId: string, ok: boolean): void => {
       ipcRenderer.send(IpcChannels.COMMAND_CONFIRM_REPLY, { opId, ok });
+    }
+  },
+
+  // ========== 应用内浏览器面板 (v4.16) ==========
+  browser: {
+    /** 渲染端把占位 div 的 CSS rect 回传，主进程换算 zoom 后 setBounds */
+    setBounds: (rect: { x: number; y: number; width: number; height: number }) =>
+      ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_SET_BOUNDS, rect),
+    /** 查询面板状态（url/title/open），供地址栏显示 */
+    state: () => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_STATE),
+    /** 用户在地址栏手动导航 */
+    go: (url: string) => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_GO, url),
+    /** 用户关闭面板 */
+    close: () => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_CLOSE),
+    onShow: (callback: () => void) => {
+      const handler: IpcCallback = () => callback();
+      ipcRenderer.on(IpcChannels.BROWSER_PANEL_SHOW, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.BROWSER_PANEL_SHOW, handler);
+    },
+    onHide: (callback: () => void) => {
+      const handler: IpcCallback = () => callback();
+      ipcRenderer.on(IpcChannels.BROWSER_PANEL_HIDE, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.BROWSER_PANEL_HIDE, handler);
+    },
+    onNavigated: (callback: (info: { url: string; title: string }) => void) => {
+      const handler: IpcCallback = (_e, info) => callback(info);
+      ipcRenderer.on(IpcChannels.BROWSER_PANEL_NAVIGATED, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.BROWSER_PANEL_NAVIGATED, handler);
     }
   }
 };

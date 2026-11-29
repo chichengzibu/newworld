@@ -3,14 +3,14 @@
  *
  * Computer Use 技能入口。
  *
- * 【v4.12 现状 —— 如实标注，不要让它看起来能用】
- * 本技能目前**不可用**，原因是底层能力缺失：
- *   · 截屏可用（ScreenVision.captureOnce 已修好）
- *   · 屏幕理解 / OCR 未实现（需多模态视觉模型，且 LlmMessage 目前只支持纯文本）
- *   · 动作执行只能作用于本应用窗口，无法操作其它程序
+ * 【v4.14 现状 —— 如实标注边界】
+ *   · 截屏可用（ScreenVision.captureOnce）
+ *   · 屏幕理解 / OCR 已接视觉模型（v4.14，需配置 nova.vision.*）
+ *   · 但动作执行仍只能作用于本应用窗口，无法操作其它程序 —— 这是剩余的真边界
  *
- * 因此 run() 会返回 ok:false + 明确的不可用原因，而不是跑一个"看起来成功"
- * 的空循环。这样用户知道真相，也便于后续按需补齐能力。
+ * 因此：视觉模型未配好时 run() 返回 ok:false + 明确原因（不跑空循环）；
+ * 配好后能"看懂屏幕并决策"，但点击类动作作用范围仍限本窗口。
+ * 要操作网页请优先用 browser 工具（DOM 级、可靠）；要"看屏幕"用 screen 工具。
  */
 
 import { LogManager } from '../../core/LogManager'
@@ -74,7 +74,7 @@ export async function runA5(input: A5Input): Promise<{ ok: boolean; result?: Com
 
 export const a5SkillHandler = {
   name: A5_SKILL_NAME,
-  description: 'Computer Use（当前未实现：屏幕理解与 OCR 缺失，请勿声称可用）',
+  description: 'Computer Use：需先配置视觉模型；可理解屏幕并决策，但点击动作仅作用于本应用窗口，无法操作其它程序。操作网页请用 browser 工具，看屏幕请用 screen 工具。',
   requiresPermission: true,
   async execute(args: A5Input) {
     return runA5(args)

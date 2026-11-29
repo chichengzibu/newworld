@@ -1,8 +1,22 @@
 export type LlmProvider = 'openai' | 'anthropic' | 'zhipu' | 'openai-compatible'
 
+/**
+ * 随消息携带的图片（视觉模型输入）。
+ * 用 dataUrl（data:image/png;base64,...）而非文件路径 —— 截屏产物本就是内存中的 dataUrl，
+ * 且 provider 适配器可直接转成 OpenAI image_url / Anthropic image source。
+ */
+export interface LlmImage {
+  dataUrl: string
+}
+
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
   content: string
+  /**
+   * 可选：本条消息附带的图片。仅在视觉调用（屏幕理解 / 浏览器截图）时设置。
+   * content 仍保持 string —— 纯文本消息零影响，ContextEngine 的 token 估算不用改。
+   */
+  images?: LlmImage[]
   /** tool 消息:对应 tool_call_id */
   toolCallId?: string
   /** assistant 消息:由模型产生的 tool_calls 记录(用于上下文) */

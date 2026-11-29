@@ -259,6 +259,20 @@
           aria-labelledby="settings-tab-models"
         >
           <div class="tab-content">
+            <!-- v4.14 视觉模型配置：screen / 浏览器截图理解用；走通用 config IPC -->
+            <div class="vision-config">
+              <div class="vision-config__head">{{ t('models.visionTitle') }}</div>
+              <div class="vision-config__desc">{{ t('models.visionDesc') }}</div>
+              <div class="vision-config__row">
+                <el-select v-model="visionProvider" :placeholder="t('models.visionProvider')" style="width: 200px">
+                  <el-option :label="t('models.visionProviderNone')" value="" />
+                  <el-option v-for="p in visionProviderOptions" :key="p.value" :label="p.label" :value="p.value" />
+                </el-select>
+                <el-input v-model="visionModel" :placeholder="t('models.visionModelPlaceholder')" style="width: 260px" />
+                <el-button @click="saveVisionSettings">{{ t('common.save') }}</el-button>
+              </div>
+            </div>
+
             <div class="section-header">
               <div class="section-info">
                 <span class="provider-count">{{ modelsStore.enabledCount }}/{{ modelsStore.totalCount }} {{ t('models.enabled') }}</span>
@@ -1122,6 +1136,43 @@ function focusSiblingTab(direction: -1 | 1): void {
 
 const shortcutConfig = ref({ toggle: 'Ctrl+Alt+P' });
 
+// ===== v4.14 视觉模型配置（screen / 浏览器截图理解）=====
+// 只存 provider + model 名到通用 ConfigStore（明文 JSON，绝不存 Key）；
+// API Key 由主进程 visionSettings → LlmClient 从 LlmConfigStore 同名 provider 复用。
+const visionProviderOptions = [
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'zhipu', label: '智谱 GLM' },
+  { value: 'openai-compatible', label: 'OpenAI 兼容（Ollama / 自定义）' },
+];
+const visionProvider = ref<string>('');
+const visionModel = ref<string>('');
+
+async function loadVisionSettings() {
+  try {
+    const [p, m] = await Promise.all([
+      window.electronAPI?.config?.get?.('nova.vision.provider'),
+      window.electronAPI?.config?.get?.('nova.vision.model'),
+    ]);
+    visionProvider.value = typeof p?.data === 'string' ? p.data : '';
+    visionModel.value = typeof m?.data === 'string' ? m.data : '';
+  } catch {
+    // 读不到就用空（跟随当前文本模型），不阻塞设置页
+  }
+}
+
+async function saveVisionSettings() {
+  try {
+    await Promise.all([
+      window.electronAPI?.config?.set?.('nova.vision.provider', visionProvider.value),
+      window.electronAPI?.config?.set?.('nova.vision.model', visionModel.value.trim()),
+    ]);
+    ElMessage.success(t('models.visionSaved'));
+  } catch (e) {
+    ElMessage.error(t('models.visionSaveFail', { error: String(e) }));
+  }
+}
+
 // 模型管理相关
 const modelDialogVisible = ref(false);
 const modelTestDialogVisible = ref(false);
@@ -1810,6 +1861,7 @@ onMounted(async () => {
   loadAppVersion();
   bindAutoUpdaterEvents();
   void refreshBackupList();
+  void loadVisionSettings();
 });
 </script>
 
@@ -2157,6 +2209,32 @@ onMounted(async () => {
   justify-content: space-between;
   align-items: center;
   margin-bottom: var(--space-md);
+}
+
+.vision-config {
+  border: 0.5px solid var(--color-border-tertiary, var(--border-color));
+  border-radius: var(--border-radius-md, 8px);
+  padding: var(--space-md);
+  margin-bottom: var(--space-lg);
+  background: var(--color-background-secondary, transparent);
+}
+.vision-config__head {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--text-primary);
+  margin-bottom: var(--space-xs);
+}
+.vision-config__desc {
+  font-size: var(--font-size-small, 12px);
+  color: var(--text-secondary);
+  line-height: 1.6;
+  margin-bottom: var(--space-sm);
+}
+.vision-config__row {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .provider-count, .mcp-count {

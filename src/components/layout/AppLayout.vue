@@ -13,6 +13,9 @@
              页面进入/离开动画由各 view 内部 Transition 处理 -->
         <router-view />
       </main>
+
+      <!-- 应用内浏览器面板（v4.16）：WebContentsView 叠在占位 div 上，与 Agent 共用会话 -->
+      <BrowserPanel v-if="browser.visible" />
     </div>
 
     <!-- Floating command button (macOS Spotlight style) -->
@@ -56,9 +59,12 @@ import SideNav from './SideNav.vue';
 import CommandPalette from '@/components/common/CommandPalette.vue';
 import UpdateBanner from '@/components/common/UpdateBanner.vue';
 import { Search } from '@element-plus/icons-vue';
+import BrowserPanel from '@/components/browser/BrowserPanel.vue';
+import { useBrowserStore } from '@/stores/browser';
 
 const appStore = useAppStore();
 const gatewayStore = useGatewayStore();
+const browser = useBrowserStore();
 
 function openPalette(): void {
   window.dispatchEvent(new CustomEvent('cmd:open-palette'));
@@ -84,6 +90,7 @@ function onToast(e: Event): void {
 onMounted(() => {
   appStore.initialize();
   gatewayStore.initialize();
+  browser.initBridge(); // 应用内浏览器面板：常驻订阅，先于 v-if 面板挂载
   window.addEventListener('cmd:toast', onToast);
   window.addEventListener('keydown', onGlobalKeydown);
 });

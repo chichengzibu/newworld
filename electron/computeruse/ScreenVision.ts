@@ -1,4 +1,7 @@
 import { LogManager } from '../core/LogManager'
+import { LlmClient } from '../llm/LlmClient'
+import { getVisionSettings } from '../llm/visionSettings'
+import type { LlmProvider } from '../llm/types'
 
 export interface ScreenFrame {
   ts: number
@@ -152,52 +155,106 @@ export class ScreenVision {
       result.ocr = await this.ocrFrame(frame)
     }
     if (opts.understand !== false) {
-      result.understanding = await this.understandFrame(frame)
+      result.understanding = await this.understandFrame(frame, opts.prompt)
     }
     return result
   }
 
   /**
-   * OCR —— **当前未实现**。
+   * 屏幕理解 —— 真调视觉模型（v4.14）。
    *
-   * 为什么不做：真 OCR 需要引入 tesseract.js（+30MB 语言模型）或调云端 OCR API。
-   * 前者显著增加安装包体积，后者需要用户配置凭据。在拿到真实用户需求前，
-   * 不值得为一个未验证的场景付出这个成本。
-   *
-   * 【诚实标注】返回 available:false + 明确原因，而不是返回空字符串让调用方
-   * 误以为「屏幕上没有文字」。这两种结果的含义完全不同。
+   * LlmMessage 已加可选 images 字段 + 四个适配器已支持图片 content parts，
+   * 这里把截屏 dataUrl 交给视觉模型，解析结构化 UI 描述。
+   * 失败一律降级 available:false + 明确原因，绝不把占位文案当真实屏幕内容
+   * 拼进 ComputerUseHandler 的 prompt（那会让模型基于"待接入"去瞎猜决策）。
    */
-  async ocrFrame(frame: ScreenFrame): Promise<OcrResult> {
-    this.log.debug(`ScreenVision.ocrFrame: 未实现 (frame ${frame.width}x${frame.height})`)
-    return {
-      available: false,
-      unavailableReason: 'OCR 未实现：未集成文字识别引擎（需 tesseract.js 或云端 OCR 服务）',
-      text: '',
-      confidence: 0,
-      blocks: [],
+  async understandFrame(frame: ScreenFrame, focusPrompt?: string): Promise<VisionUnderstanding> {
+    const empty = (reason: string): VisionUnderstanding => ({
+      available: false, unavailableReason: reason, description: '', elements: [], clickable: [],
+    })
+    try {
+      const settings = getVisionSettings()
+      const system = [
+        '你是屏幕理解助手。仔细描述这张截图：当前是什么应用/网页，正在显示什么内容，',
+        '有哪些可交互元素（按钮/输入框/链接/图标）及其大致位置。',
+        '严格输出 JSON（不要 markdown 代码块）：',
+        '{"description":"整体描述","elements":[{"type":"button|input|text|image|icon|unknown",',
+        '"bbox":{"x":0,"y":0,"w":0,"h":0},"text":"可见文字"}],',
+        '"clickable":[{"x":0,"y":0,"label":"按钮文字"}]}',
+        '坐标用 0-1000 的相对值（左→右、上→下）。只描述画面里真实存在的东西，看不到就说没看到。',
+      ].join('')
+      const prompt = focusPrompt
+        ? `请重点回答：${focusPrompt}\n并给出完整 JSON 结构。`
+        : '描述屏幕并输出 JSON。'
+      const res = await LlmClient.getInstance().visionComplete(prompt, [{ dataUrl: frame.dataUrl }], {
+        provider: (settings.provider || undefined) as LlmProvider | undefined,
+        model: settings.model || undefined,
+        system,
+        maxTokens: 1200,
+        temperature: 0.2,
+      })
+      if (!res.ok) return empty(`视觉模型调用失败：${res.error ?? '未知错误'}`)
+      const parsed = parseVisionJson(res.content)
+      if (!parsed) return empty(`视觉模型输出无法解析为屏幕结构（原始输出：${res.content.slice(0, 120)}）`)
+      return {
+        available: true,
+        description: parsed.description || res.content.slice(0, 500),
+        elements: Array.isArray(parsed.elements) ? parsed.elements : [],
+        clickable: Array.isArray(parsed.clickable) ? parsed.clickable : [],
+      }
+    } catch (e) {
+      return empty(`屏幕理解异常：${(e as Error).message}`)
     }
   }
 
   /**
-   * 屏幕理解 —— **当前未实现**。
+   * OCR —— 走视觉模型读字（v4.14）。
    *
-   * 真实现需要多模态视觉模型（Ollama llava / GPT-4V），而当前 LlmMessage.content
-   * 是纯 string 类型，不支持图片数组 —— 要做得先改整个 LLM 消息层。
-   *
-   * 【诚实标注】available:false，且描述里说清「这是未实现」而不是「屏幕内容为空」。
-   * 之前返回"(W8 stub) 屏幕内容分析待 W9 接入 Ollama Vision"这段文字会被
-   * ComputerUseHandler 原样拼进 LLM prompt，模型可能把它当成真实屏幕内容，
-   * 进而基于一句「待接入」的描述去做决策 —— 这是危险的行为。
+   * 之前是 available:false 占位（不想引 tesseract.js +30MB）。现在视觉模型already
+   * 在 understandFrame 里可用，OCR 复用同一通道、让它顺带逐字转录画面文字即可，
+   * 零新增依赖、安装包不涨。仍是启发式（模型可能漏字），confidence 标注为估计值。
    */
-  async understandFrame(frame: ScreenFrame): Promise<VisionUnderstanding> {
-    this.log.debug(`ScreenVision.understandFrame: 未实现 (frame ${frame.width}x${frame.height})`)
-    return {
-      available: false,
-      unavailableReason: '屏幕理解未实现：未接入视觉模型（需多模态 LLM 支持图片输入）',
-      description: '',
-      elements: [],
-      clickable: [],
+  async ocrFrame(frame: ScreenFrame): Promise<OcrResult> {
+    const empty = (reason: string): OcrResult => ({
+      available: false, unavailableReason: reason, text: '', confidence: 0, blocks: [],
+    })
+    try {
+      const settings = getVisionSettings()
+      const res = await LlmClient.getInstance().visionComplete(
+        '逐字转录这张截图里的所有可见文字，保持原有行序与布局。只输出文字本身，不要解释。',
+        [{ dataUrl: frame.dataUrl }],
+        {
+          provider: (settings.provider || undefined) as LlmProvider | undefined,
+          model: settings.model || undefined,
+          system: '你是 OCR 引擎。忠实转录图片中的文字，不臆测、不翻译、不总结。',
+          maxTokens: 1000,
+          temperature: 0,
+        },
+      )
+      if (!res.ok) return empty(`视觉模型 OCR 失败：${res.error ?? '未知错误'}`)
+      const text = res.content.trim()
+      if (!text) return empty('视觉模型未识别出任何文字')
+      return { available: true, text, confidence: 0.8, blocks: [] }
+    } catch (e) {
+      return empty(`OCR 异常：${(e as Error).message}`)
     }
+  }
+}
+
+/** 从模型输出里抠出 JSON（容忍 ```json 包裹 / 前后解释文字） */
+function parseVisionJson(raw: string): {
+  description?: string
+  elements?: VisionUnderstanding['elements']
+  clickable?: VisionUnderstanding['clickable']
+} | null {
+  let s = raw.trim()
+  if (s.startsWith('```')) s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '')
+  const m = s.match(/\{[\s\S]*\}/)
+  if (!m) return null
+  try {
+    return JSON.parse(m[0]) as ReturnType<typeof parseVisionJson>
+  } catch {
+    return null
   }
 }
 
@@ -226,4 +283,6 @@ export interface AnalyzeOptions {
   ocr?: boolean
   understand?: boolean
   model?: 'stub-rule-based' | 'ollama-llava' | 'openai-gpt4v'
+  /** 视觉理解的关注点（如「读出弹窗按钮文字」） */
+  prompt?: string
 }

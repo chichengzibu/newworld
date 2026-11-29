@@ -42,11 +42,12 @@ export interface ActionResult {
  * 无法操作系统里其它程序（要跨进程注入需要 robotjs / nut.js 之类原生模块，
  * 是原生依赖，与"零额外依赖"的取舍冲突，暂不引入）。
  *
- * 而当前**没有任何 UI 入口能把它打开**：既没有确认弹窗，也没有设置开关，
- * 上层 ComputerUseHandler 又因屏幕理解未实现而在更早一步就中止。
- * 所以实际上它不会被调用到。
+ * 而当前**没有任何 UI 入口能把它打开**：既没有确认弹窗，也没有设置开关。
+ * v4.14 起屏幕理解虽已可用（ComputerUseHandler 不再在更早一步中止），
+ * 但本执行器仍只作用本应用窗口、且无开启入口 —— 所以实际不会被调用到。
  *
- * 结论：这是「库存在但链路不通」的组件。对外表述不得声称具备桌面自动化能力。
+ * 结论：这是「库存在但链路不通」的组件。对外表述不得声称具备跨进程桌面自动化能力。
+ * 网页操作请用 browser 工具（electron/browser/BrowserSession，应用内浏览器 DOM 级）。
  */
 export class ActionExecutor {
   private static instance: ActionExecutor

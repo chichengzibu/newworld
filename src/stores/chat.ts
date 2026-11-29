@@ -11,6 +11,7 @@ import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 import { classifyAcceptance } from '@/utils/acceptanceSignal';
+import { useBrowserStore } from '@/stores/browser';
 import type { ProducedArtifact } from '@/types/electron-api';
 
 // ========== 类型定义 ==========
@@ -1358,12 +1359,15 @@ export const useChatStore = defineStore('chat', () => {
       }
 
       if (ev.type === 'tool_call') {
+        const toolName = String((ev.data as { name?: string })?.name ?? '');
         agentTrace.value.push({
           type: 'tool_call',
           runId: ev.runId,
-          name: String((ev.data as { name?: string })?.name ?? ''),
+          name: toolName,
           args: ((ev.data as { args?: Record<string, unknown> })?.args ?? {}) as Record<string, unknown>,
         });
+        // 【v4.16】Agent 用 browser 工具时自动显示应用内浏览器面板，用户可见可介入
+        if (toolName === 'browser') useBrowserStore().show();
       } else if (ev.type === 'tool_result') {
         agentTrace.value.push({
           type: 'tool_result',

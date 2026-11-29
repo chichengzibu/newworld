@@ -22,6 +22,8 @@ import { ErrorLedger } from './core/ErrorLedger';
 import { McpManager } from './mcp/McpManager';
 import type { McpServerConfig } from './mcp/types';
 import { initChannels, shutdownChannels } from './channel/bootstrap';
+// 应用内浏览器面板 IPC（v4.16）—— 静态 import 让 SSR build inline，避免运行时 require 路径问题
+import { registerBrowserPanelIpc } from './browser/browserIpc';
 
 // ============ W7.0.1 boot wiring: 串接 W3+ 子系统 ============
 import { CapabilityRegistry } from './contracts/CapabilityRegistry';
@@ -124,6 +126,9 @@ app.whenReady().then(async () => {
     // 2. 初始化IPC服务器
     ipcServer = IpcServer.getInstance();
     ipcServer.registerHandlers();
+
+    // 2b. 应用内浏览器面板 IPC（v4.16，WebContentsView 嵌入主窗）
+    registerBrowserPanelIpc();
 
     // P1-T1.3 hotfix: 早期注册 autoUpdater IPC handler
     // 之前是放在 initialize() 里,只在 ready-to-show 之后跑,

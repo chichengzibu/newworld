@@ -3,6 +3,12 @@ import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
 import { precompileI18nPlugin, vueI18nRuntimeAlias } from './build/precompile-i18n'
 
+// 本机环境下 vitest 入口与 runner 的 @vitest/runner 实例会分裂，导致
+// `import { describe } from 'vitest'` 注册不到 suite（裸 smoke 用例也复现）。
+// 把裸模块重定向到 runner 注入的 globalThis API，测试源码写法保持不变。
+// 详见 tests/vitest-runner-shim.ts 顶部注释。
+const VITEST_SHIM = fileURLToPath(new URL('./tests/vitest-runner-shim.ts', import.meta.url))
+
 /**
  * Vitest 配置
  *
@@ -24,7 +30,8 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    globals: false,
+    // shim 从 globalThis 取 runner API，必须开 globals
+    globals: true,
     // 【P0 工程规范】coverage 插桩会让耗时测试变慢(实测 chat-to-agent 5s 默认超时被顶爆) → 全局放宽到 15s
     testTimeout: 15_000,
     // 每个测试文件独立 mock 模块(避免共享 userData 路径污染)
@@ -79,6 +86,8 @@ export default defineConfig({
   },
   resolve: {
     alias: [
+      // 必须放在最前：裸 'vitest' 精确匹配，不影响 vitest/config、vitest/globals 等子路径
+      { find: /^vitest$/, replacement: VITEST_SHIM },
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
       { find: '~', replacement: fileURLToPath(new URL('./', import.meta.url)) },
       // 【CSP 加固】src/locales/index.ts 会加载预编译 AST 消息(generated/*.ast.json),
