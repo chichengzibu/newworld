@@ -119,6 +119,12 @@ export interface ConfirmRequest {
    * 渲染层应把这条信息显著展示给用户（不是普通确认，是"数据可能外传"的提醒）。
    */
   networkWarning?: string
+  /**
+   * 【v4.7】工作区越界提示 —— 命令的**参数**里有工作区外的绝对路径。
+   * 与 networkWarning 同理：这是"要动工作区外的文件"的提醒，
+   * 渲染层应显著展示具体路径，让用户判断是否继续。
+   */
+  workspaceWarning?: string
 }
 export type ConfirmTransport = (req: ConfirmRequest) => Promise<boolean>
 let _transport: ConfirmTransport | null = null
@@ -148,6 +154,127 @@ function defaultBrowserConfirm(req: ConfirmRequest): Promise<boolean> {
     pending.set(req.opId, (ok: boolean) => { clearTimeout(timer); resolve(ok) })
     try { win.webContents.send('command:confirm-request', req) } catch { resolve(false) }
   })
+}
+
+/**
+ * 【v4.7 命令参数路径边界】判断命令 args 里出现的绝对路径是否落在工作区内。
+ *
+ * 【修的真实缺口】doExecFile 此前只校验 `cwd`，完全不看 args 里的路径。
+ * 于是 `cp a.txt D:/outside/`、`mv x ~/Desktop/y`、`rm D:/important/*`
+ * 这类命令，cwd 在工作区内 → 一路通过，实际写入/删除了工作区外的文件。
+ * 文件工具（Edit/Write）早就被 WorkspacePolicy 拦住，命令这条路是漏的。
+ *
+ * 【三类命令，三种处置 —— 这是本判定的核心设计】
+ *
+ * ① 纯读命令（cat/ls/head/tail/wc/grep/tree/date/echo…）
+ *    越界一律放行。理由：读日志、看配置、查文档是高频正常操作，
+ *    拦了会让人立刻关掉保护。敏感文件（.ssh/.env/.pem）另有 secrets guard 兜底。
+ *
+ * ② 文件写入命令（cp/mv/rm/mkdir/touch/tee/sed -i…）
+ *    越界 → 直接 deny。这类命令的意图就是"动这个路径"，没什么可商量的。
+ *
+ * ③ 通用执行器（node/python/bash/sh/powershell/npm…）
+ *    参数里的绝对路径无法静态判断用途（`node -e "...writeFileSync(p)"`
+ *    路径藏在代码字符串里）。此时**不能静默放行**，也**不该硬拒**
+ *    （会把正常构建脚本全废掉）→ 返回 escalate，由调用方升级为人工确认。
+ *
+ * 这正是 Codex 的 workspace-write + on-request 语义：沙箱内直接做，越界先问。
+ */
+const FILE_WRITE_COMMANDS = new Set([
+  'cp', 'copy', 'mv', 'move', 'rm', 'del', 'erase', 'rmdir', 'mkdir', 'md',
+  'touch', 'tee', 'ln', 'link', 'chmod', 'chown', 'attrib', 'icacls',
+  'rename', 'ren', 'truncate', 'dd', 'tar', 'zip', 'unzip', '7z', 'rar',
+])
+
+/** 通用执行器：参数里的路径用途无法静态判定，需升级人工确认 */
+const INTERPRETER_COMMANDS = new Set([
+  'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'deno',
+  'python', 'python3', 'pip', 'pip3',
+  'bash', 'sh', 'zsh', 'fish', 'cmd', 'powershell', 'pwsh',
+  'env', 'git',
+])
+
+export type ArgsBoundaryVerdict =
+  | { kind: 'ok' }
+  | { kind: 'deny'; path: string; reason: string }
+  | { kind: 'escalate'; paths: string[]; reason: string }
+
+/**
+ * 从 args 里粗筛"看起来像绝对路径"的项。
+ *
+ * 只认绝对路径：相对路径由 cwd 约束（cwd 已在 doExecFile 校验过），
+ * 这里再解析相对路径会误判（`cat notes/a.txt` 不该被拦）。
+ */
+function extractAbsolutePaths(args: readonly string[]): string[] {
+  const out: string[] = []
+  for (const raw of args) {
+    if (typeof raw !== 'string' || raw.length === 0) continue
+    // Windows 盘符 / UNC / POSIX 绝对路径
+    if (/^[a-zA-Z]:[\\/]/.test(raw) || /^\\\\/.test(raw) || raw.startsWith('/')) {
+      // 去掉尾部通配符，path.resolve 才能正确处理
+      out.push(raw.replace(/[*?]+$/, ''))
+    }
+  }
+  return out
+}
+
+/** 命令的写入语义分类 */
+function classifyCommand(cmd: string, args: readonly string[]): 'read' | 'file-write' | 'interpreter' {
+  const base = String(cmd ?? '').toLowerCase().replace(/\.exe$/i, '')
+  if (base === 'sed') {
+    const inPlace = args.some((a) => /^-i/.test(String(a)) || /--in-place/.test(String(a)))
+    return inPlace ? 'file-write' : 'read'
+  }
+  if (FILE_WRITE_COMMANDS.has(base)) return 'file-write'
+  if (INTERPRETER_COMMANDS.has(base)) return 'interpreter'
+  return 'read'
+}
+
+/**
+ * 判定命令参数里的绝对路径是否越界。
+ */
+export function checkArgsWorkspaceBoundary(
+  cmd: string, args: readonly string[],
+): ArgsBoundaryVerdict {
+  const absPaths = extractAbsolutePaths(args)
+  if (absPaths.length === 0) return { kind: 'ok' }
+
+  const cls = classifyCommand(cmd, args)
+  if (cls === 'read') return { kind: 'ok' } // 读任意位置：放行
+
+  let policy: WorkspacePolicy
+  try {
+    policy = WorkspacePolicy.getInstance()
+  } catch {
+    return { kind: 'ok' } // 策略不可用时不误拦
+  }
+
+  const outside: string[] = []
+  for (const p of absPaths) {
+    let inside: boolean
+    try {
+      inside = policy.isInside(p)
+    } catch {
+      // 判定异常 → 按越界处理（fail-safe）
+      inside = false
+    }
+    if (!inside) outside.push(p)
+  }
+  if (outside.length === 0) return { kind: 'ok' }
+
+  if (cls === 'file-write') {
+    return {
+      kind: 'deny',
+      path: outside[0],
+      reason: `命令要写入/删除工作区外的路径: ${outside[0]}`,
+    }
+  }
+  // interpreter：升级给人判断，不静默放行也不硬拒
+  return {
+    kind: 'escalate',
+    paths: outside,
+    reason: `命令参数包含工作区外的路径，需你确认: ${outside.join(', ')}`,
+  }
 }
 
 // ── sandbox (v3 #9 保留; 原 BashTool/Gateway 共享逻辑) ──
@@ -362,16 +489,33 @@ export async function execCommand(args: CommandExecArgs): Promise<CommandExecRes
       return { ok: false, opId, stdout: '', stderr: '', exitCode: null, denied: true, denialReason: reviewed.reason, humanConfirm: 'not-required' }
     }
     if (reviewed.kind === 'auto-allow') {
-      // 注意：不在这里写审计行 —— doExecFile 内部会写 start 行，
-      // 这里再写会产生同一 opId 两条 start，违反「phase 配对」不变量。
-      // 自动放行的可回溯性由日志承载（用户可在应用日志里查到）。
-      LogManager.getInstance().info(
-        `[ApprovalGate] 自动放行 opId=${opId} cmd=${norm}: ${reviewed.reason}`,
-      )
-      return doExecFile(opId, baseCmdRaw, norm, cmdArgs, args.cwd, timeoutMs, ctx, 'not-required', args.signal)
+      /**
+       * 【v4.7】自动放行前必须过参数边界 —— 否则"自动审查"会把
+       * `node -e "...writeFileSync('D:/outside/x')"` 这种越界命令静默放过去。
+       * 越界时不自动放行，落到下面的人工确认。
+       */
+      const boundary = checkArgsWorkspaceBoundary(baseCmdRaw, cmdArgs)
+      if (boundary.kind !== 'ok') {
+        LogManager.getInstance().info(
+          `[ApprovalGate] 自动审查原拟放行，但参数越界 → 转人工 opId=${opId}: ${boundary.reason}`,
+        )
+        // 不 return，继续走下面的确认弹窗
+      } else {
+        // 注意：不在这里写审计行 —— doExecFile 内部会写 start 行，
+        // 这里再写会产生同一 opId 两条 start，违反「phase 配对」不变量。
+        // 自动放行的可回溯性由日志承载（用户可在应用日志里查到）。
+        LogManager.getInstance().info(
+          `[ApprovalGate] 自动放行 opId=${opId} cmd=${norm}: ${reviewed.reason}`,
+        )
+        return doExecFile(opId, baseCmdRaw, norm, cmdArgs, args.cwd, timeoutMs, ctx, 'not-required', args.signal)
+      }
     }
 
-    const approved = await (_transport ?? defaultBrowserConfirm)({ opId, command: baseCmdRaw, args: cmdArgs, cwd: args.cwd })
+    const confirmBoundary = checkArgsWorkspaceBoundary(baseCmdRaw, cmdArgs)
+    const approved = await (_transport ?? defaultBrowserConfirm)({
+      opId, command: baseCmdRaw, args: cmdArgs, cwd: args.cwd,
+      ...(confirmBoundary.kind !== 'ok' ? { workspaceWarning: confirmBoundary.reason } : {}),
+    })
     if (!approved) {
       const reason = '用户拒绝或 30s 超时 (confirm 未通过)'
       writeDenyRow(opId, norm, cmdArgs, args.cwd ?? '', reason, ctx, 'false', 'ui-reject/timeout')
@@ -389,6 +533,30 @@ export async function execCommand(args: CommandExecArgs): Promise<CommandExecRes
   if (netVerdict.kind === 'blocked') {
     const ok = await handleNetworkEscalation(opId, norm, cmdArgs, args.cwd, ctx, netVerdict, args.signal)
     return ok
+  }
+
+  /**
+   * 【v4.7】AUTO 命令的参数越界：升级为人工确认（而非静默执行）。
+   * AUTO 多为只读命令（本判定对其 `kind === 'ok'`，不会走到这里）；
+   * 真正会命中的是"只读名单里但参数含工作区外路径"的边界情况，
+   * 以及未来新增的 AUTO 命令。稳妥起见仍走一次升级判定。
+   */
+  const autoBoundary = checkArgsWorkspaceBoundary(baseCmdRaw, cmdArgs)
+  if (autoBoundary.kind !== 'ok') {
+    if (!contextAllowsConfirm(ctx)) {
+      const reason = `${autoBoundary.reason}（context=${ctx} 无人在场，不能批准）`
+      writeDenyRow(opId, norm, cmdArgs, args.cwd ?? '', reason, ctx, 'not-required', 'workspace-boundary-no-ui')
+      return { ok: false, opId, stdout: '', stderr: '', exitCode: null, denied: true, denialReason: reason, humanConfirm: 'not-required' }
+    }
+    const approved = await (_transport ?? defaultBrowserConfirm)({
+      opId, command: baseCmdRaw, args: cmdArgs, cwd: args.cwd, workspaceWarning: autoBoundary.reason,
+    })
+    if (!approved) {
+      const reason = '用户拒绝或 30s 超时（参数越界未获批准）'
+      writeDenyRow(opId, norm, cmdArgs, args.cwd ?? '', reason, ctx, 'false', 'workspace-boundary-rejected')
+      return { ok: false, opId, stdout: '', stderr: '', exitCode: null, denied: true, denialReason: reason, humanConfirm: 'false' }
+    }
+    return doExecFile(opId, baseCmdRaw, norm, cmdArgs, args.cwd, timeoutMs, ctx, 'true', args.signal)
   }
 
   return doExecFile(opId, baseCmdRaw, norm, cmdArgs, args.cwd, timeoutMs, ctx, 'not-required', args.signal)
@@ -467,6 +635,27 @@ async function doExecFile(
     const sandboxRoot = path.join(getHost().getPath('userData'), 'sandbox')
     fs.mkdirSync(sandboxRoot, { recursive: true })
     resolvedCwd = sandboxRoot
+  }
+
+  /**
+   * 【v4.7 命令参数路径边界】
+   * cwd 合法不代表命令操作的路径合法：`cp a.txt D:/outside/` 的 cwd 在工作区内，
+   * 实际写入却在外。这里对命令参数里的绝对路径做边界判定：
+   *   · 文件写入命令越界 → deny
+   *   · 通用执行器（node/python/bash…）越界 → 升级人工确认（此处已在确认后，
+   *     故按"已获批准"处理；未获批准的场景在 execCommand 的 AUTO 分支就被挡下）
+   * 放在审计 start 行之前 —— 越界的命令不应进入执行阶段。
+   */
+  const argsBoundary = checkArgsWorkspaceBoundary(baseCmdRaw, cmdArgs)
+  if (argsBoundary.kind === 'deny') {
+    writeDenyRow(opId, norm, cmdArgs, resolvedCwd, argsBoundary.reason, ctx, humanConfirm, 'workspace-boundary')
+    return { ok: false, opId, stdout: '', stderr: '', exitCode: null, denied: true, denialReason: argsBoundary.reason, humanConfirm }
+  }
+  if (argsBoundary.kind === 'escalate' && humanConfirm !== 'true') {
+    // 走到这里说明是 AUTO 路径（未经人工批准）却要动工作区外 —— 不允许静默放行。
+    const reason = argsBoundary.reason
+    writeDenyRow(opId, norm, cmdArgs, resolvedCwd, reason, ctx, humanConfirm, 'workspace-boundary-escalate')
+    return { ok: false, opId, stdout: '', stderr: '', exitCode: null, denied: true, denialReason: reason, humanConfirm }
   }
 
   // 钉子[分段失败① + 哨兵 + phase 配对]: start 行 execFile 前同步写, 写失败即拒 (硬 fail-closed)

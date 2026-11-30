@@ -394,3 +394,99 @@ describe('T12: 全链正向 (stub+ui 免费用例)', () => {
     expect(lines.find(l => l.phase === 'deny')).toBeDefined()
   })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// T13  v4.7 命令参数路径边界（修 cwd 合法但参数越界的真实缺口）
+//
+// 三类语义：
+//   · 纯读命令（cat/ls…）         → 越界放行（否则正常读操作全废）
+//   · 文件写入命令（cp/mv/rm…）   → 越界直接 deny
+//   · 通用执行器（node/python…）  → 越界升级人工确认，不静默放行
+// ─────────────────────────────────────────────────────────────────────────────
+describe('T13: 命令参数路径边界', () => {
+  const auditFile = path.join(TEST_USER_DATA, 'audit', 'openclaw.audit.jsonl')
+  beforeEach(() => {
+    if (fsNode.existsSync(auditFile)) fsNode.rmSync(auditFile)
+  })
+
+  it('只读命令参数越界 → 放行（读任意位置不该被拦）', async () => {
+    const outside = path.join(process.env.TEMP || '/tmp', 'nw-read-probe.txt')
+    const r = await execCommand({ command: 'cat', args: [outside], contextKind: 'ui' })
+    expect(r.denialReason ?? '').not.toMatch(/工作区外/)
+  })
+
+  it('通用执行器参数越界 + 用户拒绝 → 拒 + 理由指明工作区外', async () => {
+    const outside = path.join(process.env.TEMP || '/tmp', 'nw-node-out.txt')
+    setConfirmTransport(async () => false)
+    const r = await execCommand({
+      command: 'node',
+      args: ['-e', 'require("fs").writeFileSync(process.argv[1],"x")', outside],
+      contextKind: 'ui',
+    })
+    expect(r.ok).toBe(false)
+    expect(r.denied).toBe(true)
+    // 用户拒绝 → 拒绝理由来自确认弹窗；越界信息应通过 workspaceWarning 传给用户
+    expect(r.denialReason).toMatch(/拒绝|未通过/)
+  })
+
+  it('通用执行器参数越界 + 用户批准 → 放行（升级而非硬拒）', async () => {
+    const outside = path.join(process.env.TEMP || '/tmp', 'nw-node-approved.txt')
+    setConfirmTransport(async () => true)
+    const r = await execCommand({
+      command: 'node',
+      args: ['-e', 'require("fs").writeFileSync(process.argv[1],"x")', outside],
+      contextKind: 'ui',
+    })
+    // 已获批准 → 不应因边界被拒（可能因其他原因失败）
+    expect(r.denialReason ?? '').not.toMatch(/工作区外|参数包含工作区外/)
+  })
+
+  it('通用执行器参数越界 + headless（无人在场）→ 拒', async () => {
+    const outside = path.join(process.env.TEMP || '/tmp', 'nw-node-headless.txt')
+    const r = await execCommand({
+      command: 'node',
+      args: ['-e', 'require("fs").writeFileSync(process.argv[1],"x")', outside],
+      contextKind: 'headless',
+    })
+    expect(r.ok).toBe(false)
+    expect(r.denied).toBe(true)
+  })
+
+  it('参数落在工作区内 → 不因边界被拒', async () => {
+    const inside = path.join(TEST_USER_DATA, 'sandbox', 't13-inside.txt')
+    setConfirmTransport(async () => true)
+    const r = await execCommand({
+      command: 'node',
+      args: ['-e', 'require("fs").writeFileSync(process.argv[1],"x")', inside],
+      contextKind: 'ui',
+    })
+    expect(r.denialReason ?? '').not.toMatch(/工作区外/)
+  })
+
+  it('越界信息通过 workspaceWarning 传给确认弹窗（用户看得见）', async () => {
+    const outside = path.join(process.env.TEMP || '/tmp', 'nw-warn-probe.txt')
+    let captured: any = null
+    setConfirmTransport(async (req) => { captured = req; return false })
+    await execCommand({
+      command: 'node',
+      args: ['-e', 'require("fs").writeFileSync(process.argv[1],"x")', outside],
+      contextKind: 'ui',
+    })
+    expect(captured).toBeTruthy()
+    expect(String(captured.workspaceWarning ?? '')).toMatch(/工作区外|越界/)
+  })
+
+  it('相对路径参数不触发边界判定（由 cwd 约束，不误判）', async () => {
+    setConfirmTransport(async () => true)
+    const r = await execCommand({
+      command: 'node',
+      args: ['-e', 'require("fs").writeFileSync("rel-out.txt","x")'],
+      contextKind: 'ui',
+    })
+    expect(r.denialReason ?? '').not.toMatch(/工作区外/)
+  })
+})

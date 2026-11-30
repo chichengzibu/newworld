@@ -25,6 +25,28 @@
       <code>{{ current.cwd }}</code>
     </div>
 
+    <!-- 【v4.7】越界警告：命令要动工作区外的文件 / 访问白名单外的网络。
+         这两条此前只发给渲染层、界面上不显示 —— 等于用户被要求确认却看不到关键风险。
+         现在显著展示，让用户在按"允许"之前真的知道自己在批准什么。 -->
+    <el-alert
+      v-if="current?.workspaceWarning"
+      type="error"
+      :closable="false"
+      show-icon
+      title="即将操作工作区外的路径"
+      :description="current.workspaceWarning"
+      style="margin-top: 12px"
+    />
+    <el-alert
+      v-if="current?.networkWarning"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="即将访问白名单外的网络"
+      :description="current.networkWarning"
+      style="margin-top: 12px"
+    />
+
     <template #footer>
       <el-button @click="respond(false)">拒绝</el-button>
       <el-button type="primary" @click="respond(true)">允许</el-button>
@@ -41,6 +63,10 @@ interface ConfirmRequest {
   command: string
   args: string[]
   cwd?: string
+  /** 【v4.7】参数含工作区外绝对路径 */
+  workspaceWarning?: string
+  /** 网络目标不在白名单内 */
+  networkWarning?: string
 }
 
 /** 渲染端命令确认对话框 (v3 #5 弹窗, #002-v3 步骤 2.7)
