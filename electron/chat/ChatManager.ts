@@ -1368,7 +1368,8 @@ export class ChatManager {
     const mp = providerId ? this.modelManager.getProvider(providerId) : undefined;
     const inlineProvider = mp ? toLlmProviderConfig(mp) : undefined;
 
-    // 记忆上下文:管线召回(无 embedding 配置时 HermesAdapter 返空数组,此处不阻塞主链路)
+    // 记忆上下文:HermesAdapter 按配置自动选路(无 embedding → 中文 bigram 关键词召回,
+    // 有 embedding → 双路 RRF);召回失败不阻塞主链路,降级为空上下文。
     let memoryContext = '';
     try {
       const recalled = await HermesAdapter.getInstance().recall(content, { minScore: RECALL_CHAT_MIN_SCORE });

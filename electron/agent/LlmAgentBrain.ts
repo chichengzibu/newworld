@@ -331,7 +331,7 @@ export class LlmAgentBrain implements AgentBrain {
       this.log.warn('LlmAgentBrain: 技能摘要注入失败(不阻断)')
     }
     if (opts.memoryContext && opts.memoryContext.trim()) {
-      systemPrompt += `\n\n相关记忆 (管线召回, stub 口径):\n${opts.memoryContext.trim()}`
+      systemPrompt += `\n\n相关记忆:\n${opts.memoryContext.trim()}`
     }
     let selectedToolNames = opts.tools ?? Array.from(this.tools.keys())
     // 【v4.8】联网搜索开关：关闭时不把 web_search 放进本次 run 的白名单，

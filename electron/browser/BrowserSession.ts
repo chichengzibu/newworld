@@ -37,6 +37,7 @@
 import { WebContentsView, session, type WebContents, type WebFrameMain } from 'electron'
 import { LogManager } from '../core/LogManager'
 import { WindowManager } from '../core/WindowManager'
+import { TAG_SCRIPT, CHECK_REF_SCRIPT, FIND_BY_REF_SCRIPT, REF_FAIL_HINT, parseRef } from './browserScripts'
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:'])
 const MAX_TEXT_CHARS = 200_000
@@ -82,112 +83,10 @@ export type BrowserActionResult =
   | { ok: true; action: string; snapshot?: PageSnapshot; message: string }
   | { ok: false; action: string; error: string }
 
-/**
- * 给【单个 frame】里的元素打 data-nw-ref 标记的脚本。
- * 脚本在每个 frame 各自的上下文执行（WebFrameMain.executeJavaScript），
- * ref 在主进程侧统一加 `f<idx>-` 前缀。
- *
- * 【v4.15 · ref 代次】每次 snapshot 递增 generation 并写入 data-nw-ref-gen。
- * 代次不匹配即判定 STALE_REF，逼模型重新 snapshot。
- * 【v4.16 · Shadow DOM】递归遍历 open shadowRoot（closed 无法从外部访问，诚实跳过）。
- */
-const TAG_SCRIPT = `((cfg) => {
-  const sel = 'a,button,input,textarea,select,[role="button"],[role="link"],[contenteditable="true"],h1,h2,h3';
-  const out = [];
-  const walker = (root) => {
-    const els = Array.from(root.querySelectorAll(sel));
-    for (const el of els) {
-      if (out.length >= cfg.max) return;
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 && r.height <= 0) continue;
-      const ref = 'nw' + out.length;
-      el.setAttribute('data-nw-ref', ref);
-      el.setAttribute('data-nw-ref-gen', String(cfg.gen));
-      out.push({
-        ref, tag: el.tagName.toLowerCase(),
-        text: (el.innerText || el.textContent || '').trim().slice(0, 120),
-        placeholder: el.getAttribute('placeholder') || '',
-        href: el.getAttribute('href') || '',
-        type: el.getAttribute('type') || '',
-        visible: true
-      });
-      if (el.shadowRoot) walker(el.shadowRoot);
-    }
-    // 独立挂载的 shadow host（不在 sel 里的元素也可能带 open shadowRoot）
-    for (const host of Array.from(root.querySelectorAll('*'))) {
-      if (out.length >= cfg.max) break;
-      if (host.shadowRoot && !els.includes(host)) walker(host.shadowRoot);
-    }
-  };
-  walker(document);
-  return out;
-})`
-
-/**
- * 操作前校验 ref：存在 / 代次匹配 / 可见 / 未禁用 / 视口内 / 未被遮挡。
- * 在目标 frame 上下文执行；shadow DOM 内命中需展开 shadowRoot 再比。
- */
-const CHECK_REF_SCRIPT = `((cfg) => {
-  const byRef = (root) => {
-    const hit = root.querySelector('[data-nw-ref=' + JSON.stringify(cfg.ref) + ']');
-    if (hit) return hit;
-    for (const host of Array.from(root.querySelectorAll('*'))) {
-      if (host.shadowRoot) { const inner = byRef(host.shadowRoot); if (inner) return inner; }
-    }
-    return null;
-  };
-  const el = byRef(document);
-  if (!el) return { ok: false, reason: 'NOT_FOUND' };
-  if (el.getAttribute('data-nw-ref-gen') !== cfg.gen) return { ok: false, reason: 'STALE' };
-  const st = window.getComputedStyle(el);
-  if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return { ok: false, reason: 'HIDDEN' };
-  if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return { ok: false, reason: 'DISABLED' };
-  const r = el.getBoundingClientRect();
-  if (r.width <= 0 && r.height <= 0) return { ok: false, reason: 'HIDDEN' };
-  const vw = window.innerWidth, vh = window.innerHeight;
-  if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) return { ok: false, reason: 'OUT_OF_VIEWPORT' };
-  const x = Math.min(Math.max(r.left + r.width / 2, 0), Math.max(vw - 1, 0));
-  const y = Math.min(Math.max(r.top + r.height / 2, 0), Math.max(vh - 1, 0));
-  let hit = document.elementFromPoint(x, y);
-  if (hit && hit.shadowRoot) hit = hit.shadowRoot.elementFromPoint(x, y) || hit;
-  if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) return { ok: false, reason: 'OBSCURED' };
-  return { ok: true };
-})`
-
-/** 在 shadow DOM 里按 ref 找元素（click/fill 共用） */
-const FIND_BY_REF_SCRIPT = `((ref) => {
-  const byRef = (root) => {
-    const hit = root.querySelector('[data-nw-ref=' + JSON.stringify(ref) + ']');
-    if (hit) return hit;
-    for (const host of Array.from(root.querySelectorAll('*'))) {
-      if (host.shadowRoot) { const inner = byRef(host.shadowRoot); if (inner) return inner; }
-    }
-    return null;
-  };
-  return byRef(document);
-})`
-
-const REF_FAIL_HINT: Record<string, string> = {
-  NOT_FOUND: '元素不存在',
-  STALE: 'ref 代次已过期（页面在快照后发生了变化）',
-  HIDDEN: '元素不可见',
-  DISABLED: '元素被禁用',
-  OUT_OF_VIEWPORT: '元素在视口外，请先 scroll',
-  OBSCURED: '元素被其它元素遮挡（如弹窗 / cookie 提示条）',
-}
-
 export type BrowserCondition = 'text' | 'url' | 'element'
 const MAX_WAIT_MS = 30_000
 const DEFAULT_WAIT_MS = 5_000
 const POLL_INTERVAL_MS = 200
-
-/** `f<idx>-nw<n>` → { frameIdx, innerRef }；裸 `nw<n>` 视作主帧 */
-function parseRef(ref: string): { frameIdx: number; innerRef: string } | null {
-  const m = /^f(\d+)-(nw\d+)$/.exec(ref)
-  if (m) return { frameIdx: Number(m[1]), innerRef: m[2] }
-  if (/^nw\d+$/.test(ref)) return { frameIdx: 0, innerRef: ref }
-  return null
-}
 
 export class BrowserSession {
   private static instance: BrowserSession

@@ -280,12 +280,14 @@ export interface NWElectronAPI {
     [key: string]: unknown
   }
 
-  // ========== 应用内浏览器面板(v4.16) ==========
+  // ========== 浏览器面板(v4.16 内置 + v4.17 CDP 接管双后端) ==========
   browser: {
     setBounds: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ ok?: boolean; error?: string }>
-    state: () => Promise<{ open: boolean; url: string; title: string }>
+    state: () => Promise<{ open: boolean; url: string; title: string; backend: 'webcontents' | 'cdp' }>
     go: (url: string) => Promise<{ ok: boolean; result?: string; error?: string }>
     close: () => Promise<{ ok: boolean; message?: string; error?: string }>
+    connectCdp: (endpoint: string) => Promise<{ ok: boolean; message?: string; error?: string }>
+    disconnectCdp: () => Promise<{ ok: boolean; message?: string; error?: string }>
     onShow: (cb: () => void) => () => void
     onHide: (cb: () => void) => () => void
     onNavigated: (cb: (info: { url: string; title: string }) => void) => () => void

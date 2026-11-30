@@ -58,6 +58,8 @@ const IpcChannels = {
   BROWSER_PANEL_STATE: 'browser:panel:state',
   BROWSER_PANEL_GO: 'browser:panel:go',
   BROWSER_PANEL_CLOSE: 'browser:panel:close',
+  BROWSER_PANEL_CONNECT_CDP: 'browser:panel:connect-cdp',
+  BROWSER_PANEL_DISCONNECT_CDP: 'browser:panel:disconnect-cdp',
 
 
 
@@ -1595,6 +1597,10 @@ const electronAPI = {
     go: (url: string) => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_GO, url),
     /** 用户关闭面板 */
     close: () => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_CLOSE),
+    /** 接管用户系统 Chrome 的本机调试实例（仅 127.0.0.1） */
+    connectCdp: (endpoint: string) => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_CONNECT_CDP, endpoint),
+    /** 断开 CDP 接管，切回内置面板 */
+    disconnectCdp: () => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_DISCONNECT_CDP),
     onShow: (callback: () => void) => {
       const handler: IpcCallback = () => callback();
       ipcRenderer.on(IpcChannels.BROWSER_PANEL_SHOW, handler);

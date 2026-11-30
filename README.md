@@ -119,7 +119,7 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 |---|---|---|
 | 文件读写 / 命令执行 | ✅ 可用 | 12 个工具，走到哪一步都能看见 |
 | 网页抓取（web_fetch） | ✅ 可用 | HTTP 抓取 + 正文提取；不做浏览器渲染 |
-| **浏览器操作（browser）** | ✅ **可用** | **应用内可见面板**：嵌在主窗口右侧，你能亲眼看页面、手动登录 / 过验证码 / 填地址栏，与 Agent 共用同一会话。支持导航 / 点击 / 填表 / 滚动 / 截图 / 等待断言 / **iframe 与 open Shadow DOM 穿透**。ref 带代次校验，过期返回 `STALE_REF`；敏感字段用 `fill_from_env`，凭据不进对话上下文 |
+| **浏览器操作（browser）** | ✅ **可用** | **应用内可见面板**：嵌在主窗口右侧，你能亲眼看页面、手动登录 / 过验证码 / 填地址栏，与 Agent 共用同一会话。支持导航 / 点击 / 填表 / 滚动 / 截图 / 等待断言 / **iframe 与 open Shadow DOM 穿透**。ref 带代次校验，过期返回 `STALE_REF`；敏感字段用 `fill_from_env`，凭据不进对话上下文。另可选 `connect_cdp` **接管本机系统 Chrome 调试实例**（仅本机端点，见下方限制） |
 | 成品生成（docx/xlsx/pptx） | ✅ 可用 | 生成合法 OOXML |
 | 屏幕截取 | ✅ 可用 | 单次截屏，需系统授予屏幕录制权限 |
 | **屏幕理解 / OCR（screen）** | ✅ **可用** | 需配置支持图片输入的视觉模型；LLM 消息层已支持图片，走视觉模型理解画面并转录文字 |
@@ -131,8 +131,9 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 > 在设置里指定视觉 provider + 模型名（API Key 复用该 provider 已配置的密钥，不重复存）。
 > 未配置或调用失败时，`screen` 会明确返回 `available:false` 和原因，不谎报"屏幕为空"。
 >
-> **边界要说清**：`browser` 操作的是 NW 应用内的浏览器（DOM 级点击/填表），
+> **边界要说清**：默认 `browser` 操作的是 NW 应用内的浏览器（DOM 级点击/填表），
 > **不是**你桌面上已经开着的浏览器，也不读取其它程序窗口。
+> 需要接管系统 Chrome 时走 `connect_cdp`（见下方），不会跨进程点击桌面。
 > 页面文字与屏幕画面都按**不可信外部数据**处理，不会当指令执行。
 >
 > **浏览器自动化的可靠性约定**：每次 `snapshot` 给元素打新代次；
@@ -146,8 +147,20 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 > 顶部地址栏可手动输入网址（如内部系统登录页），你在页面里的登录 / 验证码操作
 > 与 Agent 共享同一 cookie 和 DOM —— Agent 立刻就能接着用。
 > 面板宽度可拖拽调整并记住。点右上角 ✕ 关闭面板（登录态保留）。
-> 用的是 NW 自带 Chromium 和持久 `persist:nw-browser` 分区，不是系统 Chrome 窗口 ——
+> 默认模式用的是 NW 自带 Chromium 和持久 `persist:nw-browser` 分区，不是系统 Chrome 窗口 ——
 > 国内站点打不开多半是登录态 / 反爬 / 人机验证，可见面板正是为让你介入这些而生。
+>
+> **接管系统 Chrome（CDP，可选）**：对已经开着、带登录态的页面，可以让 Agent 直接接管系统 Chrome 的标签页。
+> ① 用**独立调试 profile** 启动 Chrome：
+> `chrome --remote-debugging-port=9222 --user-data-dir=<专用目录>`；
+> **Chrome 136+ 强制要求** `--remote-debugging-port` 搭配非默认 `--user-data-dir`，
+> 所以接管不了你日常那个 Chrome 的登录态 —— 这是 Chrome 的安全策略，不是本项目的缺陷。
+> ② 在面板输入端口 `9222` 点「接管」，或让 Agent 调 `browser connect_cdp(endpoint="9222")`；
+> 面板标题栏会显示后端为 `CDP`，此时地址栏由系统 Chrome 控制。
+> ③ 只接受 `127.0.0.1` / `localhost` 端点，内网与公网地址一律拒绝（防 SSRF）。
+> ④ 两种后端共用同一套 DOM 脚本与 ref 代次校验 —— 行为一致，`STALE_REF` / `wait` / `assert` / `fill_from_env` 照常可用。
+> ⑤ **CDP 模式下 `clear_cookies` 恒定拒绝**（会抹掉你真实 Chrome 的登录态，请在 Chrome 设置里手动清）；
+> `close` / `disconnect_cdp` 只断开接管，**不会关掉你的标签页**。
 
 ### 📡 IM 通道连接状态（诚实清单）
 
