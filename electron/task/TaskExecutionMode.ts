@@ -1,192 +1,49 @@
 /**
  * New World - 任务执行模式定义
- * 
- * 职责：
- * 1. 定义3种执行模式：安全模式(Ask)、计划模式(Plan)、全量模式(Craft)
- * 2. 映射权限级别到操作类型
- * 3. 提供模式规则和配置
+ *
+ * 【v4.6 收敛：三档 → 两档，对齐 Codex 的两轴模型】
+ *
+ * 历史问题：safe / plan / craft 三档里，plan 与 craft 的行为完全相同 ——
+ * ChatManager 对两者都走完整的计划确认门（`if (mode !== 'safe')`），
+ * 而 `EXECUTION_MODE_CONFIGS` 里的 allowExecution / requireConfirmation /
+ * highRiskOperations 全仓库零消费。等于 UI 给了用户一个假选项。
+ *
+ * 现在只保留两档，语义与 Codex 对齐：
+ *   · safe  = 纯对话，任何执行路径（agent loop 与旧管道）都不进入
+ *   · craft = 允许执行；"要不要问人"由审批层决定，不由模式决定：
+ *       - ToolGate 的工具级确认桥（写文件、越界路径）
+ *       - commandDecide 的命令三级判定（AUTO / CONFIRM / deny）
+ *       - ApprovalGate 的沙箱档位（read-only / workspace / full）
+ * 即：**沙箱定边界、审批定交互**，模式只管"开不开执行"这一个开关。
  */
-
-import type { PermissionCategory } from '../permissions/PermissionTypes';
 
 /**
- * 执行模式枚举
+ * 执行模式枚举（两档）
  */
 export enum ExecutionMode {
-  /** 🔒 安全模式（Ask）：纯对话模式，拦截所有执行类指令 */
+  /** 纯对话模式：拦截所有执行类指令，不进入任何执行路径 */
   SAFE = 'safe',
-  
-  /** ⚖️ 计划模式（Plan）：AI输出执行计划，用户确认后执行 */
-  PLAN = 'plan',
-  
-  /** 🔓 全量模式（Craft）：权限范围内自动执行，高危操作二次确认 */
+
+  /** 执行模式：允许执行，交互频率由审批层决定 */
   CRAFT = 'craft'
 }
 
-/**
- * 执行模式配置
- */
-export interface ExecutionModeConfig {
-  /** 模式标识 */
-  mode: ExecutionMode;
-  /** 模式名称 */
-  name: string;
-  /** 模式描述 */
-  description: string;
-  /** 模式图标 */
-  icon: string;
-  /** 是否允许执行操作 */
-  allowExecution: boolean;
-  /** 是否需要用户确认 */
-  requireConfirmation: boolean;
-  /** 需要二次确认的操作类型 */
-  highRiskOperations?: string[];
+/** 全部取值（校验 / UI 列表共用单一真源） */
+export const EXECUTION_MODES: readonly ExecutionMode[] = [ExecutionMode.SAFE, ExecutionMode.CRAFT]
+
+/** 判定一个任意字符串是否为合法执行模式 */
+export function isExecutionMode(v: unknown): v is ExecutionMode {
+  return v === ExecutionMode.SAFE || v === ExecutionMode.CRAFT
 }
 
 /**
- * 操作风险等级
+ * 历史值迁移：已持久化的 'plan' 归一到 'craft'。
+ *
+ * 【为什么归到 craft 而不是 safe】plan 与 craft 的实际行为本来就相同
+ * （都执行、都先确认），归到 craft 保持用户可感知行为不变；
+ * 归到 safe 会让用户的助手突然不能干活。这是保守迁移。
  */
-export enum RiskLevel {
-  /** 低风险：读取类操作 */
-  LOW = 'low',
-  /** 中风险：写入类操作 */
-  MEDIUM = 'medium',
-  /** 高风险：删除、执行类操作 */
-  HIGH = 'high'
-}
-
-/**
- * 操作风险映射
- */
-export const RISK_LEVEL_MAP: Record<string, RiskLevel> = {
-  // 文件系统 - 低风险
-  read_file: RiskLevel.LOW,
-  list_directory: RiskLevel.LOW,
-  file_exists: RiskLevel.LOW,
-  
-  // 文件系统 - 中风险
-  write_file: RiskLevel.MEDIUM,
-  create_file: RiskLevel.MEDIUM,
-  create_directory: RiskLevel.MEDIUM,
-  
-  // 文件系统 - 高风险
-  delete_file: RiskLevel.HIGH,
-  delete_dir: RiskLevel.HIGH,
-  copy_file: RiskLevel.HIGH,
-  move_file: RiskLevel.HIGH,
-  
-  // Shell - 高风险
-  run_command: RiskLevel.HIGH,
-  
-  // 系统 - 中风险
-  open_url: RiskLevel.MEDIUM,
-  clipboard_read: RiskLevel.LOW,
-  clipboard_write: RiskLevel.LOW
-};
-
-/**
- * 需要二次确认的操作（高危操作）
- */
-export const HIGH_RISK_OPERATIONS = [
-  'delete_file',
-  'delete_dir',
-  'run_command',
-  'copy_file',
-  'move_file'
-];
-
-/**
- * 执行模式配置表
- */
-export const EXECUTION_MODE_CONFIGS: Record<ExecutionMode, ExecutionModeConfig> = {
-  [ExecutionMode.SAFE]: {
-    mode: ExecutionMode.SAFE,
-    name: '安全模式',
-    description: '纯对话模式，完全拦截所有执行类指令，禁止OpenClaw网关调用，仅支持纯文本对话',
-    icon: '🔒',
-    allowExecution: false,
-    requireConfirmation: false
-  },
-  [ExecutionMode.PLAN]: {
-    mode: ExecutionMode.PLAN,
-    name: '计划模式',
-    description: 'AI先输出完整执行计划+全链路权限校验结果，用户手动点击「确认执行」后，才会发起任务执行',
-    icon: '⚖️',
-    allowExecution: true,
-    requireConfirmation: true
-  },
-  [ExecutionMode.CRAFT]: {
-    mode: ExecutionMode.CRAFT,
-    name: '全量模式',
-    description: '权限范围内的操作自动执行，高危操作（删除文件、执行Shell、修改系统配置）自动触发二次确认弹窗',
-    icon: '🔓',
-    allowExecution: true,
-    requireConfirmation: false,
-    highRiskOperations: HIGH_RISK_OPERATIONS
-  }
-};
-
-/**
- * 权限检查请求（执行前校验）
- */
-export interface ExecutionCheckRequest {
-  operation: string;
-  params: Record<string, any>;
-  mode: ExecutionMode;
-}
-
-/**
- * 权限检查结果
- */
-export interface ExecutionCheckResult {
-  /** 是否允许执行 */
-  allowed: boolean;
-  /** 检查级别 */
-  checkLevel: 'passed' | 'requires_confirmation' | 'blocked';
-  /** 原因说明 */
-  reason?: string;
-  /** 权限配置指引 */
-  guidance?: string;
-}
-
-/**
- * 执行计划步骤
- */
-export interface ExecutionPlanStep {
-  order: number;
-  operation: string;
-  description: string;
-  params: Record<string, any>;
-  riskLevel: RiskLevel;
-  permissionCheck: {
-    category: PermissionCategory;
-    action: string;
-    resource?: string;
-    allowed: boolean;
-    reason?: string;
-  };
-}
-
-/**
- * 执行计划
- */
-export interface ExecutionPlan {
-  taskId: string;
-  instruction: string;
-  mode: ExecutionMode;
-  steps: ExecutionPlanStep[];
-  totalSteps: number;
-  executableSteps: number;
-  blockedSteps: number;
-  estimatedDuration?: number;
-  createdAt: number;
-}
-
-/**
- * 确认执行请求
- */
-export interface ConfirmExecutionRequest {
-  taskId: string;
-  plan: ExecutionPlan;
-  confirmedSteps: number[];
+export function normalizeExecutionMode(raw: unknown): ExecutionMode {
+  if (raw === 'plan') return ExecutionMode.CRAFT
+  return isExecutionMode(raw) ? raw : ExecutionMode.CRAFT
 }

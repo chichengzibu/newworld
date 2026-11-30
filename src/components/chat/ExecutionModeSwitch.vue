@@ -1,15 +1,14 @@
 /**
  * New World - 执行模式切换器 (M1-E)
  *
- * 【为什么必须有这个组件】
- * 审计发现: executionMode store 定义了 safe/plan/craft 三档,
- * 但 UI 上没有任何地方显示当前模式、更没有切换控件。
- * 而默认值是 'craft'(权限内自动执行) —— 等于用户在整个产品里
- * 看不到"我现在处于自动执行模式"这个事实。
+ * 【v4.6 两档收敛】原来三档 safe/plan/craft 里 plan 与 craft 行为完全相同
+ * （都走完整计划确认门），UI 等于给了个假选项。现在只留两档：
+ * 纯对话 / 执行。"问不问"由审批层（ToolGate 确认桥、命令三级判定、
+ * 沙箱档位）决定，模式只管"开不开执行"。
  *
  * 对自动化助手来说这是安全底线问题: 用户必须随时知道自己给 agent
- * 多大的权限。本组件把模式变成【常驻可见 + 一键可切】,并对高危档
- * (craft) 做二次确认 —— 因为"放开限制"本身就是一个需要慎重的事。
+ * 多大的权限。本组件把模式变成【常驻可见 + 一键可切】,并对"执行"档
+ * 做二次确认 —— 因为"允许执行"本身就是一个需要慎重的事。
  */
 <template>
   <div class="mode-switch">
@@ -79,7 +78,6 @@ const dropdownVisible = ref(false)
 
 const modes = [
   { mode: 'safe' as ExecutionMode, nameKey: 'executionMode.safe', descKey: 'executionMode.safeDesc' },
-  { mode: 'plan' as ExecutionMode, nameKey: 'executionMode.plan', descKey: 'executionMode.planDesc' },
   { mode: 'craft' as ExecutionMode, nameKey: 'executionMode.craft', descKey: 'executionMode.craftDesc' },
 ]
 

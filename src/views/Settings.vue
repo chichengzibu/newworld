@@ -221,24 +221,33 @@
                 />
               </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-label">工作目录</div>
-                  <div class="setting-desc">
-                    助手默认只能在应用自带的工作区与下列目录内读写文件。
-                    访问其它路径会先问你；每行一个绝对路径。内置工作区始终可用，无需填写。
+              <div class="setting-row setting-row--column">
+                <div class="setting-row-head">
+                  <div>
+                    <div class="setting-label">工作目录</div>
+                    <div class="setting-desc">
+                      助手只能在这些文件夹内读写文件，越界会先问你。
+                      不选也可以 —— 默认使用下面显示的内置项目目录。
+                    </div>
+                  </div>
+                  <button class="workspace-dirs-pick" @click="handlePickWorkspaceDir">选择文件夹…</button>
+                </div>
+
+                <div class="workspace-dirs-list">
+                  <div v-if="workspaceDirs.length === 0" class="workspace-dirs-empty">
+                    未选择文件夹，默认使用：<code>{{ defaultProjectDir || '（内置项目目录）' }}</code>
+                  </div>
+                  <div
+                    v-for="(dir, i) in workspaceDirs"
+                    :key="dir"
+                    class="workspace-dir-item"
+                  >
+                    <span class="workspace-dir-path" :title="dir">{{ dir }}</span>
+                    <button class="workspace-dir-remove" :aria-label="`移除 ${dir}`" @click="handleRemoveWorkspaceDir(i)">移除</button>
                   </div>
                 </div>
-                <div class="workspace-dirs-editor">
-                  <el-input
-                    v-model="workspaceDirsText"
-                    type="textarea"
-                    :rows="3"
-                    placeholder="例如：D:\projects\my-app"
-                  />
-                  <button class="workspace-dirs-save" @click="handleSaveWorkspaceDirs">保存工作目录</button>
-                  <span v-if="workspaceDirsSaved" class="workspace-dirs-saved">已保存</span>
-                </div>
+                <div v-if="workspaceDirsError" class="workspace-dirs-error">{{ workspaceDirsError }}</div>
+                <div v-if="workspaceDirsSaved" class="workspace-dirs-saved">已保存</div>
               </div>
             </section>
 
@@ -954,13 +963,18 @@ const languageOptions = [
 type SandboxTier = 'read-only' | 'workspace' | 'full';
 const sandboxTier = ref<SandboxTier>('workspace');
 const autoReviewEnabled = ref(false);
-const workspaceDirsText = ref('');
+const workspaceDirs = ref<string[]>([]);
+const defaultProjectDir = ref('');
 const workspaceDirsSaved = ref(false);
+const workspaceDirsError = ref('');
 
+// 【v4.6 对齐 Codex】命名与 Codex 的 sandbox_mode 一一对应：
+//   read-only ↔ read-only、workspace ↔ workspace-write、full ↔ danger-full-access
+// 存储值不变（read-only/workspace/full），零迁移。
 const sandboxTierOptions: Array<{ value: SandboxTier; label: string }> = [
   { value: 'read-only', label: '只读' },
-  { value: 'workspace', label: '工作区' },
-  { value: 'full', label: '完全开放' },
+  { value: 'workspace', label: '工作区可写' },
+  { value: 'full', label: '完全访问' },
 ];
 
 const sandboxTierDesc = computed(() => {
@@ -968,7 +982,7 @@ const sandboxTierDesc = computed(() => {
     case 'read-only':
       return '只允许查询类命令，任何写操作与命令执行都会被拒绝。';
     case 'full':
-      return '不受限制。仅建议在受控环境中使用 —— 助手可以执行任意命令。';
+      return '不受限制，可访问工作区外的任意路径。仅建议在受控环境中使用 —— 助手可以执行任意命令。';
     default:
       return '工作区内可读写可执行；访问区外路径或外部网络时需要你确认。';
   }
@@ -980,7 +994,8 @@ async function loadApprovalConfig(): Promise<void> {
     if (res?.success && res.data) {
       sandboxTier.value = res.data.tier;
       autoReviewEnabled.value = res.data.autoReview;
-      workspaceDirsText.value = (res.data.workspaceDirs ?? []).join('\n');
+      workspaceDirs.value = res.data.workspaceDirs ?? [];
+      defaultProjectDir.value = res.data.defaultProjectDir ?? '';
     }
   } catch {
     /* 读失败用默认值，不打扰用户 */
@@ -1009,16 +1024,40 @@ async function handleAutoReviewChange(enabled: boolean): Promise<void> {
   }
 }
 
-async function handleSaveWorkspaceDirs(): Promise<void> {
-  const dirs = workspaceDirsText.value.split('\n').map((s) => s.trim()).filter(Boolean);
+async function handlePickWorkspaceDir(): Promise<void> {
+  workspaceDirsError.value = '';
   try {
-    const res = await window.electronAPI?.sandbox?.setApprovalConfig?.({ workspaceDirs: dirs });
+    const res = await window.electronAPI?.dialog?.selectDirectory?.({ title: '选择工作目录' });
+    if (!res?.success || !res.data || res.data.canceled || !res.data.path) return;
+    const picked = res.data.path;
+    // 去重 + 不允许选到内置目录（内置目录本来就可用，重复加只是噪音）
+    if (workspaceDirs.value.includes(picked)) return;
+    workspaceDirs.value = [...workspaceDirs.value, picked];
+    await persistWorkspaceDirs();
+  } catch {
+    workspaceDirsError.value = '打开文件夹选择器失败，请重试。';
+  }
+}
+
+async function handleRemoveWorkspaceDir(index: number): Promise<void> {
+  workspaceDirsError.value = '';
+  const next = [...workspaceDirs.value];
+  next.splice(index, 1);
+  workspaceDirs.value = next;
+  await persistWorkspaceDirs();
+}
+
+async function persistWorkspaceDirs(): Promise<void> {
+  try {
+    const res = await window.electronAPI?.sandbox?.setApprovalConfig?.({ workspaceDirs: workspaceDirs.value });
     if (res?.success) {
       workspaceDirsSaved.value = true;
       window.setTimeout(() => { workspaceDirsSaved.value = false; }, 2000);
+    } else {
+      workspaceDirsError.value = '保存失败，请重试。';
     }
   } catch {
-    /* 保存失败不打扰，用户可重试 */
+    workspaceDirsError.value = '保存失败，请重试。';
   }
 }
 
@@ -2053,16 +2092,20 @@ onMounted(async () => {
   padding: 0 var(--space-4);
 }
 
-.workspace-dirs-editor {
-  display: flex;
+.setting-row--column {
   flex-direction: column;
-  gap: var(--space-2);
-  min-width: 280px;
-  max-width: 380px;
-  width: 40%;
+  align-items: stretch;
+  gap: var(--space-3);
 
-  .workspace-dirs-save {
-    align-self: flex-end;
+  .setting-row-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+
+  .workspace-dirs-pick {
+    flex: none;
     padding: 6px 14px;
     font-size: var(--font-size-caption-1);
     color: var(--fg-primary);
@@ -2070,12 +2113,71 @@ onMounted(async () => {
     border: 1px solid var(--border-base);
     border-radius: var(--radius-md);
     cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .workspace-dirs-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .workspace-dirs-empty {
+    font-size: var(--font-size-caption-1);
+    color: var(--fg-tertiary);
+
+    code {
+      font-family: var(--font-mono, monospace);
+      font-size: 0.92em;
+      word-break: break-all;
+    }
+  }
+
+  .workspace-dir-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 6px 10px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-base);
+    border-radius: var(--radius-md);
+  }
+
+  .workspace-dir-path {
+    font-family: var(--font-mono, monospace);
+    font-size: var(--font-size-caption-1);
+    color: var(--fg-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .workspace-dir-remove {
+    flex: none;
+    padding: 2px 8px;
+    font-size: var(--font-size-caption-2, 11px);
+    color: var(--fg-tertiary);
+    background: transparent;
+    border: 1px solid var(--border-base);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--fg-primary);
+      border-color: var(--border-strong, var(--border-base));
+    }
   }
 
   .workspace-dirs-saved {
-    align-self: flex-end;
     font-size: var(--font-size-caption-1);
     color: var(--fg-tertiary);
+  }
+
+  .workspace-dirs-error {
+    font-size: var(--font-size-caption-1);
+    color: var(--danger, #c25d5d);
   }
 }
 

@@ -389,7 +389,6 @@ export class TaskLog {
       cancelled: entries.filter(e => e.status === TaskLogStatus.CANCELLED).length,
       byMode: {
         [ExecutionMode.SAFE]: entries.filter(e => e.mode === ExecutionMode.SAFE).length,
-        [ExecutionMode.PLAN]: entries.filter(e => e.mode === ExecutionMode.PLAN).length,
         [ExecutionMode.CRAFT]: entries.filter(e => e.mode === ExecutionMode.CRAFT).length
       }
     };

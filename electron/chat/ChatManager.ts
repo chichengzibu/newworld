@@ -370,6 +370,30 @@ export class ChatManager {
 
     // 3. 尝试用大模型生成操作步骤并执行
     try {
+      /**
+       * 【v4.6 safe 堵旧管道】此前 safe 只让 shouldUseAgentLoop() 返回 false
+       * （跳过 agent loop），随后仍回落到这里用 TaskExecutor 真执行 ——
+       * 只要权限集够宽，用户在"纯对话"模式下写文件、跑命令依然会发生。
+       * 那条路径不读 execution.mode，只靠 PermissionManager 兜底。
+       * 现在在旧管道入口直接拦住：safe = 纯对话，任何执行路径都不进入。
+       */
+      if (this.getExecutionMode() === 'safe') {
+        this.log.info(`[ChatManager] [${traceId}] safe 模式：跳过旧管道执行`);
+        const reply: ChatMessage = {
+          id: `assistant_${Date.now()}`,
+          role: 'assistant',
+          content: '当前处于「纯对话」模式，我不会执行任何文件或命令操作。需要我动手时，请把执行模式切到「执行」。',
+          timestamp: Date.now(),
+          status: 'sent',
+          providerId,
+          modelId,
+        };
+        this.config.addMessage(conversationId, reply);
+        this.broadcastMessage(conversationId, reply);
+        this.broadcastConversationUpdate(conversationId);
+        return reply;
+      }
+
       const instructionGenerator = InstructionGenerator.getInstance();
       const taskExecutor = TaskExecutor.getInstance();
 
@@ -425,9 +449,11 @@ export class ChatManager {
          * (showTaskConfirmDialog 从未被置 true),LLM 生成步骤后【立即执行】,
          * 用户全程黑盒。
          *
-         * 现在: 除 'safe'(纯对话)外,plan 与 craft 两种执行模式都要先 emit
-         * 计划事件 → 等用户确认 → 才执行。用户已明确选择"所有任务都确认"。
+         * 现在: 非 'safe' 的 craft 模式先 emit 计划事件 → 等用户确认 → 才执行。
          * 无渲染窗口(定时任务/IM)或 60s 超时 → fail-safe 拒绝。
+         *
+         * 【v4.6】safe 已在旧管道入口 return，不会走到这里；
+         * 保留本判断作为纵深防御（若将来有别的入口绕过上面的 return）。
          */
         if (this.getExecutionMode() !== 'safe') {
           const confirmed = await this.requestPlanConfirmation(
@@ -1886,9 +1912,8 @@ export class ChatManager {
    *   2. 存在任一已启用且带 apiKey 的 LLM provider(否则 LlmClient 无从调用)
    *   3. 执行模式 ≠ 'safe'(safe = 纯对话,拦截所有执行类指令)
    *
-   * 【M1-E 安全修正】原默认值是 'craft'(权限内自动执行),用户在 UI 上完全看不到,
-   *   等于"静默执行"。现默认改为 'plan' —— agent 仍会执行,但经确认门;
-   *   'safe' 才是纯对话。理由见 docs/deviation-ledger.md。
+   * 【v4.6】safe 现在不仅在 agent loop 处跳过，旧管道入口（sendMessage 的
+   * 第 3 步）也直接 return —— 两处都堵，safe 才名副其实。
    */
   private shouldUseAgentLoop(): boolean {
     if (!this.registeredAgent) return false;
@@ -1896,7 +1921,7 @@ export class ChatManager {
       const mode = this.getExecutionMode();
       if (mode === 'safe') return false;
     } catch (e) {
-      this.log.warn('[ChatManager] shouldUseAgentLoop: 执行模式读取失败,按 plan 处理');
+      this.log.warn('[ChatManager] shouldUseAgentLoop: 执行模式读取失败,按 craft 处理');
     }
     try {
       const providers = this.modelManager.getAllProviders?.() ?? [];
@@ -1911,15 +1936,19 @@ export class ChatManager {
     }
   }
 
-  /** 读取执行模式(渲染层 executionMode store 为真源,此处读同一份持久化配置) */
-  public getExecutionMode(): 'safe' | 'plan' | 'craft' {
+  /**
+   * 【v4.6 两档收敛】读取执行模式。
+   * 单一真源仍是 ConfigStore 'execution.mode'（与 IpcServer 同一键），
+   * 但取值收敛为 safe / craft：历史 'plan' 归一到 'craft'（行为不变），
+   * 非法值也回落 'craft'。
+   */
+  public getExecutionMode(): 'safe' | 'craft' {
     try {
       const store = ConfigStore.getInstance();
-      // 键名与 IpcServer.ts:1100 的 execution:mode:set 保持一致
       const raw = store.get('execution.mode') as string | undefined;
-      if (raw === 'safe' || raw === 'plan' || raw === 'craft') return raw;
+      if (raw === 'safe') return 'safe';
     } catch { /* 配置不可用则用默认值 */ }
-    return 'craft'; // 【M1-E】默认保持 craft;UI 常驻可见,用户知情
+    return 'craft';
   }
 
   /**

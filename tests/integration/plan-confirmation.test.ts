@@ -5,10 +5,11 @@
  * 修复前: LLM 生成步骤后【立即执行】,渲染层确认弹窗是死代码
  * (showTaskConfirmDialog 从未被置 true)。用户全程黑盒。
  *
- * 本测试锁定三条不可回退的契约:
- *   1. 确认门只在 'safe' 模式下跳过 —— plan 和 craft 都必须确认
- *   2. 拒绝默认值是 false —— 超时/无窗口/未知 planId 一律拒绝
- *   3. 确认后才 resolve —— promise 在确认前不兑现
+ * 本测试锁定四条不可回退的契约:
+ *   1. 确认门只在 'safe' 模式下跳过 —— craft 必须确认
+ *   2. 'plan' 历史值归一到 'craft'（v4.6 两档收敛，行为不变）
+ *   3. 拒绝默认值是 false —— 超时/无窗口/未知 planId 一律拒绝
+ *   4. 确认后才 resolve —— promise 在确认前不兑现
  *
  * 任何一条变红都意味着安全回退。
  */
@@ -39,18 +40,21 @@ describe('M1-D 执行确认闸门', () => {
   const setMode = (m: string) => { ConfigStore.getInstance().set('execution.mode', m) }
 
   it('S1: getExecutionMode 与 IpcServer 读写同一键 —— 单一真源', () => {
-    setMode('plan')
-    expect(cm.getExecutionMode()).toBe('plan')
     setMode('safe')
     expect(cm.getExecutionMode()).toBe('safe')
     setMode('craft')
     expect(cm.getExecutionMode()).toBe('craft')
   })
 
+  it('S1b: 历史 plan 值归一到 craft（v4.6 两档收敛，用户可感知行为不变）', () => {
+    setMode('plan')
+    expect(cm.getExecutionMode()).toBe('craft')
+  })
+
   it('S2: 非法模式值回落到默认,不进入未定义态', () => {
     ConfigStore.getInstance().set('execution.mode', 'bogus-mode')
     const m = cm.getExecutionMode()
-    expect(['safe', 'plan', 'craft']).toContain(m)
+    expect(['safe', 'craft']).toContain(m)
   })
 
   it('S3: 无渲染窗口时拒绝执行(fail-safe)—— 定时任务/IM 入口不得盲执行', async () => {

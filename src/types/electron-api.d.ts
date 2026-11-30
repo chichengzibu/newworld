@@ -205,6 +205,8 @@ export interface NWElectronAPI {
       defaultPath?: string
       filters?: Array<{ name: string; extensions: string[] }>
     }) => Promise<{ canceled: boolean; filePath?: string }>
+    /** 选择一个目录作为工作目录（工作区边界用） */
+    selectDirectory: (options?: { title?: string; defaultPath?: string }) => Promise<IpcResponse<{ canceled: boolean; path: string | null }>>
   }
 
   // ========== 本地备份：配置/技能导出导入（无账号云同步） ==========
@@ -271,6 +273,7 @@ export interface NWElectronAPI {
       autoReview: boolean
       limits: { maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number; sampleIntervalMs: number }
       workspaceDirs?: string[]
+      defaultProjectDir?: string
     }>>
     /** 改档位 / 自动审查 / 资源限额 / 工作目录 */
     setApprovalConfig: (patch: {

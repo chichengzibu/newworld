@@ -120,6 +120,16 @@ app.whenReady().then(async () => {
     // 0. 初始化平台宿主抽象层(Phase 2 解耦:core 经 getHost() 取平台能力)
     initHost();
 
+    // 0b. 【v4.6】确保默认项目目录存在：用户没选工作文件夹时，
+    //     助手有固定落点（userData/project），而不是散落到进程 cwd。
+    //     已选文件夹时不创建（ensureDefaultProjectDir 内部判断）。
+    try {
+      const { WorkspacePolicy } = require('./sandbox/WorkspacePolicy');
+      WorkspacePolicy.getInstance().ensureDefaultProjectDir();
+    } catch (e) {
+      log.warn('[main] 创建默认项目目录失败(非致命)', e);
+    }
+
     // 1. 设置应用菜单
     setupAppMenu();
 

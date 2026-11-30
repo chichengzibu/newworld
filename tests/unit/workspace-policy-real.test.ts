@@ -120,6 +120,40 @@ describe('WorkspacePolicy · 真实实现', () => {
       expect(v.inside).toBe(false)
       expect(v.matchedRoot).toBeNull()
     })
+
+    it('默认项目目录之外的同级目录仍然越界（不因加了 project 而放宽）', () => {
+      const userData = getHost().getPath('userData')
+      const sibling = path.join(userData, 'not-a-workspace', 'a.txt')
+      expect(policy.checkPath(sibling).inside).toBe(false)
+    })
+  })
+
+  describe('C2. 默认项目目录（未选文件夹时的落点）', () => {
+    it('userData/project 恒在工作区内', () => {
+      const defaultDir = policy.getDefaultProjectDir()
+      expect(defaultDir).toBe(path.join(getHost().getPath('userData'), 'project'))
+      expect(policy.checkPath(path.join(defaultDir, 'note.md')).inside).toBe(true)
+    })
+
+    it('未配置任何文件夹时 ensureDefaultProjectDir 真的创建目录', () => {
+      const dir = policy.ensureDefaultProjectDir()
+      expect(fs.existsSync(dir)).toBe(true)
+    })
+
+    it('已配置文件夹时不创建默认目录（不凭空多空目录）', () => {
+      const tmpDir = fs.mkdtempSync(path.join(TEST_USER_DATA, 'skip-default-'))
+      try {
+        const defaultDir = policy.getDefaultProjectDir()
+        // 先清掉可能已被前一个用例创建的默认目录
+        try { fs.rmSync(defaultDir, { recursive: true, force: true }) } catch { /* ignore */ }
+        policy.setConfiguredDirs([tmpDir])
+        policy.ensureDefaultProjectDir()
+        expect(fs.existsSync(defaultDir)).toBe(false)
+      } finally {
+        policy.setConfiguredDirs([])
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
+      }
+    })
   })
 
   describe('D. 相对路径不做 cwd 解析（交回工具内层）', () => {

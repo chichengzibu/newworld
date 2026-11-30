@@ -20,7 +20,6 @@ import { ChatManager } from '../chat/ChatManager';
 import { TaskExecutor } from '../task/TaskExecutor';
 import { TaskLog } from '../task/TaskLog';
 import { ScheduleTaskManager } from '../task/ScheduleTask';
-import { RISK_LEVEL_MAP, HIGH_RISK_OPERATIONS } from '../task/TaskExecutionMode';
 import { FileParser } from '../utils/FileParser';
 import { ConversationExporter } from '../utils/ConversationExporter';
 import { OpenClawGateway } from '../openclaw/OpenClawGateway';
@@ -115,6 +114,27 @@ export class IpcServer {
       } catch (error) {
         this.log.error('dialog:openFile 失败', error);
         return { canceled: true, filePaths: [] };
+      }
+    });
+
+    /**
+     * 【v4.6】选择工作目录 —— 单目录、必须存在（参考 Codex/WorkBuddy 的选文件夹）。
+     * 返回绝对路径；用户取消时 canceled=true。
+     */
+    ipcMain.handle('dialog:selectDirectory', async (_, options?: { title?: string; defaultPath?: string }) => {
+      try {
+        const result = await dialog.showOpenDialog({
+          title: options?.title || '选择工作目录',
+          defaultPath: options?.defaultPath,
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (result.canceled || result.filePaths.length === 0) {
+          return { success: true, data: { canceled: true as const, path: null } };
+        }
+        return { success: true, data: { canceled: false as const, path: result.filePaths[0] } };
+      } catch (error) {
+        this.log.error('dialog:selectDirectory 失败', error);
+        return { success: false, error: String(error) };
       }
     });
 
@@ -1715,8 +1735,10 @@ export class IpcServer {
     ipcMain.handle('execution:mode:get', () => {
       try {
         const configStore = ConfigStore.getInstance();
-        // 【M1-E】默认保持 craft;与 ChatManager.getExecutionMode 保持单一真源
-        const mode = configStore.get('execution.mode') || 'craft';
+        // 【v4.6】两档收敛：历史 'plan' 归一到 'craft'（行为不变），
+        // 非法值回落 'craft'。与 ChatManager.getExecutionMode 单一真源。
+        const { normalizeExecutionMode } = require('../task/TaskExecutionMode');
+        const mode = normalizeExecutionMode(configStore.get('execution.mode'));
         return { success: true, data: mode };
       } catch (error) {
         this.log.error('execution:mode:get 失败', error);
@@ -1727,8 +1749,14 @@ export class IpcServer {
     ipcMain.handle('execution:mode:set', (_, mode: string) => {
       try {
         const configStore = ConfigStore.getInstance();
-        configStore.set('execution.mode', mode);
-        this.log.info('设置执行模式:', mode);
+        // 【v4.6】只接受两档；历史 'plan' 归一为 'craft'；其它非法值拒绝写入。
+        const { isExecutionMode, normalizeExecutionMode } = require('../task/TaskExecutionMode');
+        if (!isExecutionMode(mode) && mode !== 'plan') {
+          return { success: false, error: `非法执行模式: ${String(mode)}` };
+        }
+        const normalized = normalizeExecutionMode(mode);
+        configStore.set('execution.mode', normalized);
+        this.log.info('设置执行模式:', normalized);
         return { success: true };
       } catch (error) {
         this.log.error('execution:mode:set 失败', error);
@@ -1749,89 +1777,6 @@ export class IpcServer {
         this.log.error('chat:task:confirm 失败', error);
         return { success: false, error: String(error) };
       }
-    });
-
-    ipcMain.handle('execution:mode:check', (_, operation: string, _params: any) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        // 【M1-E】默认保持 craft;UI 已常驻显示当前模式,用户知情
-        const mode = configStore.get('execution.mode') || 'craft';
-        const permissionManager = PermissionManager.getInstance();
-
-        if (mode === 'safe') {
-          return {
-            success: true,
-            data: {
-              allowed: false,
-              checkLevel: 'blocked',
-              reason: '当前为安全模式，禁止执行操作',
-              guidance: '请切换到「计划模式」或「全量模式」后再试'
-            }
-          };
-        }
-
-        const _riskLevel = RISK_LEVEL_MAP[operation] || 'medium';
-        const isHighRisk = HIGH_RISK_OPERATIONS.includes(operation);
-
-        if (isHighRisk && mode === 'craft') {
-          return {
-            success: true,
-            data: {
-              allowed: true,
-              checkLevel: 'requires_confirmation',
-              reason: '高危操作需要二次确认',
-              guidance: '请在弹窗中确认是否继续执行'
-            }
-          };
-        }
-
-        const permMap: Record<string, { category: string; action: string }> = {
-          read_file: { category: 'filesystem', action: 'read' },
-          write_file: { category: 'filesystem', action: 'write' },
-          create_file: { category: 'filesystem', action: 'write' },
-          delete_file: { category: 'filesystem', action: 'delete' },
-          list_directory: { category: 'filesystem', action: 'list' },
-          create_directory: { category: 'filesystem', action: 'create' },
-          file_exists: { category: 'filesystem', action: 'read' },
-          run_command: { category: 'shell', action: 'execute' },
-          open_url: { category: 'system', action: 'read' },
-          clipboard_read: { category: 'clipboard', action: 'read' },
-          clipboard_write: { category: 'clipboard', action: 'write' }
-        };
-
-        const config = permMap[operation];
-        if (!config) {
-          return {
-            success: true,
-            data: {
-              allowed: true,
-              checkLevel: 'passed'
-            }
-          };
-        }
-
-        const result = permissionManager.checkPermission({
-          category: config.category as any,
-          action: config.action
-        });
-
-        return {
-          success: true,
-          data: {
-            allowed: result.allowed,
-            checkLevel: result.allowed ? 'passed' : 'blocked',
-            reason: result.allowed ? undefined : result.reason,
-            guidance: result.allowed ? undefined : `请在权限设置中启用「${config.category}」的「${config.action}」权限`
-          }
-        };
-      } catch (error) {
-        this.log.error('execution:mode:check 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('execution:mode:cancel', () => {
-      return { success: true };
     });
 
     // ========== 任务日志 ==========
@@ -3045,6 +2990,7 @@ export class IpcServer {
             autoReview: gate.isAutoReviewEnabled(),
             limits: ProcessLimiter.getInstance().getLimits(),
             workspaceDirs: WorkspacePolicy.getInstance().getConfiguredDirs(),
+            defaultProjectDir: WorkspacePolicy.getInstance().getDefaultProjectDir(),
           },
         };
       } catch (error) {
@@ -3078,6 +3024,7 @@ export class IpcServer {
             tier: gate.getSandboxTier(),
             autoReview: gate.isAutoReviewEnabled(),
             workspaceDirs: WorkspacePolicy.getInstance().getConfiguredDirs(),
+            defaultProjectDir: WorkspacePolicy.getInstance().getDefaultProjectDir(),
           },
         };
       } catch (error) {

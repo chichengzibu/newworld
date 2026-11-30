@@ -150,8 +150,6 @@ const IpcChannels = {
   // 执行模式
   EXECUTION_MODE_GET: 'execution:mode:get',
   EXECUTION_MODE_SET: 'execution:mode:set',
-  EXECUTION_MODE_CHECK: 'execution:mode:check',
-  EXECUTION_MODE_CANCEL: 'execution:mode:cancel',
 
   // 【M1-D】任务计划确认 —— 主进程生成计划后 emit,渲染层弹确认框
   CHAT_ON_TASK_PLAN: 'chat:onTaskPlan',
@@ -593,14 +591,8 @@ interface ToolCallResult {
 
 // ========== 执行模式类型 ==========
 
-type ExecutionMode = 'safe' | 'plan' | 'craft';
-
-interface ExecutionCheckResult {
-  allowed: boolean;
-  checkLevel: 'passed' | 'requires_confirmation' | 'blocked';
-  reason?: string;
-  guidance?: string;
-}
+/** 【v4.6】两档收敛：'plan' 已并入 'craft'（历史值由主进程归一化） */
+type ExecutionMode = 'safe' | 'craft';
 
 // ========== 任务日志类型 ==========
 
@@ -677,7 +669,9 @@ const electronAPI = {
   // ========== 文件选择器 ==========
   dialog: {
     openFile: (options: any) => ipcRenderer.invoke(IpcChannels.DIALOG_OPEN_FILE, options),
-    saveFile: (options: any) => ipcRenderer.invoke(IpcChannels.DIALOG_SAVE_FILE, options)
+    saveFile: (options: any) => ipcRenderer.invoke(IpcChannels.DIALOG_SAVE_FILE, options),
+    selectDirectory: (options?: { title?: string; defaultPath?: string }): Promise<IpcResponse<{ canceled: boolean; path: string | null }>> =>
+      ipcRenderer.invoke('dialog:selectDirectory', options)
   },
 
   // ========== 窗口管理 ==========
@@ -1035,12 +1029,6 @@ const electronAPI = {
 
     setMode: (mode: ExecutionMode): Promise<IpcResponse<boolean>> =>
       ipcRenderer.invoke(IpcChannels.EXECUTION_MODE_SET, mode),
-
-    checkOperation: (operation: string, params: Record<string, any>): Promise<IpcResponse<ExecutionCheckResult>> =>
-      ipcRenderer.invoke(IpcChannels.EXECUTION_MODE_CHECK, operation, params),
-
-    cancelExecution: (): Promise<IpcResponse<boolean>> =>
-      ipcRenderer.invoke(IpcChannels.EXECUTION_MODE_CANCEL)
   },
 
   // ========== 文件操作 ==========
