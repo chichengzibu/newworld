@@ -2,13 +2,17 @@
  * New World - Skill / D3RemoteCommand (W7.4)
  *
  * 飞书"帮我查今天日程" → 调 CalendarConnector → 回复飞书。
- * W7 阶段:demo 用 AgentBrain stub。W8+ 接真实 AgentBrain think + LLM。
+ *
+ * 【v4.8 收敛并行路径】此前这里先调 AgentBrainImpl.think() ——
+ * 那是纯 stub（只回一句占位文案），而返回结果除了在 else 分支里
+ * 被 JSON.stringify 成调试文本外，**完全没有参与任何判断**
+ * （意图识别靠下面的正则）。这个调用既误导（看起来"Agent 决策过"）
+ * 又白白构建一次 trace/metrics。已删除。
  */
 
 import { LogManager } from '../../core/LogManager'
 import { ChannelRouter } from '../../channel/ChannelRouter'
 import { CalendarConnector } from '../../connector/CalendarConnector'
-import { AgentBrainImpl } from '../../agent/AgentBrain'
 import { EventBus } from '../../runtime/bridge/EventBus'
 
 export const D3_SKILL_NAME = 'd3:remote-command'
@@ -29,16 +33,9 @@ export async function runD3(input: D3Input): Promise<{ ok: boolean; reply?: stri
   const log = LogManager.getInstance()
   const channelRouter = ChannelRouter.getInstance()
   const calendar = new CalendarConnector()
-  const brain = AgentBrainImpl.getInstance()
 
   try {
-    // 1. AgentBrain think(判断意图)
-    const decision = await brain.think({
-      conversationId: input.channelId,
-      content: input.userMessage,
-    } as unknown as Parameters<typeof brain.think>[0])
-
-    // 2. 根据 user message 调 Calendar(简化:固定调 list_today)
+    // 1. 意图识别（正则）。真实语义理解需接 LLM，见下方 else 分支的诚实提示。
     let replyText = ''
     if (/日程|schedule|today|今天/i.test(input.userMessage)) {
       const result = await calendar.execute({ verb: 'list_today', args: {} }, { userId: input.userId })
@@ -49,7 +46,12 @@ export async function runD3(input: D3Input): Promise<{ ok: boolean; reply?: stri
         replyText = `查询失败: ${result.error}`
       }
     } else {
-      replyText = `(stub) AgentBrain 决策: ${JSON.stringify(decision)}`
+      // 【v4.8】此前这里回 "(stub) AgentBrain 决策: {...}" —— 让用户以为
+      // 系统理解了他的话并做了判断，实际只是把占位对象打印出来。
+      // 现在如实说明能力边界，不再假装。
+      replyText =
+        '这个指令我暂时处理不了。目前远程指令只支持「查今天日程」（如：「今天有什么安排」）。\n' +
+        `你发的是：${input.userMessage.slice(0, 80)}`;
     }
 
     // 3. 发送回飞书

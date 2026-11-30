@@ -33,8 +33,8 @@
       <ol class="d3-steps">
         <li>飞书发送消息 <code>{{ userMessage || '(空)' }}</code></li>
         <li>ChannelRouter 路由到 D3 skill</li>
-        <li>AgentBrain 解析意图(W7 stub)</li>
-        <li>CalendarConnector.list_today(W7 stub data)</li>
+        <li>正则识别意图（当前仅支持「查今天日程」）</li>
+        <li>CalendarConnector.list_today（示例数据，未接真实日历）</li>
         <li>ChannelRouter.send → 飞书回复 <code>{{ lastResult?.reply?.split('\n')[0] ?? '(待运行)' }}</code></li>
       </ol>
     </el-card>

@@ -9,8 +9,9 @@
  * 查表落空 → 成本恒 0 → 成本面板永远是 $0.0000,**却看不出原因**。
  *
  * 【兜底诚实性在测什么】
- * 见 tests/unit/stub-honesty-m4h.test.ts —— 兜底实现不能回一句
- * 看起来像正常答复的话。
+ * v4.8 起 stub 兜底（AgentBrainImpl）已删除，"没配模型"时用户看到的
+ * 唯一回复来自 LlmAgentBrain 的失败分支，诚实性由
+ * tests/integration/llm-failure-honesty.test.ts 钉住。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs'

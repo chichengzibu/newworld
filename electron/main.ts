@@ -28,7 +28,6 @@ import { registerBrowserPanelIpc } from './browser/browserIpc';
 // ============ W7.0.1 boot wiring: 串接 W3+ 子系统 ============
 import { CapabilityRegistry } from './contracts/CapabilityRegistry';
 import { HermesAdapter } from './hermes/HermesAdapter';
-import { AgentBrainImpl, asAgentBrain } from './agent/AgentBrain';
 import { ChatManager } from './chat/ChatManager';
 import { IpcBridge } from './runtime/bridge/IpcBridge';
 import { registerD1ScreenshotShortcut } from './core/GlobalShortcut';
@@ -296,23 +295,23 @@ app.whenReady().then(async () => {
       boot.pushBootLog('INFO', '能力注册表已就绪', 'skills');
 
       // 4. AgentBrain → ChatManager 接入
-      ChatManager.getInstance().registerAgent(asAgentBrain(AgentBrainImpl.getInstance()));
-      boot.pushBootLog('INFO', '会话管理已接入 Agent', 'chats');
-
-      // 4.bis W14: 优先用 LlmAgentBrain (基于 LlmClient)。当 LLM provider 未配置时,
-      //         LlmAgentBrain.think() 会 fallback 到 stub reply,不影响既有 ChatManager 流。
-      // 修复: 从 require('./agent/LlmAgentBrain') 改为静态 import,
-      //       这样 vite-plugin-electron 在 SSR build 时会 inline LlmAgentBrain,
-      //       避免运行时 dist-electron/agent/LlmAgentBrain.js 找不到的 require 失败。
-      //       LlmAgentBrain 实现 contracts/types 的 AgentBrain interface,
-      //       而非 AgentBrainImpl 类,通过 as unknown as cast 兼容 asAgentBrain 类型签名。
+      //
+      // 【v4.8 收敛并行路径】此前这里先注册 AgentBrainImpl（纯 stub：think 只回
+      // 一句「未接入真实模型」的占位文案），紧接着又注册 LlmAgentBrain ——
+      // 而 registerAgent 是直接赋值，后注册的会覆盖前者。也就是说
+      // AgentBrainImpl 那行注册从未真正生效，是纯死代码。
+      //
+      // 现在只注册一个 brain。注意 LlmAgentBrain 实现的是 contracts/types 里的
+      // AgentBrain interface，与 registerAgent 的参数类型同构，无需 cast。
       try {
-        ChatManager.getInstance().registerAgent(asAgentBrain(LlmAgentBrain.getInstance() as unknown as AgentBrainImpl))
+        ChatManager.getInstance().registerAgent(LlmAgentBrain.getInstance())
         log.info('[main] LlmAgentBrain registered')
         boot.pushBootLog('INFO', 'LLM Agent 已注册', 'llm-config');
       } catch (e) {
-        log.warn('[main] LlmAgentBrain 注册失败,继续使用 AgentBrainImpl', e)
-        boot.pushBootLog('WARN', 'LLM Agent 注册失败，回退默认 Agent', 'llm-config');
+        // 【不再回退到 stub】stub 已删除。注册失败必须让人看见 ——
+        // 静默回退到"永远回占位文案的 brain"比直接报错更糟。
+        log.error('[main] LlmAgentBrain 注册失败，助手将不可用', e)
+        boot.pushBootLog('ERROR', 'LLM Agent 注册失败，助手不可用', 'llm-config');
       }
 
       // 5. D1 截屏问答 skill 注册 + 全局快捷键

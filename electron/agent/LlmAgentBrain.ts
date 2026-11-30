@@ -788,8 +788,25 @@ export class LlmAgentBrain implements AgentBrain {
         appliedSkills: r.appliedSkills,
       } }
     } catch (e) {
-      this.log.warn('LlmAgentBrain.think: fallback stub', e)
-      return { action: 'reply', payload: { text: `[LlmAgentBrain error] ${(e as Error).message}`, model: 'agent-v0.1-stub', durationMs: 0 } }
+      /**
+       * 【v4.8 诚实性前移】此前这里回 `[LlmAgentBrain error] ...` ——
+       * 用户看不懂这是什么，也不知道该做什么。而 stub 兜底（AgentBrainImpl）
+       * 已经删除，这条路径就是"没配模型 / 模型调用失败"时用户看到的唯一回复。
+       * 参照 M4-H 的结论：回复必须明说没有真正处理，并给出下一步。
+       */
+      this.log.warn('LlmAgentBrain.think: 运行失败，回诚实提示', e)
+      return {
+        action: 'reply',
+        payload: {
+          text:
+            '⚠️ 未接入可用的模型，**没有真正处理你的请求**。\n\n' +
+            `原因：${(e as Error).message}\n\n` +
+            '请检查「设置 → 模型管理」里是否配置了可用的 provider 与 API Key。',
+          stub: true,
+          model: 'agent-v0.1-stub',
+          durationMs: 0,
+        },
+      }
     }
   }
 

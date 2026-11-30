@@ -2,7 +2,6 @@ import { LogManager } from '../core/LogManager'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { ScreenVision } from './ScreenVision'
 import { ActionExecutor, ActionRequest, ActionResult } from './ActionExecutor'
-import { AgentBrainImpl } from '../agent/AgentBrain'
 import { LlmClient } from '../llm/LlmClient'
 import { randomUUID } from 'node:crypto'
 
@@ -41,8 +40,12 @@ export interface ComputerUseResult {
 
 /**
  * ComputerUseHandler: Computer Use 统一处理入口
- * 循环:截屏 → AgentBrain 思考 → ActionExecutor 执行 → 观察结果
- * W8 阶段:AgentBrain stub,W9+ 接真实 LLM
+ * 循环:截屏 → 屏幕理解 → LLM 决策 → ActionExecutor 执行 → 观察结果
+ *
+ * 【v4.8 收敛并行路径】此前中间一步走 AgentBrainImpl.think() ——
+ * 那是纯 stub（只回一句占位文案，不产生任何决策），其结果随即被
+ * refineDecisionWithLlm 覆盖，唯一作用是给 prompt 填 previous_decision。
+ * 现在直接去掉这一步：首轮无 previous，之后用上一轮真实决策作为上下文。
  */
 export class ComputerUseHandler {
   private static instance: ComputerUseHandler
@@ -50,7 +53,6 @@ export class ComputerUseHandler {
   private bus = EventBus.getInstance()
   private vision = ScreenVision.getInstance()
   private executor = ActionExecutor.getInstance()
-  private brain = AgentBrainImpl.getInstance()
 
   private constructor() {}
 
@@ -113,8 +115,12 @@ export class ComputerUseHandler {
         const analysis = await this.vision.captureAndAnalyze({ ocr: true, understand: true })
         const understanding = analysis.understanding?.description ?? '(no description)'
 
-        const rawDecision = await this.brain.think({ conversationId: taskId, content: `[step ${i + 1}] ${task.instruction} | screen: ${understanding.slice(0, 100)}` } as any)
-        const decision = await this.refineDecisionWithLlm(taskId, i + 1, task.instruction, understanding, rawDecision, this.log)
+        // 【v4.8】不再经过 AgentBrainImpl stub。上一轮的真实决策作为上下文，
+        // 首轮为空（模型从零判断）。
+        const previous = i > 0 ? steps[steps.length - 1]?.decision ?? null : null
+        const decision = await this.refineDecisionWithLlm(
+          taskId, i + 1, task.instruction, understanding, previous, this.log,
+        )
 
         const actionReq = this.decisionToAction(decision.action, decision.payload as any)
         let actionResult: ActionResult
@@ -185,7 +191,7 @@ export class ComputerUseHandler {
     stepNum: number,
     instruction: string,
     understanding: string,
-    rawDecision: { action: string; payload: unknown },
+    previous: { action: string; payload: unknown } | null,
     log: LogManager,
   ): Promise<{ action: string; payload: unknown }> {
     const llm = LlmClient.getInstance()
@@ -204,26 +210,30 @@ export class ComputerUseHandler {
       `task_id=${taskId}, step=${stepNum}`,
       `instruction: ${instruction}`,
       `screen: ${understanding}`,
-      `previous_decision: action=${rawDecision.action}, payload=${JSON.stringify(rawDecision.payload ?? {}).slice(0, 200)}`,
+      previous
+        ? `previous_decision: action=${previous.action}, payload=${JSON.stringify(previous.payload ?? {}).slice(0, 200)}`
+        : 'previous_decision: (none — this is the first step)',
       '请给出下一步决策(action + payload)。',
     ].join('\n')
 
     try {
       const res = await llm.complete(userPrompt, { system: systemPrompt, maxTokens: 256, temperature: 0.3 })
       if (!res.ok || !res.content.trim()) {
-        log.debug(`A5: LLM refine skipped (reason=${res.error ?? 'empty'}), use rawDecision`)
-        return rawDecision
+        log.debug(`A5: LLM refine skipped (reason=${res.error ?? 'empty'}), no decision`)
+        // 【v4.8】此前回退到 stub 决策（一个永远 reply 的占位），
+        // 会让任务"看起来结束"。现在如实返回 stop + 说明，让调用方知道是模型没用上。
+        return { action: 'stop', payload: { reason: 'LLM 未返回可用决策，任务中止' } }
       }
       const parsed = this.parseLlmDecision(res.content)
       if (parsed) {
         log.info(`A5: LLM refined decision action=${parsed.action} (${res.model}, ${res.durationMs}ms)`)
         return parsed
       }
-      log.debug(`A5: LLM output not parseable, fallback to raw`)
+      log.debug(`A5: LLM output not parseable, abort step`)
     } catch (e) {
       log.warn('A5: LLM refine failed', e)
     }
-    return rawDecision
+    return { action: 'stop', payload: { reason: 'LLM 决策失败，任务中止' } }
   }
 
   /** 解析 LLM 返回的 JSON 决策;若返回 markdown 代码块包裹,尝试 strip ``` ``` */

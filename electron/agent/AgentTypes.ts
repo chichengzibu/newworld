@@ -1,19 +1,16 @@
 /**
- * New World - Agent / AgentTypes (W5.2.1)
+ * New World - Agent / AgentTypes
  *
  * Shared internal types for the Agent domain. Kept separate from contracts/types.ts
  * so contract surface stays small and internal evolution does not break consumers.
+ *
+ * 【v4.8 收敛】原文件另有 ThinkingStep / ThinkingContext / AgentMetricsSnapshot /
+ * AgentDecisionRecord / AgentCheckpointState / SubAgentSpec 六个类型，它们都是
+ * AgentBrainImpl 配套模块（AgentConfig/AgentLogger/AgentMetrics/AgentEventBus）
+ * 使用的。stub 与那四个模块删除后，这六个类型零引用，一并清掉。
+ * 现在只保留 ToolMetadata —— 它被所有工具（BrowserTool/ScreenTool/BashTool…）
+ * 用来声明自己的元信息，是活的。
  */
-
-export interface ThinkingStep {
-  id: string
-  ts: number
-  /** analysis / decision / critique / synthesis */
-  dimension: 'analysis' | 'decision' | 'critique' | 'synthesis'
-  content: string
-  /** Optional tool-call id this step references */
-  toolCallId?: string
-}
 
 export interface ToolMetadata {
   name: string
@@ -23,45 +20,4 @@ export interface ToolMetadata {
   requiresPermission: boolean
   /** Owning domain (used for routing / RBAC display) */
   domain?: string
-}
-
-export interface ThinkingContext {
-  conversationId: string
-  userMessage: string
-  history: ThinkingStep[]
-  availableTools: ToolMetadata[]
-  memoryFacts: string[]
-}
-
-export interface AgentMetricsSnapshot {
-  totalDecisions: number
-  totalToolCalls: number
-  successRate: number
-  avgThinkDurationMs: number
-  avgToolDurationMs: number
-  totalCostUsd: number
-}
-
-export interface AgentDecisionRecord {
-  id: string
-  ts: number
-  conversationId: string
-  decision: { action: string; payload: unknown }
-  durationMs: number
-  costUsd?: number
-}
-
-export interface AgentCheckpointState {
-  conversationId: string
-  ts: number
-  history: ThinkingStep[]
-  decisions: AgentDecisionRecord[]
-  tokenUsage: number
-}
-
-export interface SubAgentSpec {
-  instruction: string
-  parentConversationId: string
-  maxSteps?: number
-  depth?: number
 }
