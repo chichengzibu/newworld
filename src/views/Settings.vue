@@ -220,6 +220,26 @@
                   @change="(v: unknown) => handleAutoReviewChange(Boolean(v))"
                 />
               </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">工作目录</div>
+                  <div class="setting-desc">
+                    助手默认只能在应用自带的工作区与下列目录内读写文件。
+                    访问其它路径会先问你；每行一个绝对路径。内置工作区始终可用，无需填写。
+                  </div>
+                </div>
+                <div class="workspace-dirs-editor">
+                  <el-input
+                    v-model="workspaceDirsText"
+                    type="textarea"
+                    :rows="3"
+                    placeholder="例如：D:\projects\my-app"
+                  />
+                  <button class="workspace-dirs-save" @click="handleSaveWorkspaceDirs">保存工作目录</button>
+                  <span v-if="workspaceDirsSaved" class="workspace-dirs-saved">已保存</span>
+                </div>
+              </div>
             </section>
 
             <div class="settings-h" style="margin-top: var(--space-4)">
@@ -934,6 +954,8 @@ const languageOptions = [
 type SandboxTier = 'read-only' | 'workspace' | 'full';
 const sandboxTier = ref<SandboxTier>('workspace');
 const autoReviewEnabled = ref(false);
+const workspaceDirsText = ref('');
+const workspaceDirsSaved = ref(false);
 
 const sandboxTierOptions: Array<{ value: SandboxTier; label: string }> = [
   { value: 'read-only', label: '只读' },
@@ -958,6 +980,7 @@ async function loadApprovalConfig(): Promise<void> {
     if (res?.success && res.data) {
       sandboxTier.value = res.data.tier;
       autoReviewEnabled.value = res.data.autoReview;
+      workspaceDirsText.value = (res.data.workspaceDirs ?? []).join('\n');
     }
   } catch {
     /* 读失败用默认值，不打扰用户 */
@@ -983,6 +1006,19 @@ async function handleAutoReviewChange(enabled: boolean): Promise<void> {
     if (!res?.success) autoReviewEnabled.value = prev;
   } catch {
     autoReviewEnabled.value = prev;
+  }
+}
+
+async function handleSaveWorkspaceDirs(): Promise<void> {
+  const dirs = workspaceDirsText.value.split('\n').map((s) => s.trim()).filter(Boolean);
+  try {
+    const res = await window.electronAPI?.sandbox?.setApprovalConfig?.({ workspaceDirs: dirs });
+    if (res?.success) {
+      workspaceDirsSaved.value = true;
+      window.setTimeout(() => { workspaceDirsSaved.value = false; }, 2000);
+    }
+  } catch {
+    /* 保存失败不打扰，用户可重试 */
   }
 }
 
@@ -2015,6 +2051,32 @@ onMounted(async () => {
   border: 1px solid var(--border-base);
   border-radius: var(--radius-md);
   padding: 0 var(--space-4);
+}
+
+.workspace-dirs-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 280px;
+  max-width: 380px;
+  width: 40%;
+
+  .workspace-dirs-save {
+    align-self: flex-end;
+    padding: 6px 14px;
+    font-size: var(--font-size-caption-1);
+    color: var(--fg-primary);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-base);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+  }
+
+  .workspace-dirs-saved {
+    align-self: flex-end;
+    font-size: var(--font-size-caption-1);
+    color: var(--fg-tertiary);
+  }
 }
 
 .setting-row {

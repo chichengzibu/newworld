@@ -270,13 +270,15 @@ export interface NWElectronAPI {
       tier: 'read-only' | 'workspace' | 'full'
       autoReview: boolean
       limits: { maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number; sampleIntervalMs: number }
+      workspaceDirs?: string[]
     }>>
-    /** 改档位 / 自动审查 / 资源限额 */
+    /** 改档位 / 自动审查 / 资源限额 / 工作目录 */
     setApprovalConfig: (patch: {
       tier?: 'read-only' | 'workspace' | 'full'
       autoReview?: boolean
       limits?: Partial<{ maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number }>
-    }) => Promise<IpcResponse<{ tier: string; autoReview: boolean }>>
+      workspaceDirs?: string[]
+    }) => Promise<IpcResponse<{ tier: string; autoReview: boolean; workspaceDirs?: string[] }>>
     [key: string]: unknown
   }
 

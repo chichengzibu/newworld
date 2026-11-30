@@ -46,7 +46,24 @@ export interface ToolRbacDecision {
   reason: string
 }
 
+/**
+ * 工作区边界判定结果（由主进程注入，ToolGate 本身不依赖 fs/userData）。
+ * - inside=true  → 工作区内，照常按档位判定
+ * - inside=false → 越界：转人工确认（不硬拒），与 Codex workspace-write 档语义一致
+ * - null         → 未配置/判定不可用，交回原有档位判定（与 rbacCheck 同款 fail-open 边界）
+ */
+export interface WorkspaceCheckDecision {
+  inside: boolean
+  matchedRoot?: string | null
+}
+
 export interface ToolGateHooks {
+  /**
+   * 【统一工作区边界】只对路径型工具的参数做"是否在工作区内"判定。
+   * 生产由 LlmAgentBrain 注入 WorkspacePolicy.checkPath；单测不注入 = 不改变既有行为。
+   * 越界时走 requestConfirmation（升级给人），不直接 deny —— 硬禁区另有 FORBIDDEN_PATH_PATTERNS。
+   */
+  workspaceCheck?: (path: string) => WorkspaceCheckDecision | null
   /**
    * 【v4.8】RBAC 能力级检查（用户在「设置 → 权限管理」选的安全/标准/全量）。
    * 按工具名映射到 category/action，不传 resource —— 避免把 sandbox/workspace
@@ -105,6 +122,11 @@ const DEFAULT_PERMISSIONS: Record<string, ToolPermission> = {
 /**
  * 无论档位如何都必须查敏感路径的工具 —— 它们的参数里能藏文件路径。
  * Bash 在列:`rm -rf ~/.ssh` 的路径藏在 args 数组里,不扫就会漏。
+ *
+ * 【Glob / Grep 为何不在这里】它们的越界由工具内层 resolveSafeCwd 硬拒
+ * (不走"问人"路径)。若同时放进本集合,ToolGate 先问人并获批,内层仍会
+ * 硬拒 —— "批准了还是失败"是比直接拒绝更糟的体验。故只保留统一由
+ * WorkspacePolicy 判定的 4 个工具,Glob/Grep 的边界在 _globInternals 内同源。
  */
 const ALWAYS_PATH_CHECKED = new Set(['Bash', 'Edit', 'Write', 'Read'])
 
@@ -242,8 +264,35 @@ export class ToolGate {
       }
     }
 
-    // ④ auto 直接放行
-    if (permission === 'auto') {
+    // ③bis 【统一工作区边界】越界 → 升级给人确认（不是硬拒）。
+    //  放在硬禁区之后：.ssh/.aws 等依旧无条件 deny，不会因为"在工作区内"被洗白。
+    //  放在 auto 之前：Read/Glob 这类只读工具越界也必须问人，否则 auto 直接放行 = 边界形同虚设。
+    //  只对能拿到路径的工具生效；拿不到路径（如 web_search）不适用本判定。
+    let outsideWorkspace = false
+    let workspacePrompt = ''
+    if (hooks?.workspaceCheck && ALWAYS_PATH_CHECKED.has(name)) {
+      const paths = extractPaths(args)
+      for (const p of paths) {
+        let verdict: WorkspaceCheckDecision | null = null
+        try {
+          verdict = hooks.workspaceCheck(p)
+        } catch (e) {
+          // 判定器异常 → fail-safe 拒绝（与 rbacCheck 确认桥异常同款语义）
+          return {
+            allowed: false, permission: 'deny',
+            reason: `工作区判定异常,已拒绝(${(e as Error).message})`,
+          }
+        }
+        if (verdict && !verdict.inside) {
+          outsideWorkspace = true
+          workspacePrompt = `${name} 要访问工作区外的路径: ${p}`
+          break
+        }
+      }
+    }
+
+    // ④ auto 直接放行 —— 但越界例外，转人工确认
+    if (permission === 'auto' && !outsideWorkspace) {
       return { allowed: true, permission: 'auto', reason: '只读操作,自动放行' }
     }
 
@@ -255,7 +304,8 @@ export class ToolGate {
     }
 
     // ⑤ confirm:必须有人在场并明确同意
-    const prompt = buildPrompt(name, args)
+    //  越界工具用专门的提示文案，让用户知道"这是工作区外"而不只是普通确认
+    const prompt = outsideWorkspace ? workspacePrompt : buildPrompt(name, args)
     const contextKind: ContextKind = ctx?.contextKind ?? 'headless'
 
     if (contextKind !== 'ui') {

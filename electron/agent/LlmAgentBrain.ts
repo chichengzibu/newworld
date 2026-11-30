@@ -17,6 +17,7 @@ import { BUILTIN_TOOLS, toolsToLlmSchema } from './tools'
 import { planContext, DEFAULT_BUDGET, type ContextBudget, type ContextMessage } from './ContextEngine'
 import { ToolGate, type ToolGateDecision } from './ToolGate'
 import { createToolRbacCheck } from './ToolRbac'
+import { WorkspacePolicy } from '../sandbox/WorkspacePolicy'
 import { isWebSearchEnabled } from '../llm/webSearchSettings'
 import { listMcpTools, syncMcpTools, MCP_NAME_SEPARATOR } from './McpToolAdapter'
 import { RetryPolicy } from './RetryPolicy'
@@ -575,6 +576,11 @@ export class LlmAgentBrain implements AgentBrain {
             gate = await ToolGate.check(tool, args, toolCtx, {
               // 【v4.8】注入 RBAC：用户在「设置 → 权限管理」的配置真正拦住工具执行
               rbacCheck: createToolRbacCheck(),
+              // 【统一工作区边界】路径型工具越界 → 升级给人确认（工作区内照常）
+              workspaceCheck: (p: string) => {
+                const v = WorkspacePolicy.getInstance().checkPath(p)
+                return { inside: v.inside, matchedRoot: v.matchedRoot }
+              },
               requestConfirmation: opts.requestToolConfirmation,
               ...(opts.preApprovedToolConfirm ? { preApproved: true } : {}),
             })

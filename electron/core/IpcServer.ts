@@ -3037,12 +3037,14 @@ export class IpcServer {
         const { ApprovalGate } = require('../sandbox/ApprovalGate');
         const gate = ApprovalGate.getInstance();
         const { ProcessLimiter } = require('../sandbox/ProcessLimiter');
+        const { WorkspacePolicy } = require('../sandbox/WorkspacePolicy');
         return {
           success: true,
           data: {
             tier: gate.getSandboxTier(),
             autoReview: gate.isAutoReviewEnabled(),
             limits: ProcessLimiter.getInstance().getLimits(),
+            workspaceDirs: WorkspacePolicy.getInstance().getConfiguredDirs(),
           },
         };
       } catch (error) {
@@ -3051,7 +3053,7 @@ export class IpcServer {
       }
     });
 
-    ipcMain.handle('sandbox:set-approval-config', async (_, patch: { tier?: string; autoReview?: boolean; limits?: any }) => {
+    ipcMain.handle('sandbox:set-approval-config', async (_, patch: { tier?: string; autoReview?: boolean; limits?: any; workspaceDirs?: string[] }) => {
       try {
         const { ApprovalGate } = require('../sandbox/ApprovalGate');
         const gate = ApprovalGate.getInstance();
@@ -3065,11 +3067,17 @@ export class IpcServer {
           const { ProcessLimiter } = require('../sandbox/ProcessLimiter');
           ProcessLimiter.getInstance().setLimits(patch.limits);
         }
+        if (Array.isArray(patch?.workspaceDirs)) {
+          const { WorkspacePolicy } = require('../sandbox/WorkspacePolicy');
+          WorkspacePolicy.getInstance().setConfiguredDirs(patch.workspaceDirs);
+        }
+        const { WorkspacePolicy } = require('../sandbox/WorkspacePolicy');
         return {
           success: true,
           data: {
             tier: gate.getSandboxTier(),
             autoReview: gate.isAutoReviewEnabled(),
+            workspaceDirs: WorkspacePolicy.getInstance().getConfiguredDirs(),
           },
         };
       } catch (error) {

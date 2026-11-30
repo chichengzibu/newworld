@@ -5,24 +5,27 @@
  */
 import * as fs from 'node:fs/promises'
 import { getHost } from '../../platform/runtime'
+import { WorkspacePolicy } from '../../sandbox/WorkspacePolicy'
 import * as path from 'node:path'
 
 
+/**
+ * Glob / Grep 的 cwd 解析与边界校验。
+ *
+ * 【与历史实现的差别】旧版只认 userData 下 `sandbox` / `workspace`（单数），
+ * 因此用户在设置里配置的工作目录（agent.workspace-dirs）对这两个工具完全不可见 ——
+ * 同一个目录 Read 能读、Grep 报"cwd 必须在 sandbox/workspace 内"，是真实不一致。
+ * 现在边界判定统一交给 WorkspacePolicy（单一真源），默认 cwd 仍落在 sandbox。
+ */
 export function resolveSafeCwd(input: string | undefined): string {
   const userData = getHost().getPath('userData')
   const sandboxRoot = path.join(userData, 'sandbox')
-  const workspaceRoot = path.join(userData, 'workspace')
-  const roots = [sandboxRoot, workspaceRoot]
   if (!input) {
     return sandboxRoot
   }
   const candidate = path.isAbsolute(input) ? input : path.resolve(process.cwd(), input)
-  for (const root of roots) {
-    const lower = candidate.toLowerCase()
-    const norm = path.normalize(root.toLowerCase()) + path.sep
-    if (lower === root.toLowerCase() || lower.startsWith(norm)) return candidate
-  }
-  throw new Error(`cwd 必须在 sandbox/workspace 内: ${candidate}`)
+  if (WorkspacePolicy.getInstance().isInside(candidate)) return candidate
+  throw new Error(`cwd 必须在工作区内(sandbox/workspace 或设置中配置的工作目录): ${candidate}`)
 }
 
 export function reEsc(s: string): string {

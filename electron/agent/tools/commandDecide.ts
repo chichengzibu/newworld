@@ -40,6 +40,7 @@ import { ConfigStore } from '../../core/ConfigStore'
 import { guardCommandNetwork, type NetworkVerdict } from './CommandNetworkGuard'
 import { ProcessLimiter } from '../../sandbox/ProcessLimiter'
 import { ApprovalGate } from '../../sandbox/ApprovalGate'
+import { WorkspacePolicy } from '../../sandbox/WorkspacePolicy'
 import { LogManager } from '../../core/LogManager'
 
 const AUDIT_DIR = 'audit'
@@ -153,7 +154,10 @@ function defaultBrowserConfirm(req: ConfirmRequest): Promise<boolean> {
 /**
  * 判断 cwd 是否落在允许执行的目录内。
  *
- * 【M4.9 修两处真实缺陷】
+ * 【M4.9 修两处真实缺陷 + 统一工作区边界】
+ *
+ * ⓪ 边界真源是 WorkspacePolicy（内置 4 根 + 用户配置目录）；下方内联逻辑是
+ *    策略模块不可用时的兼容回落，两条路径口径一致。
  *
  * ① **目录不同源**：旧实现只认 `userData/sandbox` 与 `userData/workspace`（单数），
  *    但 `WorkspaceManager` 实际把工作区建在 `userData/sandboxes`（**复数**）。
@@ -169,6 +173,14 @@ function defaultBrowserConfirm(req: ConfirmRequest): Promise<boolean> {
  *    同时保留「父目录 realpath」的二级校验以防 symlink 逃逸。
  */
 function isCwdInSandbox(resolvedCwd: string): boolean {
+  // 【统一工作区边界】用户配置的工作目录也必须能作为命令 cwd，
+  // 否则文件工具认它、命令工具却拒它 —— 这正是"两套口径"的老问题。
+  // WorkspacePolicy 已内置同样的 4 个历史根 + realpath 逻辑，这里先查它。
+  try {
+    if (WorkspacePolicy.getInstance().isInside(resolvedCwd)) return true
+  } catch {
+    /* 策略模块不可用 → 回落到原有内置根逻辑 */
+  }
   const userData = getHost().getPath('userData')
   const roots = ['sandbox', 'sandboxes', 'workspace', 'workspaces'].map((d) => path.join(userData, d))
 

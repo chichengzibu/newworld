@@ -1415,12 +1415,14 @@ const electronAPI = {
       tier: 'read-only' | 'workspace' | 'full'
       autoReview: boolean
       limits: { maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number; sampleIntervalMs: number }
+      workspaceDirs?: string[]
     }>> => ipcRenderer.invoke('sandbox:get-approval-config'),
     setApprovalConfig: (patch: {
       tier?: 'read-only' | 'workspace' | 'full'
       autoReview?: boolean
       limits?: Partial<{ maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number }>
-    }): Promise<IpcResponse<{ tier: string; autoReview: boolean }>> =>
+      workspaceDirs?: string[]
+    }): Promise<IpcResponse<{ tier: string; autoReview: boolean; workspaceDirs?: string[] }>> =>
       ipcRenderer.invoke('sandbox:set-approval-config', patch)
   },
 
