@@ -51,6 +51,30 @@ export const useOrbStore = defineStore('nova-orb', () => {
   const exactReasoningTokens = ref<number>(0);
   const usageModel = ref<string>('');
 
+  /**
+   * 【v4.9 上下文用量】会话级累计 prompt token（真实值）。
+   *
+   * 为什么单独一个字段：`exactPromptTokens` 是**单轮**的输入 token，
+   * 而"上下文用了多少"看的是**整个会话**堆在模型窗口里的量。
+   * 二者语义不同 —— 用一个字段扮演两个角色，正是之前
+   * "UI 显示字符估算、明明有真实 usage 却不用"的根源。
+   *
+   * 累计规则：每轮拿到真实 usage 就覆盖为该轮的 promptTokens
+   * （prompt 已包含历史，不是相加）；没有真实值时才用字符估算兜底。
+   */
+  const contextTokens = ref<number>(0);
+  /** 上下文窗口容量（token）。默认 128k，随模型变化由 setContextLimit 更新 */
+  const contextLimit = ref<number>(128000);
+
+  /** 上下文占用比 0..1（供进度条直接绑定） */
+  const contextRatio = computed<number>(() => {
+    if (contextLimit.value <= 0) return 0;
+    return Math.min(1, Math.max(0, contextTokens.value / contextLimit.value));
+  });
+
+  /** 是否已接近上限（用于 UI 提示"该压缩/新开对话了"） */
+  const contextNearLimit = computed<boolean>(() => contextRatio.value >= 0.85);
+
   /** 呼吸周期(ms) — 状态驱动, 语义化动效的核心 */
   const BREATH_MS: Record<OrbState, number> = {
     idle: 4200,
@@ -146,10 +170,15 @@ export const useOrbStore = defineStore('nova-orb', () => {
       tokenRate.value = Math.max(1, Math.round(usage.completionTokens / (elapsedMs / 1000)));
     }
 
-    // 真实上下文占用: promptTokens / 窗口。窗口未提供时不动(保留 Chat.vue 的估算)
+    // 【v4.9】真实上下文用量：promptTokens 就是"这一轮模型看到多少上下文"
+    // （它已包含历史对话）。总是写入，不依赖 provider 是否回传 contextWindow ——
+    // 之前只有 contextWindow 存在才更新，导致绝大多数 provider 下真实值永远丢。
+    contextTokens.value = Math.max(0, usage.promptTokens || 0);
     if (usage.contextWindow && usage.contextWindow > 0) {
-      contextUsage.value = Math.min(1, Math.max(0, usage.promptTokens / usage.contextWindow));
+      contextLimit.value = usage.contextWindow;
     }
+    // 同步到 contextUsage（NovaOrb 环用它）
+    contextUsage.value = contextRatio.value;
   }
 
   /** 显式开启一轮生成 (供无流式 delta 的场景打点, 供 setExactUsage 算真实吞吐) */
@@ -158,6 +187,37 @@ export const useOrbStore = defineStore('nova-orb', () => {
     generationStartedAt = Date.now();
     usageSource.value = 'estimate';
     tokenCount.value = 0;
+  }
+
+  /**
+   * 【v4.9】设置上下文窗口容量（按当前模型）。
+   * 从 ModelManager 的模型元信息拿不到时就保持默认 128k —— 宁可显示
+   * "占比偏小"也不要假装知道确切值。
+   */
+  function setContextLimit(limit: number): void {
+    if (Number.isFinite(limit) && limit > 0) {
+      contextLimit.value = limit;
+      contextUsage.value = contextRatio.value;
+    }
+  }
+
+  /**
+   * 【v4.9】估算兜底：没有真实 usage 时（如 provider 不回传），
+   * 用会话消息字符量粗估上下文。真实值到达后自动被 setExactUsage 覆盖。
+   * 这是"从不显示"到"至少有个大致概念"的兜底，不是精确测量。
+   */
+  function setEstimatedContext(tokens: number): void {
+    // 已有真实值时不覆盖 —— 估算永远只能填空白，不能盖掉真数据
+    if (usageSource.value === 'exact') return;
+    contextTokens.value = Math.max(0, Math.round(tokens));
+    contextUsage.value = contextRatio.value;
+  }
+
+  /** 【v4.9】新开会话 / 用户手动重置时清零上下文用量 */
+  function resetContext(): void {
+    contextTokens.value = 0;
+    contextUsage.value = 0;
+    usageSource.value = 'estimate';
   }
 
   /** 自然衰减: 由 NovaOrb 在脉冲节拍中调用, 让激活度在静息时回落到状态基线 */
@@ -242,5 +302,13 @@ export const useOrbStore = defineStore('nova-orb', () => {
     usageModel,
     setExactUsage,
     markGenerationStart,
+    // 【v4.9】上下文用量（真实值为准，估算兜底）
+    contextTokens,
+    contextLimit,
+    contextRatio,
+    contextNearLimit,
+    setContextLimit,
+    setEstimatedContext,
+    resetContext,
   };
 });

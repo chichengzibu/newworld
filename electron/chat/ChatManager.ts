@@ -21,6 +21,8 @@ import { MemoryDistiller, type DistilledMemory } from '../hermes/MemoryDistiller
 import { TaskExecutor } from '../task/TaskExecutor';
 import { InstructionGenerator } from '../task/InstructionGenerator';
 import { HistoryAssembler } from './HistoryAssembler';
+import { LlmAgentBrain } from '../agent/LlmAgentBrain';
+import { GoalRunner } from '../agent/GoalRunner';
 import { SelfLearner } from '../learning/SelfLearner';
 import { SkillEffectivenessTracker } from '../learning/SkillEffectivenessTracker';
 import { classifyFailure } from '../learning/FailureClassifier';
@@ -221,6 +223,19 @@ export class ChatManager {
     const traceId = `msg_${Date.now()}`;
     this.log.info(`[ChatManager] [${traceId}] 收到消息发送请求`);
     this.log.info(`[ChatManager] 用户选择: provider=${providerId || '未指定'}, model=${modelId || '未指定'}`);
+
+    /**
+     * 【v4.9 /goal 目标模式】用户以 `/goal <目标>` 开头时，进入目标持续推进：
+     * 分多批调用 brain.run，每批结束后判定目标是否达成，未达成继续，
+     * 直到达成或达到批数/预算上限。
+     *
+     * 为什么做成前缀命令而不是开关：目标模式是"这一次我想让它一直做下去"，
+     * 是一次性的意图，不该是一个需要记得关掉的全局状态。
+     */
+    const goalMatch = /^\/goal\s+([\s\S]+)$/i.exec(content.trim());
+    if (goalMatch) {
+      return this.runGoalMode(conversationId, goalMatch[1].trim(), providerId, modelId);
+    }
 
     // 1. 检查是否是用户确认技能保存
     if (content.trim() === '是' || content.trim() === '确认' || content.trim() === 'yes') {
@@ -1362,6 +1377,120 @@ export class ChatManager {
    *   - 未提供     : 按 'headless' 兜底 (fail-safe, 拒绝 confirm 级命令)
    * 绝不从 LLM 自报, 由入口硬编码。
    */
+  /**
+   * 【v4.9】`/goal <目标>` 目标持续推进。
+   *
+   * 与 dispatchToAgent 的区别：dispatchToAgent 走**一次** brain.run（内部最多
+   * MAX_ITERATIONS 轮 tool 循环就停）；这里用 GoalRunner 串联**多批** run，
+   * 每批结束后判定目标是否达成，未达成就把进展喂进下一批继续。
+   *
+   * 安全边界完全不变：每批 run 内部仍走同一套 ToolGate / commandDecide /
+   * ApprovalGate，目标模式只是"多跑几批"，不放宽任何权限。
+   */
+  private async runGoalMode(
+    conversationId: string,
+    goal: string,
+    providerId?: string,
+    modelId?: string,
+  ): Promise<ChatMessage> {
+    // 先落一条用户消息，让会话里有"用户提出了这个目标"的事实
+    const userMessage: ChatMessage = {
+      id: `user_${Date.now()}`,
+      role: 'user',
+      content: `/goal ${goal}`,
+      timestamp: Date.now(),
+      status: 'sent',
+    };
+    this.config.addMessage(conversationId, userMessage);
+    this.broadcastMessage(conversationId, userMessage);
+
+    // safe 模式（纯对话）下不允许持续推进 —— 与单次执行保持同一语义
+    if (this.getExecutionMode() === 'safe') {
+      const reply: ChatMessage = {
+        id: `assistant_${Date.now()}`,
+        role: 'assistant',
+        content: '当前处于「纯对话」模式，不会执行任何操作，因此无法推进目标。请把执行模式切到「执行」。',
+        timestamp: Date.now(),
+        status: 'sent',
+      };
+      this.config.addMessage(conversationId, reply);
+      this.broadcastMessage(conversationId, reply);
+      this.broadcastConversationUpdate(conversationId);
+      return reply;
+    }
+
+    const conv = this.config.getConversation(conversationId);
+    const history = HistoryAssembler.buildHistory(conv?.messages ?? [], userMessage.id);
+    const mp = providerId ? this.modelManager.getProvider(providerId) : (conv?.providerId ? this.modelManager.getProvider(conv.providerId) : undefined);
+    const inlineProvider = mp ? toLlmProviderConfig(mp) : undefined;
+
+    const placeholderId = `assistant_goal_${Date.now()}`;
+    const placeholder: ChatMessage = {
+      id: placeholderId,
+      role: 'assistant',
+      content: '🎯 目标模式已启动，正在推进…',
+      timestamp: Date.now(),
+      status: 'streaming',
+    };
+    this.config.addMessage(conversationId, placeholder);
+    this.broadcastMessage(conversationId, placeholder);
+
+    const brain = LlmAgentBrain.getInstance();
+    const runner = new GoalRunner(brain);
+    const batchLog: string[] = [];
+
+    try {
+      const result = await runner.run({
+        goal,
+        history,
+        conversationId,
+        contextKind: 'ui',
+        ...(modelId ? { model: modelId } : {}),
+        ...(inlineProvider ? { config: inlineProvider } : {}),
+        onEvent: (ev) => {
+          // 把批次推进实时写进占位消息，用户能看到"第 N 批在做什么"
+          if (ev.type === 'batch_start') {
+            batchLog.push(`第 ${ev.batch}/${ev.maxBatches} 批：推进中…`);
+          } else if (ev.type === 'verdict') {
+            batchLog.push(`  判定：${ev.done ? '✅ 目标达成' : '继续推进'} — ${ev.reason}`);
+          }
+          const preview = batchLog.slice(-6).join('\n');
+          this.config.updateMessage(conversationId, placeholderId, {
+            content: `${preview}\n\n（目标模式推进中，完成后显示最终结果）`,
+            status: 'streaming',
+          });
+          this.broadcastMessage(conversationId, {
+            ...placeholder,
+            content: `${preview}\n\n（目标模式推进中，完成后显示最终结果）`,
+            status: 'streaming',
+          });
+        },
+      });
+
+      const head = result.achieved
+        ? `✅ 目标已达成（${result.batches} 批，${result.totalTokens} tokens）`
+        : `⚠️ 目标未确认完成（${result.batches} 批，${result.totalTokens} tokens）`;
+      const reasonLine = result.reason ? `\n原因：${result.reason}` : '';
+      const finalContent = `${head}${reasonLine}\n\n---\n\n${result.content}`;
+
+      this.config.updateMessage(conversationId, placeholderId, {
+        content: finalContent,
+        status: 'sent',
+      });
+      this.broadcastMessage(conversationId, { ...placeholder, content: finalContent, status: 'sent' });
+      this.broadcastConversationUpdate(conversationId);
+      return this.config.getMessage(conversationId, placeholderId) as ChatMessage;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this.log.error('[ChatManager] runGoalMode 失败', e);
+      const finalContent = `⚠️ 目标模式执行失败：${msg}`;
+      this.config.updateMessage(conversationId, placeholderId, { content: finalContent, status: 'sent' });
+      this.broadcastMessage(conversationId, { ...placeholder, content: finalContent, status: 'sent' });
+      this.broadcastConversationUpdate(conversationId);
+      return this.config.getMessage(conversationId, placeholderId) as ChatMessage;
+    }
+  }
+
   public async dispatchToAgent(
     conversationId: string,
     content: string,

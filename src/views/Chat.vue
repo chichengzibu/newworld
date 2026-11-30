@@ -621,9 +621,11 @@ const orbStore = useOrbStore();
 const { t } = useI18n();
 const route = useRoute();
 
-// NW: 上下文占用 = 当前会话真实消息字符量 / 估算窗口(128k tokens, ~4 字符/token)
-// 这是"真实数据驱动"的压力环: 对话越长, 环越满, 颜色由青→紫→橙。
-const CONTEXT_WINDOW_TOKENS = 128000;
+// NW: 上下文占用
+// 【v4.9 修正数据源优先级】此前这里无条件用「字符数/4 ÷ 128k」覆盖 contextUsage ——
+// 即使主进程已经把 provider 回传的真实 promptTokens 送来了，也会被估算值盖掉。
+// 现在：真实 usage 优先（setExactUsage 写入），这里只在"还没有真实值"时兜底估算。
+// 窗口容量归 orb store 管（contextLimit，可由 provider 的 contextWindow 更新）。
 watch(
   () => {
     const msgs = chatStore.currentConversation?.messages ?? [];
@@ -632,8 +634,8 @@ watch(
     return chars;
   },
   (chars) => {
-    const estimatedTokens = chars / 4;
-    orbStore.setContextUsage(estimatedTokens / CONTEXT_WINDOW_TOKENS);
+    // 估算兜底：provider 不回传 usage 时至少有个大致概念（真实值到了自动覆盖）
+    orbStore.setEstimatedContext((chars / 4));
   },
   { immediate: true },
 );

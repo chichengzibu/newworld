@@ -32,7 +32,7 @@
         v-model="inputMessageLocal"
         type="textarea"
         :rows="2"
-        placeholder="输入消息... (Ctrl+K 命令 · Shift+Enter 换行，Enter 发送)"
+        placeholder="输入消息...  (/goal 目标 → 自动持续推进；Ctrl+K 命令 · Enter 发送)"
         @keydown.enter.exact.prevent="handleSendClick"
         @keydown.enter.shift.exact="emit('shift-enter')"
       />
@@ -126,6 +126,18 @@
 
       <div class="toolbar-spacer"></div>
 
+      <!-- 【v4.9】上下文用量仪表：让用户随时知道模型窗口还剩多少。
+           放在记忆开关之前（左侧是"我给它什么能力"，右侧是"它还装得下多少"） -->
+      <ContextMeter
+        :used="orb.contextTokens"
+        :limit="orb.contextLimit"
+        :source="orb.usageSource"
+        :prompt-tokens="orb.exactPromptTokens"
+        :completion-tokens="orb.exactCompletionTokens"
+        :model="orb.usageModel"
+        @reset="orb.resetContext()"
+      />
+
       <!-- 记忆开关: 状态常驻可见(DeepSeek harness 的"记忆开"同款位置), 点一下切换 -->
       <button
         class="memory-pill"
@@ -169,7 +181,9 @@ import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
 import FilePreview from './FilePreview.vue';
 import ExecutionModeSwitch from './ExecutionModeSwitch.vue';
+import ContextMeter from './ContextMeter.vue';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
+import { useOrbStore } from '@/stores/orb';
 import type { ChatMessage } from '@/stores/chat';
 import type { ProviderConfig, ModelInfo } from '@/stores/models';
 
@@ -281,6 +295,7 @@ function handleSendClick(): void {
 
 /* ===== 附件点击入口 ===== */
 const hermes = useHermesMemoryStore();
+const orb = useOrbStore();
 const fileInput = ref<HTMLInputElement | null>(null);
 
 function onPickFiles(evt: Event): void {
