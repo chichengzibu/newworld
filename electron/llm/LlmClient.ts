@@ -125,12 +125,35 @@ export class LlmClient {
     yield { type: 'done', finishReason: res.finishReason, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
   }
 
-  /** 简单文本补全(无 messages 历史,只有 user prompt) */
-  async complete(prompt: string, opts: { provider?: LlmProvider; system?: string; maxTokens?: number; temperature?: number } = {}): Promise<LlmResponse> {
+  /**
+   * 简单文本补全(无 messages 历史,只有 user prompt)
+   *
+   * 【v4.9】支持 model / config 覆盖 —— 之前只接受 provider，
+   * 导致「用会话选中模型做判定」这类调用没法实现（只能走全局默认）。
+   * GoalRunner 的目标达成判定就卡在这里：明明配了会话 provider，
+   * 判定请求却打到空配置上，永远返回"未达成"。
+   */
+  async complete(prompt: string, opts: {
+    provider?: LlmProvider
+    system?: string
+    maxTokens?: number
+    temperature?: number
+    /** 指定模型（不传则用 provider 默认） */
+    model?: string
+    /** 内联 provider 配置（会话级用户自建 provider 走这条） */
+    config?: LlmRequest['config']
+  } = {}): Promise<LlmResponse> {
     const messages: LlmMessage[] = []
     if (opts.system) messages.push({ role: 'system', content: opts.system })
     messages.push({ role: 'user', content: prompt })
-    return this.chat({ model: '', messages, provider: opts.provider, maxTokens: opts.maxTokens, temperature: opts.temperature })
+    return this.chat({
+      model: opts.model ?? '',
+      messages,
+      provider: opts.provider,
+      maxTokens: opts.maxTokens,
+      temperature: opts.temperature,
+      ...(opts.config ? { config: opts.config } : {}),
+    })
   }
 
   /**

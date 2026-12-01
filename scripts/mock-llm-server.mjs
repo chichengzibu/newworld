@@ -60,6 +60,34 @@ const server = createServer((req, res) => {
       // 取出 user message,生成可验证的 echo 响应
       const userMsg = (payload.messages || []).find((m) => m.role === 'user')?.content || '';
       const hasToolResult = (payload.messages || []).some((m) => m.role === 'tool');
+
+      /**
+       * 【v4.9 /goal 判定请求】GoalRunner 每批结束后会调一次"目标达成判定"，
+       * system prompt 里带固定标识「目标达成判定器」，要求回 {"done":bool,"reason":str}。
+       *
+       * e2e 要验证的是**多批推进会停**，所以这里让判定在第 N 次请求后返回 done:true。
+       * 用 MOCK_GOAL_DONE_AFTER 控制（默认 1 = 第一批就达成，最省时间）。
+       */
+      const sysMsg = (payload.messages || []).find((m) => m.role === 'system')?.content || '';
+      const isGoalVerdict = String(sysMsg).includes('目标达成判定器');
+      if (isGoalVerdict) {
+        const doneAfter = parseInt(process.env.MOCK_GOAL_DONE_AFTER || '1', 10)
+        const verdictCount = (globalThis.__mockGoalVerdictCount = (globalThis.__mockGoalVerdictCount || 0) + 1)
+        const done = verdictCount >= doneAfter
+        const verdictBody = JSON.stringify({ done, reason: done ? 'MOCK_GOAL_DONE' : 'MOCK_GOAL_CONTINUE' })
+        console.log(`[${ts}] POST /v1/chat/completions #${requestCount} GOAL_VERDICT #${verdictCount} -> done=${done}`)
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({
+          id: `mock-chatcmpl-${requestCount}`,
+          object: 'chat.completion',
+          created: Math.floor(Date.now() / 1000),
+          model: payload.model || 'mock-gpt',
+          choices: [{ index: 0, message: { role: 'assistant', content: verdictBody }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+        }))
+        return
+      }
+
       const marker = `MOCK_LLM_OK_${requestCount}_${userMsg.length > 0 ? 'WITH_INPUT' : 'NO_INPUT'}`
       const responseContent = `${marker}: 收到 "${userMsg.slice(0, 50)}"`
 

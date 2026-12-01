@@ -20,6 +20,19 @@ import { ChatManager } from '../chat/ChatManager';
 import { TaskExecutor } from '../task/TaskExecutor';
 import { TaskLog } from '../task/TaskLog';
 import { ScheduleTaskManager } from '../task/ScheduleTask';
+/**
+ * 【v4.9 修】执行模式的两档判定必须是静态 import。
+ *
+ * 此前用 `require('../task/TaskExecutionMode')` 写在 handler 内部 ——
+ * 开发期（ts-node / vite dev）能跑，但打包成 dist-electron/main.js 之后
+ * 那个相对路径已经不存在，handler 一调就抛：
+ *   Cannot find module '../task/TaskExecutionMode'
+ * 后果：`execution:mode:get/set` 两个 IPC **整条失效** ——
+ * 用户在设置页切"纯对话/执行"看起来成功了（前端乐观更新），
+ * 实际从未落盘；也是 /goal 在纯对话下拦不住的原因。
+ * e2e goal-mode.spec.ts 把它暴露出来。
+ */
+import { isExecutionMode, normalizeExecutionMode } from '../task/TaskExecutionMode';
 import { FileParser } from '../utils/FileParser';
 import { ConversationExporter } from '../utils/ConversationExporter';
 import { OpenClawGateway } from '../openclaw/OpenClawGateway';
@@ -34,6 +47,36 @@ import type {
 } from '../mcp/types';
 // M1 P0-4: 静态 import runD5 (修复 d5:run 内部 require 在 bundled main.js 路径错位, qa report line 184)
 import { runD5 } from '../skill/builtin/D5RecordingToSkill';
+/**
+ * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
+ * 用 `require('../skill/builtin/...')` 引本地模块，打包成 dist-electron/main.js
+ * 后相对路径失效 → `d3-demo:run` / `a5-demo:run` 两个 IPC 一调就抛
+ * "Cannot find module"。d5-demo 早就改成静态 import 了，这两个漏了。
+ * 由 tests/unit/ipc-bundle-safety.test.ts 全面扫描兜住。
+ */
+import { runD3 } from '../skill/builtin/D3RemoteCommand';
+import { runA5 } from '../skill/builtin/A5ComputerUse';
+/**
+ * 【v4.9 打包安全】handler 里对**本地模块**用 `require('../xxx')` 是打包陷阱：
+ * 开发期能跑，打包成 dist-electron/main.js 后相对路径不存在 → 一调就抛
+ * "Cannot find module"。曾导致 execution:mode、d3-demo、a5-demo 三个 IPC 静默失效。
+ *
+ * 这里把 IpcServer 里所有本地 require 收敛成静态 import（已确认这些模块
+ * 都不反向依赖 IpcServer，无循环依赖）。守卫见 tests/unit/ipc-bundle-safety.test.ts。
+ */
+import { MiniWindow } from './MiniWindow';
+import { TrayManager } from './TrayManager';
+import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
+import { ApprovalGate } from '../sandbox/ApprovalGate';
+import { ProcessLimiter } from '../sandbox/ProcessLimiter';
+import { WorkspacePolicy } from '../sandbox/WorkspacePolicy';
+import { getInboundStatus } from '../channel/bootstrap';
+import { IMConfigStore } from '../channel/IMConfigStore';
+import { createChannelByKind } from '../channel/factory';
+import { d1SkillDefinition } from '../skill/builtin/D1ScreenshotQA';
+import { SkillContext } from '../runtime/skill/Context';
+import { ScreenVision } from '../computeruse/ScreenVision';
+import { runD2Prime } from '../skill/builtin/D2PrimeScaffold';
 import { HermesMemory } from '../hermes/HermesMemory';
 import { EmbeddingService, type EmbeddingConfig, type EmbeddingModel } from '../hermes/EmbeddingService';
 import { SkillLoader } from '../skill/SkillLoader';
@@ -328,7 +371,6 @@ export class IpcServer {
 
     ipcMain.handle('window:showMini', () => {
       try {
-        const { MiniWindow } = require('../core/MiniWindow');
         MiniWindow.getInstance().show();
         return { success: true };
       } catch (error) {
@@ -339,7 +381,6 @@ export class IpcServer {
 
     ipcMain.handle('window:hideToTray', () => {
       try {
-        const { TrayManager } = require('../core/TrayManager');
         TrayManager.getInstance().hideMainWindow();
         return { success: true };
       } catch (error) {
@@ -1737,7 +1778,6 @@ export class IpcServer {
         const configStore = ConfigStore.getInstance();
         // 【v4.6】两档收敛：历史 'plan' 归一到 'craft'（行为不变），
         // 非法值回落 'craft'。与 ChatManager.getExecutionMode 单一真源。
-        const { normalizeExecutionMode } = require('../task/TaskExecutionMode');
         const mode = normalizeExecutionMode(configStore.get('execution.mode'));
         return { success: true, data: mode };
       } catch (error) {
@@ -1750,7 +1790,6 @@ export class IpcServer {
       try {
         const configStore = ConfigStore.getInstance();
         // 【v4.6】只接受两档；历史 'plan' 归一为 'craft'；其它非法值拒绝写入。
-        const { isExecutionMode, normalizeExecutionMode } = require('../task/TaskExecutionMode');
         if (!isExecutionMode(mode) && mode !== 'plan') {
           return { success: false, error: `非法执行模式: ${String(mode)}` };
         }
@@ -2637,7 +2676,7 @@ export class IpcServer {
     // 真实 agent 决策走 LlmAgentBrain / SubtaskOrchestrator（不经 IPC）。
     ipcMain.handle('agent:list', async () => {
       try {
-        const reg = require('../contracts/CapabilityRegistry').CapabilityRegistry.getInstance();
+        const reg = CapabilityRegistry.getInstance();
         return { success: true, data: reg.listDomains() };
       } catch (error) {
         this.log.error('agent:list 失败', error);
@@ -2979,10 +3018,7 @@ export class IpcServer {
      */
     ipcMain.handle('sandbox:get-approval-config', async () => {
       try {
-        const { ApprovalGate } = require('../sandbox/ApprovalGate');
         const gate = ApprovalGate.getInstance();
-        const { ProcessLimiter } = require('../sandbox/ProcessLimiter');
-        const { WorkspacePolicy } = require('../sandbox/WorkspacePolicy');
         return {
           success: true,
           data: {
@@ -3001,7 +3037,6 @@ export class IpcServer {
 
     ipcMain.handle('sandbox:set-approval-config', async (_, patch: { tier?: string; autoReview?: boolean; limits?: any; workspaceDirs?: string[] }) => {
       try {
-        const { ApprovalGate } = require('../sandbox/ApprovalGate');
         const gate = ApprovalGate.getInstance();
         if (patch?.tier && ['read-only', 'workspace', 'full'].includes(patch.tier)) {
           gate.setSandboxTier(patch.tier as any);
@@ -3010,14 +3045,11 @@ export class IpcServer {
           gate.setAutoReview(patch.autoReview);
         }
         if (patch?.limits && typeof patch.limits === 'object') {
-          const { ProcessLimiter } = require('../sandbox/ProcessLimiter');
           ProcessLimiter.getInstance().setLimits(patch.limits);
         }
         if (Array.isArray(patch?.workspaceDirs)) {
-          const { WorkspacePolicy } = require('../sandbox/WorkspacePolicy');
           WorkspacePolicy.getInstance().setConfiguredDirs(patch.workspaceDirs);
         }
-        const { WorkspacePolicy } = require('../sandbox/WorkspacePolicy');
         return {
           success: true,
           data: {
@@ -3036,7 +3068,6 @@ export class IpcServer {
     /** 各通道入站真实状态（供 IM 管理页显示"已连通"而不是假装） */
     ipcMain.handle('channel:inbound-status', async () => {
       try {
-        const { getInboundStatus } = require('../channel/bootstrap');
         return { success: true, data: getInboundStatus() };
       } catch (error) {
         return { success: false, error: String(error) };
@@ -3100,7 +3131,6 @@ export class IpcServer {
     // ============ W12.B: IM 账号配置 IPC ============
     ipcMain.handle('channel-config:get', async () => {
       try {
-        const { IMConfigStore } = require('../channel/IMConfigStore')
         const list = IMConfigStore.getInstance().list()
         return { success: true, data: list }
       } catch (error) {
@@ -3111,7 +3141,6 @@ export class IpcServer {
 
     ipcMain.handle('channel-config:save', async (_: any, args: { platform: string; config: any }) => {
       try {
-        const { IMConfigStore } = require('../channel/IMConfigStore')
         IMConfigStore.getInstance().set(args.platform as any, args.config)
         // 热重载:配置保存后立刻重新注册通道 / 重启入站轮询，无需重启 App
         await refreshChannels()
@@ -3125,7 +3154,6 @@ export class IpcServer {
     // IM 真连通:真删除(此前 UI 只是把 enabled 置 false 的假删除)
     ipcMain.handle('channel-config:delete', async (_: any, args: { platform: string }) => {
       try {
-        const { IMConfigStore } = require('../channel/IMConfigStore')
         const removed = IMConfigStore.getInstance().remove(args.platform as any)
         await refreshChannels()
         return { success: true, data: { removed } }
@@ -3137,9 +3165,7 @@ export class IpcServer {
 
     ipcMain.handle('channel-config:test', async (_: any, args: { platform: string; config: any }) => {
       try {
-        const { IMConfigStore } = require('../channel/IMConfigStore')
         IMConfigStore.getInstance().set(args.platform as any, args.config)
-        const { createChannelByKind } = require('../channel/factory')
         let channel: any
         try {
           channel = createChannelByKind(args.platform as any, 'test-' + Date.now())
@@ -3161,8 +3187,6 @@ export class IpcServer {
     // ============ W13.A: 5 demo IPC ============
     ipcMain.handle('d1-demo:run', async (_: any, args: { question: string; imageBase64?: string }) => {
       try {
-        const { d1SkillDefinition } = require('../skill/builtin/D1ScreenshotQA')
-        const { ScreenVision } = require('../computeruse/ScreenVision')
         const vision = ScreenVision.getInstance()
         // 【v4.12】改用 captureOnce —— 原先 startRecording(1) + 立刻 captureFrame()
         // 有竞态：setInterval 首帧要等 1000ms 才采，紧接着调 captureFrame 往往拿不到。
@@ -3173,7 +3197,10 @@ export class IpcServer {
             error: '截屏失败：没有可用的屏幕源，或系统未授予屏幕录制权限',
           }
         }
-        const result = await d1SkillDefinition.handler({ question: args.question, imageDataUrl: frame.dataUrl ?? args.imageBase64 })
+        const result = await d1SkillDefinition.handler(
+          { question: args.question, imageDataUrl: frame.dataUrl ?? args.imageBase64 },
+          new SkillContext({}),
+        )
         return { success: true, data: result }
       } catch (error) {
         this.log.error('d1-demo:run 失败', error)
@@ -3183,7 +3210,6 @@ export class IpcServer {
 
     ipcMain.handle('d2-prime-demo:run', async (_: any, args: { prompt: string; useWebContainer?: boolean }) => {
       try {
-        const { runD2Prime } = require('../skill/builtin/D2PrimeScaffold')
         const result = await runD2Prime(args)
         return { success: true, data: result }
       } catch (error) {
@@ -3194,7 +3220,6 @@ export class IpcServer {
 
     ipcMain.handle('d3-demo:run', async (_: any, args: { userMessage: string; userId: string; channelId: string }) => {
       try {
-        const { runD3 } = require('../skill/builtin/D3RemoteCommand')
         const result = await runD3(args)
         return { success: true, data: result }
       } catch (error) {
@@ -3216,7 +3241,6 @@ export class IpcServer {
 
     ipcMain.handle('a5-demo:run', async (_: any, args: { instruction: string; maxSteps?: number; autoExecute?: boolean }) => {
       try {
-        const { runA5 } = require('../skill/builtin/A5ComputerUse')
         const result = await runA5(args)
         return { success: true, data: result }
       } catch (error) {

@@ -165,7 +165,7 @@ export class GoalRunner {
       }
 
       // 判定目标是否达成
-      const verdict = await this.verify(opts.goal, progress)
+      const verdict = await this.verify(opts.goal, progress, opts.model, opts.config)
       emit({ type: 'verdict', batch, done: verdict.done, reason: verdict.reason })
 
       if (verdict.done) {
@@ -205,8 +205,20 @@ export class GoalRunner {
     ].join('\n')
   }
 
-  /** 让模型判定目标是否达成；模型不可用时不猜（按未达成处理） */
-  private async verify(goal: string, progress: string[]): Promise<{ done: boolean; reason: string }> {
+  /**
+   * 让模型判定目标是否达成；模型不可用时不猜（按未达成处理）。
+   *
+   * 【v4.9 修】必须用**会话选中的 provider/model**，不能走 LlmClient 的全局默认。
+   * 此前这里裸调 complete() → 走全局 provider → 用户配的是会话级 provider 时，
+   * 判定请求打到空配置上，永远返回"未达成" → /goal 白跑满 maxBatches 才停。
+   * e2e 里表现得尤其明显：mock provider 明明可用，结论却是"未达成"。
+   */
+  private async verify(
+    goal: string,
+    progress: string[],
+    model?: string,
+    config?: GoalOptions['config'],
+  ): Promise<{ done: boolean; reason: string }> {
     try {
       const llm = LlmClient.getInstance()
       const res = await llm.complete(
@@ -216,7 +228,13 @@ export class GoalRunner {
           `【目前为止的产出】`,
           ...progress.map((p) => `- ${p}`),
         ].join('\n'),
-        { system: VERDICT_SYSTEM, maxTokens: 120, temperature: 0 },
+        {
+          system: VERDICT_SYSTEM,
+          maxTokens: 120,
+          temperature: 0,
+          ...(model ? { model } : {}),
+          ...(config ? { config } : {}),
+        },
       )
       if (!res.ok || !res.content.trim()) {
         return { done: false, reason: '判定模型无响应，按未达成继续' }
