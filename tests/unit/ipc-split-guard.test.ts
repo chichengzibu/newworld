@@ -98,9 +98,9 @@ describe('IpcServer 拆分完整性', () => {
 
   it('IpcServer.ts 不再是巨型文件（拆分生效的量化证据）', () => {
     const lines = ipcServer.split(/\r?\n/).length
-    // 3424 →3157(①)→2644(②skills)→2294(③四域)→1934(④models/perm/file)→1554(⑤task/gateway/learning)
+    // 3424→3157(①)→2644(②)→2294(③)→1934(④)→1554(⑤)→1133(⑥八小域)
     // 这个上限只许往下调，不许上调 —— 它是"拆分不许回潮"的刻度。
-    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(1570)
+    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(1150)
   })
 
   it('ipc/types.ts 提供 IpcContext 且两处一致', () => {
@@ -306,5 +306,40 @@ describe('IpcServer 拆分完整性', () => {
     const taskSrc = readFileSync(join(ipcDir, 'task.ts'), 'utf8')
     expect(taskSrc).not.toContain("'chat:task:confirm'")
     expect(taskSrc).not.toContain("'execution:mode:")
+  })
+
+  /**
+   * 第六轮：八个小型域一次搬完（34 个 channel）。
+   * schedule6 / hermes6 / model-usage6 / crash4 / routing3 /
+   * channel-config4 / execution2 / llm-config3
+   */
+  it('第六轮八域 channel 数守恒', () => {
+    const expectCount: Record<string, number> = {
+      'schedule.ts': 6, 'hermes.ts': 6, 'model-usage.ts': 6, 'crash.ts': 4,
+      'routing.ts': 3, 'channel-config.ts': 4, 'execution.ts': 2, 'llm-config.ts': 3,
+    }
+    for (const [file, n] of Object.entries(expectCount)) {
+      const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))
+      expect(got.length, `${file} 应有 ${n} 个，实际 ${got.length}：${got.join(', ')}`).toBe(n)
+    }
+    const prefixes = ['schedule', 'hermes', 'model', 'crash', 'routing', 'channel-config', 'execution', 'llm-config']
+    const re = new RegExp('^(' + prefixes.join('|') + '):')
+    const leftovers = channelsIn(ipcServer).filter((c) => re.test(c))
+    expect(leftovers, `IpcServer 里仍有残留：${leftovers.join(', ')}`).toEqual([])
+  })
+
+  it('model-usage.ts 只放 model:（单数），不与 models.ts 混淆', () => {
+    const muCh = channelsIn(readFileSync(join(ipcDir, 'model-usage.ts'), 'utf8'))
+    expect(muCh.every((c) => c.startsWith('model:')), `model-usage.ts 混入了非 model: 通道：${muCh.join(', ')}`).toBe(true)
+    const modelsCh = channelsIn(readFileSync(join(ipcDir, 'models.ts'), 'utf8'))
+    expect(modelsCh.every((c) => c.startsWith('models:')), 'models.ts 混入了非 models: 通道').toBe(true)
+    // 两边不能有交集
+    expect(muCh.filter((c) => modelsCh.includes(c))).toEqual([])
+  })
+
+  it('execution 域已独立（曾夹在 task 段中间）', () => {
+    const exCh = channelsIn(readFileSync(join(ipcDir, 'execution.ts'), 'utf8'))
+    expect(exCh.sort()).toEqual(['execution:mode:get', 'execution:mode:set'])
+    expect(channelsIn(ipcServer).filter((c) => c.startsWith('execution:'))).toEqual([])
   })
 })

@@ -5,12 +5,10 @@
 import { ipcMain } from 'electron';
 import { LogManager } from './LogManager';
 import { ConfigStore } from './ConfigStore';
-import { LlmConfigStore } from '../llm/LlmConfigStore';
 
 // M1 P0-1: 静态 import 替换 require — 避免 esbuild bundle 后 require fail
 import { ChatManager } from '../chat/ChatManager';
 import { TaskExecutor } from '../task/TaskExecutor';
-import { ScheduleTaskManager } from '../task/ScheduleTask';
 /**
  * 【v4.9 修】执行模式的两档判定必须是静态 import。
  *
@@ -23,7 +21,6 @@ import { ScheduleTaskManager } from '../task/ScheduleTask';
  * 实际从未落盘；也是 /goal 在纯对话下拦不住的原因。
  * e2e goal-mode.spec.ts 把它暴露出来。
  */
-import { isExecutionMode, normalizeExecutionMode } from '../task/TaskExecutionMode';
 import { ConversationExporter } from '../utils/ConversationExporter';
 import { OpenClawGateway } from '../openclaw/OpenClawGateway';
 import { OpenClawExecutor } from '../openclaw/OpenClawExecutor';
@@ -52,6 +49,14 @@ import { registerTaskIpc } from '../ipc/task';
 import { registerTaskLogIpc } from '../ipc/task-log';
 import { registerGatewayIpc } from '../ipc/gateway';
 import { registerLearningIpc } from '../ipc/learning';
+import { registerScheduleIpc } from '../ipc/schedule';
+import { registerHermesIpc } from '../ipc/hermes';
+import { registerModelUsageIpc } from '../ipc/model-usage';
+import { registerCrashIpc } from '../ipc/crash';
+import { registerRoutingIpc } from '../ipc/routing';
+import { registerChannelConfigIpc } from '../ipc/channel-config';
+import { registerExecutionIpc } from '../ipc/execution';
+import { registerLlmConfigIpc } from '../ipc/llm-config';
 import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
@@ -71,17 +76,11 @@ import { runA5 } from '../skill/builtin/A5ComputerUse';
  * 都不反向依赖 IpcServer，无循环依赖）。守卫见 tests/unit/ipc-bundle-safety.test.ts。
  */
 import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
-import { IMConfigStore } from '../channel/IMConfigStore';
-import { createChannelByKind } from '../channel/factory';
 import { d1SkillDefinition } from '../skill/builtin/D1ScreenshotQA';
 import { SkillContext } from '../runtime/skill/Context';
 import { ScreenVision } from '../computeruse/ScreenVision';
 import { runD2Prime } from '../skill/builtin/D2PrimeScaffold';
-import { HermesMemory } from '../hermes/HermesMemory';
-import { EmbeddingService, type EmbeddingConfig, type EmbeddingModel } from '../hermes/EmbeddingService';
 import { SkillLoader } from '../skill/SkillLoader';
-import { CrashReportCollector } from '../insight/CrashReport';
-import { IMMessageRouter } from '../channel/IMMessageRouter';
 import { IMPermissionManager } from '../channel/IMPermissionManager';
 // NOVA #003-C · M2 BootDirector 桥接接口(第②笔) — main.ts 把 BootDirector + SplashWindow
 //   挂到这里, 本文件两个 nova:* handler 只经接口调用, 不直接 import 业务单例,
@@ -90,11 +89,7 @@ import { IMPermissionManager } from '../channel/IMPermissionManager';
 //   以免循环依赖）。这里 re-export 保持既有 import 路径不变。
 export type { NovaBootBridge } from '../ipc/types';
 import type { NovaBootBridge } from '../ipc/types';
-import { refreshChannels } from '../channel/bootstrap';
 import { ClawHubRegistry } from '../skill/ClawHubRegistry';
-import { ModelRatingManager } from '../models/ModelRatingManager';
-import { ModelUsageTracker } from '../models/ModelUsageTracker';
-import type { RouteRule } from '../channel/ChannelTypes';
 import type {
   OpenClawOperationRequest,
   OpenClawBatchRequest,
@@ -161,118 +156,13 @@ export class IpcServer {
 
 
 
-    // ========== Hermes 记忆管理 ==========
-    ipcMain.handle('hermes:getMemories', async () => {
-      try {
-        const hermesMemory = HermesMemory.getInstance();
-        return {
-          success: true,
-          data: {
-            coreMemory: hermesMemory.getCoreMemory(),
-            experienceMemory: hermesMemory.getExperienceMemory(),
-            memories: hermesMemory.getAllMemories()
-          }
-        };
-      } catch (error) {
-        this.log.error('hermes:getMemories 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== Hermes 记忆与嵌入（已拆到 electron/ipc/hermes.ts） ==========
+    registerHermesIpc(this.ipcContext());
 
-    ipcMain.handle('hermes:saveCoreMemory', async (_, content: string) => {
-      try {
-        const hermesMemory = HermesMemory.getInstance();
-        hermesMemory.updateCoreMemory(content);
-        return { success: true };
-      } catch (error) {
-        this.log.error('hermes:saveCoreMemory 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    // ========== 【M3-A】嵌入后端配置 ==========
-    // 此前 EmbeddingService 的三个真后端(ollama/openai/zhipu)代码都在,
-    // 但【没有任何配置入口】—— provider 默认 stub-deterministic,
-    // 于是召回用的是 SHA-256 伪向量:相似度是噪声,检索等于随机匹配。
-    // 这四个通道是该能力对用户可见的入口。
 
-    ipcMain.handle('hermes:embedding:get', async () => {
-      try {
-        const svc = EmbeddingService.getInstance();
-        const cfg = svc.getConfig();
-        const model: EmbeddingModel = cfg.provider === 'ollama' ? 'ollama-nomic'
-          : cfg.provider === 'openai' ? 'openai-ada'
-          : cfg.provider === 'zhipu' ? 'zhipu-embedding'
-          : 'stub-deterministic';
-        return {
-          success: true,
-          data: {
-            config: cfg,
-            model,
-            // 伪向量 = 语义是假的 —— 界面必须如实告知,不能让用户误以为检索在工作
-            realVectors: model !== 'stub-deterministic',
-          },
-        };
-      } catch (error) {
-        this.log.error('hermes:embedding:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('hermes:embedding:set', async (_, cfg: EmbeddingConfig) => {
-      try {
-        const svc = EmbeddingService.getInstance();
-        svc.setConfig(cfg ?? {});
-        // 换后端/换模型 = 旧向量全部作废(维度/语义都变了)——
-        // MemoryVectorStore 在下次 upsert 时会检测到并重建索引。
-        this.log.info('[IpcServer] 嵌入后端已更新', { provider: cfg?.provider, model: cfg?.model });
-        return { success: true, data: { config: svc.getConfig() } };
-      } catch (error) {
-        this.log.error('hermes:embedding:set 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    /** 探测本地 ollama:可达吗?装了哪些嵌入模型? */
-    ipcMain.handle('hermes:embedding:detect', async (_, baseUrl?: string) => {
-      try {
-        const svc = EmbeddingService.getInstance();
-        return { success: true, data: await svc.listOllamaEmbeddingModels(baseUrl) };
-      } catch (error) {
-        this.log.error('hermes:embedding:detect 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    /**
-     * 探测后端可用性 + 语义是否成立。
-     * 「连上了」不等于「有用」—— 伪向量也连得上,但召回是噪声。
-     * 故同时报告「可达」与「相近文本确实比无关文本更相似」。
-     */
-    ipcMain.handle('hermes:embedding:test', async (_, opts?: {
-      provider?: 'ollama' | 'openai' | 'zhipu'
-      baseUrl?: string
-      apiKey?: string
-      modelName?: string
-    }) => {
-      try {
-        const svc = EmbeddingService.getInstance();
-        const model: EmbeddingModel = opts?.provider === 'ollama' ? 'ollama-nomic'
-          : opts?.provider === 'openai' ? 'openai-ada'
-          : opts?.provider === 'zhipu' ? 'zhipu-embedding'
-          : 'stub-deterministic';
-        const result = await svc.probe({
-          model,
-          baseUrl: opts?.baseUrl,
-          apiKey: opts?.apiKey,
-          modelName: opts?.modelName,
-        });
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('hermes:embedding:test 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== 技能管理（已拆到 electron/ipc/skills.ts，29 个 channel）==========
     registerSkillsIpc(this.ipcContext());
@@ -518,37 +408,9 @@ export class IpcServer {
 
 
 
-    // ========== 执行模式 ==========
+    // ========== 执行模式（已拆到 electron/ipc/execution.ts） ==========
+    registerExecutionIpc(this.ipcContext());
 
-    ipcMain.handle('execution:mode:get', () => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        // 【v4.6】两档收敛：历史 'plan' 归一到 'craft'（行为不变），
-        // 非法值回落 'craft'。与 ChatManager.getExecutionMode 单一真源。
-        const mode = normalizeExecutionMode(configStore.get('execution.mode'));
-        return { success: true, data: mode };
-      } catch (error) {
-        this.log.error('execution:mode:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('execution:mode:set', (_, mode: string) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        // 【v4.6】只接受两档；历史 'plan' 归一为 'craft'；其它非法值拒绝写入。
-        if (!isExecutionMode(mode) && mode !== 'plan') {
-          return { success: false, error: `非法执行模式: ${String(mode)}` };
-        }
-        const normalized = normalizeExecutionMode(mode);
-        configStore.set('execution.mode', normalized);
-        this.log.info('设置执行模式:', normalized);
-        return { success: true };
-      } catch (error) {
-        this.log.error('execution:mode:set 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     /**
      * 【M1-D】用户确认执行计划 —— 渲染层确认框的确认/拒绝回传。
@@ -974,52 +836,11 @@ export class IpcServer {
 
 
 
-    // ========== CrashReport 收集器 (P5-T5.4) ==========
-    // 让 UI 能列出 / 读取 / 清除本地 crash 报告(供"反馈问题"按钮用)
+    // ========== 崩溃报告（已拆到 electron/ipc/crash.ts） ==========
+    registerCrashIpc(this.ipcContext());
 
-    ipcMain.handle('crash:list', () => {
-      try {
-        const collector = CrashReportCollector.getInstance();
-        const reports = collector.list().map((r) => ({ id: r.id, data: r.data }));
-        return { success: true, data: reports };
-      } catch (error) {
-        this.log.error('crash:list 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('crash:get', (_, id: string) => {
-      try {
-        const collector = CrashReportCollector.getInstance();
-        const data = collector.get(id);
-        return { success: true, data };
-      } catch (error) {
-        this.log.error('crash:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('crash:clear', () => {
-      try {
-        const collector = CrashReportCollector.getInstance();
-        const cleared = collector.clear();
-        this.log.info('crash:clear 已清除报告', { count: cleared });
-        return { success: true, data: { cleared } };
-      } catch (error) {
-        this.log.error('crash:clear 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('crash:count', () => {
-      try {
-        const collector = CrashReportCollector.getInstance();
-        return { success: true, data: { count: collector.count() } };
-      } catch (error) {
-        this.log.error('crash:count 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
 
 
@@ -1045,38 +866,10 @@ export class IpcServer {
 
 
 
-    // P0-04 路由规则 CRUD
-    ipcMain.handle('routing:list', () => {
-      try {
-        const router = IMMessageRouter.getInstance()
-        return { success: true, data: router.listRules() }
-      } catch (error) {
-        this.log.error('routing:list 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
+    // ========== IM 消息路由（已拆到 electron/ipc/routing.ts） ==========
+    registerRoutingIpc(this.ipcContext());
 
-    ipcMain.handle('routing:add', (_, rule: RouteRule) => {
-      try {
-        const router = IMMessageRouter.getInstance()
-        router.addRule(rule)
-        return { success: true }
-      } catch (error) {
-        this.log.error('routing:add 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('routing:remove', (_, id: string) => {
-      try {
-        const router = IMMessageRouter.getInstance()
-        const ok = router.removeRule(id)
-        return { success: ok, data: { removed: ok } }
-      } catch (error) {
-        this.log.error('routing:remove 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
     // P0-05 权限 CRUD(IM 真连通:此前调不存在的 listRules → 恒返回 [])
     ipcMain.handle('permission:list', () => {
@@ -1166,70 +959,13 @@ export class IpcServer {
       },
     )
 
-    // P1-08 模型社区评分
-    ipcMain.handle('model:rate', (_, args: any) => {
-      try {
-        const mgr = ModelRatingManager.getInstance()
-        const rating = mgr.rate(args)
-        return { success: true, data: rating }
-      } catch (error) {
-        this.log.error('model:rate 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
+    // ========== 模型评分与用量（已拆到 electron/ipc/model-usage.ts） ==========
+    registerModelUsageIpc(this.ipcContext());
 
-    ipcMain.handle('model:list-ratings', (_, opts: { modelId?: string } = {}) => {
-      try {
-        const mgr = ModelRatingManager.getInstance()
-        const list = opts.modelId ? mgr.listForModel(opts.modelId) : mgr.listAll()
-        return { success: true, data: list }
-      } catch (error) {
-        this.log.error('model:list-ratings 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('model:get-stats', () => {
-      try {
-        const mgr = ModelRatingManager.getInstance()
-        return { success: true, data: mgr.getStats() }
-      } catch (error) {
-        this.log.error('model:get-stats 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    // P2-02 模型使用量排行
-    ipcMain.handle('model:usage-record', (_, args: { modelId: string; provider: string; tokens: number; cost: number }) => {
-      try {
-        const tracker = ModelUsageTracker.getInstance()
-        tracker.record(args.modelId, args.provider, args.tokens, args.cost)
-        return { success: true }
-      } catch (error) {
-        this.log.error('model:usage-record 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('model:usage-top', (_, opts: { n?: number; sortBy?: 'tokens' | 'cost' | 'calls' } = {}) => {
-      try {
-        const tracker = ModelUsageTracker.getInstance()
-        return { success: true, data: tracker.getTop(opts.n ?? 10, opts.sortBy ?? 'tokens') }
-      } catch (error) {
-        this.log.error('model:usage-top 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('model:usage-total', () => {
-      try {
-        const tracker = ModelUsageTracker.getInstance()
-        return { success: true, data: tracker.getTotal() }
-      } catch (error) {
-        this.log.error('model:usage-total 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
 
     // ========== P7 Sandbox 能力域 (W3 新增) ==========
@@ -1257,61 +993,11 @@ export class IpcServer {
       }
     })
 
-    // ============ W12.B: IM 账号配置 IPC ============
-    ipcMain.handle('channel-config:get', async () => {
-      try {
-        const list = IMConfigStore.getInstance().list()
-        return { success: true, data: list }
-      } catch (error) {
-        this.log.error('channel-config:get 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
+    // ========== IM 平台凭据配置（已拆到 electron/ipc/channel-config.ts） ==========
+    registerChannelConfigIpc(this.ipcContext());
 
-    ipcMain.handle('channel-config:save', async (_: any, args: { platform: string; config: any }) => {
-      try {
-        IMConfigStore.getInstance().set(args.platform as any, args.config)
-        // 热重载:配置保存后立刻重新注册通道 / 重启入站轮询，无需重启 App
-        await refreshChannels()
-        return { success: true }
-      } catch (error) {
-        this.log.error('channel-config:save 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    // IM 真连通:真删除(此前 UI 只是把 enabled 置 false 的假删除)
-    ipcMain.handle('channel-config:delete', async (_: any, args: { platform: string }) => {
-      try {
-        const removed = IMConfigStore.getInstance().remove(args.platform as any)
-        await refreshChannels()
-        return { success: true, data: { removed } }
-      } catch (error) {
-        this.log.error('channel-config:delete 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('channel-config:test', async (_: any, args: { platform: string; config: any }) => {
-      try {
-        IMConfigStore.getInstance().set(args.platform as any, args.config)
-        let channel: any
-        try {
-          channel = createChannelByKind(args.platform as any, 'test-' + Date.now())
-        } catch {
-          return { success: false, message: 'unknown platform', data: { message: 'unknown platform' } }
-        }
-        const health = await channel.healthCheck()
-        const message = health.healthy
-          ? `连接成功 (${health.latencyMs}ms)`
-          : `连接失败: ${health.error}`
-        // 顶层 message 供 UI 读取，data.message 兼容旧 UI 的 result.data?.message 写法
-        return { success: health.healthy, message, error: health.healthy ? undefined : message, data: { message } }
-      } catch (error) {
-        const message = String(error)
-        return { success: false, message, error: message, data: { message } }
-      }
-    })
 
     // ============ W13.A: 5 demo IPC ============
     ipcMain.handle('d1-demo:run', async (_: any, args: { question: string; imageBase64?: string }) => {
@@ -1378,35 +1064,10 @@ export class IpcServer {
       }
     })
 
-    ipcMain.handle('llm-config:list', async () => {
-      try {
-        return { success: true, data: LlmConfigStore.getInstance().list() }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
+    // ========== LLM Provider 配置（已拆到 electron/ipc/llm-config.ts） ==========
+    registerLlmConfigIpc(this.ipcContext());
 
-    ipcMain.handle('llm-config:upsert', async (_: any, args: { provider: 'openai' | 'anthropic' | 'zhipu'; apiKey?: string; defaultModel?: string; apiBaseUrl?: string; enabled: boolean }) => {
-      try {
-        LlmConfigStore.getInstance().set(args.provider, args)
-        return { success: true, data: LlmConfigStore.getInstance().get(args.provider) }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('llm-config:test', async (_: any, args: { provider: 'openai' | 'anthropic' | 'zhipu'; prompt?: string }) => {
-      try {
-        const { LlmClient } = await import('../llm/LlmClient')
-        const result = await LlmClient.getInstance().complete(
-          args.prompt || 'ping',
-          { provider: args.provider, maxTokens: 64 }
-        )
-        return { success: result.ok, data: result, error: result.error }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
 
     ipcMain.handle('llm:chat', async (_: any, args: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }) => {
       try {
@@ -1436,95 +1097,13 @@ export class IpcServer {
       }
     })
 
-    // ============ 定时任务 Schedule ============
-    // 注意: 前端 Schedule.vue 字段为 { cron, retryCount }, 后端 ScheduleTaskManager
-    // 字段为 { scheduleValue, maxRetries }, 此处做适配层。
-    ipcMain.handle('schedule:list', () => {
-      try {
-        const mgr = ScheduleTaskManager.getInstance();
-        return { success: true, data: mgr.listTasks() };
-      } catch (error) {
-        this.log.error('schedule:list 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== 定时任务（已拆到 electron/ipc/schedule.ts） ==========
+    registerScheduleIpc(this.ipcContext());
 
-    ipcMain.handle('schedule:add', (_, payload: any) => {
-      try {
-        const mgr = ScheduleTaskManager.getInstance();
-        const task = mgr.createTask({
-          name: payload.name,
-          description: payload.description ?? '',
-          instruction: payload.instruction,
-          scheduleType: payload.scheduleType,
-          scheduleValue: payload.cron ?? payload.scheduleValue ?? '',
-          enabled: payload.enabled ?? true,
-          maxRetries: payload.retryCount ?? 0
-        });
-        return { success: true, data: task };
-      } catch (error) {
-        this.log.error('schedule:add 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('schedule:update', (_, payload: any) => {
-      try {
-        const mgr = ScheduleTaskManager.getInstance();
-        const updated = mgr.updateTask(payload.id, {
-          name: payload.name,
-          description: payload.description ?? '',
-          instruction: payload.instruction,
-          scheduleType: payload.scheduleType,
-          scheduleValue: payload.cron ?? payload.scheduleValue ?? '',
-          enabled: payload.enabled ?? true,
-          maxRetries: payload.retryCount ?? 0
-        });
-        return { success: !!updated, data: updated };
-      } catch (error) {
-        this.log.error('schedule:update 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('schedule:remove', (_, id: string) => {
-      try {
-        const mgr = ScheduleTaskManager.getInstance();
-        return { success: mgr.deleteTask(id) };
-      } catch (error) {
-        this.log.error('schedule:remove 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('schedule:setEnabled', (_, { id, enabled }: { id: string; enabled: boolean }) => {
-      try {
-        const mgr = ScheduleTaskManager.getInstance();
-        const task = mgr.listTasks().find((t) => t.id === id);
-        if (!task) return { success: false, error: '任务不存在' };
-        if (task.enabled !== enabled) mgr.toggleTask(id);
-        return { success: true };
-      } catch (error) {
-        this.log.error('schedule:setEnabled 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('schedule:history', (_, taskId?: string) => {
-      try {
-        const mgr = ScheduleTaskManager.getInstance();
-        const data = mgr.getHistory(taskId).map((h: any) => ({
-          executedAt: h.startTime ? new Date(h.startTime).toLocaleString() : '-',
-          status: h.status,
-          duration: h.duration != null ? `${h.duration}ms` : '-',
-          errorMessage: h.error || ''
-        }));
-        return { success: true, data };
-      } catch (error) {
-        this.log.error('schedule:history 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     this.log.info('IPC处理器注册完成');
   }
