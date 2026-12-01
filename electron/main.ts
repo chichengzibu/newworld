@@ -16,6 +16,9 @@ import { GlobalShortcut } from './core/GlobalShortcut';
 import { TrayManager } from './core/TrayManager';
 import { MiniWindow } from './core/MiniWindow';
 import { ConfigStore } from './core/ConfigStore';
+import { NetworkAttribution } from './sandbox/NetworkAttribution';
+import * as fs from 'node:fs';
+import { join, dirname } from 'node:path';
 import { OpenClawGateway } from './openclaw/OpenClawGateway';
 import { PermissionConfig } from './permissions/PermissionConfig';
 import { AutoUpdater } from './core/AutoUpdater';
@@ -310,6 +313,44 @@ app.whenReady().then(async () => {
         memoryCurator?.noteActivity();
       });
       boot.pushBootLog('INFO', '记忆策展调度器已启动', 'memory');
+
+      // 2c. 网络请求归因（默认关闭）
+      // 【默认关的理由】归因靠注入 HTTP(S)_PROXY 实现，代理本身是新的故障点。
+      // 用户没主动开时，连 env 合并不发生 —— 行为与加这个功能前完全一致。
+      // 开启后才记录"哪个命令访问了哪个域名"，用于事后审计。
+      // 它**不阻止**网络访问（应用层做不到，见 NetworkAttribution 头部说明）。
+      if (ConfigStore.getInstance().get('nova.networkAttribution.enabled') === true) {
+        const attribution = NetworkAttribution.getInstance();
+        // 归因结果落到现有审计文件（openclaw.audit.jsonl），用 kind:'network' 区分，
+        // 不另建一套日志体系 —— 用户查审计时只需要看一个地方。
+        attribution.setSink((entry) => {
+          try {
+            const file = join(app.getPath('userData'), 'audit', 'openclaw.audit.jsonl');
+            fs.mkdirSync(dirname(file), { recursive: true });
+            fs.appendFileSync(
+              file,
+              JSON.stringify({
+                ts: new Date().toISOString(),
+                kind: 'network',
+                phase: 'request',
+                ...entry,
+              }) + '\n',
+              'utf8',
+            );
+          } catch (e) {
+            // 审计写失败不能影响归因本身，更不能影响命令
+            log.warn('[main] 网络归因审计写入失败', { error: String(e) });
+          }
+        });
+        const r = await attribution.enable();
+        boot.pushBootLog(
+          r.ok ? 'INFO' : 'WARN',
+          r.ok ? `网络归因已启用（端口 ${r.port}）` : `网络归因启用失败：${r.error}`,
+          'security',
+        );
+      } else {
+        boot.pushBootLog('INFO', '网络归因未启用（默认关闭）', 'security');
+      }
 
       // 3. CapabilityRegistry: 标记初始化完成(W3.2 骨架)
       CapabilityRegistry.getInstance().markInitialized();

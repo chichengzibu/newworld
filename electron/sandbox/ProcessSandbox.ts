@@ -35,6 +35,7 @@ import { spawn } from 'node:child_process'
 import { LogManager } from '../core/LogManager'
 import { ProcessLimiter } from './ProcessLimiter'
 import { IsolationHardening } from './IsolationHardening'
+import { NetworkAttribution } from './NetworkAttribution'
 
 const log = LogManager.getInstance()
 
@@ -53,6 +54,13 @@ export interface ProcessSandboxOptions {
   isolation?: IsolationMode
   /** 中止信号(用户点停止) */
   signal?: AbortSignal
+  /**
+   * 网络归因：把这次执行的网络请求归到哪个 opId 上（对应审计流的 opId）。
+   *
+   * 不传 = 不归因（env 里不会出现任何 PROXY 变量，行为与加此功能前一致）。
+   * 传了但归因功能未启用时，beginOp 返回 {}，同样零影响。
+   */
+  attributionOpId?: string
   /**
    * 【M4.9 第三层·资源限额】是否启用资源采样。
    * 默认 true；测试可关掉（采样要 spawn 系统命令，单测里没必要）。
@@ -155,17 +163,33 @@ export async function runInSandbox(
     let limitDetail: string | undefined
 
     // 用 wrapped 里的命令/参数（POSIX 上多一层 ulimit 包装，Windows 原样）
+    const baseEnv = opts.env ?? {
+      PATH: process.env.PATH ?? '',
+      SYSTEMROOT: process.env.SYSTEMROOT ?? '',
+      USERPROFILE: process.env.USERPROFILE ?? '',
+    }
+    /**
+     * 网络归因：把子进程的 HTTP(S)_PROXY 指向本地代理，让它发出的请求可被记录。
+     *
+     * 【未启用时返回 {}】—— 行为与加这个功能之前完全一致，零影响。
+     * 这是"默认关"落地的关键：不启用时连 env 合并都不发生。
+     *
+     * 【它不保证覆盖全部流量】命令仍可用 --noproxy / raw socket 绕过，
+     * 这是应用层能力的天花板，已在 NetworkAttribution 头部写明。
+     */
+    const attribution = NetworkAttribution.getInstance()
+    const attributionOpId = opts.attributionOpId
+    const attributionEnv = attributionOpId ? attribution.beginOp(attributionOpId, command) : {}
+
     const child = spawn(wrapped.command, wrapped.args, {
       cwd: opts.cwd,
       // POSIX: 让子进程成为新进程组组长(否则 kill(-pid) 杀不到树)
       // Windows: 需要新控制台才能用 taskkill /T?—— 不需要,taskkill 按父子关系走
       detached: isolation === 'process-group',
       windowsHide: true,
-      env: opts.env ?? {
-        PATH: process.env.PATH ?? '',
-        SYSTEMROOT: process.env.SYSTEMROOT ?? '',
-        USERPROFILE: process.env.USERPROFILE ?? '',
-      },
+      env: attributionEnv
+        ? { ...baseEnv, ...attributionEnv }
+        : baseEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
@@ -193,6 +217,8 @@ export async function runInSandbox(
       settled = true
       clearTimeout(timer)
       opts.signal?.removeEventListener('abort', onAbort)
+      // 注销归因上下文 —— 不注销会让 tokenIndex 无限增长
+      if (attributionOpId) attribution.endOp(attributionOpId)
       if (stdoutTruncated) stdout += '\n[输出超出上限,已截断]'
       if (stderrTruncated) stderr += '\n[输出超出上限,已截断]'
       const payload: ProcessSandboxResult = {

@@ -15,6 +15,8 @@ import { ipcMain } from 'electron'
 import { ApprovalGate } from '../sandbox/ApprovalGate'
 import { ProcessLimiter } from '../sandbox/ProcessLimiter'
 import { WorkspacePolicy } from '../sandbox/WorkspacePolicy'
+import { NetworkAttribution } from '../sandbox/NetworkAttribution'
+import { ConfigStore } from '../core/ConfigStore'
 import type { IpcContext } from './types'
 
 export function registerSandboxIpc(ctx: IpcContext): void {
@@ -67,6 +69,40 @@ export function registerSandboxIpc(ctx: IpcContext): void {
         };
       } catch (error) {
         ctx.log.error('sandbox:set-approval-config 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    // ---------- 网络请求归因 ----------
+    // 【默认关闭】这里只改配置，重启后生效（代理需要在 boot 阶段起，
+    // 运行中动态起会牵扯已在跑的命令的 env，容易出半生效状态）。
+    ipcMain.handle('sandbox:get-network-attribution', () => {
+      try {
+        const attribution = NetworkAttribution.getInstance();
+        return {
+          success: true,
+          data: {
+            enabled: ConfigStore.getInstance().get('nova.networkAttribution.enabled') === true,
+            running: attribution.isEnabled(),
+            port: attribution.getPort(),
+            // 如实告诉前端这块能力的边界，UI 必须展示出来
+            note:
+              '只记录「哪个命令访问了哪个域名」，用于事后审计；不阻止网络访问。' +
+              '通过 HTTP(S)_PROXY 注入实现，用 --noproxy 或 raw socket 可绕过。',
+          },
+        };
+      } catch (error) {
+        ctx.log.error('sandbox:get-network-attribution 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle('sandbox:set-network-attribution', (_, enabled: boolean) => {
+      try {
+        ConfigStore.getInstance().set('nova.networkAttribution.enabled', enabled === true);
+        return { success: true, data: { saved: true, effectiveAfter: 'restart' } };
+      } catch (error) {
+        ctx.log.error('sandbox:set-network-attribution 失败', error);
         return { success: false, error: String(error) };
       }
     });

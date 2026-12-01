@@ -702,6 +702,10 @@ async function doExecFile(
     timeoutMs,
     env: { PATH: process.env.PATH ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', USERPROFILE: process.env.USERPROFILE ?? '' },
     maxBuffer: 1024 * 1024,
+    // 【网络归因】把这次执行的出网请求归到本 opId 上，与审计流的 start/finish 行同键，
+    // 这样审计里能直接回答"这条 curl 是哪个命令起的"。
+    // 归因未启用时 beginOp 返回 {}，env 不变化 —— 零影响。
+    attributionOpId: opId,
     // 【M3-C】中止信号 —— 用户点「停止」时整棵进程树被杀
     ...(signal ? { signal } : {}),
   }).finally(() => {

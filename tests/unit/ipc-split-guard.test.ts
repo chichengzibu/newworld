@@ -226,7 +226,7 @@ describe('IpcServer 拆分完整性', () => {
     const expectCount: Record<string, number> = {
       // channel.ts 在第七轮把 permission:*（IM 用户授权，5 个）并了进来，
       // 所以是 7 + 5 = 12。不是回归，是有意的归档。
-      'sandbox.ts': 2, 'insight.ts': 3, 'nova.ts': 6, 'channel.ts': 12,
+      'sandbox.ts': 4, 'insight.ts': 3, 'nova.ts': 6, 'channel.ts': 12,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const src = readFileSync(join(ipcDir, file), 'utf8')
