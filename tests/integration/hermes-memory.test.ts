@@ -90,10 +90,30 @@ describe('P2-T2.1/T2.4: Hermes memory store / recall / prompt', () => {
     mem.updateCoreMemory('我常用 D:/downloads')
     mem.addExperienceMemory('之前我也搜过 D:/downloads 下的文件', ['search-history'])
 
+    // 【v4.18 渐进式披露】记忆段从「全文直接拼」改为「索引表」，
+    // 所以断言从 `## 相关历史记忆`（全文段标题）改为 `## 记忆索引`。
+    // 注意：索引里是**标题**而非全文，长内容会被截断 —— 这是设计意图，不是退化。
+    // 内容不丢的保证由下面「按 id 取回全文」那条断言负责。
     const prompt = mem.buildMemoryPrompt('我文件在哪?')
     expect(prompt).toContain('## 用户核心记忆')
-    expect(prompt).toContain('## 相关历史记忆')
+    expect(prompt).toContain('## 记忆索引')
+    // 核心记忆是全文注入的（这层没变），路径必须还在
     expect(prompt).toContain('D:/downloads')
+    // 索引里必须带 id，否则模型没法取全文 → 披露链断裂
+    expect(prompt).toMatch(/\| [a-z0-9_-]+ \|/i)
+  })
+
+  it('T2.4b: 索引里的 id 能取回经验记忆全文（披露链不断）', () => {
+    const mem = HermesMemory.getInstance()
+    mem.clearAllMemories()
+    mem.updateCoreMemory('我常用 D:/downloads')
+    mem.addExperienceMemory('之前我也搜过 D:/downloads 下的文件', ['search-history'])
+
+    const entries = mem.buildMemoryIndex('我文件在哪?', 8)
+    expect(entries.length).toBeGreaterThan(0)
+    const items = mem.getMemoriesByIds(entries.map((e) => e.id))
+    // 全文必须能取回，且含完整路径（索引里可能被截断，全文不会）
+    expect(items.some((m) => m.content.includes('D:/downloads'))).toBe(true)
   })
 
   it('空记忆时 buildMemoryPrompt 不含用户内容(只有默认头)', () => {

@@ -105,6 +105,11 @@ const DEFAULT_PERMISSIONS: Record<string, ToolPermission> = {
   //   症状:「技能被应用」这件事在数据里根本不存在(M4-D 的信号源),
   //   且只读操作被当成有副作用,徒增打断。
   load_skill: 'auto',
+  // 【v4.18】memory_read 是只读（读本地记忆文件，无副作用）。
+  //   不登记就会落兜底 'confirm'，重现 load_skill 当年那个坑：
+  //   查一次记忆弹一次确认框 —— 而渐进式披露的设计前提是
+  //   "模型每轮都可能读记忆"，弹确认等于把这个功能废掉。
+  memory_read: 'auto',
   // 【v4.8】联网搜索是只读网络检索，无本地副作用。是否可用由 ChatInput 的
   // 「联网搜索」开关决定（开关关闭时工具根本不进入 LLM 的 tools schema），
   // 这里只需保证开关开启后不会被档位默认 'confirm' 卡住。

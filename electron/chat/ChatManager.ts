@@ -17,6 +17,7 @@ import { ChatConfig } from './ChatConfig';
 import { ModelManager } from '../models/ModelManager';
 import { toLlmProviderConfig } from '../models/ModelProvider';
 import { HermesMemory } from '../hermes/HermesMemory';
+import { extractTitle, estimateTokens } from '../hermes/HermesMemory';
 import { HermesAdapter, RECALL_CHAT_MIN_SCORE } from '../hermes/HermesAdapter';
 import { MemoryDistiller, type DistilledMemory } from '../hermes/MemoryDistiller';
 import { TaskExecutor } from '../task/TaskExecutor';
@@ -717,8 +718,25 @@ export class ChatManager {
         // 否则未配置 embedding 的用户会因为伪向量过不了阈值而拿不到任何记忆。
         const recalled = await adapter.recall(content, { topK: 3, minScore: RECALL_CHAT_MIN_SCORE });
         if (recalled.length > 0) {
-          const relatedMem = recalled.map(m => `- ${m.content}`).join('\n');
-          memoryPrompt = `${memoryPrompt}\n## 相关记忆\n${relatedMem}\n`.trim();
+          // 【v4.18 渐进式披露】此前这里是 `- ${m.content}` —— 把召回结果**全文**拼进 prompt。
+          // 现在只给索引：标题 + 大致 token + id，模型需要细节时用 memory_read 取。
+          // 依据是 claude-mem 的做法（先给菜单，模型自己判断要不要展开），
+          // 与本项目 load_skill 的 L1/L2 分层是同一套逻辑。
+          //
+          // 注意：adapter.recall 返回的是 contracts 里的 Memory（只有 id/content/createdAt/score），
+          // 没有 type/importance/tags —— 那些是 HermesMemory.HermesItem 的字段。
+          // 所以这里按实际字段构造，不硬凑不存在的属性。
+          const entries = recalled.map((m) => ({
+            id: m.id,
+            type: 'experience' as const,
+            title: extractTitle(m.content),
+            approxTokens: estimateTokens(m.content),
+            when: new Date(m.createdAt).toLocaleDateString('zh-CN'),
+            importance: 50,
+            tags: [] as string[],
+          }));
+          const rendered = hermes.renderMemoryIndex(entries);
+          if (rendered) memoryPrompt = `${memoryPrompt}\n${rendered}\n`.trim();
         }
       } catch (e) {
         // R-2 容错: recall 失败不阻塞活跃链 chat 流 — 降级为仅前 2 段 (memoryPromptBase)

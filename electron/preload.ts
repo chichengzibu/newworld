@@ -1411,7 +1411,26 @@ const electronAPI = {
       limits?: Partial<{ maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number }>
       workspaceDirs?: string[]
     }): Promise<IpcResponse<{ tier: string; autoReview: boolean; workspaceDirs?: string[] }>> =>
-      ipcRenderer.invoke('sandbox:set-approval-config', patch)
+      ipcRenderer.invoke('sandbox:set-approval-config', patch),
+
+    /**
+     * 网络请求归因（默认关闭）。
+     * 【能力边界】只记录「哪个命令访问了哪个域名」，用于事后审计；
+     * **不阻止**网络访问 —— 靠 HTTP(S)_PROXY 注入实现，可被 --noproxy/raw socket 绕过。
+     * UI 必须把 note 展示出来，不能让用户以为这是网络管控。
+     */
+    getNetworkAttribution: (): Promise<IpcResponse<{
+      enabled: boolean
+      running: boolean
+      port: number
+      note: string
+    }>> => ipcRenderer.invoke('sandbox:get-network-attribution'),
+
+    /** 切换网络归因；**重启后生效**（代理在 boot 阶段起，运行中切换会半生效） */
+    setNetworkAttribution: (enabled: boolean): Promise<IpcResponse<{
+      saved: boolean
+      effectiveAfter: string
+    }>> => ipcRenderer.invoke('sandbox:set-network-attribution', enabled)
   },
 
   // ========== Insight 能力域 (W3 新增) ==========

@@ -19,6 +19,63 @@ export interface MemoryItem {
 }
 
 /**
+ * 记忆索引条目 —— 渐进式披露的第一层。
+ *
+ * 【为什么需要这一层】
+ * 此前 buildMemoryPrompt 把召回到的 N 条记忆**全文**直接拼进 prompt。
+ * 召回 5 条、每条 500 字，就是 2500 字进上下文 —— 而其中真正相关的可能只有 1 条。
+ *
+ * claude-mem（120k star）的做法是反过来：先给一张"菜单"（标题 + 类型 + 这条大概多贵），
+ * 模型自己判断要不要展开。它的实测账单是 35000 token → 920 token
+ * （项目自述，非第三方基准，但机制本身成立）。
+ *
+ * 所以这里不改变召回逻辑，只增加「摘要视图」：
+ *   · 索引层：id + 类型 + 标题 + 预估 token（约 20-40 token/条）
+ *   · 全文层：模型明确要哪个 id，才把全文给它
+ */
+export interface MemoryIndexEntry {
+  id: string;
+  type: 'core' | 'experience' | 'conversation';
+  /** 一行标题（正文首句，截断） */
+  title: string;
+  /** 该条全文大约占多少 token（粗估：中文 ≈ 1.5 字/token，英文 ≈ 4 字符/token） */
+  approxTokens: number;
+  /** 创建时间（人可读） */
+  when: string;
+  importance: number;
+  tags: string[];
+}
+
+/**
+ * 粗估 token 数。
+ *
+ * 【为什么用粗估】精确 tokenizer 要为每个模型各带一份词表（几百 KB），
+ * 而这一层只用于"让模型判断值不值得展开"，数量级对就够。
+ * 中文按 1.5 字/token，其他按 4 字符/token —— 与主流 BPE 的实际偏差在 ±20% 内。
+ */
+export function estimateTokens(text: string): number {
+  if (!text) return 0
+  let cjk = 0
+  let other = 0
+  for (const ch of text) {
+    if (/[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]/.test(ch)) cjk += 1
+    else other += 1
+  }
+  return Math.max(1, Math.ceil(cjk / 1.5 + other / 4))
+}
+
+/** 从正文提取一行标题：取首句，去掉 markdown 标记，截断到 40 字 */
+export function extractTitle(content: string, maxLen = 40): string {
+  const firstLine = (content ?? '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^#+\s*/, '').replace(/^\s*[-*]\s*/, '').trim())
+    .find((l) => l.length > 0)
+  if (!firstLine) return '(无标题)'
+  const firstSentence = firstLine.split(/[。！？.!?]/)[0].trim() || firstLine
+  return firstSentence.length > maxLen ? `${firstSentence.slice(0, maxLen)}…` : firstSentence
+}
+
+/**
  * 轻量分词：中文按 2-gram 切、拉丁按词切，全部小写。
  *
  * 【为什么不用完整分词器】文本层排序是兜底，不是主力检索；
@@ -44,6 +101,47 @@ function stripMarkdownTitle(text: string): string {
   let i = 0;
   while (i < lines.length && (lines[i].trim() === '' || /^#\s/.test(lines[i].trim()))) i += 1;
   return lines.slice(i).join('\n');
+}
+
+/**
+ * 【来源合格校验】判断一条记忆是否够格进入长期记忆（MEMORY.md 快照）。
+ *
+ * 【为什么需要这个】压缩快照以前只按 importance 和去重筛选。
+ * 但 importance 是写入时给的估计值，不代表内容真的有用 ——
+ * 一条"好的，我明白了"如果被误标成 importance 80，也会被永久写进长期记忆。
+ * 长期记忆每次会话都要载入，垃圾进去等于持续稀释 prompt。
+ *
+ * OpenClaw 的做法是「写入时就按来源把关，而不是事后再去识别坏内容」。
+ * 我们做不到在写入时卡（会漏掉真实有用的内容），所以在**晋升到长期**这道闸上把关。
+ *
+ * 判据（任一不满足即不合格）：
+ *   ① 纯确认/语气词 —— 没有信息量（最常见、最该拦的一类）
+ *   ② 纯数字或纯时间戳 —— 无意义
+ *   ③ 过短 _并且_ 没有实质词 —— 少于 6 字且不含任何一个"像内容的词"
+ *
+ * 【为什么不用"少于 N 字直接拒"】
+ * 一开始我把门槛设成 12 字，结果误杀了一条合法记忆
+ * （"重复的经验内容 ABC"只有 10 字，但它是有效内容）。
+ * 长度是弱信号 —— 短不等于没用，关键看是不是纯噪音。
+ * 所以改成"先判噪音模式，再对极短内容做兜底"。
+ */
+export function isEligibleForLongTerm(m: { content: string }): boolean {
+  const text = (m.content ?? '').trim()
+  if (!text) return false
+
+  // 纯确认/语气类（整句只有这些词）
+  const noiseOnly =
+    /^[\s，。、,.!！?？~～]*(好的|好|嗯+|哦+|ok|okay|收到|明白|了解|继续|可以|行|是的|对|谢谢|感谢|知道了|没问题)[\s，。、,.!！?？~～]*$/i
+  if (noiseOnly.test(text)) return false
+
+  // 纯数字/时间戳（无任何中文或字母）
+  if (!/[\u4e00-\u9fa5a-zA-Z]/.test(text)) return false
+
+  // 极短兜底：少于 6 个有效字符，基本是"嗯嗯""行吧"这类
+  const effective = text.replace(/[\s，。、,.!！?？~～]/g, '')
+  if (effective.length < 6) return false
+
+  return true
 }
 
 export class HermesMemory {
@@ -277,17 +375,78 @@ export class HermesMemory {
   }
 
   /**
+   * 渐进式披露第一层：把召回结果转成**紧凑索引**（不含全文）。
+   *
+   * 【与 retrieveRelevantMemories 的分工】
+   *   retrieveRelevantMemories → 决定"哪几条相关"（排序）
+   *   buildMemoryIndex        → 决定"怎么最省地告诉模型有这几条"（呈现）
+   * 两者解耦，所以可以单独换排序策略而不影响呈现。
+   */
+  public buildMemoryIndex(query: string, limit: number = 8): MemoryIndexEntry[] {
+    return this.retrieveRelevantMemories(query, limit).map((m) => ({
+      id: m.id,
+      type: m.type,
+      title: extractTitle(m.content),
+      approxTokens: estimateTokens(m.content),
+      when: new Date(m.timestamp).toLocaleDateString('zh-CN'),
+      importance: m.importance ?? 30,
+      tags: m.tags ?? [],
+    }))
+  }
+
+  /**
+   * 渐进式披露第三层：按 id 批量取全文。
+   *
+   * 【为什么要限制条数】模型可能一次要 50 条，那就等于没做渐进式披露。
+   * 上限 5 条，超出的按调用者给的数量截断并由调用方提示。
+   */
+  public getMemoriesByIds(ids: readonly string[], maxItems = 5): MemoryItem[] {
+    if (!ids || ids.length === 0) return []
+    const wanted = new Set(ids.slice(0, maxItems))
+    return this.memories.filter((m) => wanted.has(m.id))
+  }
+
+  /**
+   * 把索引渲染成 prompt 里的一段文本。
+   *
+   * 【格式考量】用表格而不是 JSON —— 表格对模型更省 token，
+   * 且人读日志时也能一眼看懂。token 数显式写出来，是为了让模型
+   * 自己能判断"展开这条值不值"（claude-mem 的关键设计）。
+   */
+  public renderMemoryIndex(entries: MemoryIndexEntry[]): string {
+    if (entries.length === 0) return ''
+    const lines = [
+      '## 记忆索引（先看这里，需要细节再用 memory_read 取）',
+      '',
+      '| # | 类型 | 标题 | 约 tok | 时间 | id |',
+      '|---|---|---|---|---|---|',
+    ]
+    entries.forEach((e, i) => {
+      const typeLabel = e.type === 'core' ? '画像' : e.type === 'experience' ? '经验' : '对话'
+      lines.push(
+        `| ${i + 1} | ${typeLabel} | ${e.title.replace(/\|/g, '\\|')} | ${e.approxTokens} | ${e.when} | ${e.id} |`,
+      )
+    })
+    lines.push('')
+    lines.push('> 索引只占很少 token。需要某条的完整内容时，用 `memory_read` 传对应 id。')
+    return lines.join('\n')
+  }
+
+  /**
    * 构建记忆提示词
    *
    * 【M4.9】加入经验快照段（此前 MEMORY.md 只写不读，对 prompt 完全无效）。
    * 现在按「核心记忆全文 → 经验快照（截断）→ 按 query 相关的历史记忆」三段拼装，
    * 并对总长度做预算控制，避免把 prompt 撑爆。
    */
-  public buildMemoryPrompt(query: string, opts?: { maxChars?: number }): string {
+  public buildMemoryPrompt(query: string, opts?: { maxChars?: number; disclosure?: 'index' | 'full' }): string {
     const budget = opts?.maxChars ?? 4000;
+    // 【渐进式披露，默认开启】
+    //   'index' → 相关性记忆只给索引，模型需要时用 memory_read 取全文（省 token）
+    //   'full'  → 旧行为，全文直接拼进 prompt（保留用于对比与回退）
+    const disclosure = opts?.disclosure ?? 'index';
     const coreMemory = this.getCoreMemory();
     const experience = this.getExperienceMemory();
-    const relevant = this.retrieveRelevantMemories(query);
 
     let prompt = '';
 
@@ -303,12 +462,21 @@ export class HermesMemory {
       prompt += `## 经验记忆快照\n${clipped}\n\n`;
     }
 
-    if (relevant.length > 0) {
-      prompt += `## 相关历史记忆\n`;
-      relevant.forEach((item, idx) => {
-        prompt += `${idx + 1}. ${item.content}\n`;
-      });
-      prompt += '\n';
+    if (disclosure === 'index') {
+      // 索引模式：只给标题 + token 数，不塞全文
+      const index = this.buildMemoryIndex(query, 8);
+      const rendered = this.renderMemoryIndex(index);
+      if (rendered) prompt += `${rendered}\n\n`;
+    } else {
+      // 全文模式（旧行为）
+      const relevant = this.retrieveRelevantMemories(query);
+      if (relevant.length > 0) {
+        prompt += `## 相关历史记忆\n`;
+        relevant.forEach((item, idx) => {
+          prompt += `${idx + 1}. ${item.content}\n`;
+        });
+        prompt += '\n';
+      }
     }
 
     // 总预算兜底：保留尾部（相关记忆更重要），截掉头部冗余
@@ -344,6 +512,8 @@ export class HermesMemory {
     const seen = new Set<string>();
     const kept = expItems
       .filter((m) => (m.importance ?? 50) >= minImportance)
+      // 【来源合格校验】剔除不该进长期记忆的条目
+      .filter((m) => isEligibleForLongTerm(m))
       .sort((a, b) => {
         const byImp = (b.importance ?? 50) - (a.importance ?? 50);
         return byImp !== 0 ? byImp : b.timestamp - a.timestamp;
@@ -371,6 +541,11 @@ export class HermesMemory {
     }
 
     try {
+      // 【改写前留存旧版本】——
+      // 此前直接 writeFileSync 覆盖，一旦压缩逻辑出错（或 kept 意外为空），
+      // 用户的历史经验就永久丢了，且无从恢复。
+      // 现在先把旧文件存到 .backup/ 再写，保留最近 5 份。
+      this.backupBeforeOverwrite(this.experienceMemoryPath)
       fs.writeFileSync(this.experienceMemoryPath, lines.join('\n'), 'utf-8');
       this.log.info('[HermesMemory] 经验快照已压缩重写', { before, after: kept.length });
     } catch (error) {
@@ -378,6 +553,40 @@ export class HermesMemory {
     }
 
     return { before, after: kept.length };
+  }
+
+  /**
+   * 改写文件前留存备份，只保留最近 5 份。
+   *
+   * 【为什么不无限积累】备份是保险，不是历史归档。
+   * 留 5 份覆盖"改坏了发现、回滚"这个场景足够，再多就是占空间。
+   */
+  private backupBeforeOverwrite(filePath: string): void {
+    try {
+      if (!fs.existsSync(filePath)) return
+      const dir = path.join(this.memoryDir, '.backup')
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+      const base = path.basename(filePath, '.md')
+      const target = path.join(dir, `${base}-${Date.now()}.md`)
+      fs.copyFileSync(filePath, target)
+
+      // 只保留最近 5 份
+      const all = fs
+        .readdirSync(dir)
+        .filter((f) => f.startsWith(`${base}-`) && f.endsWith('.md'))
+        .map((f) => ({ f, t: Number(/-(\d+)\.md$/.exec(f)?.[1] ?? 0) }))
+        .sort((a, b) => b.t - a.t)
+      for (const old of all.slice(5)) {
+        try {
+          fs.unlinkSync(path.join(dir, old.f))
+        } catch {
+          /* 删不掉不影响主流程 */
+        }
+      }
+    } catch (e) {
+      // 备份失败不阻断写入 —— 但要让日志里看得见
+      this.log.warn('[HermesMemory] 备份失败（继续写入）', { filePath, error: String(e) })
+    }
   }
 
   /**

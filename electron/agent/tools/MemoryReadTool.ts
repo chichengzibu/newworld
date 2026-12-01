@@ -1,0 +1,129 @@
+/**
+ * New World - memory_read 工具（渐进式披露第二/三层）
+ * ═══════════════════════════════════════════════════════════════
+ * 【为什么需要这个工具】
+ *
+ * 此前记忆召回的呈现方式是把 N 条记忆**全文**直接拼进 prompt：
+ *
+ *     ## 相关历史记忆
+ *     1. （500 字全文）
+ *     2. （500 字全文）
+ *     …
+ *
+ * 召回 5 条就是 2500 字进上下文，而其中真正相关的往往只有 1 条 ——
+ * 剩下 4 条在稀释模型的注意力，且在按 token 计费时是真金白银。
+ *
+ * claude-mem（120k star）的做法是反过来：先给一张"菜单"
+ * （标题 + 类型 + 这条大概多少 token），模型自己判断要不要展开。
+ * 这和本项目已有的 `load_skill` 是同一套逻辑：
+ *   系统提示给 L1 摘要 → 模型判断相关 → 调工具拿 L2 正文
+ *
+ * 所以记忆也该这样：
+ *   系统提示给「记忆索引」（memoryIndex 写入 prompt） → 模型判断相关 → 调本工具拿全文
+ *
+ * 【为什么只读、为什么 auto 放行】
+ * 读自己的记忆没有任何副作用，也不需要确认 ——
+ * 如果读记忆都要弹确认框，这个功能等于废掉（模型每轮都要读）。
+ *
+ * 【上限设计】
+ * 单次最多 5 条。不限的话模型可能一次要 50 条，
+ * 那和"全塞进 prompt"没有任何区别，渐进式披露就白做了。
+ */
+
+import { LogManager } from '../../core/LogManager'
+import { HermesMemory } from '../../hermes/HermesMemory'
+import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
+
+export const MemoryReadToolMetadata = {
+  name: 'memory_read',
+  description:
+    '读取某条记忆的完整内容。系统提示里有一张「记忆索引」，列出了相关记忆的 id、' +
+    '标题和大致 token 开销。当你判断某条记忆确实与当前任务相关时，用它的 id 调本工具取全文。' +
+    '【不要一次取很多条】只取你真正需要的那 1-2 条；索引已经给了足够信息让你判断相关性。' +
+    '单次最多 5 条。',
+  parametersJson: {
+    type: 'object',
+    properties: {
+      ids: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '要读取的记忆 id 数组（取自记忆索引，最多 5 个）',
+      },
+    },
+    required: ['ids'],
+  },
+  requiresPermission: false,
+  domain: 'memory',
+}
+
+/** 单次最多取多少条 —— 与 HermesMemory.getMemoriesByIds 的默认上限一致 */
+const MAX_IDS_PER_CALL = 5
+
+export class MemoryReadTool implements PiPiTool {
+  metadata = MemoryReadToolMetadata
+  private log = LogManager.getInstance()
+
+  async execute(
+    args: Record<string, unknown>,
+    _ctx?: RuntimeToolContext,
+  ): Promise<ToolExecResult> {
+    const raw = args.ids
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return { ok: false, result: '', error: '缺少参数 ids（字符串数组）' }
+    }
+
+    const ids = raw
+      .filter((v): v is string => typeof v === 'string')
+      .map((v) => v.trim())
+      .filter(Boolean)
+
+    if (ids.length === 0) {
+      return { ok: false, result: '', error: 'ids 里没有有效的字符串' }
+    }
+
+    const requested = ids.length
+    const capped = ids.slice(0, MAX_IDS_PER_CALL)
+
+    try {
+      const mem = HermesMemory.getInstance()
+      const items = mem.getMemoriesByIds(capped, MAX_IDS_PER_CALL)
+
+      if (items.length === 0) {
+        // 【如实报告】不能假装成功返回空内容 —— 模型会以为"记忆是空的"而不是"id 不对"
+        return {
+          ok: false,
+          result: '',
+          error: `没有找到这些 id 对应的记忆：${capped.join(', ')}`,
+        }
+      }
+
+      const lines: string[] = []
+      for (const m of items) {
+        const typeLabel =
+          m.type === 'core' ? '画像' : m.type === 'experience' ? '经验' : '对话'
+        lines.push(`### [${typeLabel}] ${m.id}`)
+        lines.push(`时间：${new Date(m.timestamp).toLocaleString('zh-CN')}`)
+        if (m.tags && m.tags.length > 0) lines.push(`标签：${m.tags.join(', ')}`)
+        lines.push('')
+        lines.push(m.content.trim())
+        lines.push('')
+      }
+
+      // 部分命中时明确说明，避免模型以为全都拿到了
+      const missing = capped.filter((id) => !items.some((m) => m.id === id))
+      if (missing.length > 0) {
+        lines.push(`> 未找到：${missing.join(', ')}`)
+      }
+      if (requested > MAX_IDS_PER_CALL) {
+        lines.push(
+          `> 本次请求 ${requested} 条，超出单次上限，只返回了前 ${MAX_IDS_PER_CALL} 条。如需更多请分批调用。`,
+        )
+      }
+
+      return { ok: true, result: lines.join('\n') }
+    } catch (e) {
+      this.log.error('[MemoryReadTool] 读取记忆失败', e)
+      return { ok: false, result: '', error: `读取记忆出错：${String(e)}` }
+    }
+  }
+}

@@ -296,16 +296,17 @@ describe('LlmAgentBrain v0.1 端到端 (mock LLM)', () => {
 })
 
 describe('LlmAgentBrain v0.1 工具列表', () => {
-  it('listTools 返 12 工具 metadata (+ browser/screen v4.14)', () => {
+  it('listTools 返 13 工具 metadata (+ browser/screen v4.14, + memory_read v4.18)', () => {
     const brain = LlmAgentBrain.getInstance()
     const tools = brain.listTools()
     // 【M4-A】load_skill 渐进披露；【P3】parallel_subtasks 多 agent 编排；
     // create_artifact 成品交付；【v4.8】web_search 联网搜索；
     // 【v4.11】web_fetch 网页正文抓取（与 web_search 共用联网开关）
     // 【v4.14】browser 应用内浏览器 + screen 多模态屏幕理解
-    expect(tools).toHaveLength(12)
+    // 【v4.18】memory_read 记忆渐进披露（按 id 取全文）
+    expect(tools).toHaveLength(13)
     const names = tools.map(t => t.name).sort()
-    expect(names).toEqual(['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'browser', 'create_artifact', 'load_skill', 'parallel_subtasks', 'screen', 'web_fetch', 'web_search'])
+    expect(names).toEqual(['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'browser', 'create_artifact', 'load_skill', 'memory_read', 'parallel_subtasks', 'screen', 'web_fetch', 'web_search'])
     // 验证每个有 description + parameters
     for (const t of tools) {
       expect(t.description).toBeTruthy()

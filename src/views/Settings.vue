@@ -224,6 +224,38 @@
               <div class="setting-row setting-row--column">
                 <div class="setting-row-head">
                   <div>
+                    <div class="setting-label">网络请求记录</div>
+                    <div class="setting-desc">
+                      开启后，会把「哪个命令访问了哪个域名」记入审计日志，方便事后排查。
+                      <strong>它只记录，不阻止</strong> —— 需要拦截请用别的办法。
+                    </div>
+                  </div>
+                  <el-switch
+                    :model-value="networkAttributionEnabled"
+                    @change="(v: unknown) => handleNetworkAttributionChange(Boolean(v))"
+                  />
+                </div>
+
+                <!-- 能力边界必须明示：不能让用户以为开了就等于"网络被管住了" -->
+                <div class="network-attr-note">
+                  <div class="network-attr-note__title">这块能力的实际边界</div>
+                  <ul class="network-attr-note__list">
+                    <li>能记录：走代理的请求 + 发起的命令，写入审计日志</li>
+                    <li>不能阻止：用 <code>--noproxy</code>、raw socket 或自带 HTTP 栈的程序可绕过</li>
+                    <li>HTTPS 只记录域名与端口，<strong>不解密内容</strong></li>
+                  </ul>
+                  <div v-if="networkAttributionRunning" class="network-attr-note__status">
+                    正在记录（本地端口 {{ networkAttributionPort }}）
+                  </div>
+                  <div v-else-if="networkAttributionEnabled" class="network-attr-note__pending">
+                    已保存，重启应用后开始记录
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-row setting-row--column">
+                <div class="setting-row-head">
+                  <div>
                     <div class="setting-label">工作目录</div>
                     <div class="setting-desc">
                       助手只能在这些文件夹内读写文件，越界会先问你。
@@ -967,6 +999,38 @@ const workspaceDirs = ref<string[]>([]);
 const defaultProjectDir = ref('');
 const workspaceDirsSaved = ref(false);
 const workspaceDirsError = ref('');
+
+// ========== 网络请求归因（默认关闭）==========
+// 【为什么在 UI 上写那么长的边界说明】这个功能名字容易被理解成"网络管控"，
+// 实际只是观测。用户以为开了就安全了，比不知道更危险。
+const networkAttributionEnabled = ref(false);
+const networkAttributionRunning = ref(false);
+const networkAttributionPort = ref(0);
+
+async function loadNetworkAttribution(): Promise<void> {
+  try {
+    const res = await window.electronAPI?.sandbox?.getNetworkAttribution?.();
+    if (res?.success && res.data) {
+      networkAttributionEnabled.value = res.data.enabled;
+      networkAttributionRunning.value = res.data.running;
+      networkAttributionPort.value = res.data.port;
+    }
+  } catch {
+    /* 读失败保持默认关闭 */
+  }
+}
+
+async function handleNetworkAttributionChange(enabled: boolean): Promise<void> {
+  const prev = networkAttributionEnabled.value;
+  networkAttributionEnabled.value = enabled;
+  try {
+    const res = await window.electronAPI?.sandbox?.setNetworkAttribution?.(enabled);
+    if (!res?.success) networkAttributionEnabled.value = prev;
+  } catch {
+    // 存失败回滚，不能让 UI 显示一个没生效的状态
+    networkAttributionEnabled.value = prev;
+  }
+}
 
 // 【v4.6 对齐 Codex】命名与 Codex 的 sandbox_mode 一一对应：
 //   read-only ↔ read-only、workspace ↔ workspace-write、full ↔ danger-full-access
@@ -1928,6 +1992,7 @@ onMounted(async () => {
   hermesMemoryStore.fetchMemories();
   loadEmbeddingConfig();
   void loadApprovalConfig();
+  void loadNetworkAttribution();
   await Promise.all([
     modelsStore.fetchProviders(),
     modelsStore.fetchProviderTemplates()
@@ -2120,6 +2185,53 @@ onMounted(async () => {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+
+  /* 网络归因：能力边界说明。故意做得比普通 desc 更显眼 ——
+     这块最容易被误解成"网络管控"，说明文字必须压过标题。 */
+  .network-attr-note {
+    margin-top: var(--space-2);
+    padding: 10px 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-base);
+    border-left: 2px solid var(--accent, #7c8db5);
+    border-radius: var(--radius-md);
+  }
+
+  .network-attr-note__title {
+    font-size: var(--font-size-caption-1);
+    font-weight: 500;
+    color: var(--fg-secondary);
+    margin-bottom: 6px;
+  }
+
+  .network-attr-note__list {
+    margin: 0;
+    padding-left: 16px;
+    font-size: var(--font-size-caption-1);
+    color: var(--fg-tertiary);
+    line-height: 1.7;
+
+    code {
+      font-family: var(--font-mono, monospace);
+      font-size: 0.92em;
+    }
+
+    strong {
+      font-weight: 500;
+      color: var(--fg-secondary);
+    }
+  }
+
+  .network-attr-note__status,
+  .network-attr-note__pending {
+    margin-top: 8px;
+    font-size: var(--font-size-caption-2, 11px);
+    color: var(--fg-tertiary);
+  }
+
+  .network-attr-note__pending {
+    color: var(--warning-fg, #854F0B);
   }
 
   .workspace-dirs-empty {

@@ -282,6 +282,21 @@ export interface NWElectronAPI {
       limits?: Partial<{ maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number }>
       workspaceDirs?: string[]
     }) => Promise<IpcResponse<{ tier: string; autoReview: boolean; workspaceDirs?: string[] }>>
+    /**
+     * 网络请求归因（默认关闭）。
+     * 只记录「哪个命令访问了哪个域名」用于审计；**不阻止**网络访问。
+     */
+    getNetworkAttribution: () => Promise<IpcResponse<{
+      enabled: boolean
+      running: boolean
+      port: number
+      note: string
+    }>>
+    /** 切换网络归因，重启后生效 */
+    setNetworkAttribution: (enabled: boolean) => Promise<IpcResponse<{
+      saved: boolean
+      effectiveAfter: string
+    }>>
     [key: string]: unknown
   }
 
