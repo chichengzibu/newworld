@@ -203,14 +203,15 @@ describe('IpcServer 拆分完整性', () => {
       expect(insightCh, `insight 域缺少 ${c}`).toContain(c)
     }
 
-    // learning 域 7 个（本轮五拆出）
+    // learning 域 10 个（7 + 3 个技能自进化通道）
     const learningCh = channelsIn(readFileSync(join(ipcDir, 'learning.ts'), 'utf8'))
-    expect(learningCh.length, 'learning 域应有 7 个 channel').toBe(7)
+    expect(learningCh.length, 'learning 域应有 10 个 channel').toBe(10)
     for (const c of [
       'learning:recordAcceptance', 'learning:getAcceptance',
       'learning:get-stats', 'learning:reset',
       'learning:save-skill-proposal', 'learning:get-pending-proposal',
       'learning:clear-pending-proposal',
+      'learning:revise-skill', 'learning:skill-history', 'learning:rollback-skill',
     ]) {
       expect(learningCh, `learning 域缺少 ${c}`).toContain(c)
     }
@@ -315,7 +316,7 @@ describe('IpcServer 拆分完整性', () => {
    */
   it('第五轮四域 channel 数守恒（task7 / tasklog8 / gateway9 / learning7）', () => {
     const expectCount: Record<string, number> = {
-      'task.ts': 7, 'task-log.ts': 8, 'gateway.ts': 9, 'learning.ts': 7,
+      'task.ts': 7, 'task-log.ts': 8, 'gateway.ts': 9, 'learning.ts': 10,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))

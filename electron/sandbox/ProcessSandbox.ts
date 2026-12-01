@@ -34,6 +34,7 @@
 import { spawn } from 'node:child_process'
 import { LogManager } from '../core/LogManager'
 import { ProcessLimiter } from './ProcessLimiter'
+import { IsolationHardening } from './IsolationHardening'
 
 const log = LogManager.getInstance()
 
@@ -132,6 +133,17 @@ export async function runInSandbox(
   const maxBuffer = opts.maxBuffer ?? 1024 * 1024
   const startedAt = Date.now()
 
+  /**
+   * 【OS 级资源约束（POSIX）】
+   * 在应用层（超时/进程树）之外，再加一层内核约束：
+   *   ulimit -f 限制单文件大小、-u 限制进程数、-t 限制 CPU 时间。
+   * 效果是即使命令内部疯狂 fork 或写超大文件，内核会先拦住。
+   *
+   * Windows 上 withUlimit 原样返回（那层靠 tree-kill + ACL），
+   * 所以这里不需要平台分支 —— 细节收在 IsolationHardening 里。
+   */
+  const wrapped = IsolationHardening.getInstance().withUlimit(command, args)
+
   return await new Promise<ProcessSandboxResult>((resolve) => {
     let stdout = ''
     let stderr = ''
@@ -142,7 +154,8 @@ export async function runInSandbox(
     /** 超限被杀时的具体原因（内存/进程数），随结果返回 */
     let limitDetail: string | undefined
 
-    const child = spawn(command, args, {
+    // 用 wrapped 里的命令/参数（POSIX 上多一层 ulimit 包装，Windows 原样）
+    const child = spawn(wrapped.command, wrapped.args, {
       cwd: opts.cwd,
       // POSIX: 让子进程成为新进程组组长(否则 kill(-pid) 杀不到树)
       // Windows: 需要新控制台才能用 taskkill /T?—— 不需要,taskkill 按父子关系走

@@ -17,6 +17,7 @@
 import { ipcMain } from 'electron'
 import { SelfLearner } from '../learning/SelfLearner'
 import { AcceptanceLog } from '../learning/AcceptanceLog'
+import { SkillEvolver } from '../skill/SkillEvolver'
 import type { IpcContext } from './types'
 
 export function registerLearningIpc(ctx: IpcContext): void {
@@ -131,4 +132,49 @@ export function registerLearningIpc(ctx: IpcContext): void {
         return { success: false, error: String(error) };
       }
     });
+
+    // ---------- 技能自进化（SkillEvolver）----------
+    // 【为什么要有这组 IPC】技能存下来后是固定的。用户在使用中发现"漏了一步"，
+    // 此前只能重新生成一份新的（会丢掉所有累积修正）或手工改文件。
+    // 这组接口提供正规的「增量修订 + 版本留存 + 回滚」路径。
+
+    ipcMain.handle(
+      'learning:revise-skill',
+      (_, args: { skillFile: string; additions: string[]; note: string; source?: 'observation' | 'correction' }) => {
+        try {
+          const result = SkillEvolver.getInstance().revise(
+            args.skillFile,
+            args.additions,
+            args.note,
+            args.source ?? 'correction',
+          );
+          return { success: result.ok, data: result, error: result.error };
+        } catch (error) {
+          ctx.log.error('learning:revise-skill 失败', error);
+          return { success: false, error: String(error) };
+        }
+      },
+    );
+
+    ipcMain.handle('learning:skill-history', (_, skillFile: string) => {
+      try {
+        return { success: true, data: SkillEvolver.getInstance().listHistory(skillFile) };
+      } catch (error) {
+        ctx.log.error('learning:skill-history 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle(
+      'learning:rollback-skill',
+      (_, args: { skillFile: string; historyFile: string }) => {
+        try {
+          const result = SkillEvolver.getInstance().rollback(args.skillFile, args.historyFile);
+          return { success: result.ok, data: result, error: result.error };
+        } catch (error) {
+          ctx.log.error('learning:rollback-skill 失败', error);
+          return { success: false, error: String(error) };
+        }
+      },
+    );
 }

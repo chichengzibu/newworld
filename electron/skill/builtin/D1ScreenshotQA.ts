@@ -14,6 +14,8 @@ import { LogManager } from '../../core/LogManager'
 import { BrowserWindow } from 'electron'
 import { SkillRuntime } from '../../runtime/skill/SkillRuntime'
 import type { SkillDefinition } from '../../runtime/skill/SkillRuntime'
+// 真实视觉通道（v4.14 已接入 visionComplete，此处把 D1 接上去）
+import { ScreenVision } from '../../computeruse/ScreenVision'
 
 export const D1_SKILL_NAME = 'd1:screenshot-qa'
 
@@ -61,8 +63,17 @@ export async function handleD1Shortcut(): Promise<void> {
  * Skill handler in the format SkillRuntime expects.
  * Self-registers on import so main.ts boot picks it up.
  *
- * P2-T3.2: 返回实际捕获的图像信息 (size / dimensions / dataUrl 预览) ,
- *          留 vision LLM hook 给后续接 OpenAI multimodal content
+ * 【v4.11 接通视觉模型】
+ * 此前这里只解析 dataUrl 的格式和大小，然后回一句"视觉理解留 hook" ——
+ * 而 ScreenVision.understandFrame 其实早就接了真实视觉通道（v4.14）。
+ * 结果是：能力存在但不接线，用户截图提问得到的是占位文案。
+ *
+ * 现在的行为：
+ *   · 视觉模型已配置 → 调 ScreenVision.understandFrame 拿真实理解结果
+ *   · 视觉模型未配置/调用失败 → **如实说明原因**，绝不编造画面内容
+ *
+ * 这个"宁可说不可用也不编"的原则与 ScreenVision 保持一致 ——
+ * 编造的画面描述会让上层模型基于幻觉继续决策，比直接报错危险得多。
  */
 export const d1SkillDefinition: SkillDefinition = {
   name: D1_SKILL_NAME,
@@ -71,9 +82,8 @@ export const d1SkillDefinition: SkillDefinition = {
   handler: async (args) => {
     const log = LogManager.getInstance()
     const a = args as { question?: string; imageDataUrl?: string }
-    log.info(
-      `D1 skill 触发 question="${a.question ?? ''}", 有图=${!!a.imageDataUrl}`,
-    )
+    log.info(`D1 skill 触发 question="${a.question ?? ''}", 有图=${!!a.imageDataUrl}`)
+
     // 1. 解析 imageDataUrl 元数据 (PNG/JPEG prefix + base64 payload)
     let imageMeta: { format: string; sizeBytes: number; approxDimensions?: string } | null = null
     if (a.imageDataUrl && typeof a.imageDataUrl === 'string') {
@@ -81,20 +91,72 @@ export const d1SkillDefinition: SkillDefinition = {
       if (match) {
         const format = match[1].toUpperCase()
         const base64 = match[2]
-        const sizeBytes = Math.floor((base64.length * 3) / 4) // base64 → bytes approx
-        // 简化的维度估算 (Tesseract 真实拿图才解析)
+        const sizeBytes = Math.floor((base64.length * 3) / 4)
         imageMeta = { format, sizeBytes }
       }
     }
-    // 2. 返回结构化响应 (含图像元信息 + 占位说明)
-    // 完整视觉理解留 hook: 在此调用 visionLlm.analyze(imageDataUrl, question)
-    return {
-      ok: true,
-      captured: imageMeta,
-      answer: imageMeta
-        ? `[D1] 捕获到截图 ${imageMeta.format} 格式,约 ${imageMeta.sizeBytes} bytes。用户问题:"${a.question ?? '(未提供)'}"。` +
-          `视觉理解留 hook,后续接 OpenAI multimodal content / Anthropic vision 后输出真实回答。`
-        : `[D1] 未提供图像数据。请先截屏 (Cmd/Ctrl+Shift+S)。`,
+    if (!imageMeta) {
+      return {
+        ok: true,
+        captured: null,
+        answer: '[D1] 未提供图像数据。请先截屏 (Ctrl/Cmd+Shift+S)。',
+      }
+    }
+
+    // 2. 走真实视觉通道
+    try {
+      const vision = ScreenVision.getInstance()
+      const understanding = await vision.understandFrame(
+        { dataUrl: a.imageDataUrl as string } as never,
+        a.question,
+      )
+
+      if (!understanding.available) {
+        // 视觉不可用 —— 如实说明，不编造
+        return {
+          ok: true,
+          captured: imageMeta,
+          answer:
+            `[D1] 已捕获截图（${imageMeta.format}，约 ${imageMeta.sizeBytes} bytes），` +
+            `但无法理解画面内容：${understanding.unavailableReason ?? '视觉模型不可用'}。\n` +
+            `请到「设置 → 模型」配置视觉模型后重试。`,
+          visionAvailable: false,
+        }
+      }
+
+      // 真实理解结果
+      const lines: string[] = []
+      if (understanding.description) lines.push(understanding.description)
+      if (understanding.elements.length > 0) {
+        const items = understanding.elements
+          .filter((e) => e.text)
+          .slice(0, 12)
+          .map((e) => `- [${e.type}] ${e.text}`)
+        if (items.length > 0) {
+          lines.push('')
+          lines.push('画面中的元素：')
+          lines.push(...items)
+        }
+      }
+      if (a.question) {
+        lines.push('')
+        lines.push(`针对「${a.question}」的回答见上方描述。`)
+      }
+
+      return {
+        ok: true,
+        captured: imageMeta,
+        answer: lines.join('\n') || '[D1] 视觉模型返回了空描述。',
+        visionAvailable: true,
+      }
+    } catch (e) {
+      log.error('D1 skill: 视觉理解失败', e)
+      return {
+        ok: true,
+        captured: imageMeta,
+        answer: `[D1] 已捕获截图（${imageMeta.format}，约 ${imageMeta.sizeBytes} bytes），但视觉理解出错：${String(e)}。`,
+        visionAvailable: false,
+      }
     }
   },
 }

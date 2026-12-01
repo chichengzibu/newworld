@@ -48,8 +48,59 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Windows 用 ; 分隔,Unix 用 :
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'  # 暂未签证书,跳过
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'  # 签名在下一步单独做（SignPath）
         run: npm run build
+
+      # ── 代码签名（SignPath Foundation，仅 Windows）──
+      # 【前置条件】需要在 repo settings 配置三个 secret：
+      #   SIGNPATH_API_TOKEN       —— SignPath 后台生成的 API token
+      #   SIGNPATH_ORG_ID          —— SignPath 组织 ID
+      #   SIGNPATH_PROJECT_SLUG    —— SignPath 项目 slug
+      # 以及一个变量（可省略，用默认值）：
+      #   SIGNPATH_POLICY_SLUG     —— 签名策略 slug，默认 release-signing
+      #
+      # 【没配置时会怎样】这一步自动跳过，构建继续，产物保持未签名。
+      # 也就是说：在 SignPath 通过审核之前，这个 workflow 行为与现在完全一致。
+      # 这是刻意设计 —— 不能因为签名没配好就卡住整个发布。
+      #
+      # 【为什么 signtool 自己不带】SignPath 不把证书交给你，而是：
+      #   上传未签名文件 → 他们在云端签 → 你下载已签名文件。
+      # 所以是"提交-取回"，不是本地 signtool。
+      - name: Sign Windows installer (SignPath Foundation)
+        if: matrix.os == 'windows-latest' && env.SIGNPATH_API_TOKEN != ''
+        id: sign
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          # 只签最终安装包；win-unpacked 里的中间产物不需要
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ''
+          wait-for-completion: true
+          output-artifact-directory: release-signed
+          parameters: |
+            version: ${{ inputs.tag || github.ref_name }}
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+
+      # 签名成功后，用已签名文件覆盖未签名文件，
+      # 保证后面上传 artifact 时拿到的就是签名版（否则等于白签）
+      - name: Replace with signed installer (windows)
+        if: matrix.os == 'windows-latest' && steps.sign.outcome == 'success'
+        shell: bash
+        run: |
+          echo "=== 签名产物 ==="
+          ls -la release-signed/ || true
+          for f in release-signed/*.exe; do
+            [ -f "$f" ] || continue
+            base=$(basename "$f")
+            echo "替换: $base"
+            cp -f "$f" "release/$base"
+          done
+          echo "=== 替换后 release/ ==="
+          ls -la release/*.exe
 
       - name: Upload artifacts (windows)
         if: matrix.os == 'windows-latest'

@@ -11,6 +11,7 @@ import { app, BrowserWindow, Menu, shell, ipcMain, dialog, session } from 'elect
 import { WindowManager } from './core/WindowManager';
 import { IpcServer } from './core/IpcServer';
 import { LogManager } from './core/LogManager';
+import { EventBus } from './runtime/bridge/EventBus';
 import { GlobalShortcut } from './core/GlobalShortcut';
 import { TrayManager } from './core/TrayManager';
 import { MiniWindow } from './core/MiniWindow';
@@ -28,6 +29,7 @@ import { registerBrowserPanelIpc } from './browser/browserIpc';
 // ============ W7.0.1 boot wiring: 串接 W3+ 子系统 ============
 import { CapabilityRegistry } from './contracts/CapabilityRegistry';
 import { HermesAdapter } from './hermes/HermesAdapter';
+import { MemoryCuratorScheduler } from './hermes/MemoryCuratorScheduler';
 import { ChatManager } from './chat/ChatManager';
 import { IpcBridge } from './runtime/bridge/IpcBridge';
 import { registerD1ScreenshotShortcut } from './core/GlobalShortcut';
@@ -95,6 +97,7 @@ let ipcServer: IpcServer;
 let gateway: OpenClawGateway;
 let globalShortcut: GlobalShortcut;
 let trayManager: TrayManager;
+let memoryCurator: MemoryCuratorScheduler | null = null;
 const isDev = !app.isPackaged;
 
 // 注册打开 DevTools 的 IPC 处理器
@@ -290,8 +293,23 @@ app.whenReady().then(async () => {
       boot.pushBootLog('INFO', 'IPC 运行时桥接已注册', 'ipc');
 
       // 2. HermesAdapter warmup(记忆检索桥接)
-      HermesAdapter.getInstance();
+      const hermes = HermesAdapter.getInstance();
       boot.pushBootLog('INFO', '记忆检索桥接已初始化', 'memory');
+
+      // 2b. 记忆策展调度器 —— 把 curate() 真正跑起来
+      // 【为什么必须有这一步】HermesAdapter.curate() 实现了遗忘/晋升/压缩三条规则，
+      // 但此前**没有任何调用方**，等于记忆只增不减、全堆在 conversation 层。
+      // 这里是「空闲 10 分钟 + 最小间隔 2 小时」的触发层，对标 Hermes Agent 的
+      // 2 小时 memory nudge。失败只会退避重试，绝不影响主流程。
+      const curator = new MemoryCuratorScheduler(hermes);
+      curator.start();
+      memoryCurator = curator;
+      // 订阅用户活动：ChatManager 每收到一条消息就发一次，调度器据此判断空闲。
+      // 不订阅的话 lastActivityAt 永远停在启动时刻，过了 idleMs 就会误判为"一直空闲"。
+      EventBus.getInstance().subscribe('user:activity', () => {
+        memoryCurator?.noteActivity();
+      });
+      boot.pushBootLog('INFO', '记忆策展调度器已启动', 'memory');
 
       // 3. CapabilityRegistry: 标记初始化完成(W3.2 骨架)
       CapabilityRegistry.getInstance().markInitialized();

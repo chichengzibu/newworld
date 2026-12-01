@@ -12,6 +12,7 @@ import { URL } from 'url';
 import { createHash } from 'node:crypto';
 import { BrowserWindow } from 'electron';
 import { LogManager } from '../core/LogManager';
+import { EventBus } from '../runtime/bridge/EventBus';
 import { ChatConfig } from './ChatConfig';
 import { ModelManager } from '../models/ModelManager';
 import { toLlmProviderConfig } from '../models/ModelProvider';
@@ -223,6 +224,15 @@ export class ChatManager {
     const traceId = `msg_${Date.now()}`;
     this.log.info(`[ChatManager] [${traceId}] 收到消息发送请求`);
     this.log.info(`[ChatManager] 用户选择: provider=${providerId || '未指定'}, model=${modelId || '未指定'}`);
+
+    // 上报用户活动 —— 记忆策展调度器据此判断"用户是否空闲"。
+    // 用事件而非直接依赖：ChatManager 不需要知道有没有调度器存在，
+    // 没有订阅方时 publish 是空操作，不会报错。
+    void EventBus.getInstance().publish(
+      'user:activity',
+      { at: Date.now(), conversationId },
+      'ChatManager',
+    );
 
     /**
      * 【v4.9 /goal 目标模式】用户以 `/goal <目标>` 开头时，进入目标持续推进：
