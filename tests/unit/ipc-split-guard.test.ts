@@ -98,9 +98,9 @@ describe('IpcServer 拆分完整性', () => {
 
   it('IpcServer.ts 不再是巨型文件（拆分生效的量化证据）', () => {
     const lines = ipcServer.split(/\r?\n/).length
-    // 拆前 3424 行 → 一轮 3157 → 二轮(skills) 2644 → 三轮(sandbox/insight/nova/channel) 2294。
+    // 3424 → 3157(①) → 2644(②skills) → 2294(③四域) → 1934(④models/permissions/file)
     // 这个上限只许往下调，不许上调 —— 它是"拆分不许回潮"的刻度。
-    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(2300)
+    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(1950)
   })
 
   it('ipc/types.ts 提供 IpcContext 且两处一致', () => {
@@ -193,5 +193,60 @@ describe('IpcServer 拆分完整性', () => {
     const novaSrc = readFileSync(join(ipcDir, 'nova.ts'), 'utf8')
     expect(novaSrc).toContain('let novaSearchSeeded')
     expect(novaSrc).toContain('let novaVoiceSeeded')
+  })
+
+  /**
+   * 第四轮：models / permissions / file（30 个 channel）。
+   *
+   * 这轮最大的陷阱是**单复数同名**：
+   *   models:*      模型配置管理   ≠ model:*      评分/用量统计（insight 域）
+   *   permissions:* 权限集 CRUD     ≠ permission:* IM 用户授权（channel 域）
+   * 如果按"前缀相似"合并，会把两个完全不同的域搅在一起。
+   */
+  it('第四轮三域 channel 数守恒（models10 / permissions11 / file9）', () => {
+    const expectCount: Record<string, number> = {
+      'models.ts': 10, 'permissions.ts': 11, 'file.ts': 9,
+    }
+    for (const [file, n] of Object.entries(expectCount)) {
+      const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))
+      expect(got.length, `${file} 应有 ${n} 个 channel，实际 ${got.length}`).toBe(n)
+    }
+    const leftovers = channelsIn(ipcServer).filter((c) => /^(models|permissions|file):/.test(c))
+    expect(leftovers, `IpcServer 里仍有残留：${leftovers.join(', ')}`).toEqual([])
+  })
+
+  it('单复数前缀没有被混在一起（models≠model / permissions≠permission）', () => {
+    // models.ts 只能有 models:，不能混入 model:
+    const modelsCh = channelsIn(readFileSync(join(ipcDir, 'models.ts'), 'utf8'))
+    expect(modelsCh.filter((c) => /^model:/.test(c)), 'models.ts 混入了单数 model:').toEqual([])
+
+    // permissions.ts 只能有 permissions:，不能混入 permission:
+    const permCh = channelsIn(readFileSync(join(ipcDir, 'permissions.ts'), 'utf8'))
+    expect(permCh.filter((c) => /^permission:/.test(c)), 'permissions.ts 混入了单数 permission:').toEqual([])
+
+    // 反过来：单数前缀必须还在原来的域
+    const channelCh = channelsIn(readFileSync(join(ipcDir, 'channel.ts'), 'utf8'))
+    for (const c of ['channel:list']) expect(channelCh).toContain(c)
+    const all = new Set([
+      ...channelsIn(ipcServer),
+      ...readdirSync(ipcDir).filter((f) => f.endsWith('.ts') && f !== 'types.ts')
+        .flatMap((f) => channelsIn(readFileSync(join(ipcDir, f), 'utf8'))),
+    ])
+    // permission:* (IM 授权) 与 model:* (用量统计) 都必须还在某处
+    for (const c of ['permission:grant', 'permission:revoke', 'model:rate', 'model:usage-total']) {
+      expect(all.has(c), `${c} 在拆分中丢失`).toBe(true)
+    }
+  })
+
+  it('resolveArtifact 已提到 file.ts 模块级（不再是 registerHandlers 的局部闭包）', () => {
+    expect(ipcServer).not.toContain('const resolveArtifact')
+    const fileSrc = readFileSync(join(ipcDir, 'file.ts'), 'utf8')
+    // 必须是模块级（顶格声明），不是嵌在 register 函数体里（那样会有 4 空格缩进）
+    expect(fileSrc, 'file.ts 缺少模块级 resolveArtifact').toMatch(/^(const|function) resolveArtifact/m)
+    // 且必须出现在 registerFileIpc 之前
+    const fnIdx = fileSrc.indexOf('export function registerFileIpc')
+    const raIdx = fileSrc.search(/^(const|function) resolveArtifact/m)
+    expect(raIdx).toBeGreaterThan(-1)
+    expect(raIdx, 'resolveArtifact 必须在 registerFileIpc 之外（之前）声明').toBeLessThan(fnIdx)
   })
 })

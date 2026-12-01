@@ -2,18 +2,12 @@
  * New World - IPC服务器
  */
 
-import { ipcMain, shell } from 'electron';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import { getHost } from '../platform/runtime';
+import { ipcMain } from 'electron';
 import { LogManager } from './LogManager';
 import { ConfigStore } from './ConfigStore';
 import { LlmConfigStore } from '../llm/LlmConfigStore';
 
-import { ModelManager } from '../models/ModelManager';
-import { PermissionManager } from '../permissions/PermissionManager';
 // M1 P0-1: 静态 import 替换 require — 避免 esbuild bundle 后 require fail
-import { PermissionConfig } from '../permissions/PermissionConfig';
 import { ChatManager } from '../chat/ChatManager';
 import { TaskExecutor } from '../task/TaskExecutor';
 import { TaskLog } from '../task/TaskLog';
@@ -31,7 +25,6 @@ import { ScheduleTaskManager } from '../task/ScheduleTask';
  * e2e goal-mode.spec.ts 把它暴露出来。
  */
 import { isExecutionMode, normalizeExecutionMode } from '../task/TaskExecutionMode';
-import { FileParser } from '../utils/FileParser';
 import { ConversationExporter } from '../utils/ConversationExporter';
 import { OpenClawGateway } from '../openclaw/OpenClawGateway';
 import { OpenClawExecutor } from '../openclaw/OpenClawExecutor';
@@ -53,6 +46,9 @@ import { registerSandboxIpc } from '../ipc/sandbox';
 import { registerInsightIpc } from '../ipc/insight';
 import { registerNovaIpc } from '../ipc/nova';
 import { registerChannelIpc } from '../ipc/channel';
+import { registerModelsIpc } from '../ipc/models';
+import { registerPermissionsIpc } from '../ipc/permissions';
+import { registerFileIpc } from '../ipc/file';
 import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
@@ -83,7 +79,6 @@ import { EmbeddingService, type EmbeddingConfig, type EmbeddingModel } from '../
 import { SkillLoader } from '../skill/SkillLoader';
 import { SelfLearner } from '../learning/SelfLearner';
 import { CrashReportCollector } from '../insight/CrashReport';
-import { FileTransferManager } from '../channel/FileTransferManager';
 import { IMMessageRouter } from '../channel/IMMessageRouter';
 import { IMPermissionManager } from '../channel/IMPermissionManager';
 // NOVA #003-C · M2 BootDirector 桥接接口(第②笔) — main.ts 把 BootDirector + SplashWindow
@@ -476,231 +471,29 @@ export class IpcServer {
     registerAppConfigIpc(this.ipcContext());
 
 
-    // ========== 模型管理 ==========
+    // ========== 模型管理（已拆到 electron/ipc/models.ts） ==========
+    registerModelsIpc(this.ipcContext());
 
-    ipcMain.handle('models:list', () => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const providers = modelManager.getAllProviders();
-        return { success: true, data: providers };
-      } catch (error) {
-        this.log.error('models:list 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:get', (_, id: string) => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const provider = modelManager.getProvider(id);
-        return { success: true, data: provider };
-      } catch (error) {
-        this.log.error('models:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:add', (_, data: any) => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const provider = modelManager.addProvider(data);
-        return { success: true, data: provider };
-      } catch (error) {
-        this.log.error('models:add 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:update', (_, id: string, updates: any) => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const provider = modelManager.updateProvider(id, updates);
-        return { success: true, data: provider };
-      } catch (error) {
-        this.log.error('models:update 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:delete', (_, id: string) => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const deleted = modelManager.deleteProvider(id);
-        return { success: true, data: deleted };
-      } catch (error) {
-        this.log.error('models:delete 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:toggle', (_, id: string, enabled: boolean) => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const result = modelManager.setProviderEnabled(id, enabled);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('models:toggle 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:test', async (_, providerId: string, modelId?: string) => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const result = await modelManager.testProvider(providerId, modelId);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('models:test 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:syncOllama', async (_, providerId: string) => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const models = await modelManager.syncOllamaModels(providerId);
-        return { success: true, data: models };
-      } catch (error) {
-        this.log.error('models:syncOllama 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:fetch', async (_, providerId: string) => {
-      try {
-        const modelManager = ModelManager.getInstance();
-        const result = await modelManager.fetchModels(providerId);
-        return result;
-      } catch (error) {
-        this.log.error('models:fetch 失败', error);
-        return { success: false, models: [], error: String(error) };
-      }
-    });
 
-    ipcMain.handle('models:getTemplates', () => {
-      try {
-        this.log.info('models:getTemplates 被调用');
-        const modelManager = ModelManager.getInstance();
-        const templates = modelManager.getTemplates();
-        this.log.info('models:getTemplates 返回', { count: templates.length });
-        return { success: true, data: templates };
-      } catch (error) {
-        this.log.error('models:getTemplates 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== 权限集管理（已拆到 electron/ipc/permissions.ts） ==========
+    registerPermissionsIpc(this.ipcContext());
 
-    // ========== 权限管理 ==========
 
-    ipcMain.handle('permissions:list', () => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const sets = permissionManager.getAllPermissionSets();
-        return { success: true, data: sets };
-      } catch (error) {
-        this.log.error('permissions:list 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('permissions:get', (_, id: string) => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const set = permissionManager.getPermissionSet(id);
-        return { success: true, data: set };
-      } catch (error) {
-        this.log.error('permissions:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('permissions:active', () => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const active = permissionManager.getActivePermissionSet();
-        return { success: true, data: active };
-      } catch (error) {
-        this.log.error('permissions:active 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('permissions:setActive', (_, id: string) => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const result = permissionManager.setActivePermissionSet(id);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('permissions:setActive 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('permissions:create', (_, data: any) => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const set = permissionManager.createPermissionSet(data);
-        return { success: true, data: set };
-      } catch (error) {
-        this.log.error('permissions:create 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('permissions:update', (_, id: string, updates: any) => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const set = permissionManager.updatePermissionSet(id, updates);
-        return { success: true, data: set };
-      } catch (error) {
-        this.log.error('permissions:update 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('permissions:updateRule', (_, setId: string, ruleId: string, updates: any) => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const rule = permissionManager.updatePermissionRule(setId, ruleId, updates);
-        return { success: true, data: rule };
-      } catch (error) {
-        this.log.error('permissions:updateRule 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('permissions:delete', (_, id: string) => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const result = permissionManager.deletePermissionSet(id);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('permissions:delete 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('permissions:duplicate', (_, id: string, newName: string) => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const set = permissionManager.duplicatePermissionSet(id, newName);
-        return { success: true, data: set };
-      } catch (error) {
-        this.log.error('permissions:duplicate 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('permissions:check', (_, request: any) => {
-      try {
-        const permissionManager = PermissionManager.getInstance();
-        const result = permissionManager.checkPermission(request);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('permissions:check 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== 聊天管理 ==========
 
@@ -1107,116 +900,14 @@ export class IpcServer {
       }
     });
 
-    // ========== 文件操作 ==========
+    // ========== 文件解析与产物打开（已拆到 electron/ipc/file.ts） ==========
+    registerFileIpc(this.ipcContext());
 
-    ipcMain.handle('file:parse', async (_, filePath: string) => {
-      try {
-        const fileParser = FileParser.getInstance();
-        const result = await fileParser.parseFile(filePath);
-        return { success: result.success, data: result.file, error: result.error, guidance: result.guidance };
-      } catch (error) {
-        this.log.error('file:parse 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('file:parseBatch', async (_, filePaths: string[]) => {
-      try {
-        const fileParser = FileParser.getInstance();
-        const results = await fileParser.parseFiles(filePaths);
-        return { success: true, data: results };
-      } catch (error) {
-        this.log.error('file:parseBatch 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('file:readClipboardImage', () => {
-      try {
-        const fileParser = FileParser.getInstance();
-        const result = fileParser.readImageFromClipboard();
-        return { success: result.success, data: { base64: result.base64 }, error: result.error };
-      } catch (error) {
-        this.log.error('file:readClipboardImage 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('file:getInfo', (_, filePath: string) => {
-      try {
-        const fileParser = FileParser.getInstance();
-        const result = fileParser.getFileInfo(filePath);
-        return { success: result.success, data: result.info, error: result.error };
-      } catch (error) {
-        this.log.error('file:getInfo 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('file:getAllowedExtensions', () => {
-      try {
-        const fileParser = FileParser.getInstance();
-        const extensions = fileParser.getAllowedExtensions();
-        return { success: true, data: extensions };
-      } catch (error) {
-        this.log.error('file:getAllowedExtensions 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    // ========== 成品文件打开 / 定位 ==========
-    // 渲染层只能传路径字符串；这里做真实路径解析 + 目录白名单 + 文件类型校验。
-    // 白名单只放 agent 产物目录与下载目录，符号链接也会先 realpath 再校验，逃不出去。
-    const resolveArtifact = (filePath: unknown): string | null => {
-      if (typeof filePath !== 'string' || !filePath.trim()) return null;
-      let real: string;
-      try {
-        real = fs.realpathSync(path.resolve(filePath));
-      } catch {
-        return null;
-      }
-      let roots: string[];
-      try {
-        const userData = getHost().getPath('userData');
-        roots = [
-          path.resolve(userData, 'workspace'),
-          path.resolve(userData, 'sandbox'),
-          path.resolve(getHost().getPath('downloads')),
-        ];
-      } catch {
-        return null;
-      }
-      if (!roots.some(root => real === root || real.startsWith(root + path.sep))) return null;
-      try {
-        return fs.statSync(real).isFile() ? real : null;
-      } catch {
-        return null;
-      }
-    };
-
-    ipcMain.handle('file:open', async (_, filePath: string) => {
-      const resolved = resolveArtifact(filePath);
-      if (!resolved) return { success: false, error: '路径不在允许的成品目录内或文件不存在' };
-      try {
-        const failure = await shell.openPath(resolved);
-        return failure
-          ? { success: false, error: failure }
-          : { success: true, data: { path: resolved } };
-      } catch (e) {
-        return { success: false, error: String(e) };
-      }
-    });
-
-    ipcMain.handle('file:showInFolder', async (_, filePath: string) => {
-      const resolved = resolveArtifact(filePath);
-      if (!resolved) return { success: false, error: '路径不在允许的成品目录内或文件不存在' };
-      try {
-        shell.showItemInFolder(resolved);
-        return { success: true, data: { path: resolved } };
-      } catch (e) {
-        return { success: false, error: String(e) };
-      }
-    });
 
     // ========== 对话导出 ==========
 
@@ -1602,27 +1293,6 @@ export class IpcServer {
       }
     });
 
-    // ========== 权限重置 ==========
-    ipcMain.handle('permissions:reset', async () => {
-      try {
-        this.log.info('[IpcServer] permissions:reset 被调用，强制重置为无限制模式 ⚠️ (M1 P0-1)');
-        // M1 P0-1: 静态 import 替换 require (见 P0-4 d5:run 修复同源)
-        const permissionConfig = PermissionConfig.getInstance();
-        // force: true 因为这是用户主动从 UI 点 "重置" 按钮,必须执行
-        const success = permissionConfig.forceResetToPermissive({ force: true });
-        
-        if (success) {
-          this.log.info('[IpcServer] 权限重置成功');
-          return { success: true };
-        } else {
-          this.log.error('[IpcServer] 权限重置失败');
-          return { success: false, error: '权限重置失败' };
-        }
-      } catch (error) {
-        this.log.error('permissions:reset 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== Hermes 学习统计 ==========
     
@@ -1753,38 +1423,7 @@ export class IpcServer {
 
 
 
-    // P0-06 文件上传
-    ipcMain.handle('file:upload-to-im', async (_, args: {
-      platform: string
-      filePath: string
-      channelId: string
-      targetUserId: string
-      accessToken?: string
-    }) => {
-      try {
-        const mgr = FileTransferManager.getInstance()
-        const result = await mgr.uploadToIM({
-          platform: args.platform as any,
-          filePath: args.filePath,
-          channelId: args.channelId,
-          targetUserId: args.targetUserId,
-          accessToken: args.accessToken,
-        })
-        return { success: result.ok, data: result }
-      } catch (error) {
-        this.log.error('file:upload-to-im 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('file:list-supported-platforms', () => {
-      try {
-        const mgr = FileTransferManager.getInstance()
-        return { success: true, data: mgr.listSupportedPlatforms() }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
 
     // P0-04 路由规则 CRUD
     ipcMain.handle('routing:list', () => {
