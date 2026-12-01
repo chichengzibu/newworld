@@ -98,8 +98,9 @@ describe('IpcServer 拆分完整性', () => {
 
   it('IpcServer.ts 不再是巨型文件（拆分生效的量化证据）', () => {
     const lines = ipcServer.split(/\r?\n/).length
-    // 拆前 3424 行；本轮拆 3 域后应低于 3200（后续轮次继续下调）
-    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效`).toBeLessThan(3200)
+    // 拆前 3424 行；第一轮拆 3 域 → 3157；第二轮拆 skills → 2644。
+    // 这个上限只许往下调，不许上调 —— 它是"拆分不许回潮"的刻度。
+    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(2700)
   })
 
   it('ipc/types.ts 提供 IpcContext 且两处一致', () => {
@@ -108,5 +109,49 @@ describe('IpcServer 拆分完整性', () => {
     expect(t).toMatch(/export interface IpcContext/)
     expect(t).toMatch(/log:\s*LogManager/)
     expect(t).toMatch(/novaBoot:/)
+  })
+
+  /**
+   * skills 域是拆分中最大的单域（29 个 channel），且原来散在 IpcServer 的
+   * 4 个不相邻片段里（383 / 982 / 2293 / 2631 附近）。批量搬迁最容易在这里
+   * 漏掉一两块 —— 而漏掉的表现是"某个技能的按钮点了没反应"，
+   * 很难联想到是拆分造成的。所以这里把 29 个 channel 名逐个钉死。
+   */
+  it('skills 域 29 个 channel 一个都不能少', () => {
+    const src = readFileSync(join(ipcDir, 'skills.ts'), 'utf8')
+    const expected = [
+      'skills:list', 'skills:runUtilityTrial',
+      'skills:hub:search', 'skills:hub:recommend', 'skills:hub:refresh',
+      'skills:hub:sources:list', 'skills:hub:sources:add', 'skills:hub:sources:remove',
+      'skills:hub:preview', 'skills:hub:install',
+      'skills:trialGuidance', 'skills:judgeTrust',
+      'skills:getEffectiveness', 'skills:getUtility',
+      'skills:addCustomDir', 'skills:removeCustomDir', 'skills:getCustomDirs',
+      'skills:getDirectoryPreview', 'skills:getStorageInfo',
+      'skills:remove', 'skills:toggle', 'skills:reload',
+      'skills:importFile', 'skills:importUrl', 'skills:importZip', 'skills:importFolder',
+      'skills:merge-candidates', 'skills:perform-merge',
+      'skills:clawhub:registry:list',
+    ]
+    const actual = new Set(channelsIn(src))
+    const missing = expected.filter((c) => !actual.has(c))
+    expect(missing, `skills 域缺少 channel：${missing.join(', ')}`).toEqual([])
+    expect(actual.size, 'skills 域 channel 数应恰好 29').toBe(29)
+  })
+
+  /**
+   * learning:* / insight:* 曾物理夹在 skills 代码中间。搬迁时必须留下，
+   * 不能顺手带走 —— 它们属于各自领域。
+   */
+  it('夹在 skills 中间的 learning/insight 通道没有被误搬', () => {
+    const skillsSrc = readFileSync(join(ipcDir, 'skills.ts'), 'utf8')
+    const inSkills = channelsIn(skillsSrc).filter((c) => c.startsWith('learning:') || c.startsWith('insight:'))
+    expect(inSkills, `这些通道不该出现在 skills 域：${inSkills.join(', ')}`).toEqual([])
+
+    // 它们必须还在 IpcServer 里
+    const all = new Set(channelsIn(ipcServer))
+    for (const c of ['learning:recordAcceptance', 'learning:getAcceptance', 'insight:setPricing', 'insight:getPricing']) {
+      expect(all.has(c), `${c} 在拆分中丢失了`).toBe(true)
+    }
   })
 })
