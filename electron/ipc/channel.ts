@@ -15,6 +15,7 @@ import { ipcMain } from 'electron'
 import { ChannelRouter } from '../channel/ChannelRouter'
 import { IMMessageStore } from '../channel/IMMessageStore'
 import { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
+import { IMPermissionManager } from '../channel/IMPermissionManager'
 import type { IpcContext } from './types'
 
 export function registerChannelIpc(ctx: IpcContext): void {
@@ -123,4 +124,76 @@ export function registerChannelIpc(ctx: IpcContext): void {
         return { success: false, error: String(error) };
       }
     });
+
+  // ---------- IM 用户授权（permission:*，5 个）----------
+  // 注意：这是 permission:*（单数），与 permissions:*（复数，权限集 CRUD）
+  // 是完全不同的两套东西。此处管的是"某个 IM 用户能不能用 bot"，
+  // 那套管的是"agent 能用哪些工具/路径"。
+      // P0-05 权限 CRUD(IM 真连通:此前调不存在的 listRules → 恒返回 [])
+      ipcMain.handle('permission:list', () => {
+        try {
+          const all = IMPermissionManager.getInstance().listAll()
+          // IMPermissionManager 存 channelKind → userId[]，转成 UI 表格的行结构
+          const list = Object.entries(all).flatMap(([channel, users]) =>
+            users.map((userId) => ({
+              id: `${channel}:${userId}`,
+              subject: userId,
+              level: 'member',
+              scope: channel,
+            })),
+          )
+          return { success: true, data: list }
+        } catch (error) {
+          ctx.log.error('permission:list 失败', error)
+          return { success: false, error: String(error) }
+        }
+      })
+
+      // 真授权 / 撤权：直接影响 IMPermissionManager.isAllowed 的入站判定
+      ipcMain.handle('permission:grant', (_, args: { channelKind: string; userId: string }) => {
+        try {
+          if (!args?.channelKind || !args?.userId) {
+            return { success: false, error: 'channelKind 和 userId 必填' }
+          }
+          IMPermissionManager.getInstance().grant(args.channelKind as any, args.userId)
+          return { success: true }
+        } catch (error) {
+          return { success: false, error: String(error) }
+        }
+      })
+
+      ipcMain.handle('permission:revoke', (_, args: { channelKind: string; userId: string }) => {
+        try {
+          if (!args?.channelKind || !args?.userId) {
+            return { success: false, error: 'channelKind 和 userId 必填' }
+          }
+          const ok = IMPermissionManager.getInstance().revoke(args.channelKind as any, args.userId)
+          return { success: true, data: { revoked: ok } }
+        } catch (error) {
+          return { success: false, error: String(error) }
+        }
+      })
+
+      // P2-04 权限 JSON 导入/导出
+      ipcMain.handle('permission:export', () => {
+        try {
+          const mgr = IMPermissionManager.getInstance() as any
+          const json = typeof mgr.exportToJson === 'function' ? mgr.exportToJson() : '{}'
+          return { success: true, data: json }
+        } catch (error) {
+          ctx.log.error('permission:export 失败', error)
+          return { success: false, error: String(error) }
+        }
+      })
+
+      ipcMain.handle('permission:import', (_, args: { json: string; mode?: 'merge' | 'replace' }) => {
+        try {
+          const mgr = IMPermissionManager.getInstance() as any
+          const result = mgr.importFromJson(args.json, args.mode ?? 'replace')
+          return { success: true, data: result }
+        } catch (error) {
+          ctx.log.error('permission:import 失败', error)
+          return { success: false, error: String(error) }
+        }
+      })
 }

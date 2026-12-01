@@ -569,4 +569,23 @@ export function registerSkillsIpc(ctx: IpcContext): void {
         return { success: false, error: String(error) }
       }
     })
+
+    // ClawHub 远程仓库 (registry): 下载 + 验签 + 安装某个技能
+    ipcMain.handle(
+      'skills:clawhub:registry:install',
+      async (_, entryId: string, baseUrl?: string) => {
+        try {
+          const registry = ClawHubRegistry.getInstance()
+          const result = await registry.install(entryId, baseUrl)
+          if (result.success) {
+            const skills = SkillLoader.getInstance().getAllSkills()
+            return { success: true, skillId: result.skillId, data: skills }
+          }
+          return { success: false, error: result.error }
+        } catch (error) {
+          ctx.log.error('skills:clawhub:registry:install 失败', error)
+          return { success: false, error: String(error) }
+        }
+      },
+    )
 }

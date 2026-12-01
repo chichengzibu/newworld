@@ -4,11 +4,8 @@
 
 import { ipcMain } from 'electron';
 import { LogManager } from './LogManager';
-import { ConfigStore } from './ConfigStore';
 
 // M1 P0-1: 静态 import 替换 require — 避免 esbuild bundle 后 require fail
-import { ChatManager } from '../chat/ChatManager';
-import { TaskExecutor } from '../task/TaskExecutor';
 /**
  * 【v4.9 修】执行模式的两档判定必须是静态 import。
  *
@@ -22,18 +19,7 @@ import { TaskExecutor } from '../task/TaskExecutor';
  * e2e goal-mode.spec.ts 把它暴露出来。
  */
 import { ConversationExporter } from '../utils/ConversationExporter';
-import { OpenClawGateway } from '../openclaw/OpenClawGateway';
-import { OpenClawExecutor } from '../openclaw/OpenClawExecutor';
-import { McpManager } from '../mcp/McpManager';
-import { LlmAgentBrain } from '../agent/LlmAgentBrain';
-import type {
-  McpServerConfig,
-  McpServerStatus,
-  McpTool,
-  McpInvokeResult,
-} from '../mcp/types';
 // M1 P0-4: 静态 import runD5 (修复 d5:run 内部 require 在 bundled main.js 路径错位, qa report line 184)
-import { runD5 } from '../skill/builtin/D5RecordingToSkill';
 import { registerDialogAndBackupIpc } from '../ipc/dialog-backup';
 import { registerWindowIpc } from '../ipc/window';
 import { registerAppConfigIpc } from '../ipc/app-config';
@@ -57,6 +43,10 @@ import { registerRoutingIpc } from '../ipc/routing';
 import { registerChannelConfigIpc } from '../ipc/channel-config';
 import { registerExecutionIpc } from '../ipc/execution';
 import { registerLlmConfigIpc } from '../ipc/llm-config';
+import { registerChatIpc } from '../ipc/chat';
+import { registerMcpIpc } from '../ipc/mcp';
+import { registerOpenClawIpc } from '../ipc/openclaw';
+import { registerDemoIpc } from '../ipc/demo';
 import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
@@ -65,8 +55,6 @@ import type { IpcContext } from '../ipc/types';
  * "Cannot find module"。d5-demo 早就改成静态 import 了，这两个漏了。
  * 由 tests/unit/ipc-bundle-safety.test.ts 全面扫描兜住。
  */
-import { runD3 } from '../skill/builtin/D3RemoteCommand';
-import { runA5 } from '../skill/builtin/A5ComputerUse';
 /**
  * 【v4.9 打包安全】handler 里对**本地模块**用 `require('../xxx')` 是打包陷阱：
  * 开发期能跑，打包成 dist-electron/main.js 后相对路径不存在 → 一调就抛
@@ -76,12 +64,7 @@ import { runA5 } from '../skill/builtin/A5ComputerUse';
  * 都不反向依赖 IpcServer，无循环依赖）。守卫见 tests/unit/ipc-bundle-safety.test.ts。
  */
 import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
-import { d1SkillDefinition } from '../skill/builtin/D1ScreenshotQA';
-import { SkillContext } from '../runtime/skill/Context';
-import { ScreenVision } from '../computeruse/ScreenVision';
-import { runD2Prime } from '../skill/builtin/D2PrimeScaffold';
 import { SkillLoader } from '../skill/SkillLoader';
-import { IMPermissionManager } from '../channel/IMPermissionManager';
 // NOVA #003-C · M2 BootDirector 桥接接口(第②笔) — main.ts 把 BootDirector + SplashWindow
 //   挂到这里, 本文件两个 nova:* handler 只经接口调用, 不直接 import 业务单例,
 //   避免 IpcServer → electron 启动时序耦合。Bridge 未挂载时 handler 静默 no-op。
@@ -90,11 +73,6 @@ import { IMPermissionManager } from '../channel/IMPermissionManager';
 export type { NovaBootBridge } from '../ipc/types';
 import type { NovaBootBridge } from '../ipc/types';
 import { ClawHubRegistry } from '../skill/ClawHubRegistry';
-import type {
-  OpenClawOperationRequest,
-  OpenClawBatchRequest,
-  OpenClawPermissionCheckRequest
-} from '../types/openclaw';
 
 export class IpcServer {
   private static instance: IpcServer;
@@ -247,157 +225,20 @@ export class IpcServer {
 
 
 
-    // ========== 聊天管理 ==========
+    // ========== 会话与消息（已拆到 electron/ipc/chat.ts） ==========
+    registerChatIpc(this.ipcContext());
 
-    ipcMain.handle('chat:conversations', () => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const conversations = chatManager.getAllConversations();
-        return { success: true, data: conversations };
-      } catch (error) {
-        this.log.error('chat:conversations 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:conversation:get', (_, id: string) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const conversation = chatManager.getConversation(id);
-        return { success: true, data: conversation };
-      } catch (error) {
-        this.log.error('chat:conversation:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:conversation:create', (_, data?: any) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const conversation = chatManager.createConversation(data);
-        return { success: true, data: conversation };
-      } catch (error) {
-        this.log.error('chat:conversation:create 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:conversation:update', (_, id: string, updates: any) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const conversation = chatManager.updateConversation(id, updates);
-        return { success: true, data: conversation };
-      } catch (error) {
-        this.log.error('chat:conversation:update 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:conversation:delete', (_, id: string) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const result = chatManager.deleteConversation(id);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('chat:conversation:delete 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:conversation:archive', (_, id: string) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const conversation = chatManager.archiveConversation(id);
-        return { success: true, data: conversation };
-      } catch (error) {
-        this.log.error('chat:conversation:archive 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:conversation:pin', (_, id: string, pinned: boolean) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const conversation = chatManager.pinConversation(id, pinned);
-        return { success: true, data: conversation };
-      } catch (error) {
-        this.log.error('chat:conversation:pin 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:message:send', async (_, conversationId: string, content: string, providerId?: string, modelId?: string) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const message = await chatManager.sendMessage(conversationId, content, providerId, modelId);
-        return { success: true, data: message };
-      } catch (error) {
-        this.log.error('chat:message:send 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:message:stop', (_, conversationId: string) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        chatManager.stopGeneration(conversationId);
-        return { success: true };
-      } catch (error) {
-        this.log.error('chat:message:stop 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:message:continue', async (_, conversationId: string) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        await chatManager.continueGeneration(conversationId);
-        return { success: true };
-      } catch (error) {
-        this.log.error('chat:message:continue 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    // 获取最后使用的模型（用于新建会话时继承）
-    ipcMain.handle('chat:lastModel:get', () => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const config = (chatManager as any).config;
-        return {
-          success: true,
-          data: {
-            providerId: config.getLastProvider?.() || null,
-            modelId: config.getLastModel?.() || null
-          }
-        };
-      } catch (error) {
-        this.log.error('chat:lastModel:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('chat:settings:get', () => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const settings = chatManager.getSettings();
-        return { success: true, data: settings };
-      } catch (error) {
-        this.log.error('chat:settings:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('chat:settings:update', (_, settings: any) => {
-      try {
-        const chatManager = ChatManager.getInstance();
-        const result = chatManager.updateSettings(settings);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('chat:settings:update 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== 任务执行（已拆到 electron/ipc/task.ts） ==========
     registerTaskIpc(this.ipcContext());
@@ -412,20 +253,6 @@ export class IpcServer {
     registerExecutionIpc(this.ipcContext());
 
 
-    /**
-     * 【M1-D】用户确认执行计划 —— 渲染层确认框的确认/拒绝回传。
-     * 此前渲染层的确认弹窗是死代码(无此通道),LLM 生成步骤后立即执行。
-     * 未知 planId 一律返回失败(fail-safe)。
-     */
-    ipcMain.handle('chat:task:confirm', (_, payload: { planId: string; confirmed: boolean }) => {
-      try {
-        const ok = ChatManager.getInstance().resolveTaskConfirmation(payload?.planId, !!payload?.confirmed);
-        return { success: ok };
-      } catch (error) {
-        this.log.error('chat:task:confirm 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== 任务日志（已拆到 electron/ipc/task-log.ts） ==========
     registerTaskLogIpc(this.ipcContext());
@@ -471,364 +298,28 @@ export class IpcServer {
       }
     });
 
-    // ========== OpenClaw 核心执行引擎 ==========
-    // commit A 堵 #13: source='ui' 由入口硬编码派生 (渲染端 IPC 来源), 绝不从 request.params 读
-    // (否则外部调用者能传 params.contextKind='ui' 自我放行, 见偏差 #13)
-    ipcMain.handle('openclaw:execute', async (_, request: OpenClawOperationRequest) => {
-      try {
-        this.log.info('[IpcServer] openclaw:execute 被调用', request);
-        const gateway = OpenClawGateway.getInstance();
-        const result = await gateway.executeOperation(request, 'ui');
-        return { success: result.success, data: result };
-      } catch (error) {
-        this.log.error('openclaw:execute 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== OpenClaw 执行引擎（已拆到 electron/ipc/openclaw.ts） ==========
+    registerOpenClawIpc(this.ipcContext());
 
-    ipcMain.handle('openclaw:batch-execute', async (_, request: OpenClawBatchRequest) => {
-      try {
-        this.log.info('[IpcServer] openclaw:batch-execute 被调用');
-        const executor = OpenClawExecutor.getInstance();
-        const result = await executor.executeBatch(request);
-        return { success: result.success, data: result };
-      } catch (error) {
-        this.log.error('openclaw:batch-execute 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('openclaw:check-permission', async (_, request: OpenClawPermissionCheckRequest) => {
-      try {
-        this.log.info('[IpcServer] openclaw:check-permission 被调用', request);
-        const gateway = OpenClawGateway.getInstance();
-        const result = gateway.checkPermission(request);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('openclaw:check-permission 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('openclaw:get-audit-logs', async (_, limit?: number) => {
-      try {
-        const gateway = OpenClawGateway.getInstance();
-        const logs = gateway.getAuditLogs(limit);
-        return { success: true, data: logs };
-      } catch (error) {
-        this.log.error('openclaw:get-audit-logs 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('openclaw:health-check', async () => {
-      try {
-        this.log.info('[IpcServer] openclaw:health-check 被调用');
-        const taskExecutor = TaskExecutor.getInstance();
-        const isRunning = taskExecutor.isGatewayRunning();
-        
-        // 检查网关状态
-        const gateway = OpenClawGateway.getInstance();
-        const gatewayStatus = gateway.getStatus();
-        
-        const healthy = isRunning && gatewayStatus.state === 'running';
-        const result = {
-          healthy,
-          status: healthy ? 'running' : gatewayStatus.state,
-          version: '1.0.0',
-          timestamp: Date.now(),
-          error: healthy ? undefined : gatewayStatus.error
-        };
-        
-        this.log.info('[IpcServer] 健康检查结果', result);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('openclaw:health-check 失败', error);
-        return { 
-          success: false, 
-          error: String(error),
-          data: {
-            healthy: false,
-            status: 'failed',
-            timestamp: Date.now(),
-            error: String(error)
-          }
-        };
-      }
-    });
 
-    // ========== MCP 配置管理 ==========
-    
-    ipcMain.handle('mcp:list', () => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        const mcpServers = configStore.get('mcp.servers') || [];
-        return { success: true, data: mcpServers };
-      } catch (error) {
-        this.log.error('mcp:list 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== MCP 服务管理（已拆到 electron/ipc/mcp.ts） ==========
+    registerMcpIpc(this.ipcContext());
 
-    ipcMain.handle('mcp:add', (_, data: any) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        const mcpServers = configStore.get('mcp.servers') || [];
-        
-        // 检查名称是否已存在
-        const existingServer = mcpServers.find((server: any) => server.name === data.name);
-        if (existingServer) {
-          return { success: false, error: 'MCP Server 名称已存在' };
-        }
 
-        // 添加新服务器
-        const newServer = {
-          ...data,
-          id: `mcp_${Date.now()}`
-        };
-        mcpServers.push(newServer);
-        configStore.set('mcp.servers', mcpServers);
-        
-        this.log.info('MCP Server 添加成功', { name: data.name });
-        return { success: true, data: newServer };
-      } catch (error) {
-        this.log.error('mcp:add 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('mcp:update', (_, data: any) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        const mcpServers = configStore.get('mcp.servers') || [];
-        
-        // 查找并更新服务器
-        const index = mcpServers.findIndex((server: any) => server.name === data.name);
-        if (index === -1) {
-          return { success: false, error: 'MCP Server 不存在' };
-        }
 
-        mcpServers[index] = { ...mcpServers[index], ...data };
-        configStore.set('mcp.servers', mcpServers);
-        
-        this.log.info('MCP Server 更新成功', { name: data.name });
-        return { success: true, data: mcpServers[index] };
-      } catch (error) {
-        this.log.error('mcp:update 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('mcp:remove', (_, name: string) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        const mcpServers = configStore.get('mcp.servers') || [];
-        
-        // 查找并删除服务器
-        const index = mcpServers.findIndex((server: any) => server.name === name);
-        if (index === -1) {
-          return { success: false, error: 'MCP Server 不存在' };
-        }
 
-        mcpServers.splice(index, 1);
-        configStore.set('mcp.servers', mcpServers);
-        
-        this.log.info('MCP Server 删除成功', { name });
-        return { success: true };
-      } catch (error) {
-        this.log.error('mcp:remove 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('mcp:toggle', (_, name: string, enabled: boolean) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        const mcpServers = configStore.get('mcp.servers') || [];
-        
-        // 查找并更新服务器
-        const index = mcpServers.findIndex((server: any) => server.name === name);
-        if (index === -1) {
-          return { success: false, error: 'MCP Server 不存在' };
-        }
 
-        mcpServers[index].enabled = enabled;
-        configStore.set('mcp.servers', mcpServers);
-        
-        this.log.info('MCP Server 状态更新成功', { name, enabled });
-        return { success: true };
-      } catch (error) {
-        this.log.error('mcp:toggle 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('mcp:test', async (_, name: string) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        const mcpServers = configStore.get('mcp.servers') || [];
-        
-        // 查找服务器
-        const server = mcpServers.find((s: any) => s.name === name);
-        if (!server) {
-          return { success: false, error: 'MCP Server 不存在' };
-        }
 
-        // 测试连接 - 这里是模拟，实际项目中应该调用真正的 MCP 客户端
-        this.log.info('测试 MCP Server 连接', { name });
-        
-        // 模拟连接测试
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        
-        // 假设连接成功
-        return { success: true };
-      } catch (error) {
-        this.log.error('mcp:test 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    // ========== M1: MCP 运行时 (stdio + filesystem server PoC) ==========
-    // 启动一个 server (按 config)
-    ipcMain.handle('mcp:start-server', async (_, config: McpServerConfig) => {
-      try {
-        const mgr = McpManager.getInstance();
-        const status = await mgr.startServer(config);
-        if (status.state !== 'ready') {
-          // 启动失败 (crashed) — throw 让渲染端 catch 拿到 lastError (而不是返 success:false 假装没崩)
-          const err = new Error(
-            `MCP server "${config.name}" failed to start: ${status.lastError ?? 'unknown error'}`
-          );
-          this.log.error('mcp:start-server server not ready', err);
-          throw err;
-        }
-        // 【M3-A】server 就绪 → 工具同步进 agent,LLM 才能用上
-        try {
-          await LlmAgentBrain.getInstance().syncMcpTools();
-        } catch (e) {
-          this.log.warn('mcp:start-server 工具同步失败(非致命)', e);
-        }
-        return { success: true, data: status };
-      } catch (error) {
-        this.log.error('mcp:start-server 失败', error);
-        return { success: false, error: error instanceof Error ? error.message : String(error) };
-      }
-    });
 
-    // 停止一个 server
-    ipcMain.handle('mcp:stop-server', async (_, name: string) => {
-      try {
-        const mgr = McpManager.getInstance();
-        await mgr.stopServer(name);
-        // 【M3-A】server 停了,它提供的工具也要从 agent 工具表移除 ——
-        // 否则 LLM 会一直尝试调用一个已经死掉的工具。
-        try {
-          const removed = LlmAgentBrain.getInstance().removeMcpToolsOfServer(name);
-          if (removed > 0) this.log.info('mcp:stop-server 已移除 agent 工具', { name, removed });
-        } catch (e) {
-          this.log.warn('mcp:stop-server 工具移除失败(非致命)', e);
-        }
-        return { success: true };
-      } catch (error) {
-        this.log.error('mcp:stop-server 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    // 列出所有 server 状态
-    ipcMain.handle('mcp:list-servers', async () => {
-      try {
-        const mgr = McpManager.getInstance();
-        return { success: true, data: mgr.listServers() satisfies McpServerStatus[] };
-      } catch (error) {
-        this.log.error('mcp:list-servers 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // 列出所有 server 的所有 tools (聚合, 带 server 字段)
-    ipcMain.handle('mcp:list-tools', async () => {
-      try {
-        const mgr = McpManager.getInstance();
-        const tools = await mgr.listAllTools();
-        return { success: true, data: tools satisfies Array<McpTool & { server: string }> };
-      } catch (error) {
-        this.log.error('mcp:list-tools 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // 列出所有 server 的 tools (按 server 分组)
-    ipcMain.handle('mcp:list-tools-by-server', async () => {
-      try {
-        const mgr = McpManager.getInstance();
-        return { success: true, data: mgr.listServerTools() satisfies Record<string, McpTool[]> };
-      } catch (error) {
-        this.log.error('mcp:list-tools-by-server 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // 调用一个 tool
-    // payload: { server: string, toolName: string, args: Record<string, unknown> }
-    //        或 { qualifiedName: '<server>:<tool>', args: Record<string, unknown> }
-    ipcMain.handle('mcp:invoke', async (_, payload: {
-      server?: string;
-      toolName?: string;
-      qualifiedName?: string;
-      args?: Record<string, unknown>;
-    }) => {
-      try {
-        const mgr = McpManager.getInstance();
-        let result: McpInvokeResult;
-        if (payload.qualifiedName) {
-          result = await mgr.invokeByName(payload.qualifiedName, payload.args ?? {});
-        } else if (payload.server && payload.toolName) {
-          result = await mgr.invoke({
-            server: payload.server,
-            toolName: payload.toolName,
-            args: payload.args ?? {},
-          });
-        } else {
-          return { success: false, error: 'mcp:invoke 需要 server+toolName 或 qualifiedName' };
-        }
-        return { success: result.success, data: result, error: result.error };
-      } catch (error) {
-        this.log.error('mcp:invoke 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // 启动所有 enabled 的 server (config-driven, 给 main.ts boot 时用)
-    ipcMain.handle('mcp:start-all-enabled', async () => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        const servers = (configStore.get('mcp.servers') ?? []) as McpServerConfig[];
-        const mgr = McpManager.getInstance();
-        const results: McpServerStatus[] = [];
-        for (const cfg of servers) {
-          if (!cfg.enabled) continue;
-          const status = await mgr.startServer(cfg);
-          results.push(status);
-        }
-        return { success: true, data: results };
-      } catch (error) {
-        this.log.error('mcp:start-all-enabled 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // 停止所有 server (app 退出时用)
-    ipcMain.handle('mcp:stop-all', async () => {
-      try {
-        const mgr = McpManager.getInstance();
-        await mgr.stopAll();
-        return { success: true };
-      } catch (error) {
-        this.log.error('mcp:stop-all 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
 
 
@@ -869,96 +360,6 @@ export class IpcServer {
     // ========== IM 消息路由（已拆到 electron/ipc/routing.ts） ==========
     registerRoutingIpc(this.ipcContext());
 
-
-
-    // P0-05 权限 CRUD(IM 真连通:此前调不存在的 listRules → 恒返回 [])
-    ipcMain.handle('permission:list', () => {
-      try {
-        const all = IMPermissionManager.getInstance().listAll()
-        // IMPermissionManager 存 channelKind → userId[]，转成 UI 表格的行结构
-        const list = Object.entries(all).flatMap(([channel, users]) =>
-          users.map((userId) => ({
-            id: `${channel}:${userId}`,
-            subject: userId,
-            level: 'member',
-            scope: channel,
-          })),
-        )
-        return { success: true, data: list }
-      } catch (error) {
-        this.log.error('permission:list 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
-
-    // 真授权 / 撤权：直接影响 IMPermissionManager.isAllowed 的入站判定
-    ipcMain.handle('permission:grant', (_, args: { channelKind: string; userId: string }) => {
-      try {
-        if (!args?.channelKind || !args?.userId) {
-          return { success: false, error: 'channelKind 和 userId 必填' }
-        }
-        IMPermissionManager.getInstance().grant(args.channelKind as any, args.userId)
-        return { success: true }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
-
-    ipcMain.handle('permission:revoke', (_, args: { channelKind: string; userId: string }) => {
-      try {
-        if (!args?.channelKind || !args?.userId) {
-          return { success: false, error: 'channelKind 和 userId 必填' }
-        }
-        const ok = IMPermissionManager.getInstance().revoke(args.channelKind as any, args.userId)
-        return { success: true, data: { revoked: ok } }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
-
-    // P2-04 权限 JSON 导入/导出
-    ipcMain.handle('permission:export', () => {
-      try {
-        const mgr = IMPermissionManager.getInstance() as any
-        const json = typeof mgr.exportToJson === 'function' ? mgr.exportToJson() : '{}'
-        return { success: true, data: json }
-      } catch (error) {
-        this.log.error('permission:export 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
-
-    ipcMain.handle('permission:import', (_, args: { json: string; mode?: 'merge' | 'replace' }) => {
-      try {
-        const mgr = IMPermissionManager.getInstance() as any
-        const result = mgr.importFromJson(args.json, args.mode ?? 'replace')
-        return { success: true, data: result }
-      } catch (error) {
-        this.log.error('permission:import 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
-
-
-    // ClawHub 远程仓库 (registry): 下载 + 验签 + 安装某个技能
-    ipcMain.handle(
-      'skills:clawhub:registry:install',
-      async (_, entryId: string, baseUrl?: string) => {
-        try {
-          const registry = ClawHubRegistry.getInstance()
-          const result = await registry.install(entryId, baseUrl)
-          if (result.success) {
-            const skills = SkillLoader.getInstance().getAllSkills()
-            return { success: true, skillId: result.skillId, data: skills }
-          }
-          return { success: false, error: result.error }
-        } catch (error) {
-          this.log.error('skills:clawhub:registry:install 失败', error)
-          return { success: false, error: String(error) }
-        }
-      },
-    )
-
     // ========== 模型评分与用量（已拆到 electron/ipc/model-usage.ts） ==========
     registerModelUsageIpc(this.ipcContext());
 
@@ -981,17 +382,8 @@ export class IpcServer {
 
     // ========== Insight 能力域 (W3 新增) ==========
 
-    // ============ W7.0.2: D5 录屏转技能 IPC ============
-    // M1 P0-4: runD5 改顶部静态 import (避免 esbuild bundle 后 require 路径失效)
-    ipcMain.handle('d5:run', async (_: any, input: { triggerPhrase: string; description?: string }) => {
-      try {
-        const result = await runD5(input)
-        return { success: true, data: result }
-      } catch (error) {
-        this.log.error('d5:run 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
+    // ========== 内置 Demo 场景（已拆到 electron/ipc/demo.ts） ==========
+    registerDemoIpc(this.ipcContext());
 
     // ========== IM 平台凭据配置（已拆到 electron/ipc/channel-config.ts） ==========
     registerChannelConfigIpc(this.ipcContext());
@@ -999,70 +391,10 @@ export class IpcServer {
 
 
 
-    // ============ W13.A: 5 demo IPC ============
-    ipcMain.handle('d1-demo:run', async (_: any, args: { question: string; imageBase64?: string }) => {
-      try {
-        const vision = ScreenVision.getInstance()
-        // 【v4.12】改用 captureOnce —— 原先 startRecording(1) + 立刻 captureFrame()
-        // 有竞态：setInterval 首帧要等 1000ms 才采，紧接着调 captureFrame 往往拿不到。
-        const frame = await vision.captureOnce()
-        if (!frame) {
-          return {
-            success: false,
-            error: '截屏失败：没有可用的屏幕源，或系统未授予屏幕录制权限',
-          }
-        }
-        const result = await d1SkillDefinition.handler(
-          { question: args.question, imageDataUrl: frame.dataUrl ?? args.imageBase64 },
-          new SkillContext({}),
-        )
-        return { success: true, data: result }
-      } catch (error) {
-        this.log.error('d1-demo:run 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('d2-prime-demo:run', async (_: any, args: { prompt: string; useWebContainer?: boolean }) => {
-      try {
-        const result = await runD2Prime(args)
-        return { success: true, data: result }
-      } catch (error) {
-        this.log.error('d2-prime-demo:run 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('d3-demo:run', async (_: any, args: { userMessage: string; userId: string; channelId: string }) => {
-      try {
-        const result = await runD3(args)
-        return { success: true, data: result }
-      } catch (error) {
-        this.log.error('d3-demo:run 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('d5-demo:run', async (_: any, args: { triggerPhrase: string; description?: string }) => {
-      try {
-        // M1 P0-4: 同上, 顶部静态 import 替换 require
-        const result = await runD5(args)
-        return { success: true, data: result }
-      } catch (error) {
-        this.log.error('d5-demo:run 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    ipcMain.handle('a5-demo:run', async (_: any, args: { instruction: string; maxSteps?: number; autoExecute?: boolean }) => {
-      try {
-        const result = await runA5(args)
-        return { success: true, data: result }
-      } catch (error) {
-        this.log.error('a5-demo:run 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
     // ========== LLM Provider 配置（已拆到 electron/ipc/llm-config.ts） ==========
     registerLlmConfigIpc(this.ipcContext());

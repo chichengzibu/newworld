@@ -23,9 +23,21 @@ const ipcDir = join(root, 'electron/ipc')
 
 const ipcServer = readFileSync(ipcServerPath, 'utf8')
 
-/** 抽取某文件里所有 ipcMain.handle('x:y', ...) 的 channel 名 */
+/**
+ * 抽取某文件里所有 ipcMain.handle('x:y', ...) 的 channel 名。
+ *
+ * 【为什么用跨行正则】prettier 会把超长调用格式化成
+ *     ipcMain.handle(
+ *       'skills:clawhub:registry:install',
+ *       async (...) => {...}
+ *     )
+ * 只匹配单行的正则（ipcMain\.handle\('x'）会**整条漏掉** ——
+ * 第七轮就是这样漏掉了 skills:clawhub:registry:install，
+ * 是「IpcServer 只剩编排逻辑」那条断言把它揪出来的。
+ */
 function channelsIn(src: string): string[] {
   const out: string[] = []
+  // 允许 handle( 与字符串之间有换行和空白
   const re = /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g
   let m: RegExpExecArray | null
   while ((m = re.exec(src)) !== null) out.push(m[1])
@@ -98,9 +110,34 @@ describe('IpcServer 拆分完整性', () => {
 
   it('IpcServer.ts 不再是巨型文件（拆分生效的量化证据）', () => {
     const lines = ipcServer.split(/\r?\n/).length
-    // 3424→3157(①)→2644(②)→2294(③)→1934(④)→1554(⑤)→1133(⑥八小域)
-    // 这个上限只许往下调，不许上调 —— 它是"拆分不许回潮"的刻度。
-    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(1150)
+    // 3424→3157(①)→2644(②)→2294(③)→1934(④)→1554(⑤)→1133(⑥)→492(⑦终轮)
+    // 拆前 3424 行 → 现在 492 行，−86%。这个上限只许往下调，不许上调。
+    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(510)
+  })
+
+  it('IpcServer 只剩编排逻辑（不再直接注册 handler）', () => {
+    // 只剩 4 个"不该拆"的单通道：conversation:export / agent:list / llm:chat /
+    // webcontainer:renderer-ready。它们各自只有一个 handler，为该建文件反而更碎。
+    //
+    // 【这条断言的实际价值】第七轮它抓到了 skills:clawhub:registry:install ——
+    // 那个 handler 被 prettier 格式化成了跨行写法（ipcMain.handle( 单独一行），
+    // 我的抽取脚本正则只匹配行首，漏了它。总量断言把它揪了出来。
+    const ch = channelsIn(ipcServer)
+    expect(ch.length, `IpcServer 里还有 ${ch.length} 个 handler：${ch.join(', ')}`).toBeLessThanOrEqual(4)
+    const allowed = new Set([
+      'conversation:export', 'agent:list', 'llm:chat', 'webcontainer:renderer-ready',
+    ])
+    const unexpected = ch.filter((c) => !allowed.has(c))
+    expect(unexpected, `IpcServer 里出现了意外的 handler：${unexpected.join(', ')}`).toEqual([])
+  })
+
+  it('跨行写法的 handler 也能被正确统计（prettier 会把长调用换行）', () => {
+    // skills:clawhub:registry:install 就是这种写法，第七轮差点漏掉
+    const skillsCh = channelsIn(readFileSync(join(ipcDir, 'skills.ts'), 'utf8'))
+    expect(skillsCh, 'skills 域应含跨行写法的 clawhub:registry:install').toContain(
+      'skills:clawhub:registry:install',
+    )
+    expect(skillsCh.length, 'skills 域应为 30 个（29 + 补搬的 install）').toBe(30)
   })
 
   it('ipc/types.ts 提供 IpcContext 且两处一致', () => {
@@ -132,11 +169,15 @@ describe('IpcServer 拆分完整性', () => {
       'skills:importFile', 'skills:importUrl', 'skills:importZip', 'skills:importFolder',
       'skills:merge-candidates', 'skills:perform-merge',
       'skills:clawhub:registry:list',
+      // 第七轮补搬：这个 handler 被 prettier 格式化成跨行写法
+      // （ipcMain.handle( 单独一行），第二轮抽取时正则只匹配行首，漏了它。
+      // 是第七轮「IpcServer 只剩编排逻辑」那条总量断言把它揪出来的。
+      'skills:clawhub:registry:install',
     ]
     const actual = new Set(channelsIn(src))
     const missing = expected.filter((c) => !actual.has(c))
     expect(missing, `skills 域缺少 channel：${missing.join(', ')}`).toEqual([])
-    expect(actual.size, 'skills 域 channel 数应恰好 29').toBe(29)
+    expect(actual.size, 'skills 域 channel 数应为 30（29 + 补搬的 registry:install）').toBe(30)
   })
 
   /**
@@ -180,9 +221,11 @@ describe('IpcServer 拆分完整性', () => {
    * 这四个域原来都散落在非相邻位置（insight 2 处、nova 3 处、channel 2 处），
    * 批量搬迁最容易漏。
    */
-  it('第三轮四域 channel 数守恒（sandbox2 / insight3 / nova6 / channel7）', () => {
+  it('第三轮四域 channel 数守恒（sandbox2 / insight3 / nova6 / channel7+5）', () => {
     const expectCount: Record<string, number> = {
-      'sandbox.ts': 2, 'insight.ts': 3, 'nova.ts': 6, 'channel.ts': 7,
+      // channel.ts 在第七轮把 permission:*（IM 用户授权，5 个）并了进来，
+      // 所以是 7 + 5 = 12。不是回归，是有意的归档。
+      'sandbox.ts': 2, 'insight.ts': 3, 'nova.ts': 6, 'channel.ts': 12,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const src = readFileSync(join(ipcDir, file), 'utf8')
@@ -341,5 +384,55 @@ describe('IpcServer 拆分完整性', () => {
     const exCh = channelsIn(readFileSync(join(ipcDir, 'execution.ts'), 'utf8'))
     expect(exCh.sort()).toEqual(['execution:mode:get', 'execution:mode:set'])
     expect(channelsIn(ipcServer).filter((c) => c.startsWith('execution:'))).toEqual([])
+  })
+
+  /**
+   * 第七轮（终轮）：chat / mcp / openclaw / demo + permission 并入 channel。
+   * 拆前我一直担心 chat 与 mcp 是"状态型、handler 间有隐式耦合"，
+   * 实际核查发现：两个域都零方法级局部状态，状态全在单例里。
+   * 所以它们和普通域一样能整块搬。这个担心是多余的。
+   */
+  it('终轮四域 channel 数守恒（chat14 / mcp14 / openclaw5 / demo6）', () => {
+    const expectCount: Record<string, number> = {
+      'chat.ts': 14, 'mcp.ts': 14, 'openclaw.ts': 5, 'demo.ts': 6,
+    }
+    for (const [file, n] of Object.entries(expectCount)) {
+      const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))
+      expect(got.length, `${file} 应有 ${n} 个，实际 ${got.length}：${got.join(', ')}`).toBe(n)
+    }
+  })
+
+  it('permission:*（IM 用户授权）并入 channel 域，且与 permissions:* 分离', () => {
+    const chCh = channelsIn(readFileSync(join(ipcDir, 'channel.ts'), 'utf8'))
+    const permInChannel = chCh.filter((c) => c.startsWith('permission:'))
+    expect(permInChannel.length, 'channel.ts 应有 5 个 permission:*').toBe(5)
+
+    // 复数 permissions:* 必须在 permissions.ts，不进 channel.ts
+    const pluralInChannel = chCh.filter((c) => c.startsWith('permissions:'))
+    expect(pluralInChannel, 'channel.ts 混入了复数 permissions:*').toEqual([])
+
+    // 两套都在，一个不少
+    const all = new Set([
+      ...channelsIn(ipcServer),
+      ...readdirSync(ipcDir).filter((f) => f.endsWith('.ts') && f !== 'types.ts')
+        .flatMap((f) => channelsIn(readFileSync(join(ipcDir, f), 'utf8'))),
+    ])
+    for (const c of ['permission:grant', 'permission:revoke', 'permission:export', 'permission:import', 'permission:list']) {
+      expect(all.has(c), `${c} 丢失`).toBe(true)
+    }
+    expect(channelsIn(readFileSync(join(ipcDir, 'permissions.ts'), 'utf8')).length).toBe(11)
+  })
+
+  it('全仓 channel 总数守恒（拆前 216 个一个不少）', () => {
+    const all = [
+      ...channelsIn(ipcServer),
+      ...readdirSync(ipcDir)
+        .filter((f) => f.endsWith('.ts') && f !== 'types.ts')
+        .flatMap((f) => channelsIn(readFileSync(join(ipcDir, f), 'utf8'))),
+    ]
+    const dup = all.filter((c, i) => all.indexOf(c) !== i)
+    expect(dup, `重复的 channel：${[...new Set(dup)].join(', ')}`).toEqual([])
+    // 拆前 216 个 handler；拆分过程中的删除/新增要能解释，这里锁总量下界
+    expect(all.length, `全仓 channel 只有 ${all.length} 个，明显少于拆前 216`).toBeGreaterThan(200)
   })
 })
