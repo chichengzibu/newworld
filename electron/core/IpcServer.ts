@@ -10,7 +10,6 @@ import { LlmConfigStore } from '../llm/LlmConfigStore';
 // M1 P0-1: 静态 import 替换 require — 避免 esbuild bundle 后 require fail
 import { ChatManager } from '../chat/ChatManager';
 import { TaskExecutor } from '../task/TaskExecutor';
-import { TaskLog } from '../task/TaskLog';
 import { ScheduleTaskManager } from '../task/ScheduleTask';
 /**
  * 【v4.9 修】执行模式的两档判定必须是静态 import。
@@ -49,6 +48,10 @@ import { registerChannelIpc } from '../ipc/channel';
 import { registerModelsIpc } from '../ipc/models';
 import { registerPermissionsIpc } from '../ipc/permissions';
 import { registerFileIpc } from '../ipc/file';
+import { registerTaskIpc } from '../ipc/task';
+import { registerTaskLogIpc } from '../ipc/task-log';
+import { registerGatewayIpc } from '../ipc/gateway';
+import { registerLearningIpc } from '../ipc/learning';
 import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
@@ -77,7 +80,6 @@ import { runD2Prime } from '../skill/builtin/D2PrimeScaffold';
 import { HermesMemory } from '../hermes/HermesMemory';
 import { EmbeddingService, type EmbeddingConfig, type EmbeddingModel } from '../hermes/EmbeddingService';
 import { SkillLoader } from '../skill/SkillLoader';
-import { SelfLearner } from '../learning/SelfLearner';
 import { CrashReportCollector } from '../insight/CrashReport';
 import { IMMessageRouter } from '../channel/IMMessageRouter';
 import { IMPermissionManager } from '../channel/IMPermissionManager';
@@ -93,7 +95,6 @@ import { ClawHubRegistry } from '../skill/ClawHubRegistry';
 import { ModelRatingManager } from '../models/ModelRatingManager';
 import { ModelUsageTracker } from '../models/ModelUsageTracker';
 import type { RouteRule } from '../channel/ChannelTypes';
-import type { TaskStep, StepType, TaskStatus, StepStatus } from '../task/TaskTypes';
 import type {
   OpenClawOperationRequest,
   OpenClawBatchRequest,
@@ -149,107 +150,16 @@ export class IpcServer {
     // ========== 窗口管理（已拆到 electron/ipc/window.ts）==========
     registerWindowIpc(this.ipcContext());
 
-    // ========== 网关管理 ==========
-    
-    ipcMain.handle('gateway:start', async (_, options?: any) => {
-      try {
-        const gateway = OpenClawGateway.getInstance();
-        const result = await gateway.start(options || {});
-        return { success: result.success, error: result.error, data: gateway.getStatus() };
-      } catch (error) {
-        this.log.error('gateway:start 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== OpenClaw 网关（已拆到 electron/ipc/gateway.ts） ==========
+    registerGatewayIpc(this.ipcContext());
 
-    ipcMain.handle('gateway:stop', async () => {
-      try {
-        const gateway = OpenClawGateway.getInstance();
-        const result = await gateway.stop();
-        return { success: result.success };
-      } catch (error) {
-        this.log.error('gateway:stop 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('gateway:restart', async () => {
-      try {
-        const gateway = OpenClawGateway.getInstance();
-        const result = await gateway.restart();
-        return { success: result.success, error: result.error, data: gateway.getStatus() };
-      } catch (error) {
-        this.log.error('gateway:restart 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('gateway:status', async () => {
-      try {
-        const gateway = OpenClawGateway.getInstance();
-        return { success: true, data: gateway.getStatus() };
-      } catch (error) {
-        this.log.error('gateway:status 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    // 返回 OpenClaw HTTP 鉴权 token (供外部 partner 集成使用)
-    ipcMain.handle('gateway:auth-token', async () => {
-      try {
-        const { OpenClawServer } = await import('../openclaw/OpenClawServer');
-        const server = OpenClawServer.getInstance();
-        return { success: true, data: { token: server.getAuthToken() } };
-      } catch (error) {
-        this.log.error('gateway:auth-token 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('gateway:repair', async () => {
-      try {
-        const gateway = OpenClawGateway.getInstance();
-        const result = await gateway.repair();
-        return { success: result.success, error: result.error };
-      } catch (error) {
-        this.log.error('gateway:repair 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('gateway:logs', async () => {
-      try {
-        const gateway = OpenClawGateway.getInstance();
-        return { success: true, data: gateway.getAuditLogs() };
-      } catch (error) {
-        this.log.error('gateway:logs 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('gateway:config:get', async () => {
-      try {
-        // v2: 改用 ConfigStore 的 gateway 字段（替代已删除的 GatewayConfig 单例）
-        const configStore = ConfigStore.getInstance();
-        return { success: true, data: configStore.get('gateway') };
-      } catch (error) {
-        this.log.error('gateway:config:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('gateway:config:set', async (_, config: any) => {
-      try {
-        // v2: 改用 ConfigStore 的 gateway 字段（替代已删除的 GatewayConfig 单例）
-        const configStore = ConfigStore.getInstance();
-        const current = configStore.get('gateway') ?? {};
-        configStore.set('gateway', { ...current, ...config });
-        return { success: true };
-      } catch (error) {
-        this.log.error('gateway:config:set 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== Hermes 记忆管理 ==========
     ipcMain.handle('hermes:getMemories', async () => {
@@ -394,57 +304,9 @@ export class IpcServer {
      */
 
 
-    /**
-     * 【M4-F】上报用户接受度信号。
-     *
-     * 用户对某条助手答复的反应:点了「重新生成」= 明确不要;下一条消息含
-     * 纠正词 = 不满意;含认可词 = 满意;都没命中 = unknown(**不猜**)。
-     */
-    ipcMain.handle('learning:recordAcceptance', async (_, payload: {
-      conversationId: string; messageId: string; verdict: 'accepted' | 'rejected' | 'unknown'; reason?: string;
-    }) => {
-      try {
-        const { AcceptanceLog } = await import('../learning/AcceptanceLog');
-        const messageId = String(payload?.messageId ?? '').trim();
-        if (!messageId) return { success: false, error: 'messageId 不能为空' };
-        const verdict = payload?.verdict;
-        if (verdict !== 'accepted' && verdict !== 'rejected' && verdict !== 'unknown') {
-          return { success: false, error: 'verdict 必须是 accepted / rejected / unknown' };
-        }
-        AcceptanceLog.getInstance().recordVerdict(
-          String(payload?.conversationId ?? ''),
-          messageId,
-          verdict,
-          payload?.reason,
-        );
-        return { success: true };
-      } catch (error) {
-        this.log.error('learning:recordAcceptance 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== 学习闭环（已拆到 electron/ipc/learning.ts） ==========
+    registerLearningIpc(this.ipcContext());
 
-    /**
-     * 查接受度。
-     *   给了 skillId → 该技能的汇总
-     *   没给        → **全部技能的汇总**(界面要的是这个形态)
-     */
-    ipcMain.handle('learning:getAcceptance', async (_, skillId?: string) => {
-      try {
-        const { AcceptanceLog } = await import('../learning/AcceptanceLog');
-        const log = AcceptanceLog.getInstance();
-        if (skillId) {
-          return { success: true, data: log.skillAcceptance(skillId) };
-        }
-        // 汇总每个出现过的技能
-        const ids = new Set<string>();
-        for (const r of log.list()) for (const s of r.skills) ids.add(s);
-        return { success: true, data: [...ids].map(id => log.skillAcceptance(id)) };
-      } catch (error) {
-        this.log.error('learning:getAcceptance 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
 
 
@@ -647,98 +509,14 @@ export class IpcServer {
       }
     });
 
-    // ========== 任务执行 ==========
+    // ========== 任务执行（已拆到 electron/ipc/task.ts） ==========
+    registerTaskIpc(this.ipcContext());
 
-    ipcMain.handle('task:execute', async (_, task: any) => {
-      try {
-        this.log.info('[IpcServer] 收到任务执行请求');
 
-        // 安全反序列化，确保没有问题
-        const safeTask = JSON.parse(JSON.stringify(task));
-        this.log.info('[IpcServer] 安全序列化完成');
 
-        const taskExecutor = TaskExecutor.getInstance();
-        // commit A 堵 #13: source 由入口硬编码派生 — task:execute IPC (渲染端用户触发) → 'ui'
-        const result = await taskExecutor.executeTask(safeTask, 'ui');
 
-        // 安全序列化返回结果
-        const safeResult = JSON.parse(JSON.stringify(result));
 
-        return { success: true, data: safeResult };
-      } catch (error) {
-        this.log.error('task:execute 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('task:cancel', async (_, taskId: string) => {
-      try {
-        this.log.info(`[IpcServer] 收到任务取消请求: ${taskId}`);
-        const taskExecutor = TaskExecutor.getInstance();
-        const cancelled = taskExecutor.cancel(taskId);
-        return { success: true, data: cancelled };
-      } catch (error) {
-        this.log.error('task:cancel 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('task:executeTool', async (_, request: any) => {
-      try {
-        const taskExecutor = TaskExecutor.getInstance();
-        const result = await (taskExecutor as any).executeToolCall(request);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('task:executeTool 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('task:toolsGet', () => {
-      try {
-        const taskExecutor = TaskExecutor.getInstance();
-        const tools = taskExecutor.getAvailableTools();
-        return { success: true, data: tools };
-      } catch (error) {
-        this.log.error('task:toolsGet 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('task:gatewayCheck', () => {
-      try {
-        const taskExecutor = TaskExecutor.getInstance();
-        const isRunning = taskExecutor.isGatewayRunning();
-        return { success: true, data: isRunning };
-      } catch (error) {
-        this.log.error('task:gatewayCheck 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // ========== Phase 2: 任务预览与确认 ==========
-
-    ipcMain.handle('task:trace', (_, data: any) => {
-      try {
-        this.log.info('[IpcServer] 任务追踪事件', data);
-        return { success: true };
-      } catch (error) {
-        this.log.error('task:trace 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('task:confirm-preview', async (_, taskId: string, confirmed: boolean, editedContent?: string) => {
-      try {
-        this.log.info('[IpcServer] 收到用户确认', { taskId, confirmed, hasEditedContent: !!editedContent });
-        const chatManager = ChatManager.getInstance();
-        const result = await (chatManager as any).handleUserConfirmation(taskId, confirmed, editedContent);
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('task:confirm-preview 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== 执行模式 ==========
 
@@ -787,118 +565,15 @@ export class IpcServer {
       }
     });
 
-    // ========== 任务日志 ==========
+    // ========== 任务日志（已拆到 electron/ipc/task-log.ts） ==========
+    registerTaskLogIpc(this.ipcContext());
 
-    ipcMain.handle('task:log:get', (_, taskId: string) => {
-      try {
-        const taskLog = TaskLog.getInstance();
-        const entry = taskLog.getLog(taskId);
-        return { success: true, data: entry };
-      } catch (error) {
-        this.log.error('task:log:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('task:log:query', (_, query: any) => {
-      try {
-        const taskLog = TaskLog.getInstance();
-        const entries = taskLog.queryLogs(query);
-        return { success: true, data: entries };
-      } catch (error) {
-        this.log.error('task:log:query 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('task:log:delete', (_, taskId: string) => {
-      try {
-        const taskLog = TaskLog.getInstance();
-        const deleted = taskLog.deleteLog(taskId);
-        return { success: true, data: deleted };
-      } catch (error) {
-        this.log.error('task:log:delete 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('task:log:deleteBatch', (_, taskIds: string[]) => {
-      try {
-        const taskLog = TaskLog.getInstance();
-        const count = taskLog.deleteLogs(taskIds);
-        return { success: true, data: count };
-      } catch (error) {
-        this.log.error('task:log:deleteBatch 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('task:log:export', (_, taskId: string, format: 'json' | 'txt') => {
-      try {
-        const taskLog = TaskLog.getInstance();
-        const content = taskLog.exportLog(taskId, { format, includeSteps: true });
-        return { success: true, data: content };
-      } catch (error) {
-        this.log.error('task:log:export 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('task:log:stats', () => {
-      try {
-        const taskLog = TaskLog.getInstance();
-        const stats = taskLog.getStatistics();
-        return { success: true, data: stats };
-      } catch (error) {
-        this.log.error('task:log:stats 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('task:log:retry', async (_, taskId: string) => {
-      try {
-        const taskLog = TaskLog.getInstance();
-        const entry = taskLog.getLog(taskId);
-        if (!entry) {
-          return { success: false, error: '任务不存在' };
-        }
-
-        const taskExecutor = TaskExecutor.getInstance();
-        const task = {
-          id: `retry_${taskId}_${Date.now()}`,
-          conversationId: entry.conversationId,
-          messageId: '',
-          instruction: entry.instruction,
-          steps: entry.steps.map((s): TaskStep => ({
-            id: `step_${s.order}`,
-            order: s.order,
-            type: (s.operation || 'filesystem') as StepType,
-            description: s.description,
-            params: s.params,
-            status: 'pending' as StepStatus
-          })),
-          status: 'pending' as TaskStatus,
-          createdAt: Date.now()
-        };
-
-        const result = await taskExecutor.executeTask(task, 'ui');
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('task:log:retry 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('task:log:cancel', (_, taskId: string) => {
-      try {
-        const taskLog = TaskLog.getInstance();
-        taskLog.cancelTask(taskId, '用户取消');
-        return { success: true };
-      } catch (error) {
-        this.log.error('task:log:cancel 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== 文件解析与产物打开（已拆到 electron/ipc/file.ts） ==========
     registerFileIpc(this.ipcContext());
@@ -1294,65 +969,10 @@ export class IpcServer {
     });
 
 
-    // ========== Hermes 学习统计 ==========
-    
-    ipcMain.handle('learning:get-stats', () => {
-      try {
-        const selfLearner = SelfLearner.getInstance();
-        const stats = selfLearner.getStats();
-        return { success: true, data: stats };
-      } catch (error) {
-        this.log.error('learning:get-stats 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('learning:reset', () => {
-      try {
-        const selfLearner = SelfLearner.getInstance();
-        selfLearner.resetStats();
-        this.log.info('学习统计已重置');
-        return { success: true };
-      } catch (error) {
-        this.log.error('learning:reset 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    // ========== 技能提案管理 ==========
-    
-    ipcMain.handle('learning:save-skill-proposal', (_, proposal: any) => {
-      try {
-        const selfLearner = SelfLearner.getInstance();
-        const result = selfLearner.saveSkillFromProposal(proposal);
-        return { success: result.success, data: result };
-      } catch (error) {
-        this.log.error('learning:save-skill-proposal 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('learning:get-pending-proposal', () => {
-      try {
-        const selfLearner = SelfLearner.getInstance();
-        const proposal = selfLearner.getPendingProposal();
-        return { success: true, data: proposal };
-      } catch (error) {
-        this.log.error('learning:get-pending-proposal 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('learning:clear-pending-proposal', () => {
-      try {
-        const selfLearner = SelfLearner.getInstance();
-        selfLearner.clearPendingProposal();
-        return { success: true };
-      } catch (error) {
-        this.log.error('learning:clear-pending-proposal 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== CrashReport 收集器 (P5-T5.4) ==========
     // 让 UI 能列出 / 读取 / 清除本地 crash 报告(供"反馈问题"按钮用)

@@ -98,9 +98,9 @@ describe('IpcServer 拆分完整性', () => {
 
   it('IpcServer.ts 不再是巨型文件（拆分生效的量化证据）', () => {
     const lines = ipcServer.split(/\r?\n/).length
-    // 3424 → 3157(①) → 2644(②skills) → 2294(③四域) → 1934(④models/permissions/file)
+    // 3424 →3157(①)→2644(②skills)→2294(③四域)→1934(④models/perm/file)→1554(⑤task/gateway/learning)
     // 这个上限只许往下调，不许上调 —— 它是"拆分不许回潮"的刻度。
-    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(1950)
+    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(1570)
   })
 
   it('ipc/types.ts 提供 IpcContext 且两处一致', () => {
@@ -140,28 +140,38 @@ describe('IpcServer 拆分完整性', () => {
   })
 
   /**
-   * 夹在 skills 中间的 learning/insight 通道没有被误搬。
-   * 【v4.10 三轮后调整】insight:* 已在第三轮正式拆到 ipc/insight.ts，
-   * 所以这里改为「learning 必须还在 IpcServer，insight 必须在 insight.ts」。
+   * learning / insight 各自归位。
+   * 【v4.10 三轮后】insight 拆到 ipc/insight.ts。
+   * 【v4.10 五轮后】learning 也拆到 ipc/learning.ts。
    */
-  it('learning / insight 各自归位（第三轮拆 insight 后）', () => {
+  it('learning / insight 各自归位（第五轮拆 learning 后）', () => {
     const skillsSrc = readFileSync(join(ipcDir, 'skills.ts'), 'utf8')
     const inSkills = channelsIn(skillsSrc).filter((c) => c.startsWith('learning:') || c.startsWith('insight:'))
     expect(inSkills, `这些通道不该出现在 skills 域：${inSkills.join(', ')}`).toEqual([])
 
-    // learning 仍留在 IpcServer（尚未拆）
+    // 两个域都已独立，且都不许在 IpcServer 残留
     const all = new Set(channelsIn(ipcServer))
-    for (const c of ['learning:recordAcceptance', 'learning:getAcceptance']) {
-      expect(all.has(c), `${c} 在拆分中丢失了`).toBe(true)
+    for (const c of ['learning:recordAcceptance', 'learning:getAcceptance', 'insight:setPricing', 'insight:getPricing']) {
+      expect(all.has(c), `${c} 不该再留在 IpcServer`).toBe(false)
     }
 
-    // insight 已拆到独立域，且数量对
-    const insightSrc = readFileSync(join(ipcDir, 'insight.ts'), 'utf8')
-    const insightCh = channelsIn(insightSrc)
+    // insight 域 3 个
+    const insightCh = channelsIn(readFileSync(join(ipcDir, 'insight.ts'), 'utf8'))
     expect(insightCh.length, 'insight 域应有 3 个 channel').toBe(3)
     for (const c of ['insight:setPricing', 'insight:getPricing', 'insight:cost:today']) {
       expect(insightCh, `insight 域缺少 ${c}`).toContain(c)
-      expect(all.has(c), `${c} 在 IpcServer 里仍有残留（应只在 insight.ts）`).toBe(false)
+    }
+
+    // learning 域 7 个（本轮五拆出）
+    const learningCh = channelsIn(readFileSync(join(ipcDir, 'learning.ts'), 'utf8'))
+    expect(learningCh.length, 'learning 域应有 7 个 channel').toBe(7)
+    for (const c of [
+      'learning:recordAcceptance', 'learning:getAcceptance',
+      'learning:get-stats', 'learning:reset',
+      'learning:save-skill-proposal', 'learning:get-pending-proposal',
+      'learning:clear-pending-proposal',
+    ]) {
+      expect(learningCh, `learning 域缺少 ${c}`).toContain(c)
     }
   })
 
@@ -248,5 +258,53 @@ describe('IpcServer 拆分完整性', () => {
     const raIdx = fileSrc.search(/^(const|function) resolveArtifact/m)
     expect(raIdx).toBeGreaterThan(-1)
     expect(raIdx, 'resolveArtifact 必须在 registerFileIpc 之外（之前）声明').toBeLessThan(fnIdx)
+  })
+
+  /**
+   * 第五轮：task / task-log / gateway / learning（31 个 channel）。
+   *
+   * 本轮的三个陷阱：
+   *   ① task:log:* (8) 虽然是 task: 的子命名空间，但依赖完全不同
+   *      （TaskLog 8/10 vs TaskExecutor），拆成独立文件 task-log.ts
+   *   ② chat:task:confirm 与 execution:mode:* 物理夹在 task 段中间，
+   *      必须留下（属于 chat / 执行模式域）
+   *   ③ learning:* 原来散在两处（397 附近 + 1299 附近），要收拢
+   */
+  it('第五轮四域 channel 数守恒（task7 / tasklog8 / gateway9 / learning7）', () => {
+    const expectCount: Record<string, number> = {
+      'task.ts': 7, 'task-log.ts': 8, 'gateway.ts': 9, 'learning.ts': 7,
+    }
+    for (const [file, n] of Object.entries(expectCount)) {
+      const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))
+      expect(got.length, `${file} 应有 ${n} 个 channel，实际 ${got.length}：${got.join(', ')}`).toBe(n)
+    }
+    const leftovers = channelsIn(ipcServer).filter((c) =>
+      /^(task|gateway|learning):/.test(c),
+    )
+    expect(leftovers, `IpcServer 里仍有残留：${leftovers.join(', ')}`).toEqual([])
+  })
+
+  it('task 与 task:log 分属两个文件（依赖不同的数据通路）', () => {
+    const taskCh = channelsIn(readFileSync(join(ipcDir, 'task.ts'), 'utf8'))
+    const logCh = channelsIn(readFileSync(join(ipcDir, 'task-log.ts'), 'utf8'))
+    // task.ts 不许有 task:log:*
+    expect(taskCh.filter((c) => c.startsWith('task:log:')), 'task.ts 混入了 task:log:*').toEqual([])
+    // task-log.ts 必须全是 task:log:*
+    expect(logCh.every((c) => c.startsWith('task:log:')), 'task-log.ts 混入了非 task:log 通道').toBe(true)
+  })
+
+  it('夹在 task 段中间的 chat:task:confirm 与 execution:mode:* 没有被误搬', () => {
+    const all = new Set([
+      ...channelsIn(ipcServer),
+      ...readdirSync(ipcDir).filter((f) => f.endsWith('.ts') && f !== 'types.ts')
+        .flatMap((f) => channelsIn(readFileSync(join(ipcDir, f), 'utf8'))),
+    ])
+    for (const c of ['chat:task:confirm', 'execution:mode:get', 'execution:mode:set']) {
+      expect(all.has(c), `${c} 在拆分中丢失`).toBe(true)
+    }
+    // 且不能跑进 task 域
+    const taskSrc = readFileSync(join(ipcDir, 'task.ts'), 'utf8')
+    expect(taskSrc).not.toContain("'chat:task:confirm'")
+    expect(taskSrc).not.toContain("'execution:mode:")
   })
 })
