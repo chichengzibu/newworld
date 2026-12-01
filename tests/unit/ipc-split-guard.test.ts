@@ -98,9 +98,9 @@ describe('IpcServer 拆分完整性', () => {
 
   it('IpcServer.ts 不再是巨型文件（拆分生效的量化证据）', () => {
     const lines = ipcServer.split(/\r?\n/).length
-    // 拆前 3424 行；第一轮拆 3 域 → 3157；第二轮拆 skills → 2644。
+    // 拆前 3424 行 → 一轮 3157 → 二轮(skills) 2644 → 三轮(sandbox/insight/nova/channel) 2294。
     // 这个上限只许往下调，不许上调 —— 它是"拆分不许回潮"的刻度。
-    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(2700)
+    expect(lines, `IpcServer.ts 仍有 ${lines} 行，拆分未生效或已回潮`).toBeLessThan(2300)
   })
 
   it('ipc/types.ts 提供 IpcContext 且两处一致', () => {
@@ -140,18 +140,58 @@ describe('IpcServer 拆分完整性', () => {
   })
 
   /**
-   * learning:* / insight:* 曾物理夹在 skills 代码中间。搬迁时必须留下，
-   * 不能顺手带走 —— 它们属于各自领域。
+   * 夹在 skills 中间的 learning/insight 通道没有被误搬。
+   * 【v4.10 三轮后调整】insight:* 已在第三轮正式拆到 ipc/insight.ts，
+   * 所以这里改为「learning 必须还在 IpcServer，insight 必须在 insight.ts」。
    */
-  it('夹在 skills 中间的 learning/insight 通道没有被误搬', () => {
+  it('learning / insight 各自归位（第三轮拆 insight 后）', () => {
     const skillsSrc = readFileSync(join(ipcDir, 'skills.ts'), 'utf8')
     const inSkills = channelsIn(skillsSrc).filter((c) => c.startsWith('learning:') || c.startsWith('insight:'))
     expect(inSkills, `这些通道不该出现在 skills 域：${inSkills.join(', ')}`).toEqual([])
 
-    // 它们必须还在 IpcServer 里
+    // learning 仍留在 IpcServer（尚未拆）
     const all = new Set(channelsIn(ipcServer))
-    for (const c of ['learning:recordAcceptance', 'learning:getAcceptance', 'insight:setPricing', 'insight:getPricing']) {
+    for (const c of ['learning:recordAcceptance', 'learning:getAcceptance']) {
       expect(all.has(c), `${c} 在拆分中丢失了`).toBe(true)
     }
+
+    // insight 已拆到独立域，且数量对
+    const insightSrc = readFileSync(join(ipcDir, 'insight.ts'), 'utf8')
+    const insightCh = channelsIn(insightSrc)
+    expect(insightCh.length, 'insight 域应有 3 个 channel').toBe(3)
+    for (const c of ['insight:setPricing', 'insight:getPricing', 'insight:cost:today']) {
+      expect(insightCh, `insight 域缺少 ${c}`).toContain(c)
+      expect(all.has(c), `${c} 在 IpcServer 里仍有残留（应只在 insight.ts）`).toBe(false)
+    }
+  })
+
+  /**
+   * 第三轮拆出的四个域，channel 数量必须对得上。
+   * 这四个域原来都散落在非相邻位置（insight 2 处、nova 3 处、channel 2 处），
+   * 批量搬迁最容易漏。
+   */
+  it('第三轮四域 channel 数守恒（sandbox2 / insight3 / nova6 / channel7）', () => {
+    const expectCount: Record<string, number> = {
+      'sandbox.ts': 2, 'insight.ts': 3, 'nova.ts': 6, 'channel.ts': 7,
+    }
+    for (const [file, n] of Object.entries(expectCount)) {
+      const src = readFileSync(join(ipcDir, file), 'utf8')
+      const got = channelsIn(src)
+      expect(got.length, `${file} 应有 ${n} 个 channel，实际 ${got.length}：${got.join(', ')}`).toBe(n)
+    }
+    // 这四类前缀不应再出现在 IpcServer
+    const leftovers = channelsIn(ipcServer).filter((c) =>
+      /^(sandbox|insight|nova|channel):/.test(c),
+    )
+    expect(leftovers, `IpcServer 里仍有残留：${leftovers.join(', ')}`).toEqual([])
+  })
+
+  it('nova 域的模块级 seeded 标志不再挂在 IpcServer 上', () => {
+    // 曾经是 IpcServer 的 private static 字段，搬到 nova.ts 模块作用域
+    expect(ipcServer).not.toContain('novaSearchSeeded')
+    expect(ipcServer).not.toContain('novaVoiceSeeded')
+    const novaSrc = readFileSync(join(ipcDir, 'nova.ts'), 'utf8')
+    expect(novaSrc).toContain('let novaSearchSeeded')
+    expect(novaSrc).toContain('let novaVoiceSeeded')
   })
 })

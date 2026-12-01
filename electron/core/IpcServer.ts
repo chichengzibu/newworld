@@ -49,6 +49,10 @@ import { registerDialogAndBackupIpc } from '../ipc/dialog-backup';
 import { registerWindowIpc } from '../ipc/window';
 import { registerAppConfigIpc } from '../ipc/app-config';
 import { registerSkillsIpc } from '../ipc/skills';
+import { registerSandboxIpc } from '../ipc/sandbox';
+import { registerInsightIpc } from '../ipc/insight';
+import { registerNovaIpc } from '../ipc/nova';
+import { registerChannelIpc } from '../ipc/channel';
 import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
@@ -68,10 +72,6 @@ import { runA5 } from '../skill/builtin/A5ComputerUse';
  * 都不反向依赖 IpcServer，无循环依赖）。守卫见 tests/unit/ipc-bundle-safety.test.ts。
  */
 import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
-import { ApprovalGate } from '../sandbox/ApprovalGate';
-import { ProcessLimiter } from '../sandbox/ProcessLimiter';
-import { WorkspacePolicy } from '../sandbox/WorkspacePolicy';
-import { getInboundStatus } from '../channel/bootstrap';
 import { IMConfigStore } from '../channel/IMConfigStore';
 import { createChannelByKind } from '../channel/factory';
 import { d1SkillDefinition } from '../skill/builtin/D1ScreenshotQA';
@@ -83,7 +83,6 @@ import { EmbeddingService, type EmbeddingConfig, type EmbeddingModel } from '../
 import { SkillLoader } from '../skill/SkillLoader';
 import { SelfLearner } from '../learning/SelfLearner';
 import { CrashReportCollector } from '../insight/CrashReport';
-import { IMMessageStore } from '../channel/IMMessageStore';
 import { FileTransferManager } from '../channel/FileTransferManager';
 import { IMMessageRouter } from '../channel/IMMessageRouter';
 import { IMPermissionManager } from '../channel/IMPermissionManager';
@@ -94,8 +93,7 @@ import { IMPermissionManager } from '../channel/IMPermissionManager';
 //   以免循环依赖）。这里 re-export 保持既有 import 路径不变。
 export type { NovaBootBridge } from '../ipc/types';
 import type { NovaBootBridge } from '../ipc/types';
-import { ChannelRouter } from '../channel/ChannelRouter';
-import { refreshChannels, getTelegramPollerStatus } from '../channel/bootstrap';
+import { refreshChannels } from '../channel/bootstrap';
 import { ClawHubRegistry } from '../skill/ClawHubRegistry';
 import { ModelRatingManager } from '../models/ModelRatingManager';
 import { ModelUsageTracker } from '../models/ModelUsageTracker';
@@ -120,14 +118,6 @@ export class IpcServer {
   public setNovaBootBootBridge(bridge: NovaBootBridge | null): void { this.novaBoot = bridge; }
   get novaBootBridge(): NovaBootBridge | null { return this.novaBoot; }
 
-  // ========== NOVA #004-B · M3 — nova:search 接线(第②笔) ==========
-  // provider 单例只注册一次(进程级; 测试内各 fork 独立, 无跨测试污染)
-  private static novaSearchSeeded = false;
-
-  // ========== NOVA #005-B · M4 — nova:voice 接线(第②笔) ==========
-  // settings 持久化往返只发生一次(进程级 ConfigStore 单例注入; 避免重复 fs 写);
-  // 单测隔离由 vitest pool:forks 天然保证。
-  private static novaVoiceSeeded = false;
 
   public static getInstance(): IpcServer {
     if (!IpcServer.instance) {
@@ -388,39 +378,9 @@ export class IpcServer {
      * 此前 SkillEffectivenessTracker 收集了调用与成败,但【零读取方】——
      * 数据进了 skill-stats.json 就再没人看过。本通道是它的第一个读取方。
      */
-    /**
-     * 【M4-H】设置模型定价 —— 让用户能给自己用的模型配价。
-     * 没有这一步,不在默认表里的模型查表落空 → 成本恒 0 却看不出原因。
-     */
-    ipcMain.handle('insight:setPricing', async (_, payload: { model: string; inputPer1kUsd: number; outputPer1kUsd: number }) => {
-      try {
-        const { CostTracker } = await import('../insight/CostTracker');
-        const model = String(payload?.model ?? '').trim();
-        if (!model) return { success: false, error: '模型名不能为空' };
-        const inputPer1kUsd = Number(payload?.inputPer1kUsd);
-        const outputPer1kUsd = Number(payload?.outputPer1kUsd);
-        if (!Number.isFinite(inputPer1kUsd) || !Number.isFinite(outputPer1kUsd) || inputPer1kUsd < 0 || outputPer1kUsd < 0) {
-          return { success: false, error: '单价必须是非负数(每 1k token 的美元价)' };
-        }
-        const tracker = CostTracker.getInstance();
-        tracker.setPricing(model, { inputPer1kUsd, outputPer1kUsd });
-        return { success: true, data: { model, inputPer1kUsd, outputPer1kUsd } };
-      } catch (error) {
-        this.log.error('insight:setPricing 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== 成本洞察（已拆到 electron/ipc/insight.ts） ==========
+    registerInsightIpc(this.ipcContext());
 
-    /** 列出已知定价(默认表 + 用户自定义) */
-    ipcMain.handle('insight:getPricing', async () => {
-      try {
-        const { CostTracker } = await import('../insight/CostTracker');
-        return { success: true, data: CostTracker.getInstance().listPricing() };
-      } catch (error) {
-        this.log.error('insight:getPricing 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
 
 
@@ -501,140 +461,12 @@ export class IpcServer {
 
 
 
-    // ========== NOVA #003-C · M2 — BootDirector handshake (第②笔) ==========
-    // 命名空间 nova:* (与既有 webcontainer:renderer-ready 命名空间分属, 不冲突)
-    //   交叉引用: electron/preload.ts:1228 webcontainer.notifyRendererReady → 'webcontainer:renderer-ready'
-    //   本处只追加 nova:renderer-ready(真就绪握手), 零改动既有语义
-    //   nova:boot-event 走 main→splash 推(SplashWindow.pushBootLog), 不经 ipcMain
-    //   旧 nova:boot-skip 已随"跳过"入口一并移除
-    //
-    ipcMain.handle('nova:renderer-ready', async () => {
-      try {
-        this.novaBoot?.markRendererReady();
-        return { success: true };
-      } catch (error) {
-        return { success: false, error: String(error as Error) };
-      }
-    });
+    // ========== Nova 握手/搜索/语音（已拆到 electron/ipc/nova.ts） ==========
+    registerNovaIpc(this.ipcContext());
 
-    // ========== NOVA #004-B · M3 — 联网搜索 (第②笔, 追加式; NovaBootBridge 零改) ==========
-    // 命名空间 nova:* 续段; 与 nova:renderer-ready (M2) 同命名空间分属。
-    // 红线: 不进 commandDecide / 安全确认链(稿 F3 §2 结论); 端点域名硬编码在 provider 内。
-    // 动态 import(对齐本文件 llm-config:test / llm:chat 段的 await import 既有惯例)。
-    // 单例注册只发生一次(static 标志); 单测隔离由 vitest pool:forks 天然保证。
-    ipcMain.handle('nova:search', async (_: unknown, args: { query: string; count?: number; locale?: string }) => {
-      type NovaSearchModule = typeof import('../core/search');
-      let mod: NovaSearchModule;
-      try {
-        mod = await import('../core/search');
-      } catch (error) {
-        return { success: false, error: String(error) };
-      }
-      const { SearchRegistry, DuckDuckGoHtmlProvider, SearchError, DEFAULT_TIMEOUT_MS } = mod;
-      if (!IpcServer.novaSearchSeeded) {
-        SearchRegistry.getInstance().register(new DuckDuckGoHtmlProvider());
-        IpcServer.novaSearchSeeded = true;
-      }
-      const provider = SearchRegistry.getInstance().default();
-      if (!provider) {
-        return { success: false, error: 'no provider registered' };
-      }
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
-      try {
-        const startedAt = Date.now();
-        const data = await provider.search({
-          query: typeof args?.query === 'string' ? args.query : '',
-          count: typeof args?.count === 'number' ? args.count : undefined,
-          locale: typeof args?.locale === 'string' ? args.locale : undefined,
-          signal: controller.signal,
-        }, globalThis.fetch);
-        return { success: true, data, elapsedMs: Date.now() - startedAt };
-      } catch (error) {
-        const code = error instanceof SearchError ? error.code : 'network';
-        return { success: false, error: String(error), code };
-      } finally {
-        clearTimeout(timer);
-      }
-    });
 
-    // ========== v4.8 — 联网搜索开关(get/set) ==========
-    // 静态 import webSearchSettings(纯 ConfigStore 读写,零 electron 依赖)。
-    ipcMain.handle('nova:search:get-settings', async () => {
-      try {
-        const { getWebSearchSettings } = await import('../llm/webSearchSettings')
-        return { success: true, data: getWebSearchSettings() }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
-    ipcMain.handle('nova:search:set-settings', async (_: unknown, patch: { enabled?: boolean }) => {
-      try {
-        const { setWebSearchEnabled, getWebSearchSettings } = await import('../llm/webSearchSettings')
-        if (typeof patch?.enabled === 'boolean') setWebSearchEnabled(patch.enabled)
-        return { success: true, data: getWebSearchSettings() }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
 
-    // ========== NOVA #005-B · M4 — nova:voice 接线 (第②笔, 追加式; NovaBootBridge/NovaSearchBridge 零改) ==========
-    // 命名空间 nova:voice:* 与 nova:* 续段; 与 nova:renderer-ready (M2) / nova:search (M3) 同命名空间分属。
-    // 红线: 不进 commandDecide / 安全确认链(稿 F3 §2); settings 持久化走既有 ConfigStore(不在本单新增 fs 通道)。
-    // 单例注册只发生一次(static 标志); 单测隔离由 vitest pool:forks 天然保证。
-    // settings 真值 key = 'nova.voice.settings'(ConfigStore 嵌套 key, 沿用 L137 路径解析);
-    // 读/写走 ConfigStore.getInstance() 直接封装。
-      type NovaVoiceSettingsPatch = Partial<{
-      enabled: boolean;
-      autoRead: boolean;
-      rate: number;
-      pitch: number;
-      volume: number;
-      }>;
-      ipcMain.handle('nova:voice:get-settings', async () => {
-      try {
-    if (!IpcServer.novaVoiceSeeded) {
-      // 首次访问: 确保 ConfigStore 拿到默认值兜底
-      const cs = ConfigStore.getInstance();
-      const cur = cs.get('nova.voice.settings');
-      if (cur === undefined) {
-        cs.set('nova.voice.settings', {
-          enabled: false,
-          autoRead: false,
-          rate: 1.0,
-          pitch: 1.0,
-          volume: 1.0,
-        });
-      }
-      IpcServer.novaVoiceSeeded = true;
-    }
-    const settings = ConfigStore.getInstance().get('nova.voice.settings');
-    return { success: true, data: settings };
-      } catch (error) {
-    return { success: false, error: String(error as Error) };
-      }
-      });
 
-      ipcMain.handle('nova:voice:set-settings', async (_: unknown, patch: NovaVoiceSettingsPatch) => {
-      try {
-    if (!patch || typeof patch !== 'object') {
-      return { success: false, error: 'patch 必填(可空对象), 非法入参' };
-    }
-    const cs = ConfigStore.getInstance();
-    const cur = cs.get('nova.voice.settings') ?? {};
-    // 字段级白名单 + 类型兜底(防 renderer 注入异常值)
-    const next: Record<string, unknown> = { ...cur };
-    if (typeof patch.enabled === 'boolean') next.enabled = patch.enabled;
-    if (typeof patch.autoRead === 'boolean') next.autoRead = patch.autoRead;
-    if (typeof patch.rate === 'number' && Number.isFinite(patch.rate)) next.rate = patch.rate;
-    if (typeof patch.pitch === 'number' && Number.isFinite(patch.pitch)) next.pitch = patch.pitch;
-    if (typeof patch.volume === 'number' && Number.isFinite(patch.volume)) next.volume = patch.volume;
-    cs.set('nova.voice.settings', next);
-    return { success: true, data: next };
-      } catch (error) {
-    return { success: false, error: String(error as Error) };
-      }
-      });
 
 
 
@@ -1914,81 +1746,12 @@ export class IpcServer {
       }
     });
 
-    // ========== Channel 能力域 (W3 新增 / IM 真连通:去掉恒假桩) ==========
-    ipcMain.handle('channel:list', async () => {
-      try {
-        const router = ChannelRouter.getInstance()
-        const metas = router.listMetadata()
-        // 真健康检查；并行 + 8s 截止，避免不可达端点拖死 UI
-        const health = await Promise.all(
-          metas.map((m) =>
-            Promise.race([
-              router.healthCheck(m.id),
-              new Promise<{ healthy: boolean; error?: string }>((resolve) =>
-                setTimeout(() => resolve({ healthy: false, error: '健康检查超时' }), 8000),
-              ),
-            ]),
-          ),
-        )
-        return {
-          success: true,
-          data: metas.map((m, i) => ({
-            id: m.id,
-            name: m.displayName,
-            kind: m.kind,
-            enabled: m.enabled,
-            healthy: health[i]?.healthy ?? false,
-            ...(health[i]?.error ? { healthError: health[i].error } : {}),
-          })),
-        }
-      } catch (error) {
-        this.log.error('channel:list 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
+    // ========== IM 通道（已拆到 electron/ipc/channel.ts） ==========
+    registerChannelIpc(this.ipcContext());
 
-    ipcMain.handle('channel:health', async (_, channelId: string) => {
-      try {
-        const health = await ChannelRouter.getInstance().healthCheck(channelId)
-        return { success: true, data: { ...health, channelId } }
-      } catch (error) {
-        this.log.error('channel:health 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    // IM 真连通:入站长轮询状态(状态页可观测,测试可断言)
-    ipcMain.handle('channel:poller-status', () => {
-      try {
-        return { success: true, data: getTelegramPollerStatus() }
-      } catch (error) {
-        return { success: false, error: String(error) }
-      }
-    })
 
-    // P0-02 状态仪表板:今日消息统计
-    ipcMain.handle('channel:message-stats', () => {
-      try {
-        const store = IMMessageStore.getInstance()
-        const stats = store.getStats()
-        return { success: true, data: stats }
-      } catch (error) {
-        this.log.error('channel:message-stats 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
-    // P0-03 消息查看器:历史拉取
-    ipcMain.handle('channel:message-history', (_, opts: { channelId?: string; limit?: number } = {}) => {
-      try {
-        const store = IMMessageStore.getInstance()
-        const messages = store.query({ channelId: opts.channelId, limit: opts.limit ?? 50 })
-        return { success: true, data: messages }
-      } catch (error) {
-        this.log.error('channel:message-history 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
     // P0-06 文件上传
     ipcMain.handle('file:upload-to-im', async (_, args: {
@@ -2209,89 +1972,12 @@ export class IpcServer {
       }
     })
 
-    ipcMain.handle('channel:send', async (_, msg: { channelId: string; to: string; text?: string; replyToId?: string }) => {
-      try {
-        if (!msg?.channelId || !msg?.to) {
-          return { success: false, error: 'channelId 和 to 必填' }
-        }
-        const router = ChannelRouter.getInstance()
-        const result = await router.send(msg.channelId, {
-          to: msg.to,
-          text: msg.text || '',
-        })
-        if (!result.ok) {
-          return { success: false, error: result.error || 'send failed' }
-        }
-        // 不编造 messageId：各通道 send() 未回报平台消息 id，只回真实已发送的目标
-        return { success: true, data: { channelId: msg.channelId, to: msg.to } }
-      } catch (error) {
-        this.log.error('channel:send 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
 
     // ========== P7 Sandbox 能力域 (W3 新增) ==========
-    /**
-     * 【M4.9】沙箱档位 / 自动审查 读写。
-     * Codex 式双闸门的用户面：档位决定"能碰什么"，自动审查决定"何时打扰"。
-     */
-    ipcMain.handle('sandbox:get-approval-config', async () => {
-      try {
-        const gate = ApprovalGate.getInstance();
-        return {
-          success: true,
-          data: {
-            tier: gate.getSandboxTier(),
-            autoReview: gate.isAutoReviewEnabled(),
-            limits: ProcessLimiter.getInstance().getLimits(),
-            workspaceDirs: WorkspacePolicy.getInstance().getConfiguredDirs(),
-            defaultProjectDir: WorkspacePolicy.getInstance().getDefaultProjectDir(),
-          },
-        };
-      } catch (error) {
-        this.log.error('sandbox:get-approval-config 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // ========== 沙箱双闸门（已拆到 electron/ipc/sandbox.ts） ==========
+    registerSandboxIpc(this.ipcContext());
 
-    ipcMain.handle('sandbox:set-approval-config', async (_, patch: { tier?: string; autoReview?: boolean; limits?: any; workspaceDirs?: string[] }) => {
-      try {
-        const gate = ApprovalGate.getInstance();
-        if (patch?.tier && ['read-only', 'workspace', 'full'].includes(patch.tier)) {
-          gate.setSandboxTier(patch.tier as any);
-        }
-        if (typeof patch?.autoReview === 'boolean') {
-          gate.setAutoReview(patch.autoReview);
-        }
-        if (patch?.limits && typeof patch.limits === 'object') {
-          ProcessLimiter.getInstance().setLimits(patch.limits);
-        }
-        if (Array.isArray(patch?.workspaceDirs)) {
-          WorkspacePolicy.getInstance().setConfiguredDirs(patch.workspaceDirs);
-        }
-        return {
-          success: true,
-          data: {
-            tier: gate.getSandboxTier(),
-            autoReview: gate.isAutoReviewEnabled(),
-            workspaceDirs: WorkspacePolicy.getInstance().getConfiguredDirs(),
-            defaultProjectDir: WorkspacePolicy.getInstance().getDefaultProjectDir(),
-          },
-        };
-      } catch (error) {
-        this.log.error('sandbox:set-approval-config 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    /** 各通道入站真实状态（供 IM 管理页显示"已连通"而不是假装） */
-    ipcMain.handle('channel:inbound-status', async () => {
-      try {
-        return { success: true, data: getInboundStatus() };
-      } catch (error) {
-        return { success: false, error: String(error) };
-      }
-    });
 
     // 注：sandbox:detect/run/preview/stop 四个纯 stub handler 已删除（零消费者，
     // 返回的是假 docker 探测/假 exitCode）。真实沙箱档位走 sandbox:get/set-approval-config，
@@ -2299,41 +1985,6 @@ export class IpcServer {
     // insight:trace:start/end 也曾返回假 span，零消费者，已删除。
 
     // ========== Insight 能力域 (W3 新增) ==========
-    /**
-     * 【M3-E】今日成本 —— 此前是**硬编码 0 的 stub**。
-     *
-     * 【为什么这是个真问题】
-     * CostTracker 一直在真实记账(agent 路径 + AgentBrain 都调 recordUsage),
-     * 而这个唯一的读出口返回 `{totalCostUsd: 0, totalTokens: 0, stub: true}` ——
-     * 也就是说:数据在,接口在,唯独读出来是假的。
-     * 用户看到"今天花了 $0.0000",会以为没花钱 —— 而钱已经花了。
-     * 假数据比没数据更危险。
-     *
-     * 现改为读 CostTracker 的真实汇总,并把分项与按模型分布一并给出
-     * (分项能区分"提示词长"还是"回答长";按模型分布依赖 M3-E 修好的真实模型名)。
-     */
-    ipcMain.handle('insight:cost:today', async () => {
-      try {
-        const { CostTracker } = await import('../insight/CostTracker');
-        const tracker = CostTracker.getInstance();
-        const today = tracker.getTodayCost();
-        return {
-          success: true,
-          data: {
-            totalCostUsd: today.totalCostUsd,
-            totalTokens: today.totalInputTokens + today.totalOutputTokens,
-            totalInputTokens: today.totalInputTokens,
-            totalOutputTokens: today.totalOutputTokens,
-            byModel: today.byModel,
-            recent: tracker.getRecentUsage(20),
-            stub: false,
-          },
-        };
-      } catch (error) {
-        this.log.error('insight:cost:today 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ============ W7.0.2: D5 录屏转技能 IPC ============
     // M1 P0-4: runD5 改顶部静态 import (避免 esbuild bundle 后 require 路径失效)
