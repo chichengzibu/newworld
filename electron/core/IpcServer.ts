@@ -2,14 +2,12 @@
  * New World - IPC服务器
  */
 
-import { ipcMain, app, dialog, shell, BrowserWindow } from 'electron';
+import { ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { getHost } from '../platform/runtime';
 import { LogManager } from './LogManager';
-import { WindowManager } from './WindowManager';
 import { ConfigStore } from './ConfigStore';
-import { BackupManager } from './BackupManager';
 import { LlmConfigStore } from '../llm/LlmConfigStore';
 
 import { ModelManager } from '../models/ModelManager';
@@ -47,6 +45,10 @@ import type {
 } from '../mcp/types';
 // M1 P0-4: 静态 import runD5 (修复 d5:run 内部 require 在 bundled main.js 路径错位, qa report line 184)
 import { runD5 } from '../skill/builtin/D5RecordingToSkill';
+import { registerDialogAndBackupIpc } from '../ipc/dialog-backup';
+import { registerWindowIpc } from '../ipc/window';
+import { registerAppConfigIpc } from '../ipc/app-config';
+import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
  * 用 `require('../skill/builtin/...')` 引本地模块，打包成 dist-electron/main.js
@@ -64,8 +66,6 @@ import { runA5 } from '../skill/builtin/A5ComputerUse';
  * 这里把 IpcServer 里所有本地 require 收敛成静态 import（已确认这些模块
  * 都不反向依赖 IpcServer，无循环依赖）。守卫见 tests/unit/ipc-bundle-safety.test.ts。
  */
-import { MiniWindow } from './MiniWindow';
-import { TrayManager } from './TrayManager';
 import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
 import { ApprovalGate } from '../sandbox/ApprovalGate';
 import { ProcessLimiter } from '../sandbox/ProcessLimiter';
@@ -90,10 +90,10 @@ import { IMPermissionManager } from '../channel/IMPermissionManager';
 // NOVA #003-C · M2 BootDirector 桥接接口(第②笔) — main.ts 把 BootDirector + SplashWindow
 //   挂到这里, 本文件两个 nova:* handler 只经接口调用, 不直接 import 业务单例,
 //   避免 IpcServer → electron 启动时序耦合。Bridge 未挂载时 handler 静默 no-op。
-export interface NovaBootBridge {
-  /** nova:renderer-ready → BootDirector.markRendererReady() */
-  markRendererReady(): void;
-}
+// 【v4.10】类型定义已移到 electron/ipc/types.ts（域模块也要用它，且不能 import 本文件
+//   以免循环依赖）。这里 re-export 保持既有 import 路径不变。
+export type { NovaBootBridge } from '../ipc/types';
+import type { NovaBootBridge } from '../ipc/types';
 import { ChannelRouter } from '../channel/ChannelRouter';
 import { refreshChannels, getTelegramPollerStatus } from '../channel/bootstrap';
 import { ClawHubRegistry } from '../skill/ClawHubRegistry';
@@ -136,6 +136,16 @@ export class IpcServer {
     return IpcServer.instance;
   }
 
+  /**
+   * 【v4.10 拆分】把本实例的依赖打包成 IpcContext，交给各域注册函数。
+   *
+   * 域模块只拿到 log 与 novaBoot 两样 —— 它们不 import IpcServer，
+   * 因此没有循环依赖，也能在单测里直接构造 ctx。
+   */
+  private ipcContext(): IpcContext {
+    return { log: this.log, novaBoot: this.novaBoot };
+  }
+
   public registerHandlers(): void {
     this.log.info('注册IPC处理器');
 
@@ -148,248 +158,11 @@ export class IpcServer {
       }
     }
 
-    // ========== 文件选择器 ==========
-    
-    ipcMain.handle('dialog:openFile', async (_, options: any) => {
-      try {
-        const result = await dialog.showOpenDialog(options);
-        return result;
-      } catch (error) {
-        this.log.error('dialog:openFile 失败', error);
-        return { canceled: true, filePaths: [] };
-      }
-    });
+    // ========== 文件选择器 + 本地备份（已拆到 electron/ipc/dialog-backup.ts）==========
+    registerDialogAndBackupIpc(this.ipcContext());
 
-    /**
-     * 【v4.6】选择工作目录 —— 单目录、必须存在（参考 Codex/WorkBuddy 的选文件夹）。
-     * 返回绝对路径；用户取消时 canceled=true。
-     */
-    ipcMain.handle('dialog:selectDirectory', async (_, options?: { title?: string; defaultPath?: string }) => {
-      try {
-        const result = await dialog.showOpenDialog({
-          title: options?.title || '选择工作目录',
-          defaultPath: options?.defaultPath,
-          properties: ['openDirectory', 'createDirectory'],
-        });
-        if (result.canceled || result.filePaths.length === 0) {
-          return { success: true, data: { canceled: true as const, path: null } };
-        }
-        return { success: true, data: { canceled: false as const, path: result.filePaths[0] } };
-      } catch (error) {
-        this.log.error('dialog:selectDirectory 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('dialog:saveFile', async (_, options: any) => {
-      try {
-        const result = await dialog.showSaveDialog({
-          title: options?.title || '保存文件',
-          defaultPath: options?.defaultPath,
-          filters: options?.filters || [{ name: '本地备份', extensions: ['zip'] }],
-          properties: ['createDirectory', 'showOverwriteConfirmation'],
-        });
-        return { canceled: result.canceled, filePath: result.filePath };
-      } catch (error) {
-        this.log.error('dialog:saveFile 失败', error);
-        return { canceled: true, filePath: undefined };
-      }
-    });
-
-    // ========== 本地备份：配置/技能导出导入（无服务器） ==========
-    ipcMain.handle('backup:create', async (_, options?: { includeApiKeys?: boolean }) => {
-      try {
-        return { success: true, data: await BackupManager.getInstance().create(options ?? {}) };
-      } catch (error) {
-        this.log.error('backup:create 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('backup:list', async () => {
-      try {
-        return { success: true, data: await BackupManager.getInstance().list() };
-      } catch (error) {
-        this.log.error('backup:list 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('backup:restore', async (_, filePath: string) => {
-      try {
-        const result = await BackupManager.getInstance().restore(filePath);
-        // 通知渲染层配置已变；监听方可自行刷新 store
-        BrowserWindow.getAllWindows().forEach(w => {
-          if (!w.isDestroyed()) w.webContents.send('backup:restored', result);
-        });
-        return { success: true, data: result };
-      } catch (error) {
-        this.log.error('backup:restore 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('backup:exportToFile', async (_, filePath: string, options?: { includeApiKeys?: boolean }) => {
-      try {
-        return { success: true, data: await BackupManager.getInstance().exportToFile(filePath, options ?? {}) };
-      } catch (error) {
-        this.log.error('backup:exportToFile 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('backup:exportSkills', async (_, filePath: string) => {
-      try {
-        return { success: true, data: await BackupManager.getInstance().exportSkills(filePath) };
-      } catch (error) {
-        this.log.error('backup:exportSkills 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // 把已有的一份备份复制到用户指定位置（不是重新生成，内容必须与列表里那份一致）
-    ipcMain.handle('backup:copy', async (_, sourcePath: string, targetPath: string) => {
-      try {
-        const backupDir = path.join(getHost().getPath('userData'), 'backups');
-        const root = fs.realpathSync(backupDir);
-        const source = fs.realpathSync(sourcePath);
-        if (source !== root && !source.startsWith(root + path.sep)) {
-          return { success: false, error: '只能导出本地备份目录内的文件' };
-        }
-        if (!fs.statSync(source).isFile()) return { success: false, error: '源不是文件' };
-        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-        fs.copyFileSync(source, targetPath);
-        return { success: true, data: { filePath: targetPath, size: fs.statSync(targetPath).size } };
-      } catch (error) {
-        this.log.error('backup:copy 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('backup:openFolder', async () => {
-      try {
-        const dir = path.join(getHost().getPath('userData'), 'backups');
-        fs.mkdirSync(dir, { recursive: true });
-        const failure = await shell.openPath(dir);
-        return failure ? { success: false, error: failure } : { success: true };
-      } catch (error) {
-        this.log.error('backup:openFolder 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // ========== 窗口管理 ==========
-    
-    ipcMain.handle('window:minimize', async () => {
-      try {
-        const windowManager = WindowManager.getInstance();
-        windowManager.minimize();
-        return { success: true };
-      } catch (error) {
-        this.log.error('window:minimize 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('window:maximize', async () => {
-      try {
-        const windowManager = WindowManager.getInstance();
-        windowManager.toggleMaximize();
-        return { success: true };
-      } catch (error) {
-        this.log.error('window:maximize 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('window:close', async () => {
-      try {
-        const windowManager = WindowManager.getInstance();
-        windowManager.close();
-        return { success: true };
-      } catch (error) {
-        this.log.error('window:close 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('window:isMaximized', async () => {
-      try {
-        const windowManager = WindowManager.getInstance();
-        const isMaximized = windowManager.isMaximized();
-        return { success: true, data: isMaximized };
-      } catch (error) {
-        this.log.error('window:isMaximized 失败', error);
-        return { success: true, data: false };
-      }
-    });
-
-    ipcMain.handle('window:setAlwaysOnTop', (_, value: boolean) => {
-      try {
-        const windowManager = WindowManager.getInstance();
-        windowManager.setAlwaysOnTop(value);
-        return { success: true };
-      } catch (error) {
-        this.log.error('window:setAlwaysOnTop 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('window:isAlwaysOnTop', () => {
-      try {
-        const windowManager = WindowManager.getInstance();
-        return { success: true, data: windowManager.isAlwaysOnTop() };
-      } catch (error) {
-        this.log.error('window:isAlwaysOnTop 失败', error);
-        return { success: true, data: false };
-      }
-    });
-
-    ipcMain.handle('window:setEdgeHide', (_, value: boolean) => {
-      try {
-        const windowManager = WindowManager.getInstance();
-        windowManager.setEdgeHideEnabled(value);
-        if (value) {
-          windowManager.setupEdgeHide();
-        }
-        return { success: true };
-      } catch (error) {
-        this.log.error('window:setEdgeHide 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('window:isEdgeHide', () => {
-      try {
-        const windowManager = WindowManager.getInstance();
-        return { success: true, data: windowManager.isEdgeHideEnabled() };
-      } catch (error) {
-        this.log.error('window:isEdgeHide 失败', error);
-        return { success: true, data: false };
-      }
-    });
-
-    ipcMain.handle('window:showMini', () => {
-      try {
-        MiniWindow.getInstance().show();
-        return { success: true };
-      } catch (error) {
-        this.log.error('window:showMini 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('window:hideToTray', () => {
-      try {
-        TrayManager.getInstance().hideMainWindow();
-        return { success: true };
-      } catch (error) {
-        this.log.error('window:hideToTray 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-
+    // ========== 窗口管理（已拆到 electron/ipc/window.ts）==========
+    registerWindowIpc(this.ipcContext());
 
     // ========== 网关管理 ==========
     
@@ -1256,49 +1029,9 @@ export class IpcServer {
       }
     });
 
-    // ========== 应用信息 ==========
-    
-    ipcMain.handle('app:version', async () => {
-      try {
-        return { success: true, data: app.getVersion() };
-      } catch (error) {
-        this.log.error('app:version 失败', error);
-        return { success: true, data: '1.0.0' };
-      }
-    });
+    // ========== 应用信息 + 通用配置（已拆到 electron/ipc/app-config.ts）==========
+    registerAppConfigIpc(this.ipcContext());
 
-    // ========== 配置管理 ==========
-    
-    ipcMain.handle('config:get', (_, key: string) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        return { success: true, data: configStore.get(key) };
-      } catch (error) {
-        this.log.error('config:get 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('config:set', (_, key: string, value: any) => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        configStore.set(key, value);
-        return { success: true };
-      } catch (error) {
-        this.log.error('config:set 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('config:getAll', () => {
-      try {
-        const configStore = ConfigStore.getInstance();
-        return { success: true, data: configStore.getAll() };
-      } catch (error) {
-        this.log.error('config:getAll 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     // ========== 模型管理 ==========
 
