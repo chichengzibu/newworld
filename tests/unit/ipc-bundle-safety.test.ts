@@ -73,24 +73,25 @@ describe('打包安全：本地模块禁止动态 require', () => {
     }
 
     /*
-     * 【已知遗留，不在本次拆分范围】
-     * 把扫描范围从 IpcServer.ts 扩到整个 electron/ 后，暴露出 8 处
-     * 拆分前就存在的动态 require。它们和 v4.9 修的那个 bug 是同一类，
-     * 但**不在 IPC 拆分的范围内**，顺手改会让这轮改动混入无关风险。
+     * 【已清零】白名单现已为空。
      *
-     * 匹配用「文件 + 模块名」，**不绑行号** —— 行号会随任何编辑变动，
-     * 绑死会让守卫变成天天误报的噪音源。
+     * 历史：第六轮把扫描范围从 IpcServer.ts 扩到整个 electron/ 时，
+     * 暴露出 8 处拆分前就存在的动态 require（GlobalShortcut ×3、
+     * main.ts、PermissionConfig ×2、A5ComputerUse、D2PrimeScaffold）。
+     * 第八轮已全部处理完：
+     *   · GlobalShortcut ×3     → 静态 import WindowManager（无循环依赖，已验证）
+     *   · main.ts ×1            → 静态 import WorkspacePolicy
+     *   · A5ComputerUse / D2Prime → 静态 import SkillRuntime
+     *   · PermissionConfig ×2   → 改用 vite define 注入的 __APP_VERSION__
+     *                             （读 JSON 数据文件，不是 JS 模块，
+     *                              静态 import 会把版本号固化进 bundle，
+     *                              改用 define 效果一致且不依赖 resolveJsonModule）
      *
-     * 处理原则：ipc/ 目录（本次拆分产物）必须绝对干净；
-     * 其余目录的白名单按「文件:模块」列出，改完一条删一条 —— 只许变短。
+     * 现在这里是**零容忍**：任何新增都会立刻失败。
+     * 如果将来真的遇到无法避免的情形（比如必须的循环依赖），
+     * 在下面加条目时必须写清楚：为什么不能用 import、验证过什么。
      */
-    const KNOWN_LEGACY: Array<[string, string]> = [
-      ['core/GlobalShortcut.ts', "require('./WindowManager')"],
-      ['main.ts', "require('./sandbox/WorkspacePolicy')"],
-      ['permissions/PermissionConfig.ts', "require('../../package.json')"],
-      ['skill/builtin/A5ComputerUse.ts', "require('../../runtime/skill/SkillRuntime')"],
-      ['skill/builtin/D2PrimeScaffold.ts', "require('../../runtime/skill/SkillRuntime')"],
-    ]
+    const KNOWN_LEGACY: Array<[string, string]> = []
     const isKnown = (o: { file: string; text: string }) =>
       KNOWN_LEGACY.some(([f, mod]) => f === o.file && o.text === mod)
 
@@ -110,12 +111,47 @@ describe('打包安全：本地模块禁止动态 require', () => {
     ).toEqual([])
   })
 
-  it('已知遗留动态 require 只减不增', () => {
-    const code = (f: string) => stripComments(readFileSync(join(electronRoot, f), 'utf8'))
-    // 这几条是上面白名单的来源，逐条断言"确实还存在"——
-    // 如果哪天修好了，这里会失败，提醒把白名单删掉（防止白名单僵化）
-    expect(code('core/GlobalShortcut.ts')).toContain("require('./WindowManager')")
-    expect(code('permissions/PermissionConfig.ts')).toContain("require('../../package.json')")
+  it('第八轮修复的六处必须保持静态 import（防止回退）', () => {
+    const code = (f: string) => readFileSync(join(electronRoot, f), 'utf8')
+
+    // ① GlobalShortcut：3 处 require('./WindowManager') → 顶部静态 import
+    //    已验证 WindowManager 不引用 GlobalShortcut，无循环依赖
+    const gs = code('core/GlobalShortcut.ts')
+    expect(gs, 'GlobalShortcut 必须静态 import WindowManager').toMatch(
+      /^import\s*\{\s*WindowManager\s*\}\s*from\s*'\.\/WindowManager'/m,
+    )
+    expect(stripComments(gs), 'GlobalShortcut 不应再有 require').not.toContain('require(')
+
+    // ② main.ts：WorkspacePolicy 静态 import
+    const main = code('main.ts')
+    expect(main, 'main.ts 必须静态 import WorkspacePolicy').toMatch(
+      /^import\s*\{\s*WorkspacePolicy\s*\}\s*from\s*'\.\/sandbox\/WorkspacePolicy'/m,
+    )
+
+    // ③ A5 / D2Prime：SkillRuntime 静态 import
+    for (const f of ['skill/builtin/A5ComputerUse.ts', 'skill/builtin/D2PrimeScaffold.ts']) {
+      expect(code(f), `${f} 必须静态 import SkillRuntime`).toMatch(
+        /^import\s*\{\s*SkillRuntime\s*\}\s*from\s*'\.\.\/\.\.\/runtime\/skill\/SkillRuntime'/m,
+      )
+    }
+
+    // ④ PermissionConfig：改用 __APP_VERSION__，且不再读 package.json
+    const pc = stripComments(code('permissions/PermissionConfig.ts'))
+    expect(pc, 'PermissionConfig 应使用 __APP_VERSION__').toContain('__APP_VERSION__')
+    expect(pc, 'PermissionConfig 不应再 require package.json').not.toContain("require('../../package.json')")
+  })
+
+  it('__APP_VERSION__ 在主进程侧有类型声明（否则 tsc 报 TS2304）', () => {
+    const dts = readFileSync(join(electronRoot, 'types/globals.d.ts'), 'utf8')
+    expect(dts).toContain('declare const __APP_VERSION__: string')
+  })
+
+  it('主进程 vite 配置必须 define __APP_VERSION__（否则运行时是未定义标识符）', () => {
+    const viteCfg = readFileSync(resolve(__dirname, '../../vite.config.mts'), 'utf8')
+    // 主进程那段 electron([{ entry: 'electron/main.ts', vite: { define: {...} } }])
+    expect(viteCfg, '主进程 vite 配置缺少 __APP_VERSION__ 注入').toMatch(
+      /__APP_VERSION__:\s*JSON\.stringify/,
+    )
   })
 
   it('执行模式的两个 helper 必须静态 import 且在 execution 域内', () => {

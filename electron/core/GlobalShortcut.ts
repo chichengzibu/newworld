@@ -10,6 +10,7 @@
 import { globalShortcut, BrowserWindow } from 'electron';
 import { LogManager } from './LogManager';
 import { ConfigStore } from './ConfigStore';
+import { WindowManager } from './WindowManager';
 import { isOhos } from '../platform/detect';
 // ============ W5.3 added (additive,不改既有 import) ============
 import { handleD1Shortcut } from '../skill/builtin/D1ScreenshotQA';
@@ -114,7 +115,6 @@ export class GlobalShortcut {
    * 切换主窗口显示/隐藏
    */
   public toggleMainWindow(): void {
-    const { WindowManager } = require('./WindowManager');
     const windowManager = WindowManager.getInstance();
     const win = windowManager.getMainWindow();
 
@@ -139,7 +139,6 @@ export class GlobalShortcut {
    * 显示主窗口
    */
   public showMainWindow(): void {
-    const { WindowManager } = require('./WindowManager');
     const windowManager = WindowManager.getInstance();
     const win = windowManager.getMainWindow();
 
@@ -153,7 +152,6 @@ export class GlobalShortcut {
    * 隐藏主窗口
    */
   public hideMainWindow(): void {
-    const { WindowManager } = require('./WindowManager');
     const windowManager = WindowManager.getInstance();
     const win = windowManager.getMainWindow();
 

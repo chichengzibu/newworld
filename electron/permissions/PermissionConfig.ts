@@ -45,14 +45,25 @@ export class PermissionConfig {
    * - prod (Setup.exe): app.getVersion() 返 4.5.0-alpha ✅
    * - dev (vite-plugin-electron): app.getVersion() 返 30.5.1 (electron version), 需 fallback
    */
+  /**
+   * 拿 app version (dev 模式 fallback 到构建期注入的 __APP_VERSION__)
+   * - prod (Setup.exe): app.getVersion() 返 4.5.0-alpha ✅
+   * - dev (vite-plugin-electron): app.getVersion() 返 30.5.1 (electron version), 需 fallback
+   *
+   * 【为什么不再 require('../../package.json')】
+   * 那是个相对路径。开发期能从源码树读到；打包成 dist-electron/main.js 后
+   * 那个路径不存在 → require 抛错 → 静默降级成 'unknown'。
+   * 现在改用 vite define 注入的 __APP_VERSION__：构建时把版本号字面量
+   * 替换进来，运行时零 IO，也不会随目录结构失效。
+   */
   private getAppVersion(): string {
     try {
       const v = getHost().getVersion();
       // dev mode 标识: 30.5.1 是 electron version, 不是 app version
       if (v && v !== '30.5.1') return v;
-      // fallback: 读 root package.json
+      // fallback: 构建期注入的版本号
       try {
-        return require('../../package.json').version;
+        return __APP_VERSION__ || v || 'unknown';
       } catch { return v || 'unknown'; }
     } catch { return 'unknown'; }
   }
@@ -115,10 +126,9 @@ export class PermissionConfig {
         let currentVersion: string;
         try { currentVersion = getHost().getVersion(); } catch { currentVersion = 'unknown'; }
         if (!currentVersion || currentVersion === '30.5.1' || /^\d+\.\d+\.\d+$/.test(currentVersion) && !currentVersion.includes('-')) {
-          // dev mode: 读 root package.json
+          // dev mode: 用构建期注入的版本号（不再 require package.json，理由见 getAppVersion）
           try {
-            const pkg = require('../../package.json');
-            currentVersion = pkg.version;
+            if (__APP_VERSION__) currentVersion = __APP_VERSION__;
           } catch { /* keep currentVersion */ }
         }
         const configVersion = parsed.version || '0.0.0';

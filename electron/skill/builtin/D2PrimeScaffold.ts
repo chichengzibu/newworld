@@ -23,6 +23,10 @@ import { SandboxLifecycle } from '../../sandbox/SandboxLifecycle'
 import { PortForwarder } from '../../sandbox/PortForwarder'
 import { WebContainerRunner } from '../../sandbox/WebContainerRunner'
 import { EventBus } from '../../runtime/bridge/EventBus'
+// 静态 import：registerD2PrimeSkill() 注册时要拿 SkillRuntime 单例。
+// 原先是方法内 require，打包后路径失效 → skill 注册不上（静默失败）。
+// 无循环依赖（SkillRuntime 不引用 skill/builtin），同类写法见 D1ScreenshotQA。
+import { SkillRuntime } from '../../runtime/skill/SkillRuntime'
 
 export const D2_PRIME_SKILL_NAME = 'd2:prime-scaffold'
 
@@ -121,7 +125,6 @@ export const d2PrimeSkillHandler = {
 
 /** W11.5 wire:由 main.ts 调用,把 D2-Prime skill 注册到 SkillRuntime */
 export function registerD2PrimeSkill(): void {
-  const { SkillRuntime } = require('../../runtime/skill/SkillRuntime')
   SkillRuntime.getInstance().register({
     name: D2_PRIME_SKILL_NAME,
     description: 'D2-Prime 项目骨架搭建(P7 旗舰)',

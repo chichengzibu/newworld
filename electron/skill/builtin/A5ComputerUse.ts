@@ -18,6 +18,11 @@ import { ComputerUseHandler, ComputerUseResult } from '../../computeruse/Compute
 import { EventBus } from '../../runtime/bridge/EventBus'
 import { ActionExecutor } from '../../computeruse/ActionExecutor'
 import { ScreenVision } from '../../computeruse/ScreenVision'
+// 静态 import：registerA5Skill() 注册时要拿 SkillRuntime 单例。
+// 原先用方法内 require，打包后相对路径失效 → skill 注册不上（静默失败）。
+// SkillRuntime 只依赖 LogManager/EventBus/Scheduler/Context/Invocation，
+// 不引用 skill/builtin，无循环依赖风险。同类写法见 D1ScreenshotQA。
+import { SkillRuntime } from '../../runtime/skill/SkillRuntime'
 
 export const A5_SKILL_NAME = 'a5:computer-use-v1'
 
@@ -83,7 +88,6 @@ export const a5SkillHandler = {
 
 /** W8.2 wire:由 main.ts 调用,把 A5 skill 注册到 SkillRuntime */
 export function registerA5Skill(): void {
-  const { SkillRuntime } = require('../../runtime/skill/SkillRuntime')
   SkillRuntime.getInstance().register({
     name: A5_SKILL_NAME,
     description: 'Computer Use v1 最小 demo',

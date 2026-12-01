@@ -42,6 +42,10 @@ import { initHost, isOhos } from './platform';
 import { BootOrchestrator } from './core/BootOrchestrator';
 import { LlmConfigStore } from './llm/LlmConfigStore';
 import { SkillLoader } from './skill/SkillLoader';
+// 静态 import：boot 阶段要用 WorkspacePolicy 建默认项目目录。
+// 原先写成方法内 require('./sandbox/WorkspacePolicy')，与 LlmAgentBrain
+// 那个 bug 同类 —— 打包后相对路径失效，默认目录就建不出来（用户首次使用无落点）。
+import { WorkspacePolicy } from './sandbox/WorkspacePolicy';
 
 // ============ 真实用户监控 (Sentry / Electron 主进程) ============
 // 主进程统一持有 Sentry client;渲染端经 preload 桥接转发事件到此上报。
@@ -123,7 +127,6 @@ app.whenReady().then(async () => {
     //     助手有固定落点（userData/project），而不是散落到进程 cwd。
     //     已选文件夹时不创建（ensureDefaultProjectDir 内部判断）。
     try {
-      const { WorkspacePolicy } = require('./sandbox/WorkspacePolicy');
       WorkspacePolicy.getInstance().ensureDefaultProjectDir();
     } catch (e) {
       log.warn('[main] 创建默认项目目录失败(非致命)', e);

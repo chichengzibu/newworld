@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
 import { precompileI18nPlugin, vueI18nRuntimeAlias } from './build/precompile-i18n'
+import { readAppVersion } from './build/app-version'
 
 // 本机环境下 vitest 入口与 runner 的 @vitest/runner 实例会分裂，导致
 // `import { describe } from 'vitest'` 注册不到 suite（裸 smoke 用例也复现）。
@@ -27,6 +28,10 @@ export default defineConfig({
   define: {
     // 【CSP 加固】启用 vue-i18n JIT 特性标志(runtime bundle 需要它注册 AST 解释器)
     __INTLIFY_JIT_COMPILATION__: JSON.stringify(true),
+    // 主进程代码（PermissionConfig 等）用了构建期注入的版本号常量，
+    // 单测走源码不经 vite 主进程构建，必须在这里补上，否则报 TS2304 / 运行时未定义。
+    __APP_VERSION__: JSON.stringify(readAppVersion()),
+    __BUILD_TIME__: JSON.stringify('test'),
   },
   test: {
     environment: 'jsdom',
