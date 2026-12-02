@@ -9,7 +9,7 @@
  *   v4.8     + web_search（联网检索）
  *   v4.11    + web_fetch（网页正文抓取）
  *   v4.14    + browser（应用内浏览器 DOM 操作）+ screen（多模态屏幕理解）
- *   v4.18    + memory_read（记忆渐进披露：按 id 取全文）
+ *   v4.18    + memory_read（记忆渐进披露：按 id 取全文）+ memory_write（记忆自编辑）
  */
 export { ReadTool, ReadToolMetadata } from './ReadTool'
 export { EditTool, EditToolMetadata } from './EditTool'
@@ -24,6 +24,7 @@ export { WebFetchTool, extractText as extractHtmlText } from './WebFetchTool'
 export { BrowserTool, BrowserToolMetadata } from './BrowserTool'
 export { ScreenTool, ScreenToolMetadata } from './ScreenTool'
 export { MemoryReadTool, MemoryReadToolMetadata } from './MemoryReadTool'
+export { MemoryWriteTool, MemoryWriteToolMetadata } from './MemoryWriteTool'
 export type { PiPiTool, ToolExecResult, ProducedArtifact } from './Tool'
 
 import { ReadTool } from './ReadTool'
@@ -39,6 +40,7 @@ import { WebFetchTool } from './WebFetchTool'
 import { BrowserTool } from './BrowserTool'
 import { ScreenTool } from './ScreenTool'
 import { MemoryReadTool } from './MemoryReadTool'
+import { MemoryWriteTool } from './MemoryWriteTool'
 import type { PiPiTool } from './Tool'
 
 /** 内置工具实例数组 — LlmAgentBrain / ToolRegistry 用
@@ -61,6 +63,7 @@ export const BUILTIN_TOOLS: PiPiTool[] = [
   new BrowserTool(),
   new ScreenTool(),
   new MemoryReadTool(),
+  new MemoryWriteTool(),
 ]
 
 /** 把 PiPiTool 列表转成 OpenAI-style LlmTool[] (LlmClient.chat.tools 字段用) */

@@ -110,6 +110,14 @@ const DEFAULT_PERMISSIONS: Record<string, ToolPermission> = {
   //   查一次记忆弹一次确认框 —— 而渐进式披露的设计前提是
   //   "模型每轮都可能读记忆"，弹确认等于把这个功能废掉。
   memory_read: 'auto',
+  // 【v4.18】memory_write 是**写**操作 —— 会让后续所有会话的上下文改变。
+  // 按项目规则（写/删 → confirm）就该是 confirm，这里不搞特殊豁免。
+  //
+  // 【为什么不给 auto】记忆自编辑刻意不加防投毒限制（见 MemoryWriteTool 头部），
+  // 那"用户知情"就是唯一的拦阻点。模型要改记忆时弹一次确认，
+  // 成本是偶尔一次点击，收益是"记忆被改写"这件事用户至少看见过。
+  // 若将来改为 auto，等于把追溯责任完全推给审计日志，需要重新评估。
+  memory_write: 'confirm',
   // 【v4.8】联网搜索是只读网络检索，无本地副作用。是否可用由 ChatInput 的
   // 「联网搜索」开关决定（开关关闭时工具根本不进入 LLM 的 tools schema），
   // 这里只需保证开关开启后不会被档位默认 'confirm' 卡住。

@@ -298,7 +298,39 @@ export class HermesMemory {
 
     this.log.info('[HermesMemory] 经验记忆已添加', item);
     return item;
+
   }
+
+  /**
+   * 修改一条已有记忆（记忆自编辑用）。
+   *
+   * 【设计取舍：不设限制】
+   * Letta 让模型自己改记忆块，第三方评估指出这有记忆投毒风险，
+   * 建议靠"精确串替换 + 只读标志 + 运行时约束"多重兜底。
+   * 本实现**不加这些限制** —— 模型可以整条改写任意记忆。
+   *
+   * 理由：记忆的价值就在于模型能修正自己记错的东西。
+   * 限制成"只能追加不能改"，等于把"记错了就永远错着"固化下来，
+   * 那比污染更糟（污染至少能被下一次改正）。
+   *
+   * 代价是承认的：一次恶意或错误的改写会直接改变后续所有会话的上下文。
+   * 所以每次改动都写审计（见 MemoryWriteTool），可追溯、可回滚。
+   * 追溯能力代替了预防限制。
+   */
+
+  /**
+   * 按 id 删除记忆（记忆自编辑用）。
+   * 与 removeByIds 的区别：这个在找不到时明确失败，而不是静默返回 0。
+   */
+  public deleteMemory(id: string): { ok: boolean; error?: string } {
+    const idx = this.memories.findIndex((m) => m.id === id)
+    if (idx < 0) return { ok: false, error: `记忆不存在：${id}` }
+    this.memories.splice(idx, 1)
+    this.saveMemories()
+    this.log.info('[HermesMemory] 记忆已被删除', { id })
+    return { ok: true }
+  }
+
 
   /**
    * 添加对话记忆
@@ -644,14 +676,32 @@ export class HermesMemory {
 
   /**
    * 更新单条记忆（供技能产出反哺记忆时刷新内容/重要性）。
+   *
+   * 【记忆自编辑的设计取舍：不设限制】
+   * Letta 让模型自己改记忆块，第三方评估指出这有记忆投毒风险，
+   * 建议靠"精确串替换 + 只读标志 + 运行时约束"多重兜底。
+   * 本实现**不加这些限制** —— 模型可以整条改写任意记忆。
+   *
+   * 理由：记忆的价值就在于模型能修正自己记错的东西。
+   * 限制成"只能追加不能改"，等于把"记错了就永远错着"固化下来，
+   * 那比污染更糟（污染至少能被下一次改正）。
+   *
+   * 代价是承认的：一次错误或恶意的改写会直接改变后续所有会话的上下文。
+   * 所以每次改动都写审计（见 MemoryWriteTool），可追溯。
+   * 追溯能力代替了预防限制。
    */
   public updateMemory(id: string, patch: Partial<Pick<MemoryItem, 'content' | 'importance' | 'tags' | 'type'>>): boolean {
     const m = this.memories.find((x) => x.id === id);
     if (!m) return false;
     if (patch.content !== undefined) m.content = patch.content;
-    if (patch.importance !== undefined) m.importance = patch.importance;
+    if (patch.importance !== undefined) {
+      // 夹到 0-100，避免越界值让排序逻辑失真
+      m.importance = Math.max(0, Math.min(100, Math.round(patch.importance)));
+    }
     if (patch.tags !== undefined) m.tags = patch.tags;
     if (patch.type !== undefined) m.type = patch.type;
+    // 被主动修改说明仍然有效，刷新时间戳，避免被遗忘规则当成陈旧条目清掉
+    m.timestamp = Date.now();
     this.saveMemories();
     return true;
   }
