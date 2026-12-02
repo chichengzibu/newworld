@@ -20,7 +20,8 @@
  *      会丢掉之前累积的所有修正
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs'
+import { readFileSync, existsSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs'
+import { writeFileAtomic } from '../core/atomicWrite'
 import { join, dirname } from 'node:path'
 import { LogManager } from '../core/LogManager'
 
@@ -210,7 +211,8 @@ export class SkillEvolver {
         revisions: [...(cur.meta.revisions ?? []), entry],
       }
 
-      writeFileSync(skillFile, `${renderFrontmatter(nextMeta)}\n${body}`, 'utf8')
+      // 原子写：技能文件是唯一副本，写到一半被强杀会让技能彻底坏掉
+      writeFileAtomic(skillFile, `${renderFrontmatter(nextMeta)}\n${body}`)
       this.log.info('[SkillEvolver] 技能已修订', {
         file: skillFile,
         from: prevRev,
@@ -271,7 +273,8 @@ export class SkillEvolver {
         updated_at: new Date().toISOString(),
         revisions: [...(cur.meta.revisions ?? []), entry],
       }
-      writeFileSync(skillFile, `${renderFrontmatter(nextMeta)}\n${parsed.body}`, 'utf8')
+      // 原子写：回滚同样是整文件覆盖，必须原子
+      writeFileAtomic(skillFile, `${renderFrontmatter(nextMeta)}\n${parsed.body}`)
       this.log.info('[SkillEvolver] 技能已回滚', { file: skillFile, to: targetHistoryFile, revision: nextRev })
       return { ok: true, revision: nextRev }
     } catch (e) {

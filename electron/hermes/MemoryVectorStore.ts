@@ -276,8 +276,20 @@ export class MemoryVectorStore {
     }
     const tmp = `${file}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8')
-    // N2 原子替换: 若目标已存在, 先删后 rename (跨平台兼容)
-    if (fs.existsSync(file)) fs.unlinkSync(file)
+    /**
+     * 【N2 原子替换 —— 修正了旧写法】
+     *
+     * 此前是：
+     *     if (fs.existsSync(file)) fs.unlinkSync(file)   // ← 危险窗口
+     *     fs.renameSync(tmp, file)
+     *
+     * 问题：unlink 与 rename 之间文件**不存在**。若此刻进程被杀/断电，
+     * 数据全丢 —— 比"就地覆盖"更糟，因为连半截内容都不剩。
+     *
+     * 实测（Windows 10 19045 / Node 20）：`fs.renameSync(tmp, existing)`
+     * 可以直接覆盖已存在目标，不需要先删。Linux/POSIX 的 rename(2) 同样如此。
+     * 所以直接 rename 才是真正的原子替换。
+     */
     fs.renameSync(tmp, file)
   }
 

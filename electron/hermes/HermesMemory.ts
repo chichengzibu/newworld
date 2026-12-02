@@ -8,6 +8,7 @@ import * as path from 'path';
 
 import { LogManager } from '../core/LogManager';
 import { ConfigStore } from '../core/ConfigStore';
+import { writeFileAtomic } from '../core/atomicWrite';
 
 export interface MemoryItem {
   id: string;
@@ -177,10 +178,10 @@ export class HermesMemory {
     
     // 初始化默认记忆文件
     if (!fs.existsSync(this.coreMemoryPath)) {
-      fs.writeFileSync(this.coreMemoryPath, '# 用户核心记忆\n\n', 'utf-8');
+      writeFileAtomic(this.coreMemoryPath, '# 用户核心记忆\n\n');
     }
     if (!fs.existsSync(this.experienceMemoryPath)) {
-      fs.writeFileSync(this.experienceMemoryPath, '# 经验记忆\n\n', 'utf-8');
+      writeFileAtomic(this.experienceMemoryPath, '# 经验记忆\n\n');
     }
   }
 
@@ -222,7 +223,7 @@ export class HermesMemory {
    */
   public updateCoreMemory(content: string): void {
     try {
-      fs.writeFileSync(this.coreMemoryPath, content, 'utf-8');
+      writeFileAtomic(this.coreMemoryPath, content);
       this.log.info('[HermesMemory] 核心记忆已更新');
     } catch (error) {
       this.log.error('[HermesMemory] 更新核心记忆失败', error);
@@ -546,7 +547,7 @@ export class HermesMemory {
       // 用户的历史经验就永久丢了，且无从恢复。
       // 现在先把旧文件存到 .backup/ 再写，保留最近 5 份。
       this.backupBeforeOverwrite(this.experienceMemoryPath)
-      fs.writeFileSync(this.experienceMemoryPath, lines.join('\n'), 'utf-8');
+      writeFileAtomic(this.experienceMemoryPath, lines.join('\n'));
       this.log.info('[HermesMemory] 经验快照已压缩重写', { before, after: kept.length });
     } catch (error) {
       this.log.error('[HermesMemory] 压缩经验快照失败', error);
@@ -663,8 +664,8 @@ export class HermesMemory {
     this.saveMemories();
     
     // 重置记忆文件
-    fs.writeFileSync(this.coreMemoryPath, '# 用户核心记忆\n\n', 'utf-8');
-    fs.writeFileSync(this.experienceMemoryPath, '# 经验记忆\n\n', 'utf-8');
+    writeFileAtomic(this.coreMemoryPath, '# 用户核心记忆\n\n');
+    writeFileAtomic(this.experienceMemoryPath, '# 经验记忆\n\n');
     
     this.log.info('[HermesMemory] 所有记忆已清空');
   }
