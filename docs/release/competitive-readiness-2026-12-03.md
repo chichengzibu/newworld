@@ -88,7 +88,7 @@
 | MCP 生命周期 | 通过：roots 授权、realpath 去重、动态更新与 `list_changed` 通知回滚、sampling 默认关闭/审计/频率/并发/输出预算、elicitation 一次性安全 UI/超时取消/schema 二次校验、三 transport 回写、progress、资源订阅/更新/目录变更、重连恢复订阅、未声明能力拒绝和配置回填；12 个 MCP 测试文件、56 passed |
 | IM 入站安全定向测试 | 通过：空白名单默认拒绝、发送者语义、token bucket 限流、时间窗重放、跨实例持久化、未来 schema 保护、写盘失败 fail-closed、容量上限与过期清理 |
 | IM 签名回调中继与候选包 TLS E2E | 通过：单测覆盖签名/篡改/撤销、轮换宽限、并发防重放、配置损坏失败关闭、来源限流和并发投递上限；候选包内真实 Electron E2E 另用自签证书完成 HTTPS 签名 `202`、重复 nonce `409`、明文降级拒绝和证书/私钥路径不回传 |
-| 学习收益受控基准 | 通过：本地 `qwen3.5:9b`，12 个独立任务配对，带技能 8/12、不带技能 0/12；McNemar p=0.0078 |
+| 学习收益受控基准 | 历史通过（2026-12-03 工件）：本地 `qwen3.5:9b`，12 个独立任务配对，带技能 8/12、不带技能 0/12；McNemar p=0.0078。**当前构建不可复现（2026-12-10 调查）**：r1 4/12、p=0.125（insufficient_data），严格重复聚合 0/12（neutral），综合分差三次运行一致为正（+47.2%/+44.4%/+38.9%）。混淆源：ollama 引擎在工件生成约 54 分钟后更新；内核重写（846c1cf）新增原生 Ollama 路由并显式 think:false（工件时代走 /v1，thinking 随引擎默认）。不得再引用 8/12 作为当前构建证据，详见 2.17.1 |
 | 公测固定任务基准 | 通过：`public-beta-capability-v1` 共 60 项，52 项 Vitest + 8 项真实 Electron E2E；60 passed、0 failed、0 skipped、0 missing，非安全任务和安全关键任务通过率均为 100%。六类各 10 项：Office、文件、浏览器、MCP、远程、恢复。`REMOTE-08` 已绑定候选包真实 HTTPS 签名投递。证据：`docs/release/public-beta-benchmark.json` |
 | 长稳采样器 smoke | 通过但不是 8 小时证据：当前新包运行 61.232 秒、12 次采样、路由循环和 IPC 探测；0 pageerror、0 console error、0 renderer crash，峰值 working set 662,788 KiB。证据：`.tmp-build-logs/soak-smoke-final.json`；`eligibleForEightHourGate=false` |
 | 8 小时长稳 | 通过：28,802.769 秒 / 480 次采样，0 pageerror、0 console error、0 renderer crash、无不可恢复退出；峰值 working set 672,788 KiB、平均 580,621 KiB；`passed=true`、`eligibleForEightHourGate=true`。证据：`.tmp-build-logs/soak-8h.json`。前两轮分别因主窗口被外部关闭（应用按 window-all-closed 正常退出，无崩溃记录）和测试进程随会话被回收而中断，均非应用缺陷，证据保留为 `soak-8h-attempt1-*` / `soak-8h-attempt2-*` |
@@ -459,6 +459,29 @@ server→client sampling 另有独立请求边界：默认关闭；开启后忽�
 | 证据 | `docs/release/learning-benefit-benchmark.json` |
 
 该证据说明当前生产链路能够真实加载技能，并让模型按技能中的未知策略完成输出；它也顺带修复了对照实验在默认空模型 provider 下产生假 0 差异的问题。证据边界仍然明确：只覆盖一个本地 9B 模型、每个任务一次、技能策略遵循这一窄任务族，不能据此证明长期记忆、真向量检索、失败归因、技能自改进、视觉学习或跨模型稳定性已经达到 Hermes 水平。这些能力仍需独立的长期任务集和回归门槛。
+#### 2.17.1 【2026-12-10 更新】复现性调查：8/12 为历史证据，当前构建不可复现
+
+在当前构建（inc-111，50e2e9b）与当前引擎上复跑 `qwen3.5:9b`：r1（repeats=1）带技能 4/12 vs 0/12，p=0.125，verdict `insufficient_data`；r2（repeats=2）严格全重复聚合下任务级 0/12，verdict `neutral`。综合分差三次运行一致为正（+47.2% / +44.4% / +38.9%）。运行证据在 `.tmp-build-logs/learning-benefit-benchmark-inc111*.json`（临时目录，不入库）。
+
+逐项排除：
+
+| 排查项 | 结论 |
+| --- | --- |
+| 测量逻辑 | `electron/learning/SkillTrial.ts` 在 329bb85 与 HEAD 之间逐字节一致，成功/评分判据未变 |
+| 基准夹具 | `tasks.json` 的 12 个任务 id 与工件元数据完全一致（skillId/benchmarkId/taskCount 相同） |
+| 提示面 | SYSTEM_PROMPT 新旧逐字节一致，技能清单摘要不变，采样参数不变 |
+| 模型权重 | qwen3.5:9b manifest 2026-03-30、blob ≤ 2026-10-29，未变化 |
+| 对照组 | 两个时期不带技能均为 12/12 工具失败、0 策略码命中，行为一致 |
+| 工具环 | 带技能运行工具失败 1→0，新内核更干净，无回归 |
+
+两个混淆源都在工件（2026-12-04 03:52 本地）之后：
+
+1. **引擎更新**：ollama.exe 最后修改时间 2026-12-04 04:46 本地，晚于工件生成约 54 分钟。工件未记录引擎版本（本次调查最大的证据缺口）；inc-112 起基准证据固定记录 `/api/version`。
+2. **内核重写路由变化**：846c1cf 新增原生 Ollama adapter，`127.0.0.1:11434` 流量改走原生 `/api/chat` 路径并显式 `think:false`、`num_ctx` 封顶 8192；工件时代（329bb85 无原生路由）同样流量走 OpenAI-compatible `/v1` 路径，且 `openai-compatible.ts` 的 M4-J 实测注释记录 `/v1` 不认 `think` 字段，thinking 行为随引擎/模型默认——qwen3.5:9b 是 thinking 模型（模板默认开启）。关闭 thinking 可能削弱 9B 模型对输出契约的遵循；本次失败模式（模型成功加载技能但答案输出映射表或询问 task_id，策略码命中率 9/12 → 6/12）与该假设一致。
+
+判别实验的局限：(a) 隔离构建重写前代码不可行——2026-12-09 的批量提交把一周工作树拆成 6 个 commit，中间 commit 无法通过类型检查（`../plugin/PluginManager`、`../insight/AgentRunMetrics` 等模块在后续 commit 才存在），工件时点工作树状态不可恢复。(b) 强模型对照（`qwen3.8:latest`）被上下文窗口阻断——24 次调用全部 HTTP 400（prompt 超过可用上下文长度），熔断器开闸、双组归零（`.tmp-build-logs/learning-benefit-inc112-qwen38.json`）。
+
+当前诚实表述：**分数级技能收益三次运行一致为正；任务级策略遵循在当前构建上未确立**（4/12，p=0.125）。公测收益宣称前必须在当前引擎与当前路由上重新基线化（证据已含引擎版本）。下一步：think 开关受控实验（同引擎 think 开/关对照）判别机制；若确认 think:false 有害，把 agent 路径的 think 开关做成可配置或按模型能力调默认。
 
 ### 2.18 高风险执行器人工闸门（AppContainer 之上）
 
@@ -885,7 +908,7 @@ New World 的相对优势：
 | 工具与 MCP | 三种 transport，tools/resources/prompts，审批、重连、消息资源预算；server→client roots 动态更新、受限 sampling 与 elicitation；progress、资源订阅/更新和目录变更、分页游标发现；Windows stdio 独立 AppContainer SID 与默认断网；启动清理死 owner profile；helper 并发清理与撤销失败重试 | Codex / OpenClaw | 中上；插件 SDK v1 已落地（清单校验 + 双契约交叉校验 + 生命周期 + 失败隔离 + 工具同步 + 开发者文档 + 设置页管理面板 + zip 包安装），进程沙箱 v1 已落地（子进程隔离 + 协议边界 + Job Object 限额 + 崩溃隔离），仍缺插件市场、AppContainer 文件/网络边界、完整第三方兼容矩阵、安装包内真实升级/卸载并发顺序和非 Windows 等价隔离 |
 | 技能生态 | 安装、注册、签名、版本历史、修订回滚、私有 registry、效用统计、结构健康检查 + 安全扫描/权限预览（inc-78 草稿生成/验证闭环 + inc-79 加载侧质量徽标 + inc-81 导入与目录预览触点 + inc-82 启发式安全扫描、allowed-tools 权限预览与市场来源可见 + inc-83 高风险技能默认门（未允许不进 L1 清单、不注入、load_skill 拒绝、用户显式允许且持久）+ inc-84 技能开关强制闭环（用户禁用的技能 load_skill/getSkillBody 双层拒绝）+ inc-85 registry 撤销（revoked 标志 + 安装 fail-closed 拒绝 + --revoke 发布模式）+ inc-86 上架审核门（发布内置结构检查与安全扫描、danger 默认拒绝、--allow-danger 覆盖记录 review 块），fail-soft 如实呈现） | WorkBuddy / OpenClaw / Codex | 自进化 UI 闭环已打通，结构质量与安全信号在生成、加载与导入时即如实告知，高风险技能默认不可静默执行；仍缺可信市场公开上架流程、来源声誉、独立评测和大规模生态 |
 | 外部连接器 | 日历 ICS 订阅、邮箱 IMAP 只读 + SMTP 发送逐次确认、WebDAV 只读、GitHub 只读；加密凭据存储、脱敏视图、连接测试与撤销授权入口，IPC 契约守卫覆盖 | WorkBuddy（连接器生态） | 首批 4 个受控连接器已落地并有 IPC/组件测试，邮箱查看器支持搜索与附件下载至用户选定路径（inc-66/67/68）；连接器市场、更多写操作与 OAuth 类授权仍缺 |
-| 记忆与学习 | 本地记忆、混合检索、轨迹、提案、效果统计；技能复用受控基准 8/12 vs 0/12，p=0.0078 | Hermes | 技能复用已有量化收益，失败归因已规则化闭环（基于账本信号的相关性证据而非因果证明）；技能自进化（GEPA 式修订 + 版本回滚）与用户画像 v1（运行账本统计归纳注入 system prompt，纯规则、样本门槛 3 次、显式标注自动归纳）与 v2 观测看板可见性（insight 域第 11 通道，样本门槛与空账本如实标注）、v3 行为维度（常用工具/审批行为/常见失败类型/平均迭代，全部派生自账本既有字段）已落地；记忆使用反馈闭环 v1（recall/expand 证据 → 策展调分 → 召回排序回流）已落地，长期记忆深度个性化与视觉学习仍落后 |
+| 记忆与学习 | 本地记忆、混合检索、轨迹、提案、效果统计；技能复用受控基准历史 8/12 vs 0/12，p=0.0078（2026-12-10 调查：当前构建不可复现，见 2.17.1） | Hermes | 技能复用有历史量化收益（分数级差值三次运行一致为正；任务级遵循当前构建未确立，见 2.17.1），失败归因已规则化闭环（基于账本信号的相关性证据而非因果证明）；技能自进化（GEPA 式修订 + 版本回滚）与用户画像 v1（运行账本统计归纳注入 system prompt，纯规则、样本门槛 3 次、显式标注自动归纳）与 v2 观测看板可见性（insight 域第 11 通道，样本门槛与空账本如实标注）、v3 行为维度（常用工具/审批行为/常见失败类型/平均迭代，全部派生自账本既有字段）已落地；记忆使用反馈闭环 v1（recall/expand 证据 → 策展调分 → 召回排序回流）已落地，长期记忆深度个性化与视觉学习仍落后 |
 | 定时与自动化 | 5 种规则、真实 Cron、持久化 next-run、启动补跑一次、同任务去重、失败重试、IANA 时区/DST（inc-91） | Hermes / WorkBuddy | 已脱离易失计时器；任务级时区/DST 已补齐（inc-91）；仍是应用内调度，关闭应用、多实例选主与 OS 服务仍落后 |
 | IM 与远程 | 11 出站；4 个免公网入站已默认拒绝、限流和跨实例持久化重放；签名中继支持 HMAC、密钥轮换/撤销、请求预算与同 userData 跨实例防重放；企业微信回调端点 + UI 配置闭环已落地（需用户侧自行公网暴露），飞书回调端点 + UI 配置闭环已落地（URL 验证 + 事件接入，官方口径验证），钉钉回调端点 v1 与 UI 配置闭环已落地（验签 + 文本消息注入 + 幂等去重 + 配置入口与厂商回调卡片），公众号回调端点 v1 与 UI 配置闭环已落地（共享 WXBizMsgCrypt 内核 + 安全模式验签解密 + 文本消息注入 + 配置入口与厂商回调卡片），WhatsApp 回调端点 v1 与 UI 配置闭环已落地（X-Hub-Signature-256 验签 + Webhook 验证 + 文本消息注入 + 配置入口与厂商回调卡片），QQ Gateway 免公网入站 v1 已落地（三消息事件去重注入 + 群聊回复路由） | OpenClaw / WorkBuddy / Hermes | 中继入口、企微/飞书/钉钉/公众号/WhatsApp 回调端点与配置闭环已有，其余厂商原始回调、真实公网部署、移动远程和设备节点仍落后 |
 | Office 成品 | DOCX/XLSX/PPTX 真实可编辑产物；两套跨格式模板、Markdown 表格、XLSX Table/条件格式/打印布局、PPTX 母版/表格/原生图表；6 个样本、8 页经 WPS 真实打开、导出和人工复检；Provider 身份门禁记录 `wps:6`，Microsoft 强制门禁在本机失败关闭；用户 JSON 模板目录与 OOXML 母版导入（真实 .docx/.xlsx/.pptx 提取主题配色/字体，原件存档溯源）；长文档压力单元级验证已落地（3000 行 xlsx / 20 节+100 行表格 docx / 60 页 pptx，全部秒级渲染落盘）；电子表格标题行 v1（跨表头合并标题行，表头/数据/筛选整体下移） | WorkBuddy / DSH | 模板化、WPS 真实应用验收、批量套版与图片占位（document/presentation/spreadsheet 真实嵌图）已通过；Microsoft Office、模板数量、复杂版式、模板市场与 WebP 媒体库仍不足；长文档压力已完成单元级验证（inc-75），真机版式保真仍未验证；GIF 媒体库 v1 已落地（pptx/xlsx 真实 .gif 部件）；inc-101 docx 经 zip 后处理修复落真实 .gif 部件（结构级回归，真机渲染验收未做） |

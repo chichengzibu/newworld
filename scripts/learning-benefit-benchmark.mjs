@@ -52,6 +52,19 @@ async function assertOllamaModel() {
   const payload = await response.json()
   const names = new Set((payload.models ?? []).map((entry) => entry.name ?? entry.model).filter(Boolean))
   assert(names.has(model), `Ollama 未安装模型 ${model}；可用模型: ${[...names].join(', ')}`)
+  // 【inc-112】2026-12-10 复现性调查：12-03 工件未记录引擎版本，只能靠文件 mtime 推断
+  // 引擎在工件生成后被更新；从此把 /api/version 钉进证据，避免同类归因缺口。
+  let engineVersion = 'unknown'
+  try {
+    const versionResponse = await fetch(`${root}/api/version`, { signal: AbortSignal.timeout(10_000) })
+    if (versionResponse.ok) {
+      const versionPayload = await versionResponse.json()
+      engineVersion = String(versionPayload.version ?? 'unknown')
+    }
+  } catch {
+    // 版本探测失败不阻断基准，如实记录 unknown
+  }
+  return engineVersion
 }
 
 async function main() {
@@ -59,7 +72,7 @@ async function main() {
   assert(existsSync(FIXTURE_PATH), `缺少基准夹具: ${FIXTURE_PATH}`)
   const fixture = JSON.parse(readFileSync(FIXTURE_PATH, 'utf-8'))
   assert(Array.isArray(fixture.tasks) && fixture.tasks.length >= 6, '基准任务至少需要 6 个')
-  await assertOllamaModel()
+  const engineVersion = await assertOllamaModel()
 
   const tempRoot = mkdtempSync(path.join(tmpdir(), 'nw-learning-benefit-'))
   const userDataDir = path.join(tempRoot, 'user-data')
@@ -145,6 +158,7 @@ async function main() {
         arch: process.arch,
         model,
         baseUrl,
+        engineVersion,
         repeats,
         judgeEnabled: false,
       },
@@ -165,6 +179,7 @@ async function main() {
     const summary = evidence.result.summary
     console.log(`benchmark: ${fixture.benchmarkId}`)
     console.log(`model: ${model}`)
+    console.log(`engine: ${engineVersion}`)
     console.log(`pairs: ${summary.n}, repeats: ${summary.repeats}`)
     console.log(`with-skill: ${summary.withSkillSuccesses}/${summary.n}`)
     console.log(`without-skill: ${summary.withoutSkillSuccesses}/${summary.n}`)
