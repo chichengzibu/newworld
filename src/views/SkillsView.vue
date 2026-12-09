@@ -145,9 +145,18 @@
           {{ '该目录下没有找到技能（每个技能需是一个含 SKILL.md 的子目录）' }}
         </div>
         <div v-else class="dir-preview-list">
-          <el-tag v-for="s in dirPreview.skills" :key="s.id" size="small" style="margin: 2px;">
-            {{ s.name || s.id }}
-          </el-tag>
+          <!-- inc-81: 结构有问题的技能标签标黄,title 列出全部问题说明;健康技能保持原样。
+               title 由原生 span 承载 —— 该版本 el-tag 不透传 attr(与 SkillCard 徽标同一修正)。 -->
+          <span
+            v-for="s in dirPreview.skills"
+            :key="s.id"
+            :title="previewQualityText(s) || undefined"
+            style="margin: 2px; display: inline-block;"
+          >
+            <el-tag size="small" :type="previewQualityText(s) ? 'warning' : undefined">
+              {{ s.name || s.id }}
+            </el-tag>
+          </span>
         </div>
         <div class="dir-preview-actions">
           <el-button size="small" type="primary" @click="confirmAddSkillDirectory">
@@ -712,6 +721,7 @@ import SkillCard from '@/components/skills/SkillCard.vue';
 import SkillImportDialog from '@/components/skills/SkillImportDialog.vue';
 import SkillEvolutionDialog from '@/components/skills/SkillEvolutionDialog.vue';
 import { useSkillHub } from '@/composables/useSkillHub';
+import { describeSkillQualityIssues } from '@/utils/skillQuality';
 
 interface Skill {
   id: string;
@@ -808,6 +818,8 @@ const loadEffectiveness = async () => {
 
 const storageInfo = ref<any>(null);
 const dirPreview = ref<any>(null);
+/** 【inc-81】预览质量提示 —— 与导入对话框共享同一格式化口径(src/utils/skillQuality) */
+const previewQualityText = (s: any): string => describeSkillQualityIssues(s?.quality);
 
 const loadStorageInfo = async (): Promise<void> => {
   try {

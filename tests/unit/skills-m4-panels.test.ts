@@ -155,6 +155,38 @@ describe('M4 技能面板渲染', () => {
     expect(w.text()).toContain('尚未添加额外目录')
   })
 
+  it('技能目录预览:结构有问题的技能标签标黄并在 title 列出说明(inc-81)', async () => {
+    installApi({
+      dialog: {
+        openFile: vi.fn().mockResolvedValue({ canceled: false, filePaths: ['D:/proj/skills'] }),
+      },
+    })
+    api.skills.getDirectoryPreview.mockResolvedValue({
+      success: true,
+      data: {
+        exists: true,
+        path: 'D:/proj/skills',
+        skills: [
+          { id: 'good-skill', name: '良构技能', description: '结构完整', quality: { valid: true, errors: [], warnings: [], checkedAt: 1 } },
+          { id: 'bad-skill', name: '缺信息技能', description: '缺触发', quality: { valid: true, errors: [], warnings: [{ code: 'no-trigger', message: '缺少触发信号,自动触发可能失效' }], checkedAt: 1 } },
+        ],
+      },
+    })
+    const w = await mountView()
+    const btn = w.findAll('button').find(b => b.text().includes('添加技能目录'))
+    expect(btn).toBeDefined()
+    await btn.trigger('click')
+    await flushPromises()
+    const tags = w.findAll('.dir-preview-list > span')
+    expect(tags).toHaveLength(2)
+    const badTag = tags.find(t => t.text().includes('缺信息技能'))
+    expect(badTag.find('.el-tag').classes()).toContain('el-tag--warning')
+    expect(String(badTag.attributes('title'))).toContain('缺少触发信号')
+    const goodTag = tags.find(t => t.text().includes('良构技能'))
+    expect(goodTag.find('.el-tag').classes()).not.toContain('el-tag--warning')
+    expect(goodTag.attributes('title')).toBeUndefined()
+  })
+
   it('效果统计面板:有数据时显示判定标签的中文', async () => {
     installApi()
     api.skills.getEffectiveness.mockResolvedValue({

@@ -8,17 +8,15 @@
       <div class="skill-header">
         <div class="skill-title">
           <h3 class="skill-name">{{ skill.name }}</h3>
-          <!-- inc-79: 结构健康检查徽标 —— errors 为结构缺陷,warnings 为结构提示;quality 缺失(旧数据)不渲染 -->
-          <el-tag
-            v-if="qualityIssues.length > 0"
-            size="small"
-            :type="hasQualityErrors ? 'danger' : 'warning'"
-            :title="qualityIssueText"
-            class="quality-tag"
-          >
-            <el-icon><Warning /></el-icon>
-            {{ hasQualityErrors ? '结构缺陷' : '结构提示' }}
-          </el-tag>
+          <!-- inc-79: 结构健康检查徽标 —— errors 为结构缺陷,warnings 为结构提示;quality 缺失(旧数据)不渲染。
+               inc-81 修正:该版本 el-tag 根节点是 Transition、title 不透传(attr 静默丢失),
+               提示说明改由原生 span 包裹层承载。 -->
+          <span v-if="qualityIssues.length > 0" class="quality-tag" :title="qualityIssueText">
+            <el-tag size="small" :type="hasQualityErrors ? 'danger' : 'warning'">
+              <el-icon><Warning /></el-icon>
+              {{ hasQualityErrors ? '结构缺陷' : '结构提示' }}
+            </el-tag>
+          </span>
         </div>
         <div class="skill-actions">
           <el-button

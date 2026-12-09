@@ -300,12 +300,12 @@ export class SkillLoader {
   /**
    * 预览一个目录里有什么技能(不加载)—— 给"添加目录"界面用。
    */
-  public previewDirectory(dir: string): { exists: boolean; path: string; skills: Array<{ id: string; name?: string; description?: string }> } {
+  public previewDirectory(dir: string): { exists: boolean; path: string; skills: Array<{ id: string; name?: string; description?: string; quality?: DraftValidationResult }> } {
     const resolved = path.resolve(dir.trim())
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
       return { exists: false, path: resolved, skills: [] }
     }
-    const skills: Array<{ id: string; name?: string; description?: string }> = []
+    const skills: Array<{ id: string; name?: string; description?: string; quality?: DraftValidationResult }> = []
     try {
       for (const dirent of fs.readdirSync(resolved, { withFileTypes: true })) {
         if (!dirent.isDirectory()) continue
@@ -316,7 +316,8 @@ export class SkillLoader {
           const raw = fs.readFileSync(fp, 'utf-8')
           const parsed = this.parseSkillMd(dirent.name, raw)
           if (parsed) {
-            skills.push({ id: dirent.name, name: parsed.name, description: parsed.description })
+            // 【inc-81】目录预览同样附带结构健康检查 —— 用户确认添加前就能看到质量信号
+            skills.push({ id: dirent.name, name: parsed.name, description: parsed.description, quality: validateInstalledSkill(raw) })
           }
           break
         }

@@ -86,6 +86,7 @@
 import { ref, computed } from 'vue';
 import { Upload, Document, Close, Link, InfoFilled, Folder } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
+import { describeSkillQualityIssues } from '@/utils/skillQuality';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -197,6 +198,19 @@ const handleImport = async () => {
 
     if (result?.success) {
       ElMessage.success('技能导入成功');
+      // 【inc-81】导入技能的结构健康反馈 —— quality 在加载时已计算(inc-79),
+      // 这里把该技能的结构问题如实提示,用户可立即修正或重新导入;
+      // 找不到该技能或无质量数据时保持静默(fail-soft,不阻塞成功路径)。
+      const imported = Array.isArray(result?.data) && result?.skillId
+        ? result.data.find((s: any) => s?.id === result.skillId)
+        : undefined;
+      const qualityText = describeSkillQualityIssues(imported?.quality);
+      if (qualityText) {
+        ElMessage.warning({
+          message: `技能「${imported?.name ?? result.skillId}」存在结构问题：${qualityText}`,
+          duration: 8000,
+        });
+      }
       visible.value = false;
 
       if (result?.data) {

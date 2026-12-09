@@ -127,6 +127,27 @@ describe('M3-D 技能目录(多目录发现)', () => {
     expect(p.skills).toHaveLength(0)
   })
 
+  it('预览目录:附带结构健康检查质量信号(inc-81)', () => {
+    const badDir = path.join(EXTRA_DIR, 'q-bad')
+    fs.mkdirSync(badDir, { recursive: true })
+    fs.writeFileSync(path.join(badDir, 'SKILL.md'), '---\nname: 只有名称\n---\n', 'utf-8')
+    const okDir = path.join(EXTRA_DIR, 'q-ok')
+    fs.mkdirSync(okDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(okDir, 'SKILL.md'),
+      '---\nname: 完整技能\ndescription: 结构完整的技能描述文本\ntriggers:\n  - "甲"\n  - "乙"\n---\n\n## 操作步骤\n1. 做点事\n2. 再做一件事\n',
+      'utf-8',
+    )
+    const p = loader.previewDirectory(EXTRA_DIR)
+    const bad = p.skills.find(s => s.id === 'q-bad')
+    const ok = p.skills.find(s => s.id === 'q-ok')
+    expect(bad?.quality?.valid).toBe(true)
+    expect((bad?.quality?.warnings ?? []).map(w => w.code)).toContain('no-description')
+    expect((bad?.quality?.warnings ?? []).map(w => w.code)).toContain('no-trigger')
+    expect(ok?.quality?.valid).toBe(true)
+    expect(ok?.quality?.warnings).toEqual([])
+  })
+
   it('存储信息:主目录 + 额外目录各自的数量;不存在的目录如实标出', () => {
     writeSkill(SKILLS_DIR, 's1', 'S1')
     writeSkill(EXTRA_DIR, 'e1', 'E1')
