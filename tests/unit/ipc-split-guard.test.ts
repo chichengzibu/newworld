@@ -166,7 +166,7 @@ describe('IpcServer 拆分完整性', () => {
     expect(skillsCh, 'skills 域应含跨行写法的 clawhub:registry:install').toContain(
       'skills:clawhub:registry:install',
     )
-    expect(skillsCh.length, 'skills 域应为 30 个（29 + 补搬的 install）').toBe(30)
+    expect(skillsCh.length, 'skills 域应为 31 个（30 + inc-83 的 setSecurityApproval）').toBe(31)
   })
 
   it('ipc/types.ts 提供 IpcContext 且两处一致', () => {
@@ -181,9 +181,10 @@ describe('IpcServer 拆分完整性', () => {
    * skills 域是拆分中最大的单域（29 个 channel），且原来散在 IpcServer 的
    * 4 个不相邻片段里（383 / 982 / 2293 / 2631 附近）。批量搬迁最容易在这里
    * 漏掉一两块 —— 而漏掉的表现是"某个技能的按钮点了没反应"，
-   * 很难联想到是拆分造成的。所以这里把 29 个 channel 名逐个钉死。
+   * 很难联想到是拆分造成的。所以这里把全部 channel 名逐个钉死
+   * （inc-83 新增 skills:setSecurityApproval 时本守卫及时报红，职责所在）。
    */
-  it('skills 域 29 个 channel 一个都不能少', () => {
+  it('skills 域 31 个 channel 一个都不能少', () => {
     const src = readFileSync(join(ipcDir, 'skills.ts'), 'utf8')
     const expected = [
       'skills:list', 'skills:runUtilityTrial',
@@ -202,11 +203,13 @@ describe('IpcServer 拆分完整性', () => {
       // （ipcMain.handle( 单独一行），第二轮抽取时正则只匹配行首，漏了它。
       // 是第七轮「IpcServer 只剩编排逻辑」那条总量断言把它揪出来的。
       'skills:clawhub:registry:install',
+      // inc-83: 高风险技能允许/撤销 —— 新增 channel 必须在此显式登记
+      'skills:setSecurityApproval',
     ]
     const actual = new Set(channelsIn(src))
     const missing = expected.filter((c) => !actual.has(c))
     expect(missing, `skills 域缺少 channel：${missing.join(', ')}`).toEqual([])
-    expect(actual.size, 'skills 域 channel 数应为 30（29 + 补搬的 registry:install）').toBe(30)
+    expect(actual.size, 'skills 域 channel 数应为 31（30 + inc-83 的 setSecurityApproval）').toBe(31)
   })
 
   /**

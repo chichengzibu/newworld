@@ -86,6 +86,8 @@ export interface SkillSummary {
   security?: SkillSecurityScan
   /** 【inc-82】frontmatter allowed-tools 工具限制声明;undefined = 未声明 */
   allowedTools?: string[]
+  /** 【inc-83】高风险允许状态;false/缺失 = 默认门控(不进 L1 清单、load_skill 拒绝) */
+  securityApproved?: boolean
 }
 
 export interface SkillHistoryEntry {
@@ -1059,6 +1061,8 @@ export interface NWElectronAPI {
   skills: {
     list: () => Promise<IpcResponse<SkillSummary[]>>
     toggle: (id: string, enabled: boolean) => Promise<IpcResponse<boolean>>
+    /** 【inc-83】高风险技能允许:被安全扫描标记高危的技能默认不可用,须用户显式允许 */
+    setSecurityApproval: (id: string, approved: boolean) => Promise<IpcResponse<boolean>>
     [key: string]: unknown
   }
 

@@ -22,7 +22,7 @@
           <span v-if="securityFindings.length > 0" class="quality-tag" :title="securityIssueText">
             <el-tag size="small" :type="hasSecurityDanger ? 'danger' : 'warning'">
               <el-icon><Warning /></el-icon>
-              {{ hasSecurityDanger ? '安全风险' : '安全提示' }}
+              {{ securityBadgeText }}
             </el-tag>
           </span>
           <!-- inc-82: 权限预览 —— 技能声明了 allowed-tools 时显示「工具受限」徽标,title 列出工具名 -->
@@ -31,6 +31,16 @@
           </span>
         </div>
         <div class="skill-actions">
+          <!-- inc-83: 高风险技能允许入口 —— 拦截 ≠ 隐藏,允许权在用户 -->
+          <el-button
+            v-if="hasSecurityDanger"
+            size="small"
+            :type="isSecurityGated ? 'warning' : 'default'"
+            :title="isSecurityGated ? '允许该高风险技能被 agent 使用' : '撤销允许,恢复默认门控'"
+            @click="handleApproveSecurity"
+          >
+            {{ isSecurityGated ? '允许使用' : '撤销允许' }}
+          </el-button>
           <el-button
             size="small"
             text
@@ -114,6 +124,8 @@ interface SkillProps {
     };
     /** 【inc-82】frontmatter allowed-tools 工具限制声明;undefined/空 = 未声明,不渲染 */
     allowedTools?: string[];
+    /** 【inc-83】高风险允许状态;false/缺失 = 默认门控(不进 L1 清单、load_skill 拒绝) */
+    securityApproved?: boolean;
   };
 }
 
@@ -124,7 +136,7 @@ const formatFileSize = (bytes: number): string => {
 };
 
 const props = defineProps<SkillProps>();
-const emit = defineEmits(['toggle', 'manage']);
+const emit = defineEmits(['toggle', 'manage', 'approve-security']);
 
 const isEnabled = ref(props.skill.enabled);
 
@@ -158,6 +170,17 @@ const qualityIssueText = computed(() => qualityIssues.value.map(i => i.message).
 const securityFindings = computed(() => props.skill.security?.findings ?? []);
 const hasSecurityDanger = computed(() => securityFindings.value.some(f => f.severity === 'danger'));
 const securityIssueText = computed(() => securityFindings.value.map(f => f.message || f.code).join('；'));
+
+// inc-83: 高风险门 —— 未允许的 danger 技能不进 agent 可用清单,load_skill 拒绝加载
+const isSecurityGated = computed(() => hasSecurityDanger.value && !props.skill.securityApproved);
+const securityBadgeText = computed(() => {
+  if (!hasSecurityDanger.value) return '安全提示';
+  return isSecurityGated.value ? '高风险·未允许' : '高风险·已允许';
+});
+const handleApproveSecurity = () => {
+  // 语义:当前被门控 → 点击是「允许」(true);已允许 → 点击是「撤销」(false)
+emit('approve-security', props.skill.id, isSecurityGated.value);
+};
 
 // inc-82: 权限预览 —— allowed-tools 声明进 title,不占额外布局
 const allowedToolsText = computed(() => {

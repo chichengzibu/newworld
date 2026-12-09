@@ -84,6 +84,18 @@ export class LoadSkillTool implements PiPiTool {
         error: `技能 "${canonicalId ?? skillId}" 在本次运行中被禁用(对照实验分组),请直接完成任务`,
       }
     }
+
+    // 【inc-83】高风险技能门:被安全扫描标记高危的技能默认不允许加载(需用户在技能面板显式允许)。
+    // 这是「高风险技能默认不可静默执行」的强制面 —— L1 清单已不列它,
+    // 模型即使猜出 id 来加载,也会在这里得到明确拒绝,并被告知应转告用户而不是重试。
+    if (loader.isSkillGated(skillId)) {
+      this.log.warn(`LoadSkillTool: 高风险技能被门控 ${skillId}`)
+      return {
+        ok: false,
+        result: '',
+        error: `技能 "${skillId}" 被安全扫描标记为高风险，默认不允许加载。请告知用户该技能存在高风险信号，需要用户在技能面板中明确允许后才能使用；不要重试加载。`,
+      }
+    }
     try {
       const body = loader.getSkillBody(skillId)
       // 技能不存在时 getSkillBody 返回的是提示文案而非正文 —— 明确标为失败,

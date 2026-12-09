@@ -378,6 +378,19 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-83】高风险技能允许/撤销 —— 被安全扫描标记高危的技能默认门控,
+    // 用户在技能面板显式允许后才进入 agent 可用清单。
+    ipcMain.handle('skills:setSecurityApproval', async (_, skillId: string, approved: boolean) => {
+      try {
+        const skillLoader = SkillLoader.getInstance();
+        const r = skillLoader.setSecurityApproval(skillId, approved === true);
+        return { success: r.ok, data: r.ok, error: r.error };
+      } catch (error) {
+        ctx.log.error('skills:setSecurityApproval 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
     ipcMain.handle('skills:reload', async () => {
       try {
         const skillLoader = SkillLoader.getInstance();

@@ -93,6 +93,11 @@ export interface SkillState {
   security?: SecurityScanResult;
   /** 【inc-82】frontmatter allowed-tools 工具限制声明(权限预览);undefined = 未声明 */
   allowedTools?: string[];
+  /**
+   * 【inc-83】高风险允许状态 —— 用户显式允许后被安全扫描标记(hasDanger)的技能才可用。
+   * 持久化在 skills.states,重启后仍有效;缺失/false = 默认门控。
+   */
+  securityApproved?: boolean;
 }
 
 /**
@@ -426,6 +431,8 @@ export class SkillLoader {
           quality,
           security,
           ...(skill.allowedTools ? { allowedTools: skill.allowedTools } : {}),
+          // 【inc-83】高风险允许状态随 skills.states 持久化,重启后仍有效
+          securityApproved: savedState.securityApproved === true,
         });
 
         this.log.info('[SkillLoader] 加载技能成功', { id: skill.id, name: skill.name, fileSize });
@@ -743,7 +750,9 @@ export class SkillLoader {
     // 【M4-AA】只列**启用**的技能 —— 此前把禁用的也列出来,
     // 于是模型会看到"可用技能"里混着用户明确关掉的那些。
     // (getSkillSummaries() 一直是过滤的,两者口径必须一致。)
-    const enabled = Array.from(this.skills.values()).filter(s => s.enabled);
+    // 【inc-83】高风险门:被安全扫描标记高危且未经用户允许的技能不进 L1 清单 ——
+    // 「高风险技能默认不可静默执行」先在注入面落实:模型看不到它,就路由不到它。
+    const enabled = Array.from(this.skills.values()).filter(s => s.enabled && !this.isSecurityGated(s));
     if (enabled.length === 0) {
       return '暂无可使用的技能';
     }
@@ -908,6 +917,37 @@ export class SkillLoader {
   }
 
   /**
+   * 【inc-83】高风险技能门控判定 —— 被安全扫描标记高危(hasDanger)且未经用户允许的技能。
+   *
+   * 「高风险技能默认不可静默执行」的门槛口径:
+   *   - L1 清单(getAllSkillSummaries / getSkillSummaries)不列 —— 模型看不到就路由不到
+   *   - 旧管道 getSkillContext 不注入
+   *   - load_skill / getSkillBody 明确拒绝
+   *   - UI 仍如实显示并提供「允许使用」入口 —— 拦截 ≠ 隐藏,允许权在用户
+   */
+  public isSkillGated(skillId: string): boolean {
+    const s = this.findSkillByIdOrName(skillId);
+    return s ? this.isSecurityGated(s) : false;
+  }
+
+  private isSecurityGated(s: SkillState): boolean {
+    return Boolean(s.security?.hasDanger && !s.securityApproved);
+  }
+
+  /**
+   * 【inc-83】设置/撤销高风险允许(用户在技能面板的显式动作)。
+   * 持久化到 skills.states,重启后仍有效;撤销即恢复默认门控。
+   */
+  public setSecurityApproval(skillId: string, approved: boolean): { ok: boolean; error?: string } {
+    const s = this.skills.get(skillId);
+    if (!s) return { ok: false, error: `技能不存在: ${skillId}` };
+    s.securityApproved = approved;
+    this.saveSkillStates();
+    this.log.info('[SkillLoader] 高风险技能授权变更', { id: skillId, approved });
+    return { ok: true };
+  }
+
+  /**
    * 保存技能状态
    */
   private saveSkillStates(): void {
@@ -916,7 +956,9 @@ export class SkillLoader {
       skillStates[id] = {
         enabled: skill.enabled,
         usageCount: skill.usageCount,
-        successRate: skill.successRate
+        successRate: skill.successRate,
+        // 【inc-83】高风险允许只在 true 时写入 —— 配置保持干净,不铺 false
+        ...(skill.securityApproved ? { securityApproved: true } : {}),
       };
     });
     this.configStore.set('skills.states', skillStates);
@@ -1241,7 +1283,8 @@ export class SkillLoader {
    * 这个技能的正文。when_to_use 是额外的触发上下文,一并给出。
    */
   public getSkillSummaries(): string {
-    const enabled = Array.from(this.skills.values()).filter(s => s.enabled);
+    // 【inc-83】与 getAllSkillSummaries 同一高风险门口径 —— 两个摘要方法必须一致
+    const enabled = Array.from(this.skills.values()).filter(s => s.enabled && !this.isSecurityGated(s));
     if (enabled.length === 0) return '';
     const lines: string[] = [];
     for (const s of enabled) {
@@ -1277,6 +1320,11 @@ export class SkillLoader {
         .map(x => `${x.id}（${x.name}）`)
         .join(', ');
       return `技能 "${skillId}" 不存在。可用技能的 skill_id:${available || '(无)'}。请用上面括号前的 skill_id 调用。`;
+    }
+    // 【inc-83】纵深防御:L1 清单与 load_skill 工具都已门控高风险技能,
+    // 正文出口这里再拦一次 —— 其他调用方同样绕不过。
+    if (this.isSecurityGated(s)) {
+      return `技能 "${s.name}" 被安全扫描标记为高风险，默认不允许加载。请告知用户该技能存在高风险信号，需要用户在技能面板中明确允许后才能使用；不要重试。`;
     }
     const extra: string[] = [];
     if (s.hasReferences) extra.push('  references/ 目录含详细文档,需要时用 Read 读取对应文件。');
@@ -1352,7 +1400,8 @@ export class SkillLoader {
    */
   public async getSkillContext(_userMessage: string): Promise<string> {
     try {
-      const enabledSkills = Array.from(this.skills.values()).filter(s => s.enabled);
+      // 【inc-83】旧管道同样不注入未允许的高风险技能(全量正文注入比清单更静默)
+      const enabledSkills = Array.from(this.skills.values()).filter(s => s.enabled && !this.isSecurityGated(s));
       if (enabledSkills.length === 0) return '';
 
       const summaries = this.getSkillSummaries();

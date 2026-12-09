@@ -73,6 +73,7 @@
           :skill="skill"
           @toggle="handleToggleSkill"
           @manage="openSkillEvolution"
+          @approve-security="handleApproveSecurity"
         />
       </div>
 
@@ -733,6 +734,8 @@ interface Skill {
   usageCount: number;
   /** 【M4-D】null = 暂无使用记录(此前恒为 100,是编造的) */
   successRate: number | null;
+  /** 【inc-83】高风险允许状态;false/缺失 = 默认门控(不进 L1 清单、load_skill 拒绝) */
+  securityApproved?: boolean;
 }
 
 interface SkillProposal {
@@ -1054,6 +1057,23 @@ const handleToggleSkill = async (skillId: string, enabled: boolean) => {
     } catch (error) {
       console.error('更新技能状态失败', error);
     }
+  }
+};
+
+// 【inc-83】高风险技能允许/撤销 —— 用户显式动作;失败如实提示,不改本地状态
+const handleApproveSecurity = async (skillId: string, approved: boolean) => {
+  const skill = skills.value.find(s => s.id === skillId);
+  if (!skill) return;
+  try {
+    const r = await (window as any).electronAPI?.skills?.setSecurityApproval(skillId, approved);
+    if (r && r.success === false) {
+      ElMessage.error(r.error || '安全授权失败');
+      return;
+    }
+    skill.securityApproved = approved;
+    ElMessage.success(approved ? '已允许该高风险技能使用' : '已撤销允许，该技能恢复默认门控');
+  } catch (error) {
+    console.error('安全授权失败', error);
   }
 };
 

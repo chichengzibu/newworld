@@ -16,6 +16,10 @@ export const skills = {
       toggle: (id: string, enabled: boolean): Promise<IpcResponse<boolean>> =>
         ipcRenderer.invoke(IpcChannels.SKILLS_TOGGLE, id, enabled),
 
+      /** 【inc-83】高风险技能允许:被安全扫描标记高危的技能默认不可用,须用户显式允许 */
+      setSecurityApproval: (id: string, approved: boolean): Promise<IpcResponse<boolean>> =>
+        ipcRenderer.invoke(IpcChannels.SKILLS_SET_SECURITY_APPROVAL, id, approved),
+
       /** 【M4-B】效果判定列表(工具/技能的调用成败结论) */
       getEffectiveness: (): Promise<IpcResponse<any[]>> =>
         ipcRenderer.invoke(IpcChannels.SKILLS_GET_EFFECTIVENESS),

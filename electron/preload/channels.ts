@@ -253,6 +253,7 @@ export const IpcChannels = {
   // ========== 技能管理 ==========
   SKILLS_LIST: 'skills:list',
   SKILLS_TOGGLE: 'skills:toggle',
+  SKILLS_SET_SECURITY_APPROVAL: 'skills:setSecurityApproval',
   SKILLS_GET_EFFECTIVENESS: 'skills:getEffectiveness',
   // 【M4-E】技能效用对照实验
   SKILLS_RUN_UTILITY_TRIAL: 'skills:runUtilityTrial',

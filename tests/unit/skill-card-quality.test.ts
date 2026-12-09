@@ -120,7 +120,23 @@ describe('SkillCard 安全扫描与权限预览 (inc-82)', () => {
     expect(title).toContain('检测到系统自带下载原语')
   })
 
-  it('danger findings → 「安全风险」danger badge', () => {
+  it('danger findings + 已允许 → 「高风险·已允许」badge 与撤销入口 (inc-83)', () => {
+    const wrapper = mountCard(undefined, {
+      security: {
+        findings: [{ code: 'shell-pipe-exec', severity: 'danger', message: '检测到网络脚本管道执行' }],
+        hasDanger: true,
+        hasWarn: false,
+      },
+      securityApproved: true,
+    })
+    const tag = wrapper.find('.quality-tag')
+    expect(tag.text()).toContain('高风险·已允许')
+    expect(tag.attributes('title') ?? '').toContain('检测到网络脚本管道执行')
+    const btn = wrapper.findAll('button').find((b: any) => b.text().includes('撤销允许'))
+    expect(btn).toBeTruthy()
+  })
+
+  it('danger findings + 未允许 → 「高风险·未允许」badge,点「允许使用」emit approve-security (inc-83)', async () => {
     const wrapper = mountCard(undefined, {
       security: {
         findings: [{ code: 'shell-pipe-exec', severity: 'danger', message: '检测到网络脚本管道执行' }],
@@ -129,8 +145,11 @@ describe('SkillCard 安全扫描与权限预览 (inc-82)', () => {
       },
     })
     const tag = wrapper.find('.quality-tag')
-    expect(tag.text()).toContain('安全风险')
-    expect(tag.attributes('title') ?? '').toContain('检测到网络脚本管道执行')
+    expect(tag.text()).toContain('高风险·未允许')
+    const btn = wrapper.findAll('button').find((b: any) => b.text().includes('允许使用'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    expect(wrapper.emitted('approve-security')?.[0]).toEqual(['demo-skill', true])
   })
 
   it('allowed-tools declaration → 「工具受限」badge, title lists tool names', () => {
