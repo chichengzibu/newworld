@@ -470,6 +470,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:ESLint 424→0;tsc / vue-tsc / vite build 全绿;全量 398 文件 4720 passed / 0 failed / 31 skipped(约 423 秒,与清理前一致);冒烟 32/0(298 IPC handler)。
 
+- **Office 长文档压力验证 v1(inc-75)**:新增 `tests/unit/office-artifact-stress.test.ts` 单元级压力验证 —— 走真实管线(CreateArtifactTool → 渲染器 → 落盘)验证长文档在规模下能完整产出并读回一致:XLSX 3000 行 × 8 列大表(行数、头/中/尾样本单元、数值列类型、自动筛选与冻结窗格)、DOCX 20 节长文 + 100 行表格 + 代码块(段落与表格行数、首尾内容可读)、PPTX 60 页(页数精确、首页与末页内容)。断言只依赖确定性事实(行数/样本单元/页数/结构存在),不依赖字体度量与分页位置;30 秒耗时预算是回归绊线(实测基线为数百毫秒级,放宽一个数量级),只用于捕获灾难性回归,不是性能调优目标。本增量无产品契约变化、无新增 IPC 通道与工具;竞品对标中 Office 开放项的「长文档压力」据此在单元级关闭(真机版式保真仍为开放项)。
+
+- 验证:压力 3 例全过,实测渲染+落盘 xlsx 3000×8 ≈ 257ms、docx 20 节+100 行表格 ≈ 62ms、pptx 60 页 ≈ 21ms;ESLint / 主进程 tsc / vue-tsc 全绿;全量 399 文件 4723 passed / 0 failed / 31 skipped(约 419 秒),构建通过;冒烟 32/0(298 IPC handler,本增量无新增通道)。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。
