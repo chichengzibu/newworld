@@ -45,7 +45,6 @@ export default [
       '*.config.ts',
       '*.config.mjs',
       'bin/postinstall.mjs',
-      'scripts/**',
     ],
   },
 
@@ -186,7 +185,29 @@ export default [
     },
   },
 
-  // 8. 仓库卫生(inc-74):尾随空白全仓禁止。no-trailing-spaces 的修复器
+  // 8. 构建/发布脚本(inc-77):scripts/ 下的一手 ESM 脚本(非构建产物),按 node 全局 lint。
+  //    no-unused-vars 与 electron/src 层同口径(_ 前缀豁免);空 catch 放行,
+  //    与流式解析/子进程兜底的既有写法一致。
+  {
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: { ...globals.node },
+    },
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['warn', {
+        argsIgnorePattern: '^_',
+        caughtErrorsIgnorePattern: '^(e|err|error|ex)$',
+        varsIgnorePattern: '^_',
+        ignoreRestSiblings: true,
+        destructuredArrayIgnorePattern: '^_',
+      }],
+      'no-empty': ['error', { allowEmptyCatch: true }],
+    },
+  },
+
+  // 9. 仓库卫生(inc-74):尾随空白全仓禁止。no-trailing-spaces 的修复器
   // 会跳过 TemplateElement 内部空白,不会改动模板字符串内容;与冒烟的
   // git diff --check 门禁(只约束 diff)配合:lint 把整个仓库钉住。
   {

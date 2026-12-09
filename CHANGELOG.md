@@ -478,6 +478,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:新增 3 例(标题读回值/合并范围/加粗 + 表头数据下移 + 冻结 ySplit=2 + OOXML 层 autoFilter/条件格式/表格引用从第 2 行起;不带 title 回归守卫;契约拒绝与不落盘),create-artifact-tool 13 例全过;ESLint / 主进程 tsc / vue-tsc 全绿;全量 399 文件 4726 passed / 0 failed / 31 skipped(约 418 秒),构建通过;冒烟 32/0(298 IPC handler,本增量无新增通道)。
 
+- **scripts/ lint 管辖与死代码清理(inc-77)**:补 inc-74 留下的缺口 —— ESLint 新增 `scripts/**/*.mjs` lint 层(node 全局解析 206 处 `process`/`Buffer` no-undef;no-unused-vars 与 electron/src 层同口径、`_` 前缀豁免;空 catch 放行,与流式解析/子进程兜底的既有写法一致),约 35 个一手构建/发布脚本首次纳入 lint 管辖。清理 17 处既有死代码债务:未使用导入(os/readline/pathToFileURL)、死常量(TARGETS/SAMPLE_FILE_MD/REGISTRY_KEY/REGISTRY_GUID/importAllOk)、未调用函数(test-e2e 的 log、user-simulation 的 text)、未用参数(opts→_opts、解构 [target,list]→[,list]、stderr 回调 (c)→()),sandbox-validation 的有意 ANSI 转义正则做定向豁免。全部为行为等价的死代码移除,改动的 10 个脚本 `node --check` 逐一通过。
+
+- 验证:eslint scripts/ 与全仓 eslint . 均 0 errors / 0 warnings;改动脚本 node --check 全过;全量 399 文件 4726 passed / 0 failed / 31 skipped(本增量不新增测试,scripts 不在 vitest 管辖),构建通过;冒烟 32/0(298 IPC handler,git diff --check 确认无尾随空白)。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。

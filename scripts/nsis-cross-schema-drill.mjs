@@ -9,7 +9,6 @@
  * installer upgrade path handles persisted data, not just that files survive.
  */
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import JSZip from 'jszip'
 import {

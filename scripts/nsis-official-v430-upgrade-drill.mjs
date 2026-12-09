@@ -16,7 +16,6 @@
 import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from '@playwright/test'
@@ -43,9 +42,7 @@ const OFFICIAL_UNINSTALLER = 'Uninstall PiPiClaw.exe'
 const OFFICIAL_SHA256 = '2EFDB6539DEC0741B3BBAABAE63F42902433BEBCF30F8E3935453067386D00DD'
 const CURRENT_EXECUTABLE = 'New World.exe'
 const CURRENT_UNINSTALLER = 'Uninstall New World.exe'
-const REGISTRY_GUID = 'eb1586ad-eda6-53b3-85c2-279d3680a81a'
 const UNINSTALL_ROOT = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
-const REGISTRY_KEY = `${UNINSTALL_ROOT}\\${REGISTRY_GUID}`
 
 const MARKERS = {
   config: 'created-by-official-pipiclaw-4.3.0',

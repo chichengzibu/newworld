@@ -61,10 +61,6 @@ async function note(step, ok, detail) {
   console.log(`[sim] ${ok ? '✅' : '⚠️'} ${step}${detail ? ' —— ' + detail : ''}`);
 }
 
-async function text(selector) {
-  return (await window.locator(selector).first().innerText().catch(() => '')) || '';
-}
-
 async function gotoRoute(route) {
   await window.evaluate((r) => { window.location.hash = r; }, route);
   await window.waitForTimeout(1200);
