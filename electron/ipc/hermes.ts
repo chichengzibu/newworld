@@ -8,17 +8,20 @@
  * 加密）；IPC 只回传非敏感字段和 apiKeyConfigured。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 hermesChannels(inc-125),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { HermesMemory } from '../hermes/HermesMemory'
 import { MemoryEditService } from '../hermes/MemoryEditService'
 import { EmbeddingService, type EmbeddingConfig, type EmbeddingModel } from '../hermes/EmbeddingService'
+import { hermesChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerHermesIpc(ctx: IpcContext): void {
     // ========== Hermes 记忆管理 ==========
-    ipcMain.handle('hermes:getMemories', async () => {
+    ipcMain.handle(hermesChannels.getMemories, async () => {
       try {
         const hermesMemory = HermesMemory.getInstance();
         return {
@@ -35,7 +38,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('hermes:saveCoreMemory', async (_, content: string) => {
+    ipcMain.handle(hermesChannels.saveCoreMemory, async (_, content: string) => {
       try {
         const hermesMemory = HermesMemory.getInstance();
         hermesMemory.updateCoreMemory(content);
@@ -46,7 +49,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('hermes:listEdits', (_, limit?: number) => {
+    ipcMain.handle(hermesChannels.listEdits, (_, limit?: number) => {
       try {
         const requested = typeof limit === 'number' ? limit : 20
         return {
@@ -59,7 +62,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('hermes:rollbackEdit', async (_, editId: unknown) => {
+    ipcMain.handle(hermesChannels.rollbackEdit, async (_, editId: unknown) => {
       try {
         const id = String(editId ?? '').trim()
         if (!id) return { success: false, error: 'editId 不能为空' }
@@ -79,7 +82,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
     // 于是召回用的是 SHA-256 伪向量:相似度是噪声,检索等于随机匹配。
     // 这四个通道是该能力对用户可见的入口。
 
-    ipcMain.handle('hermes:embedding:get', async () => {
+    ipcMain.handle(hermesChannels.embeddingGet, async () => {
       try {
         const svc = EmbeddingService.getInstance();
         const cfg = svc.getConfig();
@@ -103,7 +106,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('hermes:embedding:set', async (_, cfg: EmbeddingConfig) => {
+    ipcMain.handle(hermesChannels.embeddingSet, async (_, cfg: EmbeddingConfig) => {
       try {
         const svc = EmbeddingService.getInstance();
         svc.setConfig(cfg ?? {});
@@ -118,7 +121,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
     });
 
     /** 探测本地 ollama:可达吗?装了哪些嵌入模型? */
-    ipcMain.handle('hermes:embedding:detect', async (_, baseUrl?: string) => {
+    ipcMain.handle(hermesChannels.embeddingDetect, async (_, baseUrl?: string) => {
       try {
         const svc = EmbeddingService.getInstance();
         return { success: true, data: await svc.listOllamaEmbeddingModels(baseUrl) };
@@ -133,7 +136,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
      * 「连上了」不等于「有用」—— 伪向量也连得上,但召回是噪声。
      * 故同时报告「可达」与「相近文本确实比无关文本更相似」。
      */
-    ipcMain.handle('hermes:embedding:test', async (_, opts?: {
+    ipcMain.handle(hermesChannels.embeddingTest, async (_, opts?: {
       provider?: 'ollama' | 'openai' | 'zhipu'
       baseUrl?: string
       apiKey?: string

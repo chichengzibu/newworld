@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -71,6 +71,20 @@ const domains = [
     // nova:boot-event 是 main→splash 的 boot 日志流推送(ipcRenderer.on 订阅),
     // 不走 ipcMain.handle,不属 registry 的请求通道范围
     eventChannels: ['nova:boot-event'],
+  },
+  {
+    name: 'openclaw',
+    mapName: 'openclawChannels',
+    channels: openclawChannels,
+    expectedCount: 5,
+    src: readFileSync(join(root, 'electron/ipc/openclaw.ts'), 'utf8'),
+  },
+  {
+    name: 'hermes',
+    mapName: 'hermesChannels',
+    channels: hermesChannels,
+    expectedCount: 8,
+    src: readFileSync(join(root, 'electron/ipc/hermes.ts'), 'utf8'),
   },
 ]
 

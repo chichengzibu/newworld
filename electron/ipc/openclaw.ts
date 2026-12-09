@@ -12,6 +12,8 @@
  * get-audit-logs 只能读，不能改 —— 审计日志必须不可篡改。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 openclawChannels(inc-125),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
@@ -21,13 +23,14 @@ import { TaskExecutor } from '../task/TaskExecutor'
 import type {
   OpenClawOperationRequest, OpenClawBatchRequest, OpenClawPermissionCheckRequest,
 } from '../types/openclaw'
+import { openclawChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerOpenClawIpc(ctx: IpcContext): void {
     // ========== OpenClaw 核心执行引擎 ==========
     // commit A 堵 #13: source='ui' 由入口硬编码派生 (渲染端 IPC 来源), 绝不从 request.params 读
     // (否则外部调用者能传 params.contextKind='ui' 自我放行, 见偏差 #13)
-    ipcMain.handle('openclaw:execute', async (_, request: OpenClawOperationRequest) => {
+    ipcMain.handle(openclawChannels.execute, async (_, request: OpenClawOperationRequest) => {
       try {
         ctx.log.info('[IpcServer] openclaw:execute 被调用', request);
         const gateway = OpenClawGateway.getInstance();
@@ -39,7 +42,7 @@ export function registerOpenClawIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('openclaw:batch-execute', async (_, request: OpenClawBatchRequest) => {
+    ipcMain.handle(openclawChannels.batchExecute, async (_, request: OpenClawBatchRequest) => {
       try {
         ctx.log.info('[IpcServer] openclaw:batch-execute 被调用');
         const executor = OpenClawExecutor.getInstance();
@@ -51,7 +54,7 @@ export function registerOpenClawIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('openclaw:check-permission', async (_, request: OpenClawPermissionCheckRequest) => {
+    ipcMain.handle(openclawChannels.checkPermission, async (_, request: OpenClawPermissionCheckRequest) => {
       try {
         ctx.log.info('[IpcServer] openclaw:check-permission 被调用', request);
         const gateway = OpenClawGateway.getInstance();
@@ -63,7 +66,7 @@ export function registerOpenClawIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('openclaw:get-audit-logs', async (_, limit?: number) => {
+    ipcMain.handle(openclawChannels.getAuditLogs, async (_, limit?: number) => {
       try {
         const gateway = OpenClawGateway.getInstance();
         const logs = gateway.getAuditLogs(limit);
@@ -74,7 +77,7 @@ export function registerOpenClawIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('openclaw:health-check', async () => {
+    ipcMain.handle(openclawChannels.healthCheck, async () => {
       try {
         ctx.log.info('[IpcServer] openclaw:health-check 被调用');
         const taskExecutor = TaskExecutor.getInstance();

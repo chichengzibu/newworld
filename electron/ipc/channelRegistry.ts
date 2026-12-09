@@ -9,7 +9,8 @@
  *
  * 【v1 边界(如实)】
  *   · 覆盖 insight 域(14)、learning 域(10,inc-121)、llm-config/routing/crash 域(3/3/4,
- *     inc-122)、gateway 域(8,inc-123)与 nova 域(6,inc-124);其余域按此模式继续增量迁移。
+ *     inc-122)、gateway 域(8,inc-123)、nova 域(6,inc-124)、hermes 域(8)与 openclaw 域(5)
+ *     (后两者 inc-125);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -36,6 +37,14 @@ import type { CrashReportData } from '../insight/CrashReport'
 import type { GatewayStatus } from '../openclaw/OpenClawGateway'
 import type { OpenClawAuditLogEntry } from '../types/openclaw'
 import type { SearchQuery, SearchResult } from '../core/search/types'
+import type {
+  OpenClawOperationRequest, OpenClawBatchRequest, OpenClawPermissionCheckRequest,
+  OpenClawOperationResult, OpenClawBatchResult, OpenClawPermissionCheckResult,
+} from '../types/openclaw'
+import type { GatewayState } from '../openclaw/OpenClawGateway'
+import type { MemoryItem } from '../hermes/HermesMemory'
+import type { MemoryEditSummary, MemoryRollbackResult } from '../hermes/MemoryEditService'
+import type { EmbeddingConfig, EmbeddingModel, EmbeddingProbeResult, OllamaEmbeddingModels } from '../hermes/EmbeddingService'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -481,3 +490,131 @@ type NovaSchemaKeysMatchChannelKeys = [keyof NovaChannelSchemas] extends [NovaCh
   : false
 const novaSchemaKeysMatchChannelKeys: NovaSchemaKeysMatchChannelKeys = true
 void novaSchemaKeysMatchChannelKeys
+
+
+// =====================================================================
+// openclaw 域(inc-125:执行引擎,与 gateway 域的进程生命周期分属)
+// =====================================================================
+
+/** openclaw 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
+export const openclawChannels = {
+  execute: 'openclaw:execute',
+  batchExecute: 'openclaw:batch-execute',
+  checkPermission: 'openclaw:check-permission',
+  getAuditLogs: 'openclaw:get-audit-logs',
+  healthCheck: 'openclaw:health-check',
+} as const
+
+export type OpenClawChannelKey = keyof typeof openclawChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。请求/响应类型全部复用
+ * electron/types/openclaw 的领域单一真源(execute 的 source='ui' 由
+ * 入口硬编码派生、绝不从 request.params 读,见 openclaw.ts 注释,
+ * 该口径不进 wire 契约)。
+ */
+export interface OpenClawChannelSchemas {
+  execute: {
+    request: OpenClawOperationRequest
+    response: OpenClawOperationResult
+  }
+  batchExecute: {
+    request: OpenClawBatchRequest
+    response: OpenClawBatchResult
+  }
+  checkPermission: {
+    request: OpenClawPermissionCheckRequest
+    response: OpenClawPermissionCheckResult
+  }
+  getAuditLogs: {
+    // 请求体是裸标量 limit(缺省 100,见 OpenClawGateway.getAuditLogs)
+    request: number | undefined
+    response: OpenClawAuditLogEntry[]
+  }
+  healthCheck: {
+    request: never
+    // 成功路径 version 必有;catch 路径返回无 version 的降级形状
+    // (healthy:false / status:'failed'),故 version 如实建模为可选
+    response: { healthy: boolean; status: GatewayState; version?: string; timestamp: number; error?: string }
+  }
+}
+
+type OpenClawSchemaKeysMatchChannelKeys = [keyof OpenClawChannelSchemas] extends [OpenClawChannelKey]
+  ? ([OpenClawChannelKey] extends [keyof OpenClawChannelSchemas] ? true : false)
+  : false
+const openclawSchemaKeysMatchChannelKeys: OpenClawSchemaKeysMatchChannelKeys = true
+void openclawSchemaKeysMatchChannelKeys
+
+// =====================================================================
+// hermes 域(inc-125:记忆读写 / 快照审计回滚 / 嵌入后端配置)
+// =====================================================================
+
+/** hermes 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
+export const hermesChannels = {
+  getMemories: 'hermes:getMemories',
+  saveCoreMemory: 'hermes:saveCoreMemory',
+  listEdits: 'hermes:listEdits',
+  rollbackEdit: 'hermes:rollbackEdit',
+  embeddingGet: 'hermes:embedding:get',
+  embeddingSet: 'hermes:embedding:set',
+  embeddingDetect: 'hermes:embedding:detect',
+  embeddingTest: 'hermes:embedding:test',
+} as const
+
+export type HermesChannelKey = keyof typeof hermesChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * 安全口径随 schema 固化:嵌入配置与 API Key 存独立 EmbeddingConfigStore
+ * (safeStorage 加密),IPC 只回 getRedactedConfig() 的非敏感字段 +
+ * apiKeyConfigured 标志,完整 EmbeddingConfig 永不出进程。
+ * saveCoreMemory / listEdits / rollbackEdit / embeddingDetect 的请求体
+ * 是裸标量(content / limit / editId / baseUrl),与 handler 实参一致;
+ * rollbackEdit 的 handler 注记为 unknown 并在内部做 String+trim 校验,
+ * schema 如实记录 unknown 而非谎称 string。
+ */
+export interface HermesChannelSchemas {
+  getMemories: {
+    request: never
+    response: { coreMemory: string; experienceMemory: string; memories: MemoryItem[] }
+  }
+  saveCoreMemory: {
+    request: string
+    response: void
+  }
+  listEdits: {
+    request: number | undefined
+    response: MemoryEditSummary[]
+  }
+  rollbackEdit: {
+    request: unknown
+    response: MemoryRollbackResult
+  }
+  embeddingGet: {
+    request: never
+    response: {
+      config: EmbeddingConfig & { apiKeyConfigured: boolean }
+      model: EmbeddingModel
+      // 伪向量 = 语义是假的,界面必须如实告知(realVectors 的口径见 hermes.ts)
+      realVectors: boolean
+    }
+  }
+  embeddingSet: {
+    request: EmbeddingConfig
+    response: { config: EmbeddingConfig & { apiKeyConfigured: boolean } }
+  }
+  embeddingDetect: {
+    request: string | undefined
+    response: OllamaEmbeddingModels
+  }
+  embeddingTest: {
+    request: { provider?: 'ollama' | 'openai' | 'zhipu'; baseUrl?: string; apiKey?: string; modelName?: string } | undefined
+    response: EmbeddingProbeResult
+  }
+}
+
+type HermesSchemaKeysMatchChannelKeys = [keyof HermesChannelSchemas] extends [HermesChannelKey]
+  ? ([HermesChannelKey] extends [keyof HermesChannelSchemas] ? true : false)
+  : false
+const hermesSchemaKeysMatchChannelKeys: HermesSchemaKeysMatchChannelKeys = true
+void hermesSchemaKeysMatchChannelKeys
