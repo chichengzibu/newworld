@@ -48,3 +48,59 @@ describe('markdownRenderer: 惰性加载管线', () => {
     expect(html).not.toContain('x < y')
   })
 })
+
+describe('markdownRenderer: 解析后消毒(inc-65 XSS)', () => {
+  beforeAll(async () => {
+    await ensureMarkdownLoaded()
+  })
+
+  it('script 标签连同内容一并移除', () => {
+    const html = renderMarkdown('<script>alert(1)</script>plain text')
+    expect(html).not.toContain('<script>')
+    expect(html).not.toContain('alert(1)')
+    expect(html).toContain('plain text')
+  })
+
+  it('img onerror 事件属性被剥离', () => {
+    const html = renderMarkdown('<img src=x onerror="alert(1)">')
+    expect(html).not.toContain('onerror')
+    expect(html).toContain('<img')
+  })
+
+  it('svg onload 事件属性被剥离', () => {
+    const html = renderMarkdown('<svg onload="alert(1)"></svg>')
+    expect(html).not.toContain('onload')
+  })
+
+  it('javascript: 协议链接被拦截', () => {
+    const html = renderMarkdown('[click](javascript:alert(1))')
+    expect(html).not.toContain('javascript:')
+    expect(html).toContain('click')
+  })
+
+  it('iframe/form/input 等表单与嵌入标签被移除', () => {
+    const html = renderMarkdown('<iframe src="http://evil"></iframe><form><input name=x></form>')
+    expect(html).not.toContain('<iframe')
+    expect(html).not.toContain('<form')
+    expect(html).not.toContain('<input')
+  })
+
+  it('srcdoc 属性被剥离', () => {
+    const html = renderMarkdown('<img src=x srcdoc="<script>alert(1)</script>">')
+    expect(html).not.toContain('srcdoc')
+  })
+
+  it('正常 markdown 渲染不受消毒影响(加粗/链接/表格/代码高亮)', () => {
+    const html = renderMarkdown('**bold** and [ok](https://example.com)\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```typescript\nconst a: number = 1\n```')
+    expect(html).toContain('<strong>bold</strong>')
+    expect(html).toContain('href="https://example.com"')
+    expect(html).toContain('<table>')
+    expect(html).toContain('class="hljs language-typescript"')
+  })
+
+  it('代码块内的 HTML 样文本仍作为文本保留, 不被消毒吞掉', () => {
+    const html = renderMarkdown('```typescript\nconst s = "<div>hi</div>"\n```')
+    expect(html).toContain('&lt;div&gt;')
+    expect(html).not.toContain('<div>')
+  })
+})
