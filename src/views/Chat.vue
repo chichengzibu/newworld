@@ -618,6 +618,7 @@ import { useModelSelection } from '@/composables/useModelSelection';
 import { useTaskPreview } from '@/composables/useTaskPreview';
 import { useMessageActions } from '@/composables/useMessageActions';
 import { useChatScroll } from '@/composables/useChatScroll';
+import { useChatSidebarResize } from '@/composables/useChatSidebarResize';
 
 const chatStore = useChatStore();
 const chatLayoutStore = useChatLayoutStore();
@@ -675,8 +676,6 @@ const orbTooltip = computed(() => {
   return lines.join('\n');
 });
 const inputMessage = ref('');
-const chatSidebarWidth = ref(280);
-const CHAT_SIDEBAR_MIN_WIDTH = 200;
 
 // P5-UX: 快速提示词模板组件已在首屏精简中移除(与建议 chips 重复)
 
@@ -700,33 +699,9 @@ function stepStatusIcon(status: string): Component {
   }
 }
 
-const CHAT_SIDEBAR_MAX_WIDTH = 400;
-let isChatSidebarResizing = false;
-
-function startChatSidebarResize(_e: MouseEvent): void {
-  isChatSidebarResizing = true;
-  document.body.style.userSelect = 'none';
-  document.addEventListener('mousemove', handleChatSidebarResize);
-  document.addEventListener('mouseup', stopChatSidebarResize);
-}
-
-function handleChatSidebarResize(e: MouseEvent): void {
-  if (!isChatSidebarResizing) return;
-
-  const newWidth = e.clientX;
-  if (newWidth >= CHAT_SIDEBAR_MIN_WIDTH && newWidth <= CHAT_SIDEBAR_MAX_WIDTH) {
-    chatSidebarWidth.value = newWidth;
-  }
-}
-
-function stopChatSidebarResize(): void {
-  isChatSidebarResizing = false;
-  document.body.style.userSelect = '';
-  document.removeEventListener('mousemove', handleChatSidebarResize);
-  document.removeEventListener('mouseup', stopChatSidebarResize);
-  // 保存宽度到本地存储
-  localStorage.setItem('chatSidebarWidth', chatSidebarWidth.value.toString());
-}
+// 侧栏宽度簇(useChatSidebarResize):宽度状态(默认 280/边界 200-400)/拖拽 resize/停止持久化/
+// localStorage 恢复/卸载解绑监听 —— 行为与口径与抽出源完全一致
+const { chatSidebarWidth, startChatSidebarResize, restoreSavedWidth, detachResizeListeners } = useChatSidebarResize();
 
 const showSettings = ref(false);
 const messagesContainer = ref<HTMLElement | null>(null);
@@ -815,14 +790,8 @@ onMounted(async () => {
     inputMessage.value = route.query.prompt as string;
   }
 
-  // 从本地存储恢复聊天侧边栏宽度
-  const savedChatSidebarWidth = localStorage.getItem('chatSidebarWidth');
-  if (savedChatSidebarWidth) {
-    const parsedWidth = parseInt(savedChatSidebarWidth);
-    if (parsedWidth >= CHAT_SIDEBAR_MIN_WIDTH && parsedWidth <= CHAT_SIDEBAR_MAX_WIDTH) {
-      chatSidebarWidth.value = parsedWidth;
-    }
-  }
+  // 从本地存储恢复聊天侧边栏宽度(解析与边界校验在 useChatSidebarResize 内)
+  restoreSavedWidth();
 
   // 监听命令面板事件 (Cmd+K 联动)
   window.addEventListener('cmd:new-chat', handleNewChat)
@@ -846,8 +815,7 @@ function handleFillChat(e: CustomEvent<{ text: string }>): void {
 
 onUnmounted(() => {
   chatLayoutStore.reset();
-  document.removeEventListener('mousemove', handleChatSidebarResize);
-  document.removeEventListener('mouseup', stopChatSidebarResize);
+  detachResizeListeners();
   window.removeEventListener('cmd:new-chat', handleNewChat);
   window.removeEventListener('cmd:fill-chat', handleFillChat as EventListener);
 });
