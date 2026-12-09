@@ -1066,7 +1066,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, nextTick, watch, markRaw } from 'vue';
+import { ref, onMounted, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ShortcutRecorder from '@/components/settings/ShortcutRecorder.vue';
 import FeedbackModal from '@/components/common/FeedbackModal.vue';
@@ -1097,18 +1097,9 @@ import { useShortcutConfig } from '@/composables/useShortcutConfig';
 import { useCoreMemory } from '@/composables/useCoreMemory';
 import { useCostBudgetPanel } from '@/composables/useCostBudgetPanel';
 import { useAppearanceSettings } from '@/composables/useAppearanceSettings';
-import { useRoute, useRouter } from 'vue-router';
-// v4.9：配置中心四项内嵌为设置页右侧面板（左侧选栏保留，右侧切换，不再整页跳转）
-import ImManagement from '@/views/ImManagement.vue';
-import Permissions from '@/views/Permissions.vue';
-import RemoteControl from '@/views/RemoteControl.vue';
-import ImAccounts from '@/views/ImAccounts.vue';
+import { useSettingsNavigation } from '@/composables/useSettingsNavigation';
 
 const { t } = useI18n();
-// 防御式取路由：单测/嵌入场景可能没有安装 vue-router（注入为 undefined），
-// 这里不能让 route.path 访问直接崩掉整个设置页。
-const route = useRoute() as ReturnType<typeof useRoute> | undefined;
-const router = useRouter() as ReturnType<typeof useRouter> | undefined;
 
 /**
  * v4.9：路由层把 /im-management 等四条配置路由统一渲染为本组件，并通过该 prop
@@ -1116,44 +1107,6 @@ const router = useRouter() as ReturnType<typeof useRouter> | undefined;
  * 不再出现「点配置入口 → 整页跳走」的割裂感。
  */
 const props = defineProps<{ initialConfigPath?: string }>();
-
-/** 配置中心路由 → 内嵌组件映射（markRaw 防止被响应式代理） */
-const CONFIG_PAGE_COMPONENTS: Record<string, ReturnType<typeof markRaw>> = {
-  '/im-management': markRaw(ImManagement),
-  '/permissions': markRaw(Permissions),
-  '/remote-control': markRaw(RemoteControl),
-  '/settings/im-accounts': markRaw(ImAccounts),
-};
-
-/** 当前选中的配置中心路径；非配置项时为 null */
-const embeddedConfigPath = computed(() =>
-  SETTINGS_LINKS.some((l) => l.path === activeTab.value) ? activeTab.value : null,
-);
-const embeddedConfigComponent = computed(() =>
-  embeddedConfigPath.value ? CONFIG_PAGE_COMPONENTS[embeddedConfigPath.value] : null,
-);
-
-/**
- * 点击配置中心入口：在设置页内切换（不整页跳转）。
- * 同时把 hash 换成目标路径，保证深链可分享、既有 e2e 的 waitForURL 仍成立。
- */
-function selectConfig(path: string): void {
-  activeTab.value = path;
-  if (route && router && route.path !== path) void router.replace(path);
-}
-
-// 路由变化时同步选中态：回到 /settings 显示基础设置；进入配置路由则选中对应项。
-// （同一组件实例被复用时 watch 生效，避免「从 /permissions 点侧栏设置仍停在权限页」）
-watch(
-  () => route?.path,
-  (p) => {
-    if (p === '/settings') {
-      activeTab.value = 'basic';
-    } else if (p && SETTINGS_LINKS.some((l) => l.path === p)) {
-      activeTab.value = p;
-    }
-  },
-);
 
 const appStore = useAppStore();
 const hermesMemoryStore = useHermesMemoryStore();
@@ -1168,12 +1121,6 @@ const {
   refreshBudgetStatus,
 } = useCostBudgetPanel();
 
-// 配置中心四条路由直达时，初始选中对应配置项；否则从基础设置开始
-const activeTab = ref(
-  props.initialConfigPath && SETTINGS_LINKS.some((l) => l.path === props.initialConfigPath)
-    ? props.initialConfigPath
-    : 'basic',
-);
 // 本地备份（无账号云同步）—— 状态与处理函数自 composable 拆出, 模板绑定名不变
 const {
   backupList,
@@ -1225,47 +1172,6 @@ const {
   handlePickWorkspaceDir,
   handleRemoveWorkspaceDir,
 } = useSandboxApproval();
-
-const navTabs = computed(() => [
-  { key: 'basic', label: t('settings.basicTab'), icon: 'Setting' },
-  {
-    key: 'models',
-    label: t('settings.modelsTab'),
-    icon: 'MagicStick',
-    count: modelsStore.providers.length > 0
-      ? `${modelsStore.enabledCount}/${modelsStore.totalCount}`
-      : ''
-  },
-  {
-    key: 'mcp',
-    label: t('settings.mcpTab'),
-    icon: 'Connection',
-    count: mcpServers.value.length > 0 ? String(mcpServers.value.length) : ''
-  },
-  { key: 'git', label: t('settings.gitTab'), icon: 'Key' },
-  { key: 'calendar', label: t('settings.calendarTab'), icon: 'Calendar' },
-  { key: 'email', label: t('settings.emailTab'), icon: 'Message' },
-  { key: 'webdav', label: t('settings.webdavTab'), icon: 'Cloudy' },
-  { key: 'github', label: t('settings.githubTab'), icon: 'Files' },
-  { key: 'memory', label: t('settings.memoryTab'), icon: 'Memo' },
-  { key: 'insight', label: t('settings.insightTab'), icon: 'TrendCharts' },
-  { key: 'plugins', label: t('settings.pluginsTab'), icon: 'Tools' },
-  { key: 'officeTemplates', label: t('settings.officeTemplatesTab'), icon: 'Document' },
-  { key: 'data', label: t('settings.dataTab'), icon: 'Box' },
-  { key: 'about', label: t('settings.aboutTab'), icon: 'InfoFilled' }
-]);
-
-function focusSiblingTab(direction: -1 | 1): void {
-  const keys = navTabs.value.map(tab => tab.key);
-  const idx = keys.indexOf(activeTab.value);
-  if (idx < 0) return;
-  const nextIdx = (idx + direction + keys.length) % keys.length;
-  activeTab.value = keys[nextIdx];
-  nextTick(() => {
-    const el = document.getElementById(`settings-tab-${keys[nextIdx]}`) as HTMLButtonElement | null;
-    el?.focus();
-  });
-}
 
 // 快捷键簇(useShortcutConfig):全局快捷键加载/inline 自动保存/恢复默认
 const {
@@ -1377,6 +1283,16 @@ const {
   handleDeleteServer,
   handleTestServer,
 } = useMcpServers();
+// 设置导航簇(useSettingsNavigation):activeTab/侧栏 navTabs/配置中心内嵌面板映射/
+// 路由同步与焦点切换 —— 模板绑定名不变;mcpServers 经参数注入同一实例
+const {
+  activeTab,
+  navTabs,
+  embeddedConfigPath,
+  embeddedConfigComponent,
+  selectConfig,
+  focusSiblingTab,
+} = useSettingsNavigation({ t, mcpServers, initialConfigPath: props.initialConfigPath });
 
 onMounted(async () => {
   loadShortcutConfig();
