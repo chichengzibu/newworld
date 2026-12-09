@@ -251,6 +251,13 @@ export class StreamCoordinator {
       const ollamaMessages = messages.map(m => ({ role: m.role, content: m.content }));
       const body: any = { model: modelId, messages: ollamaMessages, stream: true };
 
+      // 【2026-12-10 实测钉版】ollama 忽略 options 内的 think(think 是顶层字段):
+      // qwen3.5:9b(默认 thinking 开启)下 options.think=false 仍产出 thinking 1339 字符,
+      // 顶层 think:false 才立即压制(153ms vs 10s+)。本行当前是 no-op —— 聊天路径的
+      // thinking 行为实际由引擎/模型默认决定,对默认关闭 thinking 的模型意图静默落空。
+      // 不要随手把 think 挪到顶层:那会对不支持 thinking 的模型(qwen2.5/deepseek-v3 等)
+      // 强制开启,本机无非 thinking 模型可验证其行为;若要做须带报错回退重发与模型矩阵测试。
+      // 证据:.tmp-build-logs/probe-options-think.cjs 与 competitive-readiness 2.17.1。
       if (this.isThinkingSupportedModel(modelId)) {
         body.options = { think: true };
       }

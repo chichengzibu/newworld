@@ -479,7 +479,7 @@ server→client sampling 另有独立请求边界：默认关闭；开启后忽�
 1. **引擎更新**：ollama.exe 最后修改时间 2026-12-04 04:46 本地，晚于工件生成约 54 分钟。工件未记录引擎版本（本次调查最大的证据缺口）；inc-112 起基准证据固定记录 `/api/version`。
 2. **内核重写路由变化**：846c1cf 新增原生 Ollama adapter，`127.0.0.1:11434` 流量改走原生 `/api/chat` 路径并显式 `think:false`、`num_ctx` 封顶 8192；工件时代（329bb85 无原生路由）同样流量走 OpenAI-compatible `/v1` 路径，且 `openai-compatible.ts` 的 M4-J 实测注释记录 `/v1` 不认 `think` 字段，thinking 行为随引擎/模型默认——qwen3.5:9b 是 thinking 模型（模板默认开启）。关闭 thinking 可能削弱 9B 模型对输出契约的遵循；本次失败模式（模型成功加载技能但答案输出映射表或询问 task_id，逐任务策略码命中率 9/12 → 4/12（r1 口径；判分成功口径 8/12 → 4/12））与该假设一致。
 
-判别实验的局限：(a) 隔离构建重写前代码不可行——2026-12-09 的批量提交把一周工作树拆成 6 个 commit，中间 commit 无法通过类型检查（`../plugin/PluginManager`、`../insight/AgentRunMetrics` 等模块在后续 commit 才存在），工件时点工作树状态不可恢复。(b) 强模型对照（`qwen3.8:latest`）被上下文窗口阻断——24 次调用全部 HTTP 400（prompt 超过可用上下文长度），熔断器开闸、双组归零（`.tmp-build-logs/learning-benefit-inc112-qwen38.json`）。
+判别实验的局限：(a) 隔离构建重写前代码不可行——2026-12-09 的批量提交把一周工作树拆成 6 个 commit，中间 commit 无法通过类型检查（`../plugin/PluginManager`、`../insight/AgentRunMetrics` 等模块在后续 commit 才存在），工件时点工作树状态不可恢复。(b) 强模型对照（`qwen3.8:latest`，27.3B Q4_K_M）被机器容量阻断——24 次调用全部 HTTP 400（prompt 超过可用上下文长度），熔断器开闸、双组归零（`.tmp-build-logs/learning-benefit-inc112-qwen38.json`）。2026-12-10 复核归因：400 的直接原因是 GPU 显存压力下 ollama 收缩可用上下文——本机 2×RTX 3090 两卡合计仅余约 8.9GB（其余被桌面应用与外部 llama-server 占用），27B 权重约需 17GB+，即使抬 contextWindow 也装不下；该实验在当前机器容量下不可行。
 
 当前诚实表述：**分数级技能收益四次运行一致为正；任务级策略遵循在当前构建上未确立**（r1 4/12 p=0.125、复跑 3/12 p=0.25、严格重复 0/12）。公测收益宣称前必须在当前引擎与当前路由上重新基线化（证据已含引擎版本）。下一步：think 开关受控实验（同引擎 think 开/关对照）判别机制；若确认 think:false 有害，把 agent 路径的 think 开关做成可配置或按模型能力调默认。
 **【2026-12-10 探针补充】think 开关受控实验：假设证伪；当前构建基线复跑（钉版引擎版本）**
@@ -495,11 +495,11 @@ server→client sampling 另有独立请求边界：默认关闭；开启后忽�
 
 判分口径澄清（按本次复跑对账）：基准「成功」= 判分器 `passed` = hard_signal（无工具失败/无运行错误/有最终答复）∧ structural（逐任务策略码在答复中 + 工具约束）。此前「任意码命中」口径会高估（模型输出映射表时包含全部码）。逐任务口径：工件 9/12 命中、8/12 成功；r1 4/12、4/12；复跑 3/12、3/12。
 
-探针顺带记录两个产品观察（未改动，供后续评估）：① 两条路径 thinking 行为不一致——普通聊天（StreamCoordinator.streamOllama）对 qwen/deepseek 发 `options.think=true`，而 ollama 的 `think` 是顶层字段，放进 options 与原生 adapter 的用法不一致、大概率被忽略（未验证；当前行为靠引擎默认碰巧正确）；agent 路径显式发顶层 `think:false`。② 本机没有非 thinking 聊天模型，think:true 对其行为无法验证，相关改动须先补该验证。
+探针顺带记录两个产品观察（未改动，供后续评估）：① 两条路径 thinking 行为不一致——普通聊天（StreamCoordinator.streamOllama）对 qwen/deepseek 发 `options.think=true`，而 ollama 的 `think` 是顶层字段，放进 options 与原生 adapter 的用法不一致。**2026-12-10 实测证实 options 内的 think 被 ollama 忽略**（qwen3.5:9b 默认 thinking 开启：`options.think=false` 仍产出 thinking 1339 字符且 content 0 字符——复现了 num_predict 全被 thinking 吃掉的形态；顶层 `think:false` 立即压制、153ms 返回，对照不发 think 字段 10235ms/thinking 1275 字符；证据 `.tmp-build-logs/probe-options-think.cjs`），当前聊天路径的 thinking 行为完全靠引擎默认支撑，对默认关闭 thinking 的模型该意图静默落空；agent 路径显式发顶层 `think:false`。② 本机没有非 thinking 聊天模型，think:true 对其行为无法验证，相关改动须先补该验证。
 
 当前构建基线复跑（首次带引擎版本记录）：`learning-benefit-inc113-rerun.json` —— `qwen3.5:9b`、**引擎 0.40.21**，带技能成功 3/12 vs 0/12，差值 25%，p=0.25，`insufficient_data`（脚本对非 positive 结论按设计退出码 1），综合分差 +38.9%（`consistent_with`）。与 r1（4/12，p=0.125）、r2（严格重复聚合 0/12，neutral）合并，当前构建的任务级结论稳定：**未确立**；综合分差四次运行一致为正（+47.2% / +44.4% / +38.9% / +38.9%）。基准脚本的引擎版本捕获（inc-112）已实跑验证。
 
-剩余线索（当前反事实下不可再分离）：完整 agent 环上下文与引擎漂移都发生在工件之后；旧构建无法隔离（批量拆分 commit 不自洽）、旧引擎无法回退。若要更强结论：(a) 加大样本量（当前效应量约需 24 对配对）；(b) 用更大上下文窗口重试强模型对照（qwen3.8 系本次被 8192 默认窗口阻断；provider 配置可抬 contextWindow，但须先确认模型原生窗口与显存）。
+剩余线索（当前反事实下不可再分离）：完整 agent 环上下文与引擎漂移都发生在工件之后；旧构建无法隔离（批量拆分 commit 不自洽）、旧引擎无法回退。若要更强结论：(a) 加大样本量（当前效应量约需 24 对配对）；(b) 重试强模型对照——当前被机器容量阻断（2×3090 合计仅余约 8.9GB，27B 权重需 17GB+，见 2.17.1 判别实验局限）；待显存腾出后抬窗口重试，传播链已核实存在（AgentDispatchCoordinator 读取每模型 `ModelInfo.contextWindow` → 内联 config → 原生 adapter `num_ctx`；基准脚本目前未传该字段、默认落 8192）。
 
 ### 2.18 高风险执行器人工闸门（AppContainer 之上）
 
