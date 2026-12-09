@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-09T07:35:02.181Z",
+  "mode": "dev-source",
+  "closes": "competitive-readiness-2026-12-03.md 2.28 待优化项「AppContainer 工作区授权启动耗时观测约 4 秒（祖先遍历与批量 icacls 为主要开销）」",
+  "gate": "冷路径（全新 SID 首次执行）应远低于历史观测的 ~4s；若再现须重新测量而非直接优化",
+  "method": {
+    "runner": "vitest 临时探针（测完即删，不入库）调用 runInSandbox 真实执行 AppContainer",
+    "helper": "compileWindowsJobRunner 从当前源码编译（win-job-runner.exe 为 gitignored 构建产物）",
+    "containerName": "每次全新唯一名（deriveAppContainerName 语义之外的独立命名），确保每场景都是新 SID",
+    "grantCache": "生产同款默认缓存 %LOCALAPPDATA%\\NewWorld\\appcontainer-grants-v1.txt（ContainerEnvironment 默认路径）",
+    "debug": "NW_JOB_RUNNER_DEBUG=1，helper stderr 计时日志",
+    "workspace": "os.tmpdir() 下临时目录（本机为 D:\\WPSBackup\\Temp\\...）",
+    "rounds": 2
+  },
+  "samples": [
+    {
+      "round": 1,
+      "coldSidFirstRunMs": 136,
+      "warmSidRerunMs": 118,
+      "newSidSameWorkspaceMs": 111
+    },
+    {
+      "round": 2,
+      "coldSidFirstRunMs": 152,
+      "warmSidRerunMs": 124,
+      "newSidSameWorkspaceMs": 127
+    }
+  ],
+  "helperDebugFacts": [
+    "grants-start count=1：仅工作区自身一条授权，祖先遍历未发生",
+    "grant-done elapsedMs=1：单次 SetNamedSecurityInfo 授权 1ms",
+    "prepare-start→profile-ready 约 8-10ms：profile/SID 创建开销小",
+    "shared-runtime-grant-skipped path=D:\\node：ALL APPLICATION PACKAGES 已有 RX，按 SID 跳过",
+    "执行与预热两条 TS 路径（wrapWindowsJob / prewarmWindowsAppContainer）均无条件传 --skip-ancestor-grants",
+    "windows-job-object 单测 8 处钉住 --skip-ancestor-grants，防静默回归"
+  ],
+  "conclusion": "「~4s 启动授权耗时」已过时：祖先遍历开销被 --skip-ancestor-grants 消除（该参数正是受管环境多级 ACL 超时/卡死的修复），当前冷路径为百毫秒级；「祖先授权缓存复用」候选方向已被「跳过祖先遍历」取代，无需再做。",
+  "limitations": [
+    "仅当前开发机与 D: 盘工作区实测，跨硬件/受管环境方差未覆盖",
+    "helper 为源码编译而非候选包内产物；打包链行为以包内 E2E 为准",
+    "一次性成本未计入：首装 ALL APPLICATION PACKAGES 运行时授权、新建工作区 icacls 收紧（IsolationHardening 仅新建生效）、首次安装后的首启 profile 创建——均为摊销项，非每次启动路径",
+    "历史 ~4s 观测出自受管环境的多级 ACL 场景；若该类环境再现慢授权，须先重新测量再决策"
+  ]
+}

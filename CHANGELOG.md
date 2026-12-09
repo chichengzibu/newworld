@@ -446,6 +446,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:新增 IPC 测试 6 例(缺 uid/index 失败关闭不弹窗/未配置显式失败「邮件未接入」不弹窗/成功写入用户选定路径并回元数据且会话关闭与默认文件名来自清洗后附件名/对话框取消不落盘回 canceled/目标已存在拒绝覆盖原内容不变/连接失败如实回错不弹窗)与组件测试 4 例(附件行按钮点击透传 uid+index 并成功反馈/取消静默无反馈/失败如实回显错误/loading 守卫不重复发起);全局 electron mock 补 showSaveDialog(只增不改)。定向 2 文件 31 例全过,IPC 契约守卫 5/5(download handler 有 preload 消费者)、preload 拆分守卫、i18n 中英一致 9 例、runtime 图标注册表守卫全过,vue-tsc/tsc(node)/ESLint 全绿。全量 397 个测试文件、4691 passed、0 failed、31 个环境/矩阵门控 pending(约 416 秒),构建通过,冒烟 31/0(IPC handler 296→297)。
 
+- **AppContainer 授权启动耗时项闭环(inc-69)**:竞品文档此前记录的待优化项「工作区授权启动耗时观测约 4 秒(祖先遍历与批量 icacls 为主要开销)」本轮经实测确认已过时并关闭 —— 现行代码在执行(wrapWindowsJob)与预热(prewarmWindowsAppContainer)两条路径都无条件传 --skip-ancestor-grants,祖先遍历不再发生、只授权工作区自身;共享 Node 运行时走一次性 ALL APPLICATION PACKAGES 只读授权并按 SID 跳过。本机真实 AppContainer 实测(源码编译 helper、生产同款授权缓存、每次全新容器名/SID、NW_JOB_RUNNER_DEBUG 计时,两轮采样一致):冷路径 136/152ms、热路径 118/124ms、新 SID 同工作区 111/127ms;helper debug 显示 grants-start count=1、单次授权 elapsedMs=1、profile 创建约 8-10ms。启动预热本就是 fire-and-forget 不占关键路径;windows-job-object 单测已在 8 处钉住 --skip-ancestor-grants 防静默回归。证据落盘 docs/release/appcontainer-grant-timing.json,竞品文档 2.28 的待优化记录同步关闭。诚实边界:仅本机 D: 盘工作区与源码编译 helper 实测;一次性成本(首装运行时 AAP 授权、新建工作区 icacls 收紧、首启 profile 创建)为摊销项未计入;受管环境慢 ACL 若再现须先重新测量再决策,「祖先授权缓存复用」候选方向已被「跳过祖先遍历」取代。
+
+- 验证:临时计时探针测完即删(不入库),两轮采样一致;真实 AppContainer 兼容测试复跑 7 passed / 2 skipped;无产品代码改动,windows-job-object 参数守卫已存在无需新增。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。

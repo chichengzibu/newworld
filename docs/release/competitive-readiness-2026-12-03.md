@@ -644,7 +644,7 @@ Windows AppContainer 沙盒通过"profile + ACE + 授权缓存记录"给 MCP ser
 | 测试层 | vitest 退出钩子在隔离缓存销毁前同步执行一次回收 | `exit` 内无异步可存活，必须同步；best-effort，不影响测试结论 |
 验证：全量 350 个测试文件、3791 passed、0 failed、31 个环境/门控 pending（约 362 秒），其中 8 个新增用例覆盖授权回滚、缓存作用域回收器保留、stdio 退出清理（once-guard、默认容器不删、拒绝吞掉不崩）；注册表枚举与全量 ACL 扫描交叉验证全量运行零新增 profile、零新增 ACE。开发机历史残留同轮清理：48 个陈旧 SID（`src\views` 32、矩阵目录 14、git 探针 2）逐一清除，141 个死 profile 删除（仅保留 `NewWorld.Agent.Sandbox`），14 个探针/临时目录移除；清理后 MCP 矩阵 2 文件 9 例复跑全过，冒烟 31/0/277。
 
-残留与下一步：硬杀运行（taskkill/OOM）仍可能留下孤儿 ACE——记录随隔离缓存消失，但一次性清理与退出钩子已把该窗口压到极小；崩溃窗口内记录已撤销而 ACE 尚存的 profile 由缓存作用域回收器保留（安全方向）。另记录一项待优化：AppContainer 工作区授权启动耗时观测约 4 秒（祖先遍历与批量 icacls 为主要开销），候选方向为祖先授权缓存复用与增量授权，本轮未展开。
+残留与下一步：硬杀运行（taskkill/OOM）仍可能留下孤儿 ACE——记录随隔离缓存消失，但一次性清理与退出钩子已把该窗口压到极小；崩溃窗口内记录已撤销而 ACE 尚存的 profile 由缓存作用域回收器保留（安全方向）。另有一项已闭环：早前观测的「AppContainer 工作区授权启动耗时约 4 秒（祖先遍历与批量 icacls 为主要开销）」经 2026-12-09 真实 AppContainer 实测确认已过时 —— 执行（wrapWindowsJob）与预热（prewarmWindowsAppContainer）两条 TS 路径均无条件传 `--skip-ancestor-grants`（该参数正是受管环境多级 ACL 超时/卡死的修复），祖先遍历不再发生、只授权工作区自身，共享 Node 运行时走一次性 ALL APPLICATION PACKAGES 只读授权并按 SID 跳过，windows-job-object 单测 8 处钉住该参数防静默回归。本机两轮采样（源码编译 helper、生产同款授权缓存、每次全新容器名/SID、NW_JOB_RUNNER_DEBUG 计时）：冷路径 136/152ms、热路径 118/124ms、新 SID 同工作区 111/127ms，helper debug 显示 grants-start count=1、单次授权 elapsedMs=1、profile 创建约 8-10ms（证据 `docs/release/appcontainer-grant-timing.json`）。「祖先授权缓存复用与增量授权」候选方向已被「跳过祖先遍历」取代，无需再做；边界：仅本机 D: 盘工作区与源码编译 helper 实测，一次性成本（首装运行时 AAP 授权、新建工作区 icacls 收紧、首启 profile 创建）为摊销项，受管环境慢 ACL 若再现须重新测量再决策。
 
 ### 2.29 连接器套件（日历 / 邮箱 / 云盘 / GitHub）
 
