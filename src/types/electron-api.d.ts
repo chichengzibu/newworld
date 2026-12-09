@@ -1167,6 +1167,8 @@ export interface NWElectronAPI {
     read: (input: { uid: string }) => Promise<IpcResponse<EmailMessageDetail>>
     /** inc-67 邮箱搜索：IMAP UID SEARCH 只读（from/subject/unseen/since 至少一个） */
     search: (input: { from?: string; subject?: string; unseen?: boolean; since?: string; limit?: number }) => Promise<IpcResponse<{ mailbox: string; messages: EmailInboxMessage[] }>>
+    /** inc-68 查看器附件下载：主进程保存对话框 + 'wx' 落盘（不覆盖既有文件）；取消回 canceled=true，字节不进渲染端 */
+    download: (input: { uid: string; index: number }) => Promise<IpcResponse<{ canceled: boolean; filePath: string | null; filename?: string; size?: number }>>
   }
 
   connectorWebDav: {

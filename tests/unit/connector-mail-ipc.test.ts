@@ -1,5 +1,5 @@
 /**
- * connector:email:list / read IPC 测试（inc-66 邮箱查看）
+ * connector:email:list / read / search / download IPC 测试（inc-66 / inc-67 / inc-68）
  *
  * 守的是「只读纪律 + 诚实失败 + 会话必关」三条底线：
  *   · 未配置账号时 list/read 显式失败「邮件未接入」，不伪造空列表，且不建立连接；
@@ -10,7 +10,10 @@
  * ImapClient 模块级 mock（不触真实网络）；EmailConfigStore 用真实现
  * （TEST_USER_DATA 每用例清空，验证真实加密落盘链路）。
  */
-import { ipcMain } from 'electron'
+import { dialog, ipcMain } from 'electron'
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EmailConfigStore } from '../../electron/connector/EmailConfigStore'
 import { registerConnectorConfigIpc } from '../../electron/ipc/connector-config'
@@ -31,10 +34,22 @@ const HTML_RAW = Buffer.from(
   'utf8',
 )
 
+/** inc-68：multipart/mixed 正文 + 文本附件的原始消息（与 email-connector.test 同形） */
+const ATTACHMENT_BYTES = Buffer.from('附件内容', 'utf8')
+const RAW_WITH_ATTACHMENT = Buffer.from(
+  'Subject: 附件测试\r\nFrom: a@x.cn\r\nTo: me@y.cn\r\nDate: Tue, 09 Dec 2026 10:00:00 +0800\r\n' +
+  'Content-Type: multipart/mixed; boundary="B"\r\n\r\n' +
+  '--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n正文\r\n' +
+  '--B\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment; filename="note.txt"\r\n\r\n附件内容\r\n' +
+  '--B--\r\n',
+  'utf8',
+)
+
 describe('connector:email:list / read IPC（inc-66）', () => {
   beforeEach(() => {
     vi.mocked(ipcMain.handle).mockClear()
     imapMocks.connect.mockReset()
+    vi.mocked(dialog.showSaveDialog).mockReset()
   })
 
   function fakeSession() {
@@ -178,5 +193,103 @@ describe('connector:email:list / read IPC（inc-66）', () => {
     const got = await invoke('connector:email:search', { subject: '周报' }) as { success: boolean; error?: string }
     expect(got.success).toBe(false)
     expect(got.error).toContain('ETIMEDOUT')
+  })
+
+  // ===== inc-68 附件下载 =====
+
+  function attachSession() {
+    return { ...fakeSession(), fetchRaw: vi.fn(async () => RAW_WITH_ATTACHMENT) }
+  }
+
+  it('download 缺 uid/index：失败关闭，不建立连接，不弹窗', async () => {
+    const { invoke } = register()
+    const noUid = await invoke('connector:email:download', { index: 0 }) as { success: boolean }
+    const noIndex = await invoke('connector:email:download', { uid: '101' }) as { success: boolean }
+    expect(noUid.success).toBe(false)
+    expect(noIndex.success).toBe(false)
+    expect(imapMocks.connect).not.toHaveBeenCalled()
+    expect(vi.mocked(dialog.showSaveDialog)).not.toHaveBeenCalled()
+  })
+
+  it('download 未配置：显式失败「邮件未接入」，不弹窗', async () => {
+    const { invoke } = register()
+    const got = await invoke('connector:email:download', { uid: '101', index: 0 }) as { success: boolean; error?: string }
+    expect(got.success).toBe(false)
+    expect(got.error).toContain('邮件未接入')
+    expect(vi.mocked(dialog.showSaveDialog)).not.toHaveBeenCalled()
+  })
+
+  it('download 成功：写入用户选定路径并回元数据，会话关闭', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nw-mail-dl-'))
+    try {
+      const session = attachSession()
+      imapMocks.connect.mockResolvedValue(session)
+      const target = path.join(dir, 'note.txt')
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: target })
+      const { invoke } = register()
+      await configure(invoke)
+      const got = await invoke('connector:email:download', { uid: '101', index: 0 }) as {
+        success: boolean
+        data?: { canceled: boolean; filePath: string; filename?: string; size?: number }
+      }
+      expect(got.success).toBe(true)
+      expect(got.data?.canceled).toBe(false)
+      expect(got.data?.filePath).toBe(target)
+      expect(got.data?.filename).toBe('note.txt')
+      expect(typeof got.data?.size).toBe('number')
+      // 对话框默认文件名来自附件名（清洗后）
+      expect(vi.mocked(dialog.showSaveDialog).mock.calls[0][0]).toMatchObject({ defaultPath: 'note.txt' })
+      const written = await fs.readFile(target)
+      expect(written.length).toBe(got.data?.size)
+      expect(written.includes(ATTACHMENT_BYTES)).toBe(true)
+      expect(session.close).toHaveBeenCalled()
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('download 对话框取消：不落盘，如实回 canceled', async () => {
+    const session = attachSession()
+    imapMocks.connect.mockResolvedValue(session)
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true })
+    const { invoke } = register()
+    await configure(invoke)
+    const got = await invoke('connector:email:download', { uid: '101', index: 0 }) as {
+      success: boolean
+      data?: { canceled: boolean; filePath: string | null }
+    }
+    expect(got.success).toBe(true)
+    expect(got.data?.canceled).toBe(true)
+    expect(got.data?.filePath).toBe(null)
+    expect(session.close).toHaveBeenCalled()
+  })
+
+  it('download 目标已存在：拒绝覆盖，如实报错，原内容不变', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nw-mail-dl-'))
+    try {
+      const session = attachSession()
+      imapMocks.connect.mockResolvedValue(session)
+      const target = path.join(dir, 'note.txt')
+      await fs.writeFile(target, 'ORIGINAL')
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: target })
+      const { invoke } = register()
+      await configure(invoke)
+      const got = await invoke('connector:email:download', { uid: '101', index: 0 }) as { success: boolean; error?: string }
+      expect(got.success).toBe(false)
+      expect(got.error).toContain('不覆盖')
+      expect(await fs.readFile(target, 'utf8')).toBe('ORIGINAL')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('download 连接失败：如实回错，不弹窗', async () => {
+    imapMocks.connect.mockRejectedValue(new Error('ECONNREFUSED'))
+    const { invoke } = register()
+    await configure(invoke)
+    const got = await invoke('connector:email:download', { uid: '101', index: 0 }) as { success: boolean; error?: string }
+    expect(got.success).toBe(false)
+    expect(got.error).toContain('ECONNREFUSED')
+    expect(vi.mocked(dialog.showSaveDialog)).not.toHaveBeenCalled()
   })
 })

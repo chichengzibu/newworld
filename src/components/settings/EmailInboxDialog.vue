@@ -111,7 +111,19 @@
             <div v-if="detail.attachments && detail.attachments.length" class="email-inbox__attachments">
               <h4>{{ t('settings.emailInboxAttachments') }} ({{ detail.attachments.length }})</h4>
               <div v-for="(a, i) in detail.attachments" :key="i" class="email-inbox__attachment">
-                <span>{{ a.filename || t('settings.emailInboxNoFilename') }} | {{ a.contentType }} | {{ formatSize(a.size) }}</span>
+                <div class="email-inbox__attachment-head">
+                  <span>{{ a.filename || t('settings.emailInboxNoFilename') }} | {{ a.contentType }} | {{ formatSize(a.size) }}</span>
+                  <!-- inc-68: 主进程保存对话框 + 'wx' 防覆盖；取消静默，成败如实反馈 -->
+                  <el-button
+                    size="small"
+                    :loading="downloadingIndex === i"
+                    :data-testid="'email-inbox-att-download-' + i"
+                    @click="downloadAttachment(i)"
+                  >
+                    <el-icon><Download /></el-icon>
+                    <span>{{ t('settings.emailInboxDownload') }}</span>
+                  </el-button>
+                </div>
                 <pre v-if="typeof a.text === 'string'" class="email-inbox__attachment-text">{{ a.text }}</pre>
                 <span v-else class="email-inbox__attachment-binary">{{ t('settings.emailInboxBinary') }}</span>
               </div>
@@ -127,9 +139,10 @@
 /**
  * New World - 邮箱收件箱查看对话框（inc-66）
  *
- * 【承载】设置页邮箱面板的「收件箱」入口：列举最近邮件、读取单封正文。
- * 只读：复用 connector:email:list / read / search（BODY.PEEK 不置已读，搜索走
- * IMAP UID SEARCH），无发送/删除。
+ * 【承载】设置页邮箱面板的「收件箱」入口：列举最近邮件、读取单封正文、
+ * 下载附件（inc-68：主进程保存对话框由用户显式选路径 + 'wx' 不覆盖既有文件，
+ * 取消静默，成败如实反馈）。其余保持只读：复用 connector:email:list / read /
+ * search（BODY.PEEK 不置已读，搜索走 IMAP UID SEARCH），无发送/删除。
  *
  * 【安全】read 返回的 html 是原始 HTML 正文 —— 渲染前必须经
  * EMAIL_SANITIZE_CONFIG 消毒（src/utils/sanitize.ts：禁脚本/表单/图片与
@@ -140,7 +153,8 @@
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
-import { Refresh } from '@element-plus/icons-vue'
+import { Download, Refresh } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import { EMAIL_SANITIZE_CONFIG, sanitizeHtml } from '@/utils/sanitize'
 import type { EmailInboxMessage, EmailMessageDetail } from '@/types/electron-api'
 
@@ -244,6 +258,30 @@ async function selectMessage(m: EmailInboxMessage): Promise<void> {
     detailError.value = error instanceof Error ? error.message : t('settings.emailInboxLoadFailed')
   } finally {
     detailLoading.value = false
+  }
+}
+
+/** inc-68 附件下载：主进程保存对话框 + 'wx' 落盘；取消静默，失败如实回显 */
+const downloadingIndex = ref(-1)
+
+async function downloadAttachment(index: number): Promise<void> {
+  if (!detail.value || downloadingIndex.value >= 0) return
+  downloadingIndex.value = index
+  try {
+    const result = await window.electronAPI.connectorEmail.download({ uid: detail.value.uid, index })
+    if (!result.success) {
+      ElMessage.error(result.error ?? t('settings.emailInboxDownloadFailed'))
+      return
+    }
+    if (result.data?.canceled) return
+    ElMessage.success(t('settings.emailInboxDownloadSaved', {
+      filename: result.data?.filename ?? '',
+      path: result.data?.filePath ?? '',
+    }))
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : t('settings.emailInboxDownloadFailed'))
+  } finally {
+    downloadingIndex.value = -1
   }
 }
 
@@ -415,6 +453,19 @@ function formatSize(bytes: number): string {
   &__attachment {
     font-size: 12px;
     margin-bottom: 6px;
+  }
+
+  &__attachment-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+
+    > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 
   &__attachment-text {

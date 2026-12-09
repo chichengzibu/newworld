@@ -78,6 +78,8 @@ export const IpcChannels = {
   CONNECTOR_EMAIL_LIST: 'connector:email:list',
   CONNECTOR_EMAIL_READ: 'connector:email:read',
   CONNECTOR_EMAIL_SEARCH: 'connector:email:search',
+  // inc-68 查看器附件下载：用户经保存对话框显式选路径，'wx' 不覆盖既有文件
+  CONNECTOR_EMAIL_DOWNLOAD: 'connector:email:download',
 
   CONNECTOR_WEBDAV_GET: 'connector:webdav:get',
   CONNECTOR_WEBDAV_SET: 'connector:webdav:set',

@@ -42,7 +42,7 @@ vi.mock('electron', () => {
     BrowserWindow: Object.assign(vi.fn(), {
       getAllWindows: vi.fn(() => [] as unknown[]),
     }),
-    dialog: { showMessageBox: vi.fn() },
+    dialog: { showMessageBox: vi.fn(), showSaveDialog: vi.fn() },
     shell: { openPath: vi.fn(async () => ''), showItemInFolder: vi.fn() },
     contextBridge: { exposeInMainWorld: vi.fn() },
     ipcRenderer: { invoke: vi.fn(), on: vi.fn() },

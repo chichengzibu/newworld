@@ -104,7 +104,7 @@
 
 ---
 
-## 连接器 Connectors (19)
+## 连接器 Connectors (20)
 
 日历订阅（inc-38）、邮箱账号（inc-39）、WebDAV 云盘（inc-45）、GitHub（inc-49）。
 每个连接器四个通道；get 回脱敏视图（口令/令牌只回 `hasPassword` / `hasToken` 标志），
@@ -114,6 +114,9 @@ test 只发一次最小拉取验证连通，凭据均存加密 ConfigStore、不
 的 list_inbox / read_message / search_messages 纪律（BODY.PEEK 不置已读，搜索走
 IMAP UID SEARCH 且至少一个条件，未配置显式失败「邮件未接入」）；read 的
 html 字段是原始 HTML 正文，渲染端必须经 EMAIL_SANITIZE_CONFIG 消毒后才可 v-html。
+inc-68 另有 download 通道（本域唯一写侧）：先取附件字节再失败关闭，用户经保存
+对话框显式选路径（取消即结束），'wx' 落盘永不覆盖既有文件；附件字节仅在主进程
+内流转，IPC 只回 { canceled, filePath, filename, size } 元数据。
 
 | Handler | 描述 |
 | --- | --- |
@@ -128,6 +131,7 @@ html 字段是原始 HTML 正文，渲染端必须经 EMAIL_SANITIZE_CONFIG 消�
 | `connector:email:list` | 收件箱列举（inc-66 只读；缺省 20 封、最多 50 封） |
 | `connector:email:read` | 单封读取（inc-66 只读；html 渲染前必须消毒） |
 | `connector:email:search` | 邮件搜索（inc-67 只读；IMAP UID SEARCH，至少一个条件） |
+| `connector:email:download` | 查看器附件下载（inc-68；保存对话框 + 'wx' 不覆盖既有文件） |
 | `connector:webdav:get` | 读取云盘账号（脱敏） |
 | `connector:webdav:set` | 保存云盘账号与口令 |
 | `connector:webdav:test` | 测试 WebDAV 连通 |

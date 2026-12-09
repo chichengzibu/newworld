@@ -1,5 +1,5 @@
 /**
- * EmailInboxDialog 组件测试（inc-66 邮箱查看）
+ * EmailInboxDialog 组件测试（inc-66 邮箱查看 / inc-68 附件下载）
  *
  * 守的是「渲染安全 + 诚实失败」两条底线：
  *   · html 正文经 EMAIL_SANITIZE_CONFIG 消毒后才进 v-html（script/img/style 不出现）；
@@ -10,6 +10,15 @@
  */
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { message } = vi.hoisted(() => ({
+  message: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}))
+
+vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
 
 import i18n from '../../../src/locales'
 import EmailInboxDialog from '../../../src/components/settings/EmailInboxDialog.vue'
@@ -34,6 +43,20 @@ const TEXT_MESSAGE = {
   text: 'plain body <not-html>',
 }
 
+/** inc-68：带附件清单的邮件（二进制 + 文本附件各一） */
+const ATTACH_MESSAGE = {
+  uid: '203',
+  subject: '带附件邮件',
+  from: 'c@example.com',
+  to: 'u@example.com',
+  date: '2026-12-09T03:00:00.000Z',
+  text: '见附件',
+  attachments: [
+    { filename: 'invoice.pdf', contentType: 'application/pdf', size: 20480 },
+    { filename: 'note.txt', contentType: 'text/plain', size: 12, text: 'hello' },
+  ],
+}
+
 function installApi(overrides: { list?: unknown; read?: Record<string, unknown> } = {}) {
   const api = {
     connectorEmail: {
@@ -44,6 +67,7 @@ function installApi(overrides: { list?: unknown; read?: Record<string, unknown> 
           messages: [
             { uid: '201', subject: '富文本邮件', from: 'a@example.com', date: '2026-12-09' },
             { uid: '202', subject: '纯文本邮件', from: 'b@example.com', date: '2026-12-09' },
+            { uid: '203', subject: '带附件邮件', from: 'c@example.com', date: '2026-12-09' },
           ],
         },
       }),
@@ -52,8 +76,13 @@ function installApi(overrides: { list?: unknown; read?: Record<string, unknown> 
         data: { mailbox: 'INBOX', messages: [{ uid: '301', subject: 're: project', from: 'c@x', date: '2026-12-02' }] },
       }),
       read: vi.fn().mockImplementation(async (input: { uid: string }) => {
-        const msg = input.uid === '201' ? HTML_MESSAGE : TEXT_MESSAGE
+        const msg = input.uid === '201' ? HTML_MESSAGE : input.uid === '203' ? ATTACH_MESSAGE : TEXT_MESSAGE
         return { success: true, data: msg }
+      }),
+      // inc-68 附件下载桩（各用例按需覆盖返回）
+      download: vi.fn().mockResolvedValue({
+        success: true,
+        data: { canceled: false, filePath: 'C:\\Users\\me\\Downloads\\invoice.pdf', filename: 'invoice.pdf', size: 20480 },
       }),
       ...(overrides.read ? {} : {}),
     },
@@ -219,6 +248,69 @@ describe('EmailInboxDialog（inc-66）', () => {
     expect(api.connectorEmail.list).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="email-inbox-back"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="email-inbox-list"]').text()).toContain('富文本邮件')
+  })
+
+  // ===== inc-68 附件下载 =====
+
+  it('附件行显示下载按钮：点击后透传 uid+index，成功反馈文件名与路径', async () => {
+    const api = installApi()
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('[data-testid="email-inbox-item-203"]').trigger('click')
+    await settle()
+    const btn = wrapper.find('[data-testid="email-inbox-att-download-0"]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
+    await settle()
+    expect(api.connectorEmail.download).toHaveBeenCalledWith({ uid: '203', index: 0 })
+    expect(message.success).toHaveBeenCalledTimes(1)
+    expect(message.success.mock.calls[0][0]).toContain('invoice.pdf')
+    expect(message.error).not.toHaveBeenCalled()
+  })
+
+  it('下载取消：静默无反馈，不报错', async () => {
+    const api = installApi()
+    api.connectorEmail.download.mockResolvedValue({ success: true, data: { canceled: true, filePath: null } })
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('[data-testid="email-inbox-item-203"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-testid="email-inbox-att-download-0"]').trigger('click')
+    await settle()
+    expect(api.connectorEmail.download).toHaveBeenCalledTimes(1)
+    expect(message.success).not.toHaveBeenCalled()
+    expect(message.error).not.toHaveBeenCalled()
+  })
+
+  it('下载失败：如实回显错误（如拒绝覆盖既有文件）', async () => {
+    const api = installApi()
+    api.connectorEmail.download.mockResolvedValue({ success: false, error: '目标文件已存在（不覆盖既有文件），请换个文件名。' })
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('[data-testid="email-inbox-item-203"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-testid="email-inbox-att-download-1"]').trigger('click')
+    await settle()
+    expect(api.connectorEmail.download).toHaveBeenCalledWith({ uid: '203', index: 1 })
+    expect(message.error).toHaveBeenCalledWith('目标文件已存在（不覆盖既有文件），请换个文件名。')
+  })
+
+  it('下载进行中不重复发起（loading 守卫）', async () => {
+    const api = installApi()
+    let resolveDownload: (v: unknown) => void = () => {}
+    api.connectorEmail.download.mockReturnValue(new Promise((resolve) => { resolveDownload = resolve }))
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('[data-testid="email-inbox-item-203"]').trigger('click')
+    await settle()
+    const btn = wrapper.find('[data-testid="email-inbox-att-download-0"]')
+    await btn.trigger('click')
+    await settle()
+    await btn.trigger('click')
+    await settle()
+    expect(api.connectorEmail.download).toHaveBeenCalledTimes(1)
+    resolveDownload({ success: true, data: { canceled: true, filePath: null } })
+    await settle()
   })
 
   it('htmlTruncated：如实警示截断', async () => {

@@ -166,6 +166,15 @@ export const connectorEmail = {
       mailbox: string
       messages: Array<{ uid: string; subject: string; from: string; date: string }>
     }>> => ipcRenderer.invoke(IpcChannels.CONNECTOR_EMAIL_SEARCH, input),
+
+    // inc-68 查看器附件下载：主进程弹保存对话框（用户显式选路径）后 'wx' 落盘；
+    // 附件字节仅在主进程内流转，IPC 只回 { canceled, filePath, filename, size } 元数据
+    download: (input: { uid: string; index: number }): Promise<IpcResponse<{
+      canceled: boolean
+      filePath: string | null
+      filename?: string
+      size?: number
+    }>> => ipcRenderer.invoke(IpcChannels.CONNECTOR_EMAIL_DOWNLOAD, input),
 };
 
 // ========== 连接器配置（inc-45 云盘 WebDAV 只读；get 回脱敏视图，save 口令只写主进程） ==========
