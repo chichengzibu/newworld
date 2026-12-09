@@ -8,15 +8,18 @@
  *   原件;内置模板不可删除,id 必须匹配文件名模式(无路径穿越面)。
  * 【母版导入】import-master 只接受本地路径(渲染层先经 dialog:openFile
  *   选文件);解析、存档、写清单、重扫都在目录服务里 fail-closed 完成。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 officeTemplateChannels(inc-126),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 import { ipcMain } from 'electron'
 import { UserTemplateCatalog } from '../agent/artifacts/userTemplates'
 import { OFFICE_TEMPLATE_IDS, resolveOfficeTemplate } from '../agent/artifacts/officeTemplates'
+import { officeTemplateChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerOfficeTemplateIpc(ctx: IpcContext): void {
   // 目录视图(内置 + 用户 + 无效条目)
-  ipcMain.handle('officeTemplate:list', async () => {
+  ipcMain.handle(officeTemplateChannels.list, async () => {
     try {
       const catalog = UserTemplateCatalog.getInstance()
       await catalog.ensureScanned()
@@ -28,7 +31,7 @@ export function registerOfficeTemplateIpc(ctx: IpcContext): void {
   })
 
   // 重新扫描(用户手动增删模板文件后)
-  ipcMain.handle('officeTemplate:refresh', async () => {
+  ipcMain.handle(officeTemplateChannels.refresh, async () => {
     try {
       const catalog = UserTemplateCatalog.getInstance()
       await catalog.refresh()
@@ -40,7 +43,7 @@ export function registerOfficeTemplateIpc(ctx: IpcContext): void {
   })
 
   // 主题预览:内置或用户 id → 完整令牌(惰性加载,仅预览时取)
-  ipcMain.handle('officeTemplate:preview', async (_, id: string) => {
+  ipcMain.handle(officeTemplateChannels.preview, async (_, id: string) => {
     try {
       const templateId = String(id ?? '')
       const builtin = resolveOfficeTemplate(templateId)
@@ -59,7 +62,7 @@ export function registerOfficeTemplateIpc(ctx: IpcContext): void {
   })
 
   // 删除用户模板(内置拒绝)→ 返回删除后的目录视图
-  ipcMain.handle('officeTemplate:remove', async (_, id: string) => {
+  ipcMain.handle(officeTemplateChannels.remove, async (_, id: string) => {
     try {
       const catalog = UserTemplateCatalog.getInstance()
       const result = await catalog.remove(String(id ?? ''))
@@ -73,7 +76,7 @@ export function registerOfficeTemplateIpc(ctx: IpcContext): void {
 
   // 导入真实 OOXML 母版(渲染层先经 dialog:openFile 选文件,再传路径)
   // → 返回新条目与最新目录视图
-  ipcMain.handle('officeTemplate:import-master', async (_, filePath: unknown) => {
+  ipcMain.handle(officeTemplateChannels.importMaster, async (_, filePath: unknown) => {
     try {
       const catalog = UserTemplateCatalog.getInstance()
       const result = await catalog.importMasterFromFile(String(filePath ?? ''))

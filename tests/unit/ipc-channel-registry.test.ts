@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -85,6 +85,34 @@ const domains = [
     channels: hermesChannels,
     expectedCount: 8,
     src: readFileSync(join(root, 'electron/ipc/hermes.ts'), 'utf8'),
+  },
+  {
+    name: 'officeTemplate',
+    mapName: 'officeTemplateChannels',
+    channels: officeTemplateChannels,
+    expectedCount: 5,
+    src: readFileSync(join(root, 'electron/ipc/officeTemplate.ts'), 'utf8'),
+  },
+  {
+    name: 'execution',
+    mapName: 'executionChannels',
+    channels: executionChannels,
+    expectedCount: 2,
+    src: readFileSync(join(root, 'electron/ipc/execution.ts'), 'utf8'),
+  },
+  {
+    name: 'channel-config',
+    mapName: 'channelConfigChannels',
+    channels: channelConfigChannels,
+    expectedCount: 4,
+    src: readFileSync(join(root, 'electron/ipc/channel-config.ts'), 'utf8'),
+  },
+  {
+    name: 'git',
+    mapName: 'gitChannels',
+    channels: gitChannels,
+    expectedCount: 4,
+    src: readFileSync(join(root, 'electron/ipc/git.ts'), 'utf8'),
   },
 ]
 

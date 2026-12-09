@@ -12,17 +12,20 @@
  * 不回显凭据原文。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 channelConfigChannels(inc-126),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { IMConfigStore } from '../channel/IMConfigStore'
 import { createChannelByKind } from '../channel/factory'
 import { refreshChannels } from '../channel/bootstrap'
+import { channelConfigChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerChannelConfigIpc(ctx: IpcContext): void {
     // ============ W12.B: IM 账号配置 IPC ============
-    ipcMain.handle('channel-config:get', async () => {
+    ipcMain.handle(channelConfigChannels.get, async () => {
       try {
         const list = IMConfigStore.getInstance().list()
         return { success: true, data: list }
@@ -32,7 +35,7 @@ export function registerChannelConfigIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('channel-config:save', async (_: any, args: { platform: string; config: any }) => {
+    ipcMain.handle(channelConfigChannels.save, async (_: any, args: { platform: string; config: any }) => {
       try {
         IMConfigStore.getInstance().set(args.platform as any, args.config)
         // 热重载:配置保存后立刻重新注册通道 / 重启入站轮询，无需重启 App
@@ -45,7 +48,7 @@ export function registerChannelConfigIpc(ctx: IpcContext): void {
     })
 
     // IM 真连通:真删除(此前 UI 只是把 enabled 置 false 的假删除)
-    ipcMain.handle('channel-config:delete', async (_: any, args: { platform: string }) => {
+    ipcMain.handle(channelConfigChannels.delete, async (_: any, args: { platform: string }) => {
       try {
         const removed = IMConfigStore.getInstance().remove(args.platform as any)
         await refreshChannels()
@@ -56,7 +59,7 @@ export function registerChannelConfigIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('channel-config:test', async (_: any, args: { platform: string; config: any }) => {
+    ipcMain.handle(channelConfigChannels.test, async (_: any, args: { platform: string; config: any }) => {
       try {
         IMConfigStore.getInstance().set(args.platform as any, args.config)
         let channel: any

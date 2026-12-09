@@ -8,9 +8,9 @@
  * 模式增量迁移,不一次性硬搬。
  *
  * 【v1 边界(如实)】
- *   · 覆盖 insight 域(14)、learning 域(10,inc-121)、llm-config/routing/crash 域(3/3/4,
- *     inc-122)、gateway 域(8,inc-123)、nova 域(6,inc-124)、hermes 域(8)与 openclaw 域(5)
- *     (后两者 inc-125);其余域按此模式继续增量迁移。
+ *   · 覆盖 insight(14)、learning(10,inc-121)、llm-config/routing/crash(3/3/4,inc-122)、
+ *     gateway(8,inc-123)、nova(6,inc-124)、hermes(8)/openclaw(5,inc-125)、officeTemplate(5)/
+ *     execution(2)/channel-config(4)/git(4)(后四者 inc-126);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -45,6 +45,12 @@ import type { GatewayState } from '../openclaw/OpenClawGateway'
 import type { MemoryItem } from '../hermes/HermesMemory'
 import type { MemoryEditSummary, MemoryRollbackResult } from '../hermes/MemoryEditService'
 import type { EmbeddingConfig, EmbeddingModel, EmbeddingProbeResult, OllamaEmbeddingModels } from '../hermes/EmbeddingService'
+import type { OfficeTemplateCatalogView, OfficeTemplateCatalogEntry } from '../agent/artifacts/userTemplates'
+import type { OfficeRenderTheme } from '../agent/artifacts/officeTemplates'
+import type { ExecutionMode } from '../task/TaskExecutionMode'
+import type { IMConfig } from '../channel/IMConfigStore'
+import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
+import type { PersistenceHealth } from '../core/persistedJson'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -618,3 +624,183 @@ type HermesSchemaKeysMatchChannelKeys = [keyof HermesChannelSchemas] extends [He
   : false
 const hermesSchemaKeysMatchChannelKeys: HermesSchemaKeysMatchChannelKeys = true
 void hermesSchemaKeysMatchChannelKeys
+
+
+// =====================================================================
+// 小域批量迁移第二批(inc-126:officeTemplate / execution / channel-config / git)
+// =====================================================================
+
+/** officeTemplate 域通道清单:用户 Office 模板目录(内置只读 + 用户可增删) */
+export const officeTemplateChannels = {
+  list: 'officeTemplate:list',
+  refresh: 'officeTemplate:refresh',
+  preview: 'officeTemplate:preview',
+  remove: 'officeTemplate:remove',
+  importMaster: 'officeTemplate:import-master',
+} as const
+
+export type OfficeTemplateChannelKey = keyof typeof officeTemplateChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。响应复用领域单一真源
+ * (OfficeTemplateCatalogView / OfficeTemplateCatalogEntry / OfficeRenderTheme)。
+ * preview 的内置分支返回 OfficeTheme(id 为字面量联合)、用户分支返回
+ * OfficeRenderTheme(id: string),结构上前者兼容后者,故取 OfficeRenderTheme。
+ * remove 的 id 必须匹配文件名模式(无路径穿越面)、内置模板拒绝删除,
+ * 校验在目录服务里 fail-closed 完成(见 officeTemplate.ts 头注释)。
+ * import-master 只接受本地路径(渲染层先经 dialog:openFile 选文件)。
+ */
+export interface OfficeTemplateChannelSchemas {
+  list: {
+    request: never
+    response: OfficeTemplateCatalogView
+  }
+  refresh: {
+    request: never
+    response: OfficeTemplateCatalogView
+  }
+  preview: {
+    request: string
+    response: OfficeRenderTheme
+  }
+  remove: {
+    request: string
+    response: OfficeTemplateCatalogView
+  }
+  importMaster: {
+    // handler 注记 unknown 并内部 String+兜底,如实记录
+    request: unknown
+    response: { entry: OfficeTemplateCatalogEntry; view: OfficeTemplateCatalogView }
+  }
+}
+
+type OfficeTemplateSchemaKeysMatchChannelKeys = [keyof OfficeTemplateChannelSchemas] extends [OfficeTemplateChannelKey]
+  ? ([OfficeTemplateChannelKey] extends [keyof OfficeTemplateChannelSchemas] ? true : false)
+  : false
+const officeTemplateSchemaKeysMatchChannelKeys: OfficeTemplateSchemaKeysMatchChannelKeys = true
+void officeTemplateSchemaKeysMatchChannelKeys
+
+/** execution 域通道清单:执行模式两档(safe/craft),落 ConfigStore 重启保持 */
+export const executionChannels = {
+  modeGet: 'execution:mode:get',
+  modeSet: 'execution:mode:set',
+} as const
+
+export type ExecutionChannelKey = keyof typeof executionChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * mode:get 响应为 ExecutionMode 枚举单一真源(历史 'plan' 归一到 'craft',
+ * 非法值回落 'craft',与 ChatManager.getExecutionMode 单一真源)。
+ * mode:set 的请求体是裸标量字符串:handler 接受 string、只放行两档与
+ * 历史 'plan'、其它非法值拒绝写入 —— schema 如实记录 string 而非枚举。
+ */
+export interface ExecutionChannelSchemas {
+  modeGet: {
+    request: never
+    response: ExecutionMode
+  }
+  modeSet: {
+    request: string
+    response: void
+  }
+}
+
+type ExecutionSchemaKeysMatchChannelKeys = [keyof ExecutionChannelSchemas] extends [ExecutionChannelKey]
+  ? ([ExecutionChannelKey] extends [keyof ExecutionChannelSchemas] ? true : false)
+  : false
+const executionSchemaKeysMatchChannelKeys: ExecutionSchemaKeysMatchChannelKeys = true
+void executionSchemaKeysMatchChannelKeys
+
+/** channel-config 域通道清单:IM 平台凭据与参数配置面(运行面在 channel:* 域) */
+export const channelConfigChannels = {
+  get: 'channel-config:get',
+  save: 'channel-config:save',
+  delete: 'channel-config:delete',
+  test: 'channel-config:test',
+} as const
+
+export type ChannelConfigChannelKey = keyof typeof channelConfigChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * get 的响应是 IMConfig[](配置面回读视图,含平台凭据字段 —— 设置界面
+ * 依赖它显示/编辑既有凭据;test 不回显凭据原文的口径见 channel-config.ts)。
+ * save/test 的 config 按 IMConfigStore.set 的领域真契约建模为
+ * Partial<IMConfig>(handler 的 any 注记是 IPC 层放宽);platform 在 wire 上
+ * 是任意字符串(handler 注记 string 并内部 cast),非法平台由
+ * createChannelByKind/存储层失败关闭。
+ * test 的 data payload 是 {message}(顶层 message/error 是 UI 兼容字段,
+ * 不在 payload 口径内)。
+ */
+export interface ChannelConfigChannelSchemas {
+  get: {
+    request: never
+    response: IMConfig[]
+  }
+  save: {
+    request: { platform: string; config: Partial<IMConfig> }
+    response: void
+  }
+  delete: {
+    request: { platform: string }
+    response: { removed: boolean }
+  }
+  test: {
+    request: { platform: string; config: Partial<IMConfig> }
+    response: { message: string }
+  }
+}
+
+type ChannelConfigSchemaKeysMatchChannelKeys = [keyof ChannelConfigChannelSchemas] extends [ChannelConfigChannelKey]
+  ? ([ChannelConfigChannelKey] extends [keyof ChannelConfigChannelSchemas] ? true : false)
+  : false
+const channelConfigSchemaKeysMatchChannelKeys: ChannelConfigSchemaKeysMatchChannelKeys = true
+void channelConfigSchemaKeysMatchChannelKeys
+
+/** git 域通道清单:私有 HTTPS Git 凭据(加密存储,读取只回脱敏视图) */
+export const gitChannels = {
+  list: 'git:credentials:list',
+  status: 'git:credentials:status',
+  save: 'git:credentials:save',
+  remove: 'git:credentials:remove',
+} as const
+
+export type GitChannelKey = keyof typeof gitChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * 安全口径随 schema 固化:凭据原文只在用户创建/轮换时跨渲染层边界,
+ * 读取只回 GitCredentialView 脱敏视图;加密存储是主进程 Git remote
+ * 执行器消费的唯一真源(见 git.ts 头注释)。
+ * remove 成功时 data 为 {removed: true},不存在时走 success:false 分支。
+ */
+export interface GitChannelSchemas {
+  list: {
+    request: never
+    response: GitCredentialView[]
+  }
+  status: {
+    request: never
+    response: {
+      encryptionAvailable: boolean
+      count: number
+      maxCredentials: number
+      persistence: PersistenceHealth | null
+    }
+  }
+  save: {
+    request: GitCredentialInput
+    response: GitCredentialView
+  }
+  remove: {
+    request: string
+    response: { removed: boolean }
+  }
+}
+
+type GitSchemaKeysMatchChannelKeys = [keyof GitChannelSchemas] extends [GitChannelKey]
+  ? ([GitChannelKey] extends [keyof GitChannelSchemas] ? true : false)
+  : false
+const gitSchemaKeysMatchChannelKeys: GitSchemaKeysMatchChannelKeys = true
+void gitSchemaKeysMatchChannelKeys
