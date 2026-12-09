@@ -474,6 +474,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:压力 3 例全过,实测渲染+落盘 xlsx 3000×8 ≈ 257ms、docx 20 节+100 行表格 ≈ 62ms、pptx 60 页 ≈ 21ms;ESLint / 主进程 tsc / vue-tsc 全绿;全量 399 文件 4723 passed / 0 failed / 31 skipped(约 419 秒),构建通过;冒烟 32/0(298 IPC handler,本增量无新增通道)。
 
+- **电子表格标题行 v1(inc-76)**:Office 管线第一个合并单元格实现 —— `create_artifact` 新增可选 `title` 参数(仅 spreadsheet):渲染为跨表头合并的大标题,标题行在 A1:{末列}1 合并,表头/正文/自动筛选/冻结窗格(ySplit=2)/数字格式/条件格式/图片锚点/打印标题行整体下移一行;合并范围始终落在数据表区域之外(OOXML 表格区域内不允许合并单元格),document/presentation 传 title 与空标题均显式拒绝且不落盘。CSV 保持纯数据,契约向后兼容,不带 title 行为不变。
+
+- 验证:新增 3 例(标题读回值/合并范围/加粗 + 表头数据下移 + 冻结 ySplit=2 + OOXML 层 autoFilter/条件格式/表格引用从第 2 行起;不带 title 回归守卫;契约拒绝与不落盘),create-artifact-tool 13 例全过;ESLint / 主进程 tsc / vue-tsc 全绿;全量 399 文件 4726 passed / 0 failed / 31 skipped(约 418 秒),构建通过;冒烟 32/0(298 IPC handler,本增量无新增通道)。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。

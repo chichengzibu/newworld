@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import JSZip from 'jszip'
 import { TestHost, TEST_USER_DATA } from './test-host'
 import { setHost } from '../../electron/platform/runtime'
 import { ToolGate } from '../../electron/agent/ToolGate'
@@ -128,6 +129,72 @@ describe('create_artifact 真实成品交付', () => {
     const ws = wb.worksheets[0]
     expect(ws.getCell('A1').value).toBe('名称')
     expect(ws.getCell('B1').value).toBe('数量')
+  })
+
+  it('CA2f spreadsheet title → 跨表头合并标题行,表头/数据/筛选整体下移一行', async () => {
+    const r = await tool.execute({
+      type: 'spreadsheet',
+      filename: '标题表',
+      title: 'Q3 销售汇总',
+      content: '名称,数量,单价\n苹果,3,5.5\n香蕉,5,3.2',
+    })
+    expect(r.ok).toBe(true)
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(fs.readFileSync(r.artifacts![0].path))
+    const ws = wb.worksheets[0]
+    // 标题行:值 + 合并范围 + 加粗
+    expect(ws.getCell('A1').value).toBe('Q3 销售汇总')
+    expect(ws.model.merges).toContain('A1:C1')
+    expect(ws.getCell('A1').font?.bold).toBe(true)
+    // 表头与数据整体下移一行
+    expect(ws.getCell('A2').value).toBe('名称')
+    expect(ws.getCell('B3').value).toBe(3)
+    expect(ws.getCell('C3').value).toBe(5.5)
+    expect(ws.getCell('C4').value).toBe(3.2)
+    // 冻结窗格:标题 + 表头两行冻结
+    expect(ws.views[0].ySplit).toBe(2)
+    // OOXML 层核对:筛选区/条件格式/表格引用都从第 2 行开始
+    const zip = await JSZip.loadAsync(fs.readFileSync(r.artifacts![0].path))
+    const sheetXml = await zip.file('xl/worksheets/sheet1.xml')!.async('string')
+    expect(sheetXml).toContain('autoFilter ref="A2:C4"')
+    expect(sheetXml).toContain('sqref="B3:B4"')
+    expect(sheetXml).toContain('sqref="C3:C4"')
+    const tableXml = await zip.file('xl/tables/table1.xml')!.async('string')
+    expect(tableXml).toContain('ref="A2:C4"')
+  })
+
+  it('CA2g spreadsheet 不带 title → 行为不变(回归守卫)', async () => {
+    const r = await tool.execute({
+      type: 'spreadsheet',
+      filename: '无标题表',
+      content: '名称,数量\n苹果,3\n香蕉,5',
+    })
+    expect(r.ok).toBe(true)
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(fs.readFileSync(r.artifacts![0].path))
+    const ws = wb.worksheets[0]
+    expect(ws.getCell('A1').value).toBe('名称')
+    expect(ws.model.merges).toHaveLength(0)
+    expect(ws.views[0].ySplit).toBe(1)
+    const zip = await JSZip.loadAsync(fs.readFileSync(r.artifacts![0].path))
+    const sheetXml = await zip.file('xl/worksheets/sheet1.xml')!.async('string')
+    expect(sheetXml).toContain('autoFilter ref="A1:B3"')
+    const tableXml = await zip.file('xl/tables/table1.xml')!.async('string')
+    expect(tableXml).toContain('ref="A1:B3"')
+  })
+
+  it('CA2h title 契约:仅 spreadsheet 接受、空标题拒绝、不落盘', async () => {
+    const doc = await tool.execute({ type: 'document', filename: '标题文档', title: 'T', content: '# 标题' })
+    expect(doc.ok).toBe(false)
+    expect(doc.error).toContain('spreadsheet')
+    expect(fs.existsSync(path.join(WORKSPACE, '标题文档.docx'))).toBe(false)
+
+    const emptyTitle = await tool.execute({ type: 'spreadsheet', filename: '空标题', title: '   ', content: '名称\n苹果' })
+    expect(emptyTitle.ok).toBe(false)
+    expect(emptyTitle.error).toContain('不能为空')
+    expect(fs.existsSync(path.join(WORKSPACE, '空标题.xlsx'))).toBe(false)
   })
 
   it('CA3 presentation → 真 .pptx（空行分页）', async () => {

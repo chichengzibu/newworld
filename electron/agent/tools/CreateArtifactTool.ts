@@ -55,7 +55,7 @@ export const CreateArtifactToolMetadata = {
       '导出报告、生成可下载文件"时调用。type=document 时 content 用 Markdown；' +
       '支持标题、列表、Markdown 表格与围栏代码块（等宽底纹渲染，缩进与空行保留）；' +
       '![说明](图片路径) 会把 PNG/JPEG 真实嵌入文档（路径相对工作区）；' +
-      'type=spreadsheet 时 content 用 CSV（首行为表头），表头为「图片」的列按工作区图片路径把 PNG/JPEG 嵌入单元格；' +
+      'type=spreadsheet 时 content 用 CSV（首行为表头），可选 title 生成跨表头合并的标题行（仅 spreadsheet），表头为「图片」的列按工作区图片路径把 PNG/JPEG 嵌入单元格；' +
       'type=presentation 时每页以空行分隔（围栏代码块内的空行不切页）、首行为标题、其余为要点，' +
       'Markdown 表格会生成可编辑表格，数值列会附带图表，围栏代码块渲染为等宽代码框，' +
       '![说明](图片路径) 可嵌入每页一张图片。template 可选 ' + currentTemplateIds().join(' / ') +
@@ -74,6 +74,10 @@ export const CreateArtifactToolMetadata = {
           return currentTemplateIds()
         },
         description: '视觉模板；内置 professional / minimal，另含 userData/office-templates 下的用户模板；省略时使用 professional',
+      },
+      title: {
+        type: 'string',
+        description: '电子表格标题行（仅 type=spreadsheet）：渲染为跨表头合并的大标题，表头与数据整体下移一行；document/presentation 用 Markdown/幻灯片标题表达层级，不接受此参数',
       },
     },
     required: ['type', 'filename', 'content'],
@@ -107,6 +111,20 @@ export class CreateArtifactTool implements PiPiTool {
     if (!content.trim()) {
       return { ok: false, result: '', error: 'content 不能为空 —— 不生成空壳文件' }
     }
+
+    // title 仅 spreadsheet 支持(inc-76):其余格式用 Markdown/幻灯片标题表达层级,
+    // 显式拒绝而不是静默忽略,保持工具契约诚实。
+    let title: string | undefined
+    if (args?.title !== undefined && args?.title !== null) {
+      if (type !== 'spreadsheet') {
+        return { ok: false, result: '', error: 'title 仅支持 type=spreadsheet；document/presentation 请用 Markdown 标题' }
+      }
+      const trimmedTitle = String(args.title).trim()
+      if (!trimmedTitle) {
+        return { ok: false, result: '', error: 'title 不能为空' }
+      }
+      title = trimmedTitle
+    }
     const templateCatalog = this.catalog()
     try {
       await templateCatalog.ensureScanned()
@@ -129,6 +147,7 @@ export class CreateArtifactTool implements PiPiTool {
         content,
         filenameStem,
         theme: templateResult.theme,
+        ...(title !== undefined ? { title } : {}),
       }
       let buffer: Buffer
       if (type === 'document') {

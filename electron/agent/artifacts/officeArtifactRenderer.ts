@@ -36,6 +36,8 @@ export interface OfficeRenderInput {
   content: string
   filenameStem: string
   theme: OfficeRenderTheme
+  /** 电子表格标题行(仅 renderSpreadsheetArtifact 消费):渲染为跨表头合并的大标题,表头与数据整体下移一行 */
+  title?: string
 }
 
 function textColor(theme: OfficeRenderTheme): string {
@@ -382,6 +384,11 @@ export async function renderSpreadsheetArtifact(input: OfficeRenderInput): Promi
     throw new Error('CSV 至少需要一行表头')
   }
 
+  // 标题行(inc-76):可选的跨表头合并大标题,表头/数据整体下移一行。
+  // 合并范围始终落在数据表区域之外(OOXML 表格区域内不允许合并单元格)。
+  const title = input.title?.trim() ?? ''
+  const titleOffset = title ? 1 : 0
+
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'New World'
   workbook.lastModifiedBy = 'New World'
@@ -391,7 +398,7 @@ export async function renderSpreadsheetArtifact(input: OfficeRenderInput): Promi
   workbook.subject = input.theme.label
   const worksheet = workbook.addWorksheet('Sheet1', {
     properties: { tabColor: { argb: `FF${input.theme.primary}` } },
-    views: [{ state: 'frozen', ySplit: 1, activeCell: 'A2', showGridLines: false }],
+    views: [{ state: 'frozen', ySplit: 1 + titleOffset, activeCell: title ? 'A3' : 'A2', showGridLines: false }],
   })
 
   const headers = uniqueHeaders(rows[0].map(cell => String(cell.value)))
@@ -400,7 +407,7 @@ export async function renderSpreadsheetArtifact(input: OfficeRenderInput): Promi
   )
   worksheet.addTable({
     name: 'NW_Data',
-    ref: 'A1',
+    ref: `A${1 + titleOffset}`,
     headerRow: true,
     style: {
       theme: 'TableStyleMedium2',
@@ -413,27 +420,43 @@ export async function renderSpreadsheetArtifact(input: OfficeRenderInput): Promi
     rows: body,
   })
   worksheet.autoFilter = {
-    from: { row: 1, column: 1 },
-    to: { row: Math.max(1, rows.length), column: headers.length },
+    from: { row: 1 + titleOffset, column: 1 },
+    to: { row: Math.max(1, rows.length) + titleOffset, column: headers.length },
+  }
+
+  // 标题行渲染:跨表头合并大标题,主题色加粗;单列表格不合并(单元素合并无意义)
+  if (title) {
+    worksheet.getCell('A1').value = title
+    worksheet.getRow(1).height = 30
+    worksheet.getRow(1).alignment = { horizontal: 'center', vertical: 'middle' }
+    worksheet.getCell('A1').font = {
+      bold: true,
+      size: 14,
+      name: input.theme.fontFamily,
+      color: { argb: `FF${input.theme.primary}` },
+    }
+    if (headers.length > 1) {
+      worksheet.mergeCells(`A1:${columnLetter(headers.length)}1`)
+    }
   }
 
   rows.forEach((row, rowIndex) => {
     row.forEach((cell, columnIndex) => {
       if (cell.numberFormat) {
-        worksheet.getCell(rowIndex + 1, columnIndex + 1).numFmt = cell.numberFormat
+        worksheet.getCell(rowIndex + 1 + titleOffset, columnIndex + 1).numFmt = cell.numberFormat
       }
     })
   })
 
-  worksheet.getRow(1).height = 24
-  worksheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' }, name: input.theme.fontFamily, size: 11 }
-  worksheet.getRow(1).fill = {
+  worksheet.getRow(1 + titleOffset).height = 24
+  worksheet.getRow(1 + titleOffset).font = { bold: true, color: { argb: 'FFFFFFFF' }, name: input.theme.fontFamily, size: 11 }
+  worksheet.getRow(1 + titleOffset).fill = {
     type: 'pattern',
     pattern: 'solid',
     fgColor: { argb: `FF${input.theme.primary}` },
   }
-  worksheet.getRow(1).alignment = { horizontal: 'center', vertical: 'middle' }
-  for (let rowIndex = 2; rowIndex <= rows.length; rowIndex++) {
+  worksheet.getRow(1 + titleOffset).alignment = { horizontal: 'center', vertical: 'middle' }
+  for (let rowIndex = 2 + titleOffset; rowIndex <= rows.length + titleOffset; rowIndex++) {
     worksheet.getRow(rowIndex).height = 21
     worksheet.getRow(rowIndex).font = { name: input.theme.fontFamily, size: 10.5 }
     worksheet.getRow(rowIndex).alignment = { vertical: 'middle', wrapText: true }
@@ -484,11 +507,11 @@ export async function renderSpreadsheetArtifact(input: OfficeRenderInput): Promi
         base64: asset.buffer.toString('base64'),
       })
       worksheet.addImage(imageId, {
-        tl: { col: imageColIndex, row: bodyIndex + 1 },
+        tl: { col: imageColIndex, row: bodyIndex + 1 + titleOffset },
         ext: { width: displayWidth, height: displayHeight },
         editAs: 'oneCell',
       })
-      const rowIndex = bodyIndex + 2
+      const rowIndex = bodyIndex + 2 + titleOffset
       worksheet.getRow(rowIndex).height = Math.max(21, displayHeight * 0.75 + 6)
       worksheet.getCell(rowIndex, imageColIndex + 1).value = ''
     }
@@ -502,7 +525,7 @@ export async function renderSpreadsheetArtifact(input: OfficeRenderInput): Promi
     if (values.length < 2 || values.some(value => typeof value !== 'number')) continue
     const letter = columnLetter(columnIndex + 1)
     worksheet.addConditionalFormatting({
-      ref: `${letter}2:${letter}${rows.length}`,
+      ref: `${letter}${2 + titleOffset}:${letter}${rows.length + titleOffset}`,
       rules: [
         {
           type: 'dataBar',
@@ -524,7 +547,7 @@ export async function renderSpreadsheetArtifact(input: OfficeRenderInput): Promi
     fitToWidth: 1,
     fitToHeight: 0,
     margins: { left: 0.35, right: 0.35, top: 0.55, bottom: 0.55, header: 0.2, footer: 0.2 },
-    printTitlesRow: '1:1',
+    printTitlesRow: title ? '2:2' : '1:1',
   }
   worksheet.headerFooter = {
     differentFirst: false,
