@@ -12,7 +12,7 @@ import { LogManager } from '../core/LogManager';
 import { EventBus } from '../runtime/bridge/EventBus';
 import { ChatConfig } from './ChatConfig';
 import { ModelManager } from '../models/ModelManager';
-import { toLlmProviderConfig, toLlmProviderType } from '../models/ModelProvider';
+import { toLlmProviderType } from '../models/ModelProvider';
 import { HermesMemory } from '../hermes/HermesMemory';
 import { extractTitle, estimateTokens } from '../hermes/HermesMemory';
 import { HermesAdapter, RECALL_CHAT_MIN_SCORE } from '../hermes/HermesAdapter';
@@ -31,14 +31,13 @@ export type { AgentDispatchResult };
 import { TaskPipelineCoordinator } from './TaskPipelineCoordinator';
 import { GoalModeCoordinator } from './GoalModeCoordinator';
 import { UserMessageCoordinator } from './UserMessageCoordinator';
+import { ScreenshotQACoordinator } from './ScreenshotQACoordinator';
 import type { TrialResult, TrialTask } from '../learning/SkillTrial';
 import { SelfLearner } from '../learning/SelfLearner';
 import { isProviderReadyForRequest } from '../llm/providerCredentials';
 import { AcceptanceLog } from '../learning/AcceptanceLog';
 import { ConfigStore } from '../core/ConfigStore';
 import { AgentEventRelayBus } from '../agent/AgentEventRelay';
-import { d1SkillDefinition } from '../skill/builtin/D1ScreenshotQA';
-import { SkillContext } from '../runtime/skill/Context';
 import type { Conversation, ChatMessage, ChatSettings, MessageRole, StreamChunk } from './ChatTypes';
 import type { ConversationSearchHit, ConversationSearchOptions } from './ConversationSearch';
 import type { AgentBrain, Disposable } from '../contracts/types';
@@ -130,6 +129,15 @@ export class ChatManager {
   private readonly userMessages = new UserMessageCoordinator({
     getConfig: () => this.config,
     broadcastMessage: (conversationId, message) => this.broadcastMessage(conversationId, message),
+  });
+
+  /** 截图问答协调器（P1-10 拆出；依赖面 = ChatConfig + ModelManager + 消息放置协调器 + 广播回调） */
+  private readonly screenshotQA = new ScreenshotQACoordinator({
+    getConfig: () => this.config,
+    getModelManager: () => this.modelManager,
+    userMessages: this.userMessages,
+    broadcastMessage: (conversationId, message) => this.broadcastMessage(conversationId, message),
+    broadcastConversationUpdate: (conversationId) => this.broadcastConversationUpdate(conversationId),
   });
 
   private constructor() {
@@ -315,6 +323,8 @@ export class ChatManager {
    *
    * Keep the image out of persisted history. Only the user's question and the
    * structured result are stored; the data URL exists transiently in IPC.
+   *
+   * 薄委托:截图问答簇已拆出 ScreenshotQACoordinator(P1-10),编排细节见该协调器。
    */
   public async sendScreenshotMessage(
     conversationId: string,
@@ -326,76 +336,7 @@ export class ChatManager {
      *  用户消息原地更新并清理上次失败的 assistant 错误残留，绝不重复追加。 */
     clientMessageId?: string,
   ): Promise<ChatMessage> {
-    const conv = this.config.getConversation(conversationId)
-    if (!conv) throw new Error('会话不存在')
-
-    const cleanQuestion = question.trim() || '请描述当前屏幕内容'
-    if (!/^data:image\/(png|jpe?g|webp);base64,/i.test(imageDataUrl)) {
-      throw new Error('截图数据格式无效')
-    }
-    if (imageDataUrl.length > 24 * 1024 * 1024) {
-      throw new Error('截图数据超过 24 MiB 输入上限')
-    }
-
-    if (providerId || modelId) {
-      this.config.updateConversation(conversationId, { providerId, modelId })
-    }
-
-    // 与 sendMessage 同一幂等契约：clientMessageId 已存在时原地更新模型字段
-    // 并清理失败残留，故障转移重试不会在落盘历史里制造重复用户消息。
-    // placeUserMessage 内部已落盘并广播，无需再手动 addMessage/broadcast。
-    this.placeUserMessage(
-      conversationId,
-      `[截图] ${cleanQuestion}`,
-      providerId,
-      modelId,
-      clientMessageId,
-      { screenshot: { capturedAt: Date.now() } },
-    )
-
-    const visionProvider = this.modelManager.getProvider(providerId || conv.providerId || '')
-    const visionConfig = visionProvider
-      ? toLlmProviderConfig(visionProvider, modelId || conv.modelId)
-      : undefined
-    const result = await d1SkillDefinition.handler(
-      {
-        question: cleanQuestion,
-        imageDataUrl,
-        modelId: modelId || conv.modelId,
-        visionConfig,
-      },
-      new SkillContext({}),
-    ) as {
-      ok?: boolean
-      answer?: string
-      error?: string
-      captured?: { format: string; sizeBytes: number }
-      visionAvailable?: boolean
-    }
-
-    const ok = result.ok === true
-    const answer = result.answer?.trim()
-      || (ok ? '视觉模型返回了空描述。' : '截图理解未完成，请检查视觉模型配置后重试。')
-    const assistantMessage: ChatMessage = {
-      id: `assistant_screenshot_${Date.now()}`,
-      role: 'assistant',
-      content: answer,
-      timestamp: Date.now(),
-      status: ok ? 'sent' : 'error',
-      providerId,
-      modelId,
-      ...(ok ? {} : { error: result.error ?? '视觉理解未完成' }),
-      metadata: {
-        screenshot: {
-          captured: result.captured ?? null,
-          visionAvailable: result.visionAvailable === true,
-        },
-      },
-    }
-    this.config.addMessage(conversationId, assistantMessage)
-    this.broadcastMessage(conversationId, assistantMessage)
-    this.broadcastConversationUpdate(conversationId)
-    return assistantMessage
+    return this.screenshotQA.sendScreenshotMessage(conversationId, question, imageDataUrl, providerId, modelId, clientMessageId);
   }
 
   public async sendMessage(
