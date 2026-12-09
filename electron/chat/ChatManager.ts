@@ -12,7 +12,6 @@ import { LogManager } from '../core/LogManager';
 import { EventBus } from '../runtime/bridge/EventBus';
 import { ChatConfig } from './ChatConfig';
 import { ModelManager } from '../models/ModelManager';
-import { toLlmProviderType } from '../models/ModelProvider';
 import { HermesMemory } from '../hermes/HermesMemory';
 import { extractTitle, estimateTokens } from '../hermes/HermesMemory';
 import { HermesAdapter, RECALL_CHAT_MIN_SCORE } from '../hermes/HermesAdapter';
@@ -32,11 +31,10 @@ import { TaskPipelineCoordinator } from './TaskPipelineCoordinator';
 import { GoalModeCoordinator } from './GoalModeCoordinator';
 import { UserMessageCoordinator } from './UserMessageCoordinator';
 import { ScreenshotQACoordinator } from './ScreenshotQACoordinator';
+import { ModeGateCoordinator } from './ModeGateCoordinator';
 import type { TrialResult, TrialTask } from '../learning/SkillTrial';
 import { SelfLearner } from '../learning/SelfLearner';
-import { isProviderReadyForRequest } from '../llm/providerCredentials';
 import { AcceptanceLog } from '../learning/AcceptanceLog';
-import { ConfigStore } from '../core/ConfigStore';
 import { AgentEventRelayBus } from '../agent/AgentEventRelay';
 import type { Conversation, ChatMessage, ChatSettings, MessageRole, StreamChunk } from './ChatTypes';
 import type { ConversationSearchHit, ConversationSearchOptions } from './ConversationSearch';
@@ -138,6 +136,13 @@ export class ChatManager {
     userMessages: this.userMessages,
     broadcastMessage: (conversationId, message) => this.broadcastMessage(conversationId, message),
     broadcastConversationUpdate: (conversationId) => this.broadcastConversationUpdate(conversationId),
+  });
+
+  /** 执行模式门控协调器（P1-10 拆出；依赖面 = agent 注册状态 getter + ModelManager getter + 日志） */
+  private readonly modeGate = new ModeGateCoordinator({
+    getRegisteredAgent: () => this.registeredAgent,
+    getModelManager: () => this.modelManager,
+    log: this.log,
   });
 
   private constructor() {
@@ -1004,31 +1009,11 @@ export class ChatManager {
    *
    * 【v4.6】safe 现在不仅在 agent loop 处跳过，旧管道入口（sendMessage 的
    * 第 3 步）也直接 return —— 两处都堵，safe 才名副其实。
+   *
+   * 薄委托:模式门控簇已拆出 ModeGateCoordinator(P1-10),判定细节见该协调器。
    */
   private shouldUseAgentLoop(): boolean {
-    if (!this.registeredAgent) return false;
-    try {
-      const mode = this.getExecutionMode();
-      if (mode === 'safe') return false;
-    } catch (e) {
-      this.log.warn('[ChatManager] shouldUseAgentLoop: 执行模式读取失败,按 craft 处理');
-    }
-    try {
-      const providers = this.modelManager.getAllProviders?.() ?? [];
-      const hasReady = providers.some(provider => isProviderReadyForRequest({
-        provider: toLlmProviderType(provider.type),
-        enabled: provider.enabled,
-        apiKey: provider.apiKey,
-        apiBaseUrl: provider.baseUrl,
-      }));
-      if (!hasReady) {
-        this.log.debug('[ChatManager] shouldUseAgentLoop: 无可用 LLM provider,回落旧管道');
-        return false;
-      }
-      return true;
-    } catch (e) {
-      return false;
-    }
+    return this.modeGate.shouldUseAgentLoop();
   }
 
   /**
@@ -1036,14 +1021,11 @@ export class ChatManager {
    * 单一真源仍是 ConfigStore 'execution.mode'（与 IpcServer 同一键），
    * 但取值收敛为 safe / craft：历史 'plan' 归一到 'craft'（行为不变），
    * 非法值也回落 'craft'。
+   *
+   * 薄委托:模式门控簇已拆出 ModeGateCoordinator(P1-10),模式读取细节见该协调器。
    */
   public getExecutionMode(): 'safe' | 'craft' {
-    try {
-      const store = ConfigStore.getInstance();
-      const raw = store.get('execution.mode') as string | undefined;
-      if (raw === 'safe') return 'safe';
-    } catch { /* 配置不可用则用默认值 */ }
-    return 'craft';
+    return this.modeGate.getExecutionMode();
   }
 
   /**
