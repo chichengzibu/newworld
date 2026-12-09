@@ -116,7 +116,9 @@ test.describe('Settings P7', () => {
     )
     await window.locator('.git-credentials__primary').first().click()
     await expect(window.locator('[data-testid="git-credential-editor"]')).toBeVisible()
-    await expect(window.locator('input[type="password"]')).toBeVisible()
+    // 限定在编辑器容器内断言：Email/WebDAV/GitHub 面板为常驻 v-show 挂载，各自也有密码输入框，
+    // 全局 locator 会触发 strict mode violation（inc-108 修复）
+    await expect(window.locator('[data-testid="git-credential-editor"] input[type="password"]')).toBeVisible()
 
     const screenshotDir = process.env.NW_SETTINGS_SCREENSHOT_DIR
     if (screenshotDir) {

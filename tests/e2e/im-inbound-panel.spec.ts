@@ -3,7 +3,7 @@
  *
  * 锁定三件事：
  *   ① 「状态仪表板」里有「入站连通性」这一块（IPC 早已存在，此前渲染层从未调用）
- *   ② 4 个可真入站的通道恒定展示（即使一个都没配置 —— 面板要告知「有什么选项」）
+ *   ② 5 个可真入站的通道恒定展示（即使一个都没配置 —— 面板要告知「有什么选项」；inc-108 起含 QQ 机器人 Gateway WebSocket）
  *   ③ 仅出站通道如实标注，不假装能收消息
  */
 import { test, expect } from './helpers/electron-app'
@@ -21,16 +21,16 @@ test.describe('IM 入站连通性面板', () => {
     }
   })
 
-  test('入站连通性面板存在且有 4 张可入站通道卡片', async ({ window }) => {
+  test('入站连通性面板存在且有 5 张可入站通道卡片', async ({ window }) => {
     const panel = window.locator('.inbound-panel')
     await expect(panel).toBeVisible({ timeout: 10000 })
     await expect(panel.locator('.inbound-head h3')).toHaveText('入站连通性')
 
     const cards = panel.locator('.inbound-card')
-    await expect(cards).toHaveCount(4)
+    await expect(cards).toHaveCount(5)
 
     const names = await panel.locator('.inbound-title strong').allInnerTexts()
-    expect(names).toEqual(['Telegram', 'Discord', 'Slack', 'Rocket.Chat'])
+    expect(names).toEqual(['Telegram', 'Discord', 'Slack', 'Rocket.Chat', 'QQ 机器人'])
 
     // 每个卡片必须说明入站机制，不能只给个名字
     const mechs = await panel.locator('.inbound-mech').allInnerTexts()
@@ -42,7 +42,7 @@ test.describe('IM 入站连通性面板', () => {
 
   test('每张卡片都有明确状态标签，不用含糊措辞', async ({ window }) => {
     const cards = window.locator('.inbound-card')
-    await expect(cards).toHaveCount(4)
+    await expect(cards).toHaveCount(5)
     const states = await cards.locator('.el-tag').allInnerTexts()
     // 未配置时应当是「未启用」，而不是「已连通」之类会误导的措辞
     for (const s of states) {
@@ -68,6 +68,6 @@ test.describe('IM 入站连通性面板', () => {
     await btn.click()
     await window.waitForTimeout(600)
     // 刷新后卡片仍在（不因接口失败而消失）
-    await expect(window.locator('.inbound-card')).toHaveCount(4)
+    await expect(window.locator('.inbound-card')).toHaveCount(5)
   })
 })
