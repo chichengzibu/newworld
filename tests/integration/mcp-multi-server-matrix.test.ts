@@ -6,7 +6,9 @@
  * servers (installed on demand under `.tmp-mcp-matrix/`) through the
  * production McpManager stack — but with four different real servers running
  * concurrently: server-everything, server-memory (knowledge graph),
- * server-sequential-thinking and server-filesystem (real file operations).
+ * server-sequential-thinking and server-filesystem (real file operations) — plus one
+ * optional community server (time-mcp 1.0.6, SDK 1.x + zod v4 legacy protocol stack;
+ * 仅在钉版安装存在时作为第 5 样本参与,未安装时四服务器基线行为与扩展前完全一致).
  *
  * What the matrix proves:
  * - heterogeneous real servers start concurrently with correct tool attribution;
@@ -25,7 +27,9 @@
  *     @modelcontextprotocol/server-memory \
  *     @modelcontextprotocol/server-sequential-thinking \
  *     @modelcontextprotocol/server-filesystem
- * The suite skips when any package is absent.
+ *   npm install time-mcp@1.0.6   # optional 5th sample (community, SDK 1.x stack)
+ * The suite skips when any official package is absent; the time-mcp sample joins only
+ * when it is installed.
  */
 import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
@@ -49,6 +53,13 @@ const SEQUENTIAL = serverEntry('server-sequential-thinking')
 const FILESYSTEM = serverEntry('server-filesystem')
 const fsSandbox = path.join(thirdPartyMatrixDir, 'fs-sandbox')
 
+// 第 5 样本(inc-111):社区包 time-mcp —— 不在 @modelcontextprotocol scope 下,入口单独计算。
+// 非仓库依赖,与四个官方 server 同一约定:按需钉版安装进 .tmp-mcp-matrix,存在才参与。
+const TIME_MCP = path.join(thirdPartyMatrixDir, 'node_modules', 'time-mcp', 'dist', 'index.js')
+const timeReady = existsSync(TIME_MCP)
+// 1.0.6 固定 6 工具(与 mcp-third-party-time.test.ts 同一钉版口径)
+const TIME_TOOL_NAMES = ['current_time', 'relative_time', 'days_in_month', 'get_timestamp', 'convert_time', 'get_week_year']
+
 const NAMES = {
   everything: 'matrix-everything',
   memory: 'matrix-memory',
@@ -56,6 +67,7 @@ const NAMES = {
   // 名字刻意避开 "filesystem" 子串：McpManager.isFilesystemServer 按名字命中
   // 内置 filesystem 脚本分支，这里要走真实的第三方 server-filesystem。
   fs: 'matrix-fs',
+  time: 'matrix-time',
 }
 
 const matrixReady = [EVERYTHING, MEMORY, SEQUENTIAL, FILESYSTEM].every(p => existsSync(p))
@@ -90,6 +102,8 @@ describe.skipIf(!matrixReady)('MCP multi-server matrix + failure injection', () 
       manager.startServer(baseConfig(NAMES.memory, MEMORY, [MEMORY], true)),
       manager.startServer(baseConfig(NAMES.seq, SEQUENTIAL, [SEQUENTIAL], false)),
       manager.startServer(baseConfig(NAMES.fs, FILESYSTEM, [FILESYSTEM, fsSandbox], true)),
+      // 第 5 样本(inc-111):SDK 1.x 旧协议栈的异构 server;未安装时不参与,基线不变。
+      ...(timeReady ? [manager.startServer(baseConfig(NAMES.time, TIME_MCP, [TIME_MCP], true))] : []),
     ])
     for (const status of starts) {
       expect(status, status.lastError ?? undefined).toMatchObject({ state: 'ready' })
@@ -111,6 +125,10 @@ describe.skipIf(!matrixReady)('MCP multi-server matrix + failure injection', () 
     expect(byServer(NAMES.fs).map(t => t.name)).toEqual(
       expect.arrayContaining(['write_file', 'read_file']),
     )
+    if (timeReady) {
+      // 第 5 样本:SDK 1.x 栈工具归属精确到名称集合(6 工具钉版)
+      expect(byServer(NAMES.time).map(t => t.name).sort()).toEqual([...TIME_TOOL_NAMES].sort())
+    }
   }, 60_000)
 
   it('every server answers a representative real tool call', async () => {
@@ -159,6 +177,17 @@ describe.skipIf(!matrixReady)('MCP multi-server matrix + failure injection', () 
     })
     expect(read, read.error).toMatchObject({ success: true })
     expect(JSON.stringify(read.result?.content ?? '')).toContain('matrix-heartbeat')
+
+    if (timeReady) {
+      // 确定性往返:2024 为闰年 → 2 月 29 天(与系统时钟无关,矩阵内可重复)
+      const timeResult = await manager.invoke({
+        server: NAMES.time,
+        toolName: 'days_in_month',
+        args: { date: '2024-02-15' },
+      })
+      expect(timeResult, timeResult.error).toMatchObject({ success: true })
+      expect(JSON.stringify(timeResult.result?.content ?? '')).toContain('29')
+    }
   }, 90_000)
 
   it('SIGKILL on one server marks it crashed immediately and auto-reconnects on the next call', async () => {

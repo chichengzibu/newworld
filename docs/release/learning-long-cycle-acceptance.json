@@ -1,6 +1,6 @@
 {
   "benchmarkId": "learning-long-cycle-v1",
-  "generatedAt": 1796730504366,
+  "generatedAt": 1796836130804,
   "dimensions": [
     {
       "dimension": "vector_recall",
