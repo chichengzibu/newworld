@@ -8,7 +8,8 @@
  * 模式增量迁移,不一次性硬搬。
  *
  * 【v1 边界(如实)】
- *   · 覆盖 insight 域(14 个通道)与 learning 域(10 个通道,inc-121);其余域按此模式继续增量迁移。
+ *   · 覆盖 insight 域(14)、learning 域(10,inc-121)、llm-config 域(3)、routing 域(3)与
+ *     crash 域(4)(后三者 inc-122);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -29,6 +30,9 @@ import type { TrendAlertsView, TrendAlertThresholds } from '../insight/TrendAler
 import type { UserProfileStats } from '../hermes/UserProfile'
 import type { SkillAcceptance } from '../learning/AcceptanceLog'
 import type { SkillProposal } from '../learning/SelfLearner'
+import type { LlmConfig, LlmResponse } from '../llm/types'
+import type { RouteRule } from '../channel/ChannelTypes'
+import type { CrashReportData } from '../insight/CrashReport'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -212,3 +216,119 @@ type LearningSchemaKeysMatchChannelKeys = [keyof LearningChannelSchemas] extends
   : false
 const learningSchemaKeysMatchChannelKeys: LearningSchemaKeysMatchChannelKeys = true
 void learningSchemaKeysMatchChannelKeys
+
+
+// =====================================================================
+// 小域批量迁移(inc-122:llm-config / routing / crash,沿用同一模式)
+// =====================================================================
+
+/** llm-config 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
+export const llmConfigChannels = {
+  list: 'llm-config:list',
+  upsert: 'llm-config:upsert',
+  test: 'llm-config:test',
+} as const
+
+export type LlmConfigChannelKey = keyof typeof llmConfigChannels
+
+/**
+ * 请求/响应 schema,口径同 insight/learning 域。
+ * upsert/test 的 provider 联合按 handler 实参如实收窄为三家具名厂商
+ * (LlmProvider 还含 'openai-compatible',但该域 handler 不接受它)。
+ * list/upsert 的响应复用 LlmConfigStore 的领域类型(list 为脱敏视图,
+ * upsert 返回 get(provider),未命中时为 undefined)。
+ */
+export interface LlmConfigChannelSchemas {
+  list: {
+    request: never
+    response: LlmConfig[]
+  }
+  upsert: {
+    request: { provider: 'openai' | 'anthropic' | 'zhipu'; apiKey?: string; defaultModel?: string; apiBaseUrl?: string; enabled: boolean }
+    response: LlmConfig | undefined
+  }
+  test: {
+    request: { provider: 'openai' | 'anthropic' | 'zhipu'; prompt?: string }
+    response: LlmResponse
+  }
+}
+
+type LlmConfigSchemaKeysMatchChannelKeys = [keyof LlmConfigChannelSchemas] extends [LlmConfigChannelKey]
+  ? ([LlmConfigChannelKey] extends [keyof LlmConfigChannelSchemas] ? true : false)
+  : false
+const llmConfigSchemaKeysMatchChannelKeys: LlmConfigSchemaKeysMatchChannelKeys = true
+void llmConfigSchemaKeysMatchChannelKeys
+
+/** routing 域通道清单:IM 消息路由规则 CRUD */
+export const routingChannels = {
+  list: 'routing:list',
+  add: 'routing:add',
+  remove: 'routing:remove',
+} as const
+
+export type RoutingChannelKey = keyof typeof routingChannels
+
+/**
+ * 请求/响应 schema,口径同上。
+ * remove 的请求体是裸标量规则 id,与 handler 实参一致。
+ */
+export interface RoutingChannelSchemas {
+  list: {
+    request: never
+    response: RouteRule[]
+  }
+  add: {
+    request: RouteRule
+    response: void
+  }
+  remove: {
+    request: string
+    response: { removed: boolean }
+  }
+}
+
+type RoutingSchemaKeysMatchChannelKeys = [keyof RoutingChannelSchemas] extends [RoutingChannelKey]
+  ? ([RoutingChannelKey] extends [keyof RoutingChannelSchemas] ? true : false)
+  : false
+const routingSchemaKeysMatchChannelKeys: RoutingSchemaKeysMatchChannelKeys = true
+void routingSchemaKeysMatchChannelKeys
+
+/** crash 域通道清单:本地崩溃报告只读出口(clear 只清已读列表不删磁盘证据) */
+export const crashChannels = {
+  list: 'crash:list',
+  get: 'crash:get',
+  clear: 'crash:clear',
+  count: 'crash:count',
+} as const
+
+export type CrashChannelKey = keyof typeof crashChannels
+
+/**
+ * 请求/响应 schema,口径同上。
+ * list 的 data 是 handler 投影后的 {id, data} 视图(不含 path),
+ * 如实描述投影形态而非 collector.list() 的完整返回。
+ */
+export interface CrashChannelSchemas {
+  list: {
+    request: never
+    response: Array<{ id: string; data: CrashReportData }>
+  }
+  get: {
+    request: string
+    response: CrashReportData | null
+  }
+  clear: {
+    request: never
+    response: { cleared: number }
+  }
+  count: {
+    request: never
+    response: { count: number }
+  }
+}
+
+type CrashSchemaKeysMatchChannelKeys = [keyof CrashChannelSchemas] extends [CrashChannelKey]
+  ? ([CrashChannelKey] extends [keyof CrashChannelSchemas] ? true : false)
+  : false
+const crashSchemaKeysMatchChannelKeys: CrashSchemaKeysMatchChannelKeys = true
+void crashSchemaKeysMatchChannelKeys

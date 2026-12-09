@@ -1,5 +1,6 @@
 /**
- * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121,P1-10)。
+ * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 + llm-config/routing/crash
+ * 小域批量 inc-122,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -12,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -31,6 +32,27 @@ const domains = [
     channels: learningChannels,
     expectedCount: 10,
     src: readFileSync(join(root, 'electron/ipc/learning.ts'), 'utf8'),
+  },
+  {
+    name: 'llm-config',
+    mapName: 'llmConfigChannels',
+    channels: llmConfigChannels,
+    expectedCount: 3,
+    src: readFileSync(join(root, 'electron/ipc/llm-config.ts'), 'utf8'),
+  },
+  {
+    name: 'routing',
+    mapName: 'routingChannels',
+    channels: routingChannels,
+    expectedCount: 3,
+    src: readFileSync(join(root, 'electron/ipc/routing.ts'), 'utf8'),
+  },
+  {
+    name: 'crash',
+    mapName: 'crashChannels',
+    channels: crashChannels,
+    expectedCount: 4,
+    src: readFileSync(join(root, 'electron/ipc/crash.ts'), 'utf8'),
   },
 ]
 
