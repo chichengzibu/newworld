@@ -25,6 +25,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { getHost } from '../../platform/runtime'
+import { hasAlternateDataStream } from '../../sandbox/WorkspacePolicy'
 import { EmailConnector } from '../../connector/EmailConnector'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
@@ -52,6 +53,11 @@ export const DownloadEmailAttachmentToolMetadata = {
 function resolveWorkspaceTarget(relPath: string): { ok: true; workspace: string; resolved: string; rel: string } | { ok: false; error: string } {
   const workspace = path.join(getHost().getPath('userData'), 'workspace')
   const resolved = path.resolve(workspace, relPath)
+  // NTFS 交换数据流失败关闭（inc-100）：拒绝把下载内容写进 `file.txt:payload` 隐藏流，
+  // 与 WorkspacePolicy / SendEmailTool 共用同一谓词。
+  if (hasAlternateDataStream(resolved)) {
+    return { ok: false, error: '附件目标路径不允许 NTFS 交换数据流(ADS)路径：' + relPath }
+  }
   const rel = path.relative(workspace, resolved)
   if (rel.startsWith('..') || path.isAbsolute(rel)) {
     return { ok: false, error: '附件目标路径必须位于工作区内：' + relPath }

@@ -64,6 +64,16 @@ describe('DownloadEmailAttachmentTool', () => {
     expect(mocks.execute).not.toHaveBeenCalled()
   })
 
+  it.skipIf(process.platform !== 'win32')('附件目标路径带 NTFS 交换数据流前置拦截，不触连接器（inc-100）', async () => {
+    const rel = await tool.execute({ uid: '101', index: 0, path: 'invoice.pdf:payload' })
+    expect(rel.ok).toBe(false)
+    expect(rel.error).toContain('交换数据流')
+    const abs = await tool.execute({ uid: '101', index: 0, path: path.join(WORKSPACE, 'x.pdf::$DATA') })
+    expect(abs.ok).toBe(false)
+    expect(abs.error).toContain('交换数据流')
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+
   it('下载成功：verb/args 透传，真实落盘（父目录自动创建），结果如实', async () => {
     mocks.execute.mockResolvedValue({
       ok: true,

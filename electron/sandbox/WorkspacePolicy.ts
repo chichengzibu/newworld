@@ -80,7 +80,7 @@ function norm(p: string): string {
  * 失败关闭：剥离合法前缀（`\\?\`、盘符 `X:`、`\\?\UNC\`）后路径仍含 `:` 即视为 ADS。
  * 仅 win32 生效；POSIX 上 `:` 是合法文件名字符，不做此判定。
  */
-function hasAlternateDataStream(p: string): boolean {
+export function hasAlternateDataStream(p: string): boolean {
   if (process.platform !== 'win32') return false
   let rest = p
   if (rest.startsWith('\\\\?\\')) rest = rest.slice(4)

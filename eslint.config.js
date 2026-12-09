@@ -26,8 +26,6 @@ export default [
       '.nw-*/**',
       // ohos HAP 构建产物(third_party 内嵌 electron dist + entry/assets/app/dist)
       'ohos/**',
-      // MCP 服务端的打包产物目录(vendored bundle)
-      'electron/mcp/bin/**',
       // 随包 Git 运行时由 scripts/build-git-runtime.mjs 生成, 源码在 electron/sandbox/
       'resources/git-runtime.cjs',
       // 子进程探针 fixture(以 node 子进程方式运行, 不参与源码 lint)
@@ -204,12 +202,15 @@ export default [
     },
   },
 
-  // 9. 配置文件与安装钩子(inc-80):根构建/测试配置(*.config.*)、eslint.config.js 自身与
-  //    bin/postinstall.mjs —— 全部是一手 ESM/node 脚本,按 scripts 层(inc-77)同口径
-  //    node 全局 lint,消除仓库最后的 lint 盲区。必须放在全部推荐层之后,否则
-  //    no-unused-vars / no-empty 的宽松口径会被后置配置重新收紧。
+  // 9. 配置文件、安装钩子与 MCP 文件系统 shim(inc-80/inc-100):根构建/测试配置
+  //    (*.config.*)、eslint.config.js 自身、bin/postinstall.mjs 与
+  //    electron/mcp/bin/filesystem-server.mjs —— 全部是一手 ESM/node 脚本,按
+  //    scripts 层(inc-77)同口径 node 全局 lint。bin 目录曾被按「vendored bundle」
+  //    整体豁免,实际只含这一个一手 shim,inc-100 起纳入管辖并修复暴露出的真实问题。
+  //    必须放在全部推荐层之后,否则 no-unused-vars / no-empty 的宽松口径会被
+  //    后置配置重新收紧。
   {
-    files: ['*.config.{js,cjs,mjs,ts,mts,cts}', '**/*.config.{js,cjs,mjs,ts,mts,cts}', 'bin/postinstall.mjs'],
+    files: ['*.config.{js,cjs,mjs,ts,mts,cts}', '**/*.config.{js,cjs,mjs,ts,mts,cts}', 'bin/postinstall.mjs', 'electron/mcp/bin/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

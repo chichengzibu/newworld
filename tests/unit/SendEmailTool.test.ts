@@ -154,6 +154,13 @@ describe('SendEmailTool', () => {
     expect(mocks.execute).not.toHaveBeenCalled()
   })
 
+  it.skipIf(process.platform !== 'win32')('附件路径带 NTFS 交换数据流(:stream)在工具层拦截，不触连接器（inc-100）', async () => {
+    const r = await tool.execute({ to: 'a@x.com', text: 'x', attachments: ['report.xlsx:payload'] })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('交换数据流')
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+
   it('附件不存在 / 空文件 / 目录 / 超限都在工具层显式拦截，不触连接器', async () => {
     fs.writeFileSync(path.join(WORKSPACE, 'empty.txt'), '')
     fs.mkdirSync(path.join(WORKSPACE, 'adir'), { recursive: true })

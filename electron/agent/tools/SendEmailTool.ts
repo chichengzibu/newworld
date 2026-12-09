@@ -28,6 +28,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { getHost } from '../../platform/runtime'
+import { hasAlternateDataStream } from '../../sandbox/WorkspacePolicy'
 import {
   EmailConnector,
   MAX_SEND_ATTACHMENTS,
@@ -79,6 +80,11 @@ async function readWorkspaceAttachment(relPath: string): Promise<{ filename: str
   const workspace = path.join(getHost().getPath('userData'), 'workspace')
   const trimmed = relPath.trim()
   const resolved = path.resolve(workspace, trimmed)
+  // NTFS 交换数据流失败关闭（inc-100）：与 WorkspacePolicy 共用同一谓词，
+  // 防止附件读取被引到 `file.txt:payload` 这类常规文件列表看不见的隐藏流。
+  if (hasAlternateDataStream(resolved)) {
+    return { error: '附件路径不允许 NTFS 交换数据流(ADS)路径：' + relPath }
+  }
   const rel = path.relative(workspace, resolved)
   if (rel.startsWith('..') || path.isAbsolute(rel)) {
     return { error: '附件路径必须位于工作区内：' + relPath }
