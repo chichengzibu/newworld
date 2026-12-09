@@ -332,4 +332,63 @@ describe('AgentRunMetrics', () => {
     expect(result.attributedRuns).toBe(5)
     expect(result.unattributedRuns).toBe(1)
   })
+
+  it('getRoutingEvidenceModels 委托纯函数:按 (providerId, model) 聚合,缺 model 的归属 run 如实计数', () => {
+    const metrics = AgentRunMetrics.getInstance()
+    for (let i = 0; i < 5; i += 1) {
+      const handle = metrics.start({
+        runId: `run-mev-a-${i}`,
+        source: 'ui',
+        conversationId: 'conv-1',
+        provider: 'openai',
+        providerId: 'p-config-1',
+        model: 'model-a',
+      })
+      metrics.finish(handle, {
+        status: i < 4 ? 'success' : 'failed',
+        endedAt: handle.startedAt + 1000,
+      })
+    }
+    for (let i = 0; i < 5; i += 1) {
+      const handle = metrics.start({
+        runId: `run-mev-b-${i}`,
+        source: 'ui',
+        conversationId: 'conv-1',
+        provider: 'openai',
+        providerId: 'p-config-1',
+        model: 'model-b',
+      })
+      metrics.finish(handle, { status: 'success', endedAt: handle.startedAt + 1000 })
+    }
+    const noModel = metrics.start({
+      runId: 'run-mev-nomodel',
+      source: 'ui',
+      conversationId: 'conv-2',
+      provider: 'openai',
+      providerId: 'p-config-1',
+    })
+    metrics.finish(noModel, { status: 'success', endedAt: noModel.startedAt + 1000 })
+
+    const result = metrics.getRoutingEvidenceModels()
+    expect(result.entries.map((entry) => entry.model)).toEqual(['model-a', 'model-b'])
+    expect(result.entries[0]).toMatchObject({
+      providerId: 'p-config-1',
+      model: 'model-a',
+      samples: 5,
+      successes: 4,
+      failures: 1,
+      successRate: 0.8,
+    })
+    expect(result.entries[1]).toMatchObject({
+      providerId: 'p-config-1',
+      model: 'model-b',
+      samples: 5,
+      successes: 5,
+      failures: 0,
+      successRate: 1,
+    })
+    expect(result.attributedRuns).toBe(11)
+    expect(result.unattributedModelRuns).toBe(1)
+    expect(result.unattributedRuns).toBe(0)
+  })
 })

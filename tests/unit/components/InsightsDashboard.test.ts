@@ -209,6 +209,25 @@ function makeEvidenceView(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** 【inc-92】模型级证据下钻视图(routingEvidence 响应的 models 附加字段)。 */
+function makeModelEvidenceView(overrides: Record<string, unknown> = {}) {
+  return {
+    days: 14,
+    windowStart: 0,
+    windowEnd: 0,
+    minSamples: 5,
+    entries: [
+      { providerId: 'p-deepseek', model: 'deepseek-chat', samples: 8, successes: 6, failures: 2, successRate: 0.75, avgDurationMs: 51000, pricedRuns: 8, avgCostUsd: 0.03, confidence: 'low' },
+    ],
+    attributedRuns: 13,
+    unattributedModelRuns: 1,
+    excludedRuns: 2,
+    unattributedRuns: 3,
+    limitations: ['模型级证据样本仅覆盖窗口内带 providerId 与 model 归属的终态 run;cancelled/unknown、无 providerId 与缺 model 的 run 不计入'],
+    ...overrides,
+  }
+}
+
 function installApi(insightOverrides: Record<string, unknown> = {}) {
   const insight = {
     agentRunsTrends: vi.fn().mockResolvedValue({ success: true, data: makeTrends() }),
@@ -625,5 +644,38 @@ describe('InsightsDashboard', () => {
     expect(section).toBeTruthy()
     expect(section!.text()).toContain('加载失败')
     expect(wrapper.text()).toContain('2026-12-08')
+  })
+
+  it('渲染模型级证据下钻:provider+模型 行与缺 model 口径如实', async () => {
+    installApi({
+      agentRunsRoutingEvidence: vi.fn().mockResolvedValue({
+        success: true,
+        data: { ...makeEvidenceView(), models: makeModelEvidenceView() },
+      }),
+    })
+    const wrapper = await mountDashboard()
+    const section = wrapper.findAll('.insights-section').find((s) => s.text().includes('路由证据'))
+    expect(section).toBeTruthy()
+    expect(section!.text()).toContain('模型级下钻')
+    expect(section!.text()).toContain('deepseek-chat')
+    expect(section!.text()).toContain('75.0%')
+    expect(section!.text()).toContain('6/2')
+    expect(section!.text()).toContain('51.0s')
+    expect(section!.text()).toContain('$0.0300')
+    expect(section!.text()).toContain('1 次缺 model 字段、')
+  })
+
+  it('模型级证据为空时如实提示,不渲染下钻表', async () => {
+    installApi({
+      agentRunsRoutingEvidence: vi.fn().mockResolvedValue({
+        success: true,
+        data: { ...makeEvidenceView(), models: makeModelEvidenceView({ entries: [] }) },
+      }),
+    })
+    const wrapper = await mountDashboard()
+    const section = wrapper.findAll('.insights-section').find((s) => s.text().includes('路由证据'))
+    expect(section).toBeTruthy()
+    expect(section!.text()).toContain('暂无达到样本门槛的 provider+模型 组合')
+    expect(section!.text()).not.toContain('模型级下钻')
   })
 })

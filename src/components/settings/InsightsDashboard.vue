@@ -830,6 +830,49 @@ onMounted(refreshAll)
         <p v-for="note in evidence.limitations" :key="note" class="insights-note insights-note--dim">
           {{ note }}
         </p>
+        <template v-if="evidence.models && evidence.models.entries.length > 0">
+          <div class="insights-model-drilldown">
+            <div class="insights-model-drilldown__title">模型级下钻（Provider × 模型）</div>
+            <div class="insights-breakdown">
+              <div class="insights-breakdown__row insights-breakdown__row--head insights-breakdown__row--model-evidence">
+                <span class="insights-breakdown__key">Provider</span>
+                <span>Model</span>
+                <span>样本</span>
+                <span>成功/失败</span>
+                <span>成功率</span>
+                <span>平均耗时</span>
+                <span>平均成本</span>
+                <span>置信度</span>
+              </div>
+              <div
+                v-for="entry in evidence.models.entries"
+                :key="`${entry.providerId}|${entry.model}`"
+                class="insights-breakdown__row insights-breakdown__row--model-evidence"
+              >
+                <span class="insights-breakdown__key" :title="entry.providerId">{{ entry.providerId }}</span>
+                <span class="insights-breakdown__key" :title="entry.model">{{ entry.model }}</span>
+                <span>{{ entry.samples }}</span>
+                <span>{{ entry.successes }}/{{ entry.failures }}</span>
+                <span>{{ fmtPct(entry.successRate) }}</span>
+                <span>{{ entry.avgDurationMs === null ? '—' : fmtMs(entry.avgDurationMs) }}</span>
+                <span>{{ entry.avgCostUsd === null ? '—' : fmtMoney(entry.avgCostUsd) }}</span>
+                <span>{{ confidenceLabel(entry.confidence) }}</span>
+              </div>
+            </div>
+            <p v-if="evidence.models.excludedRuns > 0" class="insights-note insights-note--dim">
+              有 {{ evidence.models.excludedRuns }} 次来自样本不足（低于 {{ evidence.models.minSamples }} 次）的 provider+模型 组合运行，未产出模型级证据条目。
+            </p>
+            <p class="insights-note insights-note--dim">
+              模型级样本口径：终态带 provider 归属 {{ evidence.models.attributedRuns }} 次（另有 {{ evidence.models.unattributedModelRuns }} 次缺 model 字段、{{ evidence.models.unattributedRuns }} 次无 provider 归属）。
+            </p>
+            <p v-for="note in evidence.models.limitations" :key="note" class="insights-note insights-note--dim">
+              {{ note }}
+            </p>
+          </div>
+        </template>
+        <p v-else-if="evidence.models" class="insights-note insights-note--dim">
+          最近 {{ evidence.models.days }} 天暂无达到样本门槛的 provider+模型 组合，未产出模型级证据。
+        </p>
       </template>
     </div>
 
@@ -1516,6 +1559,23 @@ onMounted(refreshAll)
 /* 【inc-88 路由证据】7 列网格:provider/样本/成功失败/成功率/平均耗时/平均成本/置信度 */
 .insights-breakdown__row--evidence {
   grid-template-columns: minmax(0, 1.6fr) repeat(6, minmax(0, 1fr));
+}
+
+/* 【inc-92 模型级下钻】8 列网格:provider/model/样本/成功失败/成功率/平均耗时/平均成本/置信度 */
+.insights-breakdown__row--model-evidence {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) repeat(6, minmax(0, 1fr));
+}
+
+.insights-model-drilldown {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-light);
+}
+
+.insights-model-drilldown__title {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 4px;
 }
 
 .insights-breakdown__key {

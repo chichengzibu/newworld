@@ -30,7 +30,7 @@ import { buildMetricsExport, EXPORT_TREND_DAYS, type MetricsExportFile } from '.
 import { attributeFailures, type FailureAttributionResult } from './FailureAttribution'
 import { buildRunBreakdown, type RunBreakdownResult } from './RunBreakdown'
 import { buildBudgetForecast, type BudgetForecastResult } from './BudgetForecast'
-import { buildRoutingEvidence, type RoutingEvidenceResult } from './RoutingEvidence'
+import { buildModelRoutingEvidence, buildRoutingEvidence, type ModelRoutingEvidenceResult, type RoutingEvidenceResult } from './RoutingEvidence'
 import { categoryOf } from './toolCategories'
 
 const SCHEMA_VERSION = 1
@@ -511,6 +511,11 @@ export class AgentRunMetrics {
   /** inc-88 路由证据：按 provider 配置 id 聚合账本终态 run 的成功率/时长/成本证据（纯函数实现见 RoutingEvidence；v1 仅数据层，不参与选型）。 */
   public getRoutingEvidence(options: { days?: unknown; now?: unknown } = {}): RoutingEvidenceResult {
     return buildRoutingEvidence(this.runs, options)
+  }
+
+  /** 【inc-92】模型级证据下钻：按 (provider 配置 id, model) 聚合账本终态 run（纯函数实现见 RoutingEvidence；仅观测看板展示，不参与选型）。 */
+  public getRoutingEvidenceModels(options: { days?: unknown; now?: unknown } = {}): ModelRoutingEvidenceResult {
+    return buildModelRoutingEvidence(this.runs, options)
   }
 
   private summarize(runs: AgentRunRecord[]): AgentRunMetricsSummary {

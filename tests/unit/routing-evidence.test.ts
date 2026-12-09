@@ -6,7 +6,7 @@
  * days 钳制。
  */
 import { describe, expect, it } from 'vitest'
-import { buildRoutingEvidence, MIN_EVIDENCE_SAMPLES } from '../../electron/insight/RoutingEvidence'
+import { buildModelRoutingEvidence, buildRoutingEvidence, MIN_EVIDENCE_SAMPLES } from '../../electron/insight/RoutingEvidence'
 import {
   DEFAULT_SAMPLE_GATE,
   MIN_TREND_DAYS,
@@ -185,5 +185,134 @@ describe('buildRoutingEvidence', () => {
     expect(buildRoutingEvidence([], { days: 0, now: NOW }).days).toBe(MIN_TREND_DAYS)
     expect(buildRoutingEvidence([], { days: 999, now: NOW }).days).toBe(MAX_TREND_DAYS)
     expect(buildRoutingEvidence([], { days: 'x', now: NOW }).days).toBe(14)
+  })
+})
+
+describe('buildModelRoutingEvidence(inc-92 模型级下钻)', () => {
+  /** 构造同一 provider 下指定模型的 n 个终态 run:前 successes 个 success,其余 failed。 */
+  function modelRuns(providerId: string, model: string, successes: number, failures: number): AgentRunRecord[] {
+    const runs: AgentRunRecord[] = []
+    let seq = 0
+    for (let i = 0; i < successes; i += 1) {
+      seq += 1
+      runs.push(evidenceRun(NOW - seq * 1000, { providerId, model, status: 'success' }))
+    }
+    for (let i = 0; i < failures; i += 1) {
+      seq += 1
+      runs.push(evidenceRun(NOW - seq * 1000, { providerId, model, status: 'failed' }))
+    }
+    return runs
+  }
+
+  it('空账本 → 空条目与全零计数,窗口与 provider 级同口径', () => {
+    const result = buildModelRoutingEvidence([], { now: NOW })
+    expect(result.days).toBe(14)
+    expect(result.windowStart).toBe(trendWindowStart(NOW, 14))
+    expect(result.windowEnd).toBe(NOW)
+    expect(result.minSamples).toBe(MIN_EVIDENCE_SAMPLES)
+    expect(result.entries).toEqual([])
+    expect(result.attributedRuns).toBe(0)
+    expect(result.unattributedModelRuns).toBe(0)
+    expect(result.excludedRuns).toBe(0)
+    expect(result.unattributedRuns).toBe(0)
+    expect(result.limitations).toHaveLength(4)
+  })
+
+  it('同 provider 不同模型 → 按 (providerId, model) 分条,样本并列时 model 升序', () => {
+    const result = buildModelRoutingEvidence(
+      [...modelRuns('p-config-1', 'model-a', 3, 2), ...modelRuns('p-config-1', 'model-b', 3, 2)],
+      { now: NOW },
+    )
+    expect(result.entries.map((entry) => `${entry.providerId}/${entry.model}`)).toEqual([
+      'p-config-1/model-a',
+      'p-config-1/model-b',
+    ])
+    expect(result.attributedRuns).toBe(10)
+    expect(result.excludedRuns).toBe(0)
+  })
+
+  it('样本资格:缺 model 计 unattributedModelRuns,无 providerId 计 unattributedRuns,cancelled 不计', () => {
+    const runs = [
+      ...modelRuns('p-config-1', 'gpt-4o-mini', 4, 1),
+      evidenceRun(NOW - 99000, { model: '' }), // 有 providerId 缺 model → 如实抑制
+      evidenceRun(NOW - 98000, { providerId: '  ' }), // 空白配置id同样视为无归属
+      evidenceRun(NOW - 97000, { status: 'cancelled' }), // 结果口径不确定 → 不计入
+    ]
+    const result = buildModelRoutingEvidence(runs, { now: NOW })
+    expect(result.entries).toHaveLength(1)
+    expect(result.attributedRuns).toBe(6)
+    expect(result.unattributedModelRuns).toBe(1)
+    expect(result.unattributedRuns).toBe(1)
+  })
+
+  it('样本门槛:低于 MIN_EVIDENCE_SAMPLES 的模型组合计入 excludedRuns', () => {
+    const result = buildModelRoutingEvidence(
+      [...modelRuns('p-config-1', 'model-a', 2, 2), ...modelRuns('p-config-1', 'model-b', 3, 2)],
+      { now: NOW },
+    )
+    expect(result.entries).toHaveLength(1)
+    expect(result.entries[0].model).toBe('model-b')
+    expect(result.attributedRuns).toBe(9)
+    expect(result.excludedRuns).toBe(4)
+  })
+
+  it('舍入口径与 provider 级一致:成功率 4 位、耗时整数、成本 6 位', () => {
+    // 10 成 5 败;首个 durationMs=1500.6、其余 1000 → 均值 (1500.6+14×1000)/15=1033.37→1033
+    const runs: AgentRunRecord[] = []
+    for (let i = 0; i < 15; i += 1) {
+      runs.push(evidenceRun(NOW - (i + 1) * 1000, {
+        providerId: 'p-round',
+        model: 'gpt-4o-mini',
+        status: i < 10 ? 'success' : 'failed',
+        durationMs: i === 0 ? 1500.6 : 1000,
+        costStatus: 'known',
+        costUsd: 0.01,
+      }))
+    }
+    const result = buildModelRoutingEvidence(runs, { now: NOW })
+    expect(result.entries).toHaveLength(1)
+    expect(result.entries[0]).toMatchObject({
+      providerId: 'p-round',
+      model: 'gpt-4o-mini',
+      samples: 15,
+      successes: 10,
+      failures: 5,
+      successRate: 0.6667,
+      avgDurationMs: 1033,
+      pricedRuns: 15,
+      avgCostUsd: 0.01,
+    })
+  })
+
+  it('排序:样本量降序 → providerId 升序 → model 升序', () => {
+    const result = buildModelRoutingEvidence(
+      [
+        ...modelRuns('p-z', 'model-b', 6, 4),
+        ...modelRuns('p-a', 'model-z', 6, 4),
+        ...modelRuns('p-a', 'model-a', 6, 4),
+        ...modelRuns('p-mid', 'model-a', 4, 3),
+      ],
+      { now: NOW },
+    )
+    expect(result.entries.map((entry) => `${entry.providerId}/${entry.model}`)).toEqual([
+      'p-a/model-a',
+      'p-a/model-z',
+      'p-z/model-b',
+      'p-mid/model-a',
+    ])
+  })
+
+  it('窗口外的 run 不计入任何计数', () => {
+    const old = modelRuns('p-config-1', 'gpt-4o-mini', 5, 0).map((run) => ({ ...run, startedAt: NOW - 15 * 24 * 3600 * 1000 }))
+    const result = buildModelRoutingEvidence(old, { now: NOW })
+    expect(result.attributedRuns).toBe(0)
+    expect(result.unattributedModelRuns).toBe(0)
+    expect(result.entries).toEqual([])
+  })
+
+  it('days 钳制与趋势同口径', () => {
+    expect(buildModelRoutingEvidence([], { days: 0, now: NOW }).days).toBe(MIN_TREND_DAYS)
+    expect(buildModelRoutingEvidence([], { days: 999, now: NOW }).days).toBe(MAX_TREND_DAYS)
+    expect(buildModelRoutingEvidence([], { days: 'x', now: NOW }).days).toBe(14)
   })
 })

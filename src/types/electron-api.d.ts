@@ -612,6 +612,41 @@ export interface RoutingEvidenceResultView {
   excludedRuns: number
   unattributedRuns: number
   limitations: string[]
+  /** 【inc-92】模型级证据下钻(附加字段;旧主进程响应无此字段,消费端需容错) */
+  models?: ModelRoutingEvidenceResultView
+}
+
+/** 【inc-92】模型级证据条目(与 insight/RoutingEvidence 的 ModelRoutingEvidenceEntry 同构) */
+export interface ModelRoutingEvidenceEntryView {
+  providerId: string
+  model: string
+  samples: number
+  successes: number
+  failures: number
+  /** successes / samples, rounded to 4 decimals */
+  successRate: number
+  /** Avg per-run duration (ms); null when no valid durations */
+  avgDurationMs: number | null
+  /** Runs with known pricing among samples */
+  pricedRuns: number
+  /** Avg cost per run (USD); null when no priced samples */
+  avgCostUsd: number | null
+  confidence: 'low' | 'medium' | 'high'
+}
+
+/** 【inc-92】模型级证据结果(观测看板下钻展示;仅数据层,不参与模型选型) */
+export interface ModelRoutingEvidenceResultView {
+  days: number
+  windowStart: number
+  windowEnd: number
+  minSamples: number
+  entries: ModelRoutingEvidenceEntryView[]
+  attributedRuns: number
+  /** Runs with provider attribution but missing model field (no entry produced) */
+  unattributedModelRuns: number
+  excludedRuns: number
+  unattributedRuns: number
+  limitations: string[]
 }
 
 export interface MetricsExportResult {
