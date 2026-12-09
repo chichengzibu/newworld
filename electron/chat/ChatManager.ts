@@ -37,9 +37,9 @@ import type { TrialResult, TrialTask } from '../learning/SkillTrial';
 import { SelfLearner } from '../learning/SelfLearner';
 import { AcceptanceLog } from '../learning/AcceptanceLog';
 import { AgentEventRelayBus } from '../agent/AgentEventRelay';
-import type { Conversation, ChatMessage, ChatSettings, MessageRole, StreamChunk } from './ChatTypes';
+import type { Conversation, ChatMessage, ChatSettings, MessageRole } from './ChatTypes';
 import type { ConversationSearchHit, ConversationSearchOptions } from './ConversationSearch';
-import type { AgentBrain, Disposable } from '../contracts/types';
+import type { AgentBrain } from '../contracts/types';
 
 /** agent 派发结果 —— handled=false 时调用方须回落旧管道 */
 
@@ -839,8 +839,6 @@ export class ChatManager {
   // ============ W4.6 新增:Agent 接入点(additive,不改既有方法) ============
 
   private registeredAgent: AgentBrain | null = null;
-  private streamHandlers: Set<(chunk: StreamChunk) => void> = new Set();
-  private streamSeq = 0;
 
   /**
    * 注册 Agent brain(由 Agent 域在启动时调用,ChatManager 后续可通过 dispatchToAgent 把消息转给 agent)
@@ -982,29 +980,4 @@ export class ChatManager {
     return this.modeGate.getExecutionMode();
   }
 
-  /**
-   * 订阅流式 chunk(由渲染进程通过 IPC 订阅)
-   * 返回 Disposable 用于取消订阅
-   */
-  public subscribeStream(handler: (chunk: StreamChunk) => void): Disposable {
-    this.streamHandlers.add(handler);
-    return {
-      dispose: () => {
-        this.streamHandlers.delete(handler);
-      },
-    };
-  }
-
-  /** W4.6 内部:产生一个 stream chunk 并通知所有订阅者(供 Chat 流使用) */
-  public _emitStreamChunk(chunk: Omit<StreamChunk, 'seq' | 'timestamp'>): void {
-    this.streamSeq += 1;
-    const fullChunk: StreamChunk = { ...chunk, seq: this.streamSeq, timestamp: Date.now() };
-    for (const h of Array.from(this.streamHandlers)) {
-      try {
-        h(fullChunk);
-      } catch (e) {
-        this.log.error('[ChatManager] stream handler error', e);
-      }
-    }
-  }
 }

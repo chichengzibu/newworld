@@ -329,30 +329,6 @@ describe('ChatManager', () => {
     expect((cm as any).shouldUseAgentLoop()).toBe(false)
   })
 
-  it('subscribeStream returns Disposable with dispose fn', () => {
-    const unsub = cm.subscribeStream(() => {})
-    expect(typeof unsub.dispose).toBe('function')
-    unsub.dispose()
-  })
-
-  it('_emitStreamChunk notifies all subscribers', () => {
-    let count = 0
-    const unsub = cm.subscribeStream(() => { count += 1 })
-    ;(cm as any)._emitStreamChunk({ conversationId: 'c1', content: 'hello', type: 'text' })
-    ;(cm as any)._emitStreamChunk({ conversationId: 'c1', content: 'world', type: 'text' })
-    expect(count).toBe(2)
-    unsub.dispose()
-  })
-
-  it('dispose removes the subscriber from streamHandlers', () => {
-    let count = 0
-    const unsub = cm.subscribeStream(() => { count += 1 })
-    ;(cm as any)._emitStreamChunk({ conversationId: 'x', content: 'a', type: 'text' })
-    unsub.dispose()
-    ;(cm as any)._emitStreamChunk({ conversationId: 'x', content: 'b', type: 'text' })
-    expect(count).toBe(1)
-  })
-
   // ============ Phase 3 Task 1: 真 LLM SSE 增量推送测试 ============
 
   describe('broadcastStreamChunk IPC (Phase 3 Task 1)', () => {
