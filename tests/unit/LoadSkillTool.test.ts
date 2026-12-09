@@ -257,4 +257,42 @@ description: 带高风险模式的技能
     expect(r.ok).toBe(false)
     expect(r.error).toContain('不存在')
   })
+
+  /**
+   * 【inc-84】用户禁用的强制闭环 —— 「用户关掉的」必须真的关掉。
+   * 此前禁用技能只是从 L1 清单消失,模型若知道 id 仍能 load_skill 加载正文:
+   * 本文件头注释把「泄漏未启用技能」列为要防的失败模式,实现此前一直没防住。
+   */
+  it('用户禁用的技能 → load_skill 与 getSkillBody 均拒绝;重新启用后恢复可加载 (inc-84)', async () => {
+    writeSkill('off-skill', `---
+name: 停用技能
+description: 用户关掉的技能
+---
+## 操作步骤
+1. 做点事
+`)
+    const { LoadSkillTool } = await import('../../electron/agent/tools/LoadSkillTool')
+    const { SkillLoader } = await import('../../electron/skill/SkillLoader')
+    ;(SkillLoader as any).instance = null
+    const loader = SkillLoader.getInstance()
+    loader.loadAllSkills()
+    loader.toggleSkill('off-skill', false)
+
+    // L1 清单不列(既有行为,一并钉住)
+    expect(loader.getAllSkillSummaries()).not.toContain('停用技能')
+    const r = await new LoadSkillTool().execute({ skill_id: 'off-skill' })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('禁用')
+    expect(r.result).toBe('')
+    // 正文出口纵深防御:直接 getSkillBody 同样拒绝
+    expect(loader.getSkillBody('off-skill')).toContain('禁用')
+    // 按展示名兜底同样门控
+    expect(loader.isSkillDisabled('停用技能')).toBe(true)
+
+    // 重新启用 → 恢复可加载(开关语义是双向的,不是单向)
+    loader.toggleSkill('off-skill', true)
+    const ok = await new LoadSkillTool().execute({ skill_id: 'off-skill' })
+    expect(ok.ok).toBe(true)
+    expect(loader.isSkillDisabled('off-skill')).toBe(false)
+  })
 })

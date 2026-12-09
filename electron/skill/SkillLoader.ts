@@ -917,6 +917,15 @@ export class SkillLoader {
   }
 
   /**
+   * 【inc-84】技能是否被用户显式禁用(skills:toggle)。
+   * 「用户关掉的」必须真的关掉:L1 清单不列,load_skill / getSkillBody 也拒绝。
+   */
+  public isSkillDisabled(skillId: string): boolean {
+    const s = this.findSkillByIdOrName(skillId);
+    return s ? !s.enabled : false;
+  }
+
+  /**
    * 【inc-83】高风险技能门控判定 —— 被安全扫描标记高危(hasDanger)且未经用户允许的技能。
    *
    * 「高风险技能默认不可静默执行」的门槛口径:
@@ -1316,10 +1325,18 @@ export class SkillLoader {
     if (!s) {
       // 【M4-W】错误信息里写清"该传什么" —— 原来的「可用技能:xxx」只列 id,
       // 模型得自己猜哪个是展示名、哪个是 id。直接给出 id + 名称对照。
+      // 【inc-84】只列「当前真能用」的技能(启用且未被安全门控) ——
+      // 把禁用的也列出来等于引导模型去撞拒绝。
       const available = Array.from(this.skills.values())
+        .filter(x => x.enabled && !this.isSecurityGated(x))
         .map(x => `${x.id}（${x.name}）`)
         .join(', ');
       return `技能 "${skillId}" 不存在。可用技能的 skill_id:${available || '(无)'}。请用上面括号前的 skill_id 调用。`;
+    }
+    // 【inc-84】用户显式禁用 = 最高优先:「用户关掉的」必须真的关掉 ——
+    // 从 L1 清单消失不够,模型知道 id 来取正文同样明确拒绝。
+    if (!s.enabled) {
+      return `技能 "${s.name}" 已被用户禁用，不允许加载。请告知用户该技能当前处于禁用状态；不要重试或绕行。`;
     }
     // 【inc-83】纵深防御:L1 清单与 load_skill 工具都已门控高风险技能,
     // 正文出口这里再拦一次 —— 其他调用方同样绕不过。
