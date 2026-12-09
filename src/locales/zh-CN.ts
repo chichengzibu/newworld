@@ -315,7 +315,7 @@ export default {
     emailPortInvalid: '端口必须是 1-65535 的整数。',
     emailConfigured: '已配置',
     emailUnconfigured: '未配置',
-    emailBoundary: '读取为 IMAP 只读（BODY.PEEK，不置已读）；发送走 SMTP（默认 465 隐式 TLS），每次发送前经用户确认，无人值守场景一律拒绝；搜索、删除与标记需邮件管理 API 授权，尚未开放；HTML-only 邮件暂不转换正文。',
+    emailBoundary: '读取为 IMAP 只读（BODY.PEEK，不置已读）；发送走 SMTP（默认 465 隐式 TLS），每次发送前经用户确认，无人值守场景一律拒绝；搜索、删除与标记需邮件管理 API 授权，尚未开放；HTML-only 邮件正文自动转换为纯文本（脚本/样式与远程资源去除，不加载远程内容）。',
     emailRevoke: '撤销授权',
     emailRevokeConfirm: '确定清除邮箱账号与授权码吗？撤销后 Agent 将失去邮件读写能力，需重新配置。',
     emailRevoked: '邮箱账号已撤销',

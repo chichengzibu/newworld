@@ -5,15 +5,18 @@
  *   · RFC 2047 编码字解码（=?charset?B|Q?...?=，含跨字空白删除与 GBK 系字符集）
  *   · quoted-printable / base64 正文解码（字节级，保持字符集转换前的字节保真）
  *   · MIME 解析：头 unfold、multipart 递归拆分（boundary）、text/plain 优先选择、附件收集（inc-54）
+ *   · HTML 回退（inc-64）：text/plain 缺失或纯空白且有 text/html 部件时，经 convertHtmlToText
+ *     转成可读纯文本并以 convertedFromHtml 如实标注（有损转换不冒充原文）
  *   · RFC 5322 日期归一（失败保留原文）
  *
  * 【v1 边界（如实）】
- *   · 只提取 text/plain；HTML-only 消息显式抛错，不做有损 HTML→文本转换
+ *   · 正文优先 text/plain；HTML-only 消息自 inc-64 起经 convertHtmlToText 转为纯文本并标注
+ *     convertedFromHtml（脚本/样式与远程资源去除，不加载任何远程内容）
  *   · 缺 charset 参数时按 UTF-8 解码（确定性口径，不做启发式猜测）
  *   · 体积/层级超限失败关闭（不静默截断到无感知）
  *   · 附件（inc-54）：收集附件元数据（文件名/类型/大小）；文本类附件（text/* 非 html、
  *     白名单扩展名）附解码内容（超 5 万字符截断）；二进制附件只列元数据不伪造内容；
- *     HTML-only 消息带附件时返回空正文 + 附件列表（不再抛错）
+ *     HTML 部件回退（inc-64）与附件可并存，正文与附件列表同时如实返回
  *   · 附件下载（inc-58）：extractAttachment 按索引提取解码后原始字节（与附件收集同一
  *     遍历序）；索引越界/解码失败/空内容显式抛错，绝不伪造字节；落盘在工具层（本层纯函数）
  *
@@ -30,6 +33,8 @@ export const MAX_MIME_PARTS = 128
 /** 单个文本类附件的内容字符上限（inc-54），超过则带标记截断（如实告知） */
 export const MAX_ATTACHMENT_TEXT_CHARS = 50_000
 
+import { convertHtmlToText } from './HtmlToText'
+
 export interface EmailMessageView {
   subject: string
   from: string
@@ -38,6 +43,8 @@ export interface EmailMessageView {
   text: string
   /** 附件列表（inc-54）；无附件时缺省（不占用空数组） */
   attachments?: EmailAttachmentView[]
+  /** 正文由 text/html 部件转换而来（inc-64）；有损转换的如实标注，仅在转换发生时出现 */
+  convertedFromHtml?: boolean
 }
 
 /** 附件视图：read_message 暴露的附件元数据；文本类附件附解码内容（大小受限） */
@@ -354,7 +361,7 @@ export function selectTextPlainBody(msg: ParsedMessage): Buffer | null {
   return null
 }
 
-/** 消息树中是否存在 text/html 部件（用于 HTML-only 的如实报错） */
+/** 消息树中是否存在 text/html 部件 */
 export function hasHtmlPart(msg: ParsedMessage): boolean {
   if (msg.contentType.startsWith('text/html')) return true
   return msg.parts.some(hasHtmlPart)
@@ -394,7 +401,7 @@ function decodeHeaderValue(value: string | undefined, charset: string | undefine
 
 /**
  * 从原始消息字节组装 D3/Agent 消费的消息视图。
- * 失败关闭：超体积、超层级、HTML-only 都显式抛错，绝不伪造内容。
+ * 失败关闭：超体积、超层级显式抛错；正文按 text/plain 优先、HTML 回退（inc-64）如实组装。
  */
 export function buildEmailMessage(raw: Buffer): EmailMessageView {
   const msg = parseMimeMessage(raw)
@@ -406,23 +413,34 @@ export function buildEmailMessage(raw: Buffer): EmailMessageView {
   const attachments = collectAttachments(msg)
 
   const plain = selectTextPlainBody(msg)
-  if (!plain) {
-    // HTML-only 且无附件才抛错；带附件时如实返回空正文 + 附件列表（不隐藏附件信息）
-    if (hasHtmlPart(msg) && attachments.length === 0) {
-      throw new Error('HTML-only 消息：v1 不做 HTML→文本转换，未提取到纯正文')
+  const htmlPart = findHtmlPart(msg)
+
+  // 正文选择（inc-64）：text/plain 优先；plain 部件缺失或纯空白且有 HTML 部件时，
+  // 转换 HTML 并以 convertedFromHtml 如实标注。两者皆无 → 空正文 + 附件列表（不伪造内容）。
+  let text = ''
+  let convertedFromHtml = false
+  if (plain) {
+    // 选中部件的传输编码以「包含它的最近 multipart 父级」为准——
+    // selectTextPlainBody 只回体字节，这里重新定位部件以拿到其 transferEncoding
+    const part = findTextPlainPart(msg)
+    const partCharset = part && part.charset ? part.charset : charset
+    const decoded = decodeBytes(decodePartBytes(plain, part ? part.transferEncoding : msg.transferEncoding), partCharset)
+    text = decoded.replace(/\r\n/g, '\n')
+    if (text.trim() === '' && htmlPart) {
+      convertedFromHtml = true
+      text = htmlPartToText(htmlPart, charset)
     }
-    return withAttachments({ subject, from, to, date, text: '' }, attachments)
+  } else if (htmlPart) {
+    convertedFromHtml = true
+    text = htmlPartToText(htmlPart, charset)
   }
-  // 选中部件的传输编码以「包含它的最近 multipart 父级」为准——
-  // selectTextPlainBody 只回体字节，这里重新定位部件以拿到其 transferEncoding
-  const part = findTextPlainPart(msg)
-  const partCharset = part && part.charset ? part.charset : charset
-  const decoded = decodeBytes(decodePartBytes(plain, part ? part.transferEncoding : msg.transferEncoding), partCharset)
-  const normalized = decoded.replace(/\r\n/g, '\n')
-  if (normalized.length > MAX_TEXT_CHARS) {
-    return withAttachments({ subject, from, to, date, text: normalized.slice(0, MAX_TEXT_CHARS) + '\n…[正文超过 ' + MAX_TEXT_CHARS + ' 字符，已截断]' }, attachments)
+
+  if (text.length > MAX_TEXT_CHARS) {
+    text = text.slice(0, MAX_TEXT_CHARS) + '\n…[正文超过 ' + MAX_TEXT_CHARS + ' 字符，已截断]'
   }
-  return withAttachments({ subject, from, to, date, text: normalized }, attachments)
+  const view: EmailMessageView = { subject, from, to, date, text }
+  if (convertedFromHtml) view.convertedFromHtml = true
+  return withAttachments(view, attachments)
 }
 
 /** 定位 MIME 树中第一个 text/plain 部件（与 selectTextPlainBody 同遍历序） */
@@ -433,6 +451,22 @@ function findTextPlainPart(msg: ParsedMessage): ParsedMessage | null {
     if (found) return found
   }
   return null
+}
+
+/** 定位 MIME 树中第一个 text/html 部件（inc-64；与 selectTextPlainBody 同遍历序） */
+function findHtmlPart(msg: ParsedMessage): ParsedMessage | null {
+  if (msg.contentType.startsWith('text/html')) return msg
+  for (const p of msg.parts) {
+    const found = findHtmlPart(p)
+    if (found) return found
+  }
+  return null
+}
+
+/** HTML 部件按部件字符集（缺省回退消息字符集）解码后转纯文本（inc-64） */
+function htmlPartToText(part: ParsedMessage, fallbackCharset: string): string {
+  const partCharset = part.charset ? part.charset : fallbackCharset
+  return convertHtmlToText(decodeBytes(decodePartBytes(part.body, part.transferEncoding), partCharset))
 }
 
 // ========== 附件解析（inc-54） ==========

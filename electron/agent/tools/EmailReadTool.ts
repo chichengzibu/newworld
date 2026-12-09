@@ -27,7 +27,7 @@ export const EmailReadToolMetadata = {
   description:
     '只读邮件（IMAP）。action=list_inbox 返回最近 N 封邮件摘要（含 uid/日期/发件人/主题）；' +
     'action=search_messages 按条件搜索（from/subject/unseen/since 至少一个），返回最近 N 封匹配摘要；' +
-    'action=read_message 需要 uid，返回该邮件的纯文本正文（HTML-only 邮件会显式报错，不做假转换）；含附件时列出附件清单，文本类附件附内容、二进制附件只列元数据。' +
+    'action=read_message 需要 uid，返回该邮件的纯文本正文（HTML-only 邮件自动转换为可读纯文本，脚本/样式与远程资源去除并如实标注）；含附件时列出附件清单，文本类附件附内容、二进制附件只列元数据。' +
     '用户未在设置中配置邮箱账号时显式失败「邮件未接入」—— 此时如实告知用户需先在设置里配置邮箱，不要编造内容。' +
     '只读：不置已读，无发送/删除。',
   parametersJson: {
@@ -73,7 +73,7 @@ export const EmailReadToolMetadata = {
 interface InboxMessage { uid: string; subject: string; from: string; date: string }
 /** 附件视图（与 EmailAttachmentView 同形；工具层本地镜像，保持薄适配层自包含） */
 interface AttachmentView { filename: string; contentType: string; size: number; text?: string; textTruncated?: boolean }
-interface ReadMessageView { uid: string; subject: string; from: string; to: string; date: string; text: string; attachments?: AttachmentView[] }
+interface ReadMessageView { uid: string; subject: string; from: string; to: string; date: string; text: string; attachments?: AttachmentView[]; convertedFromHtml?: boolean }
 
 export class EmailReadTool implements PiPiTool {
   metadata = EmailReadToolMetadata
@@ -146,7 +146,9 @@ export class EmailReadTool implements PiPiTool {
       '日期: ' + (m.date ?? '(未知)'),
     ].join('\n')
     const body = typeof m.text === 'string' && m.text.trim() ? m.text : '(正文为空)'
-    let out = head + '\n\n正文:\n' + body
+    // inc-64：HTML 回退正文如实标注来源，有损转换不冒充原文
+    const sourceNote = m.convertedFromHtml === true ? '（正文由 HTML 转换，脚本/样式与远程资源已去除）\n' : ''
+    let out = head + '\n\n正文:\n' + sourceNote + body
     if (Array.isArray(m.attachments) && m.attachments.length > 0) {
       out += '\n\n' + this.formatAttachments(m.attachments)
     }

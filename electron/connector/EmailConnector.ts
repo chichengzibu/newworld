@@ -6,7 +6,7 @@
  *
  * 【v1 能力边界（如实，不假装全支持）】
  *   · list_inbox    —— 最近 N 封邮件摘要（主题/发件人/日期，RFC 2047 已解码）
- *   · read_message  —— 单封邮件纯文本正文（HTML-only 显式报错，不做假转换）
+ *   · read_message  —— 单封邮件纯文本正文（HTML-only 自 inc-64 起转纯文本并标注 convertedFromHtml）
  *   · search_messages —— IMAP UID SEARCH 只读搜索（inc-53：from/subject/unseen/since，
  *     至少一个条件；按 UID 顺序取最近 N 封拉头块摘要，与 list_inbox 同形状；
  *     无状态变更。搜索是 RFC 3501 基础协议命令，不需要新凭据）

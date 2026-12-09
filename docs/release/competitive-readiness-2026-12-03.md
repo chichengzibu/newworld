@@ -651,7 +651,7 @@ Windows AppContainer 沙盒通过"profile + ACE + 授权缓存记录"给 MCP ser
 | 连接器 | 能力边界 | 关键机制 |
 | --- | --- | --- |
 | 日历 | ICS / iCal 订阅只读同步（WebCal Basic Auth） | 缓存 TTL、逐源连通测试 |
-| 邮箱 | IMAP 隐式 TLS 只读（BODY.PEEK，不置已读）+ SMTP 发送 | 发送走 SendEmailTool，每次经用户确认，无人值守一律拒绝；SMTP 主机可由 IMAP 推导 |
+| 邮箱 | IMAP 隐式 TLS 只读（BODY.PEEK，不置已读）+ SMTP 发送 | 发送走 SendEmailTool，每次经用户确认，无人值守一律拒绝；SMTP 主机可由 IMAP 推导；HTML-only 正文经零依赖转换器落为可读纯文本并如实标注来源（inc-64，不加载远程资源） |
 | 云盘 | WebDAV 只读 v1（列举目录 + UTF-8 文本，单文件 256KB 上限） | 上传、删除与搜索尚未开放 |
 | GitHub | 只读 v1（列举仓库 + 读取 issue 第一页） | fine-grained / classic PAT 均可 |
 

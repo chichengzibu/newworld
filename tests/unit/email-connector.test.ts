@@ -230,13 +230,15 @@ describe('EmailConnector 配置账号后（inc-39 只读 v1）', () => {
     expect(session.close).toHaveBeenCalled()
   })
 
-  it('read_message：HTML-only → 显式失败，不做假转换', async () => {
+  it('read_message：HTML-only → 转纯文本并标注来源（inc-64）', async () => {
     mocks.config = { ...ACCOUNT }
     const session = makeSession({ fetchRaw: vi.fn(async () => HTML_ONLY_EMAIL) })
     const connector = new EmailConnector(connectWith(session, {}))
     const r = await connector.execute({ verb: 'read_message', args: { uid: '101' } } as never, ctx)
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('HTML-only')
+    expect(r.ok).toBe(true)
+    const view = r.data as { text: string; convertedFromHtml?: boolean }
+    expect(view.text).toContain('hello')
+    expect(view.convertedFromHtml).toBe(true)
   })
 
   it('read_message：缺 uid → 参数错误，且不发起连接', async () => {

@@ -174,22 +174,49 @@ describe('ImapMessage - MIME 解析', () => {
     expect(buildEmailMessage(raw).text).toBe('')
   })
 
-  it('HTML-only 消息显式抛错（不做有损转换）', () => {
+  it('HTML-only 消息转换为纯文本并标注 convertedFromHtml（inc-64）', () => {
     const raw = Buffer.from(
-      'Subject: html\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html>only</html>\r\n',
+      'Subject: html\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>only</p><script>x=1</script></body></html>\r\n',
       'utf8',
     )
-    expect(() => buildEmailMessage(raw)).toThrow(/HTML-only/)
+    const msg = buildEmailMessage(raw)
+    expect(msg.text).toBe('only')
+    expect(msg.convertedFromHtml).toBe(true)
   })
 
-  it('multipart/alternative 仅 HTML 也显式抛错', () => {
+  it('text/plain 正常时不标注 convertedFromHtml（inc-64 形状稳定）', () => {
+    const raw = Buffer.from(
+      'Subject: plain\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nplain body\r\n',
+      'utf8',
+    )
+    const msg = buildEmailMessage(raw)
+    expect(msg.text).toContain('plain body')
+    expect(msg.convertedFromHtml).toBeUndefined()
+  })
+
+  it('multipart/alternative 纯文本为空白时回退 HTML 并标注（inc-64）', () => {
+    const raw = Buffer.from(
+      'Subject: althtml\r\nContent-Type: multipart/alternative; boundary="B"\r\n\r\n' +
+        '--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n   \r\n' +
+        '--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>fallback</p>\r\n' +
+        '--B--\r\n',
+      'utf8',
+    )
+    const msg = buildEmailMessage(raw)
+    expect(msg.text).toBe('fallback')
+    expect(msg.convertedFromHtml).toBe(true)
+  })
+
+  it('multipart/alternative 仅 HTML 也转纯文本（inc-64）', () => {
     const raw = Buffer.from(
       'Subject: htmlalt\r\nContent-Type: multipart/alternative; boundary="B"\r\n\r\n' +
         '--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html>h</html>\r\n' +
         '--B--\r\n',
       'utf8',
     )
-    expect(() => buildEmailMessage(raw)).toThrow(/HTML-only/)
+    const msg = buildEmailMessage(raw)
+    expect(msg.text).toBe('h')
+    expect(msg.convertedFromHtml).toBe(true)
   })
 
   it('明文非 ASCII 头（未编码的 GBK Subject）按消息字符集重解码', () => {
@@ -340,7 +367,7 @@ describe('ImapMessage - 附件（inc-54）', () => {
     expect(buildEmailMessage(raw).attachments).toBeUndefined()
   })
 
-  it('HTML-only 带附件：不抛错，返回空正文 + 附件列表', () => {
+  it('HTML-only 带附件：转换正文与附件列表并存（inc-64）', () => {
     const raw = Buffer.from(
       'Subject: htmlatt\r\nContent-Type: multipart/mixed; boundary="B"\r\n\r\n' +
         '--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html>only</html>\r\n' +
@@ -350,7 +377,8 @@ describe('ImapMessage - 附件（inc-54）', () => {
       'latin1',
     )
     const msg = buildEmailMessage(raw)
-    expect(msg.text).toBe('')
+    expect(msg.text).toBe('only')
+    expect(msg.convertedFromHtml).toBe(true)
     expect(msg.attachments).toHaveLength(1)
     expect(msg.attachments![0].filename).toBe('f.bin')
   })

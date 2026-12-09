@@ -302,7 +302,7 @@ export default {
     emailPortInvalid: 'Port must be an integer between 1 and 65535.',
     emailConfigured: 'Configured',
     emailUnconfigured: 'Not configured',
-    emailBoundary: 'Reading is IMAP read-only (BODY.PEEK; messages are never marked as read). Sending goes over SMTP (implicit TLS, port 465 by default); every send is confirmed by the user, and unattended contexts are always denied. Searching, deleting and flagging require mail management API authorization and are not enabled yet. HTML-only messages are not converted.',
+    emailBoundary: 'Reading is IMAP read-only (BODY.PEEK; messages are never marked as read). Sending goes over SMTP (implicit TLS, port 465 by default); every send is confirmed by the user, and unattended contexts are always denied. Searching, deleting and flagging require mail management API authorization and are not enabled yet. HTML-only messages are converted to readable plain text (scripts, styles and remote resources are stripped; nothing remote is loaded).',
     emailRevoke: 'Revoke access',
     emailRevokeConfirm: 'Clear the mail account and app password? The agent will lose mailbox access until you configure it again.',
     emailRevoked: 'Mail account revoked',
