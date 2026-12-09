@@ -1,9 +1,13 @@
 /**
- * IPC 域：学习闭环（learning:*，7 个）
+ * IPC 域：学习闭环（learning:*，10 个）
  *
  * 【承载】recordAcceptance / getAcceptance（用户接受度信号）、
  * get-stats / reset（学习统计）、save-skill-proposal /
- * get-pending-proposal / clear-pending-proposal（技能提案）。
+ * get-pending-proposal / clear-pending-proposal（技能提案）、
+ * revise-skill / skill-history / rollback-skill（技能自进化,SkillEvolver）。
+ *
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 learningChannels(inc-121),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  *
  * 【两段物理位置】前 2 个曾夹在 skills 域旧位置附近，后 5 个在 Hermes 段。
  * 本轮把它们收拢到一处。
@@ -20,6 +24,7 @@ import { SelfLearner } from '../learning/SelfLearner'
 import { SkillEvolver } from '../skill/SkillEvolver'
 import { SkillLoader } from '../skill/SkillLoader'
 import { AcceptanceLog } from '../learning/AcceptanceLog'
+import { learningChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 const MAX_REVISION_ADDITIONS = 20
@@ -50,7 +55,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
      * 用户对某条助手答复的反应:点了「重新生成」= 明确不要;下一条消息含
      * 纠正词 = 不满意;含认可词 = 满意;都没命中 = unknown(**不猜**)。
      */
-    ipcMain.handle('learning:recordAcceptance', async (_, payload: {
+    ipcMain.handle(learningChannels.recordAcceptance, async (_, payload: {
       conversationId: string; messageId: string; verdict: 'accepted' | 'rejected' | 'unknown'; reason?: string;
     }) => {
       try {
@@ -78,7 +83,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
      *   给了 skillId → 该技能的汇总
      *   没给        → **全部技能的汇总**(界面要的是这个形态)
      */
-    ipcMain.handle('learning:getAcceptance', async (_, skillId?: string) => {
+    ipcMain.handle(learningChannels.getAcceptance, async (_, skillId?: string) => {
       try {
         const log = AcceptanceLog.getInstance();
         if (skillId) {
@@ -96,7 +101,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
 
     // ========== Hermes 学习统计 ==========
 
-    ipcMain.handle('learning:get-stats', () => {
+    ipcMain.handle(learningChannels.getStats, () => {
       try {
         const selfLearner = SelfLearner.getInstance();
         const stats = selfLearner.getStats();
@@ -107,7 +112,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('learning:reset', () => {
+    ipcMain.handle(learningChannels.reset, () => {
       try {
         const selfLearner = SelfLearner.getInstance();
         selfLearner.resetStats();
@@ -121,7 +126,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
 
     // ========== 技能提案管理 ==========
 
-    ipcMain.handle('learning:save-skill-proposal', (_, proposal: any) => {
+    ipcMain.handle(learningChannels.saveSkillProposal, (_, proposal: any) => {
       try {
         const selfLearner = SelfLearner.getInstance();
         const result = selfLearner.saveSkillFromProposal(proposal);
@@ -132,7 +137,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('learning:get-pending-proposal', () => {
+    ipcMain.handle(learningChannels.getPendingProposal, () => {
       try {
         const selfLearner = SelfLearner.getInstance();
         const proposal = selfLearner.getPendingProposal();
@@ -143,7 +148,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('learning:clear-pending-proposal', () => {
+    ipcMain.handle(learningChannels.clearPendingProposal, () => {
       try {
         const selfLearner = SelfLearner.getInstance();
         selfLearner.clearPendingProposal();
@@ -160,7 +165,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
     // 这组接口提供正规的「增量修订 + 版本留存 + 回滚」路径。
 
     ipcMain.handle(
-      'learning:revise-skill',
+      learningChannels.reviseSkill,
       (_, args: { skillId: string; additions: string[]; note: string; source?: 'observation' | 'correction' }) => {
         try {
           const skillFile = trustedSkillFile(args?.skillId)
@@ -201,7 +206,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
       },
     );
 
-    ipcMain.handle('learning:skill-history', (_, skillId: string) => {
+    ipcMain.handle(learningChannels.skillHistory, (_, skillId: string) => {
       try {
         const skillFile = trustedSkillFile(skillId)
         if (!skillFile) return { success: false, error: '技能不存在或路径不可信' }
@@ -218,7 +223,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
     });
 
     ipcMain.handle(
-      'learning:rollback-skill',
+      learningChannels.rollbackSkill,
       (_, args: { skillId: string; historyId: string }) => {
         try {
           const skillFile = trustedSkillFile(args?.skillId)

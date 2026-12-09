@@ -1,5 +1,5 @@
 /**
- * New World - IPC channel registry(v1:insight 域先行)
+ * New World - IPC channel registry(v1:insight 域先行,inc-121 起增量覆盖 learning 域)
  *
  * 【要补的短板】P1-10:channel 字符串散落在 handler、preload 的
  * IpcChannels 常量与 electron-api.d.ts 三处,加一个通道要手改四处,
@@ -8,7 +8,7 @@
  * 模式增量迁移,不一次性硬搬。
  *
  * 【v1 边界(如实)】
- *   · 只覆盖 insight 域(13 个通道);其余域的迁移是后续包的事。
+ *   · 覆盖 insight 域(14 个通道)与 learning 域(10 个通道,inc-121);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -27,6 +27,8 @@ import type { BudgetForecastResult } from '../insight/BudgetForecast'
 import type { RoutingEvidenceResult } from '../insight/RoutingEvidence'
 import type { TrendAlertsView, TrendAlertThresholds } from '../insight/TrendAlerts'
 import type { UserProfileStats } from '../hermes/UserProfile'
+import type { SkillAcceptance } from '../learning/AcceptanceLog'
+import type { SkillProposal } from '../learning/SelfLearner'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -129,3 +131,84 @@ type SchemaKeysMatchChannelKeys = [keyof InsightChannelSchemas] extends [Insight
   : false
 const schemaKeysMatchChannelKeys: SchemaKeysMatchChannelKeys = true
 void schemaKeysMatchChannelKeys
+
+
+// =====================================================================
+// learning 域(inc-121:第二个迁移域,沿用 insight 域模式)
+// =====================================================================
+
+/** learning 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
+export const learningChannels = {
+  recordAcceptance: 'learning:recordAcceptance',
+  getAcceptance: 'learning:getAcceptance',
+  getStats: 'learning:get-stats',
+  reset: 'learning:reset',
+  saveSkillProposal: 'learning:save-skill-proposal',
+  getPendingProposal: 'learning:get-pending-proposal',
+  clearPendingProposal: 'learning:clear-pending-proposal',
+  reviseSkill: 'learning:revise-skill',
+  skillHistory: 'learning:skill-history',
+  rollbackSkill: 'learning:rollback-skill',
+} as const
+
+export type LearningChannelKey = keyof typeof learningChannels
+
+/**
+ * 请求/响应 schema(编译期契约),口径同 insight 域:描述 IpcResponse
+ * 包裹层里的 payload,不含 {success, data|error} 信封。
+ *   · 无请求体的通道用 never;无数据 payload 的通道用 void
+ *     (如 reset 成功时只回 {success:true},没有 data)。
+ *   · getAcceptance / skillHistory 的请求体是裸标量 skillId,
+ *     与 handler 实参一致,不强行包对象。
+ *   · 响应类型复用领域单一真源(SkillAcceptance / SkillProposal),
+ *     不镜像渲染层 d.ts。
+ */
+export interface LearningChannelSchemas {
+  recordAcceptance: {
+    request: { conversationId: string; messageId: string; verdict: 'accepted' | 'rejected' | 'unknown'; reason?: string }
+    response: void
+  }
+  getAcceptance: {
+    request: string | undefined
+    response: SkillAcceptance | SkillAcceptance[]
+  }
+  getStats: {
+    request: never
+    response: Record<string, number>
+  }
+  reset: {
+    request: never
+    response: void
+  }
+  saveSkillProposal: {
+    request: SkillProposal
+    response: { success: boolean; needsRestart: boolean }
+  }
+  getPendingProposal: {
+    request: never
+    response: SkillProposal | null
+  }
+  clearPendingProposal: {
+    request: never
+    response: void
+  }
+  reviseSkill: {
+    request: { skillId: string; additions: string[]; note: string; source?: 'observation' | 'correction' }
+    response: { revision?: number; historyId?: string } | undefined
+  }
+  skillHistory: {
+    request: string
+    response: Array<{ id: string; revision: number; at: number }>
+  }
+  rollbackSkill: {
+    request: { skillId: string; historyId: string }
+    response: { revision?: number } | undefined
+  }
+}
+
+/** 编译期穷尽断言,口径同 insight 域:键集双向一致,tsc 兜底。 */
+type LearningSchemaKeysMatchChannelKeys = [keyof LearningChannelSchemas] extends [LearningChannelKey]
+  ? ([LearningChannelKey] extends [keyof LearningChannelSchemas] ? true : false)
+  : false
+const learningSchemaKeysMatchChannelKeys: LearningSchemaKeysMatchChannelKeys = true
+void learningSchemaKeysMatchChannelKeys

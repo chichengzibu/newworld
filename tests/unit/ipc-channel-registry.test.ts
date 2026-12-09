@@ -1,55 +1,78 @@
 /**
- * IPC channel registry 守卫(v1:insight 域,P1-10)。
+ * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
  * electron/**),这里只做运行时核对;测试文件本身不在 tsc 范围内,
  * 故类型级断言不放这里。
+ *
+ * 【多域】domains 表是守卫的唯一登记处:后续域迁移进 registry 时
+ * 追加一行,四组核对项自动生效,无需复制粘贴测试体。
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
-const insightSrc = readFileSync(join(root, 'electron/ipc/insight.ts'), 'utf8')
 
-describe('IPC channel registry(insight 域 v1)', () => {
-  it('通道值唯一、共 14 个且都在 insight: 前缀下', () => {
-    const values = Object.values(insightChannels)
-    expect(new Set(values).size).toBe(values.length)
-    expect(values).toHaveLength(14)
-    expect(values.every((channel) => channel.startsWith('insight:'))).toBe(true)
-  })
+const domains = [
+  {
+    name: 'insight',
+    mapName: 'insightChannels',
+    channels: insightChannels,
+    expectedCount: 14,
+    src: readFileSync(join(root, 'electron/ipc/insight.ts'), 'utf8'),
+  },
+  {
+    name: 'learning',
+    mapName: 'learningChannels',
+    channels: learningChannels,
+    expectedCount: 10,
+    src: readFileSync(join(root, 'electron/ipc/learning.ts'), 'utf8'),
+  },
+]
 
-  it('每个通道都在 preload IpcChannels 里有对应字面量', () => {
-    for (const channel of Object.values(insightChannels)) {
-      expect(preloadSrc, `preload 缺少通道 ${channel}`).toContain(`'${channel}'`)
-    }
-  })
+describe('IPC channel registry(多域三方一致性)', () => {
+  for (const domain of domains) {
+    describe(`${domain.name} 域(${domain.mapName})`, () => {
+      it(`通道值唯一、共 ${domain.expectedCount} 个且都在 ${domain.name}: 前缀下`, () => {
+        const values = Object.values(domain.channels)
+        expect(new Set(values).size).toBe(values.length)
+        expect(values).toHaveLength(domain.expectedCount)
+        expect(values.every((channel) => channel.startsWith(`${domain.name}:`))).toBe(true)
+      })
 
-  it('insight.ts 的 handler 全部走 registry 常量,无残留字符串字面量', () => {
-    const referenced = new Set<string>()
-    const refRe = /insightChannels\.(\w+)/g
-    let m: RegExpExecArray | null
-    while ((m = refRe.exec(insightSrc)) !== null) referenced.add(m[1])
-    expect(referenced).toEqual(new Set(Object.keys(insightChannels)))
+      it('每个通道都在 preload IpcChannels 里有对应字面量', () => {
+        for (const channel of Object.values(domain.channels)) {
+          expect(preloadSrc, `preload 缺少通道 ${channel}`).toContain(`'${channel}'`)
+        }
+      })
 
-    // 注册处不再有 insight: 字符串字面量(注释里的提及不算)
-    const handleRe = /ipcMain\.handle\(\s*['"]insight:/g
-    expect(insightSrc.match(handleRe) ?? []).toHaveLength(0)
-  })
+      it(`${domain.name}.ts 的 handler 全部走 registry 常量,无残留字符串字面量`, () => {
+        const referenced = new Set<string>()
+        const refRe = new RegExp(`${domain.mapName}\\.(\\w+)`, 'g')
+        let m: RegExpExecArray | null
+        while ((m = refRe.exec(domain.src)) !== null) referenced.add(m[1])
+        expect(referenced).toEqual(new Set(Object.keys(domain.channels)))
 
-  it('registry 通道集与 preload 的 insight 通道集双向一致', () => {
-    // 只认「常量定义行」里的字面量,避免注释/文案误报;不依赖块内顺序
-    const lineRe = /^\s*[A-Z_]+:\s*'(insight:[^']+)'/gm
-    const preloadChannels = new Set<string>()
-    let m: RegExpExecArray | null
-    while ((m = lineRe.exec(preloadSrc)) !== null) preloadChannels.add(m[1])
-    expect(preloadChannels.size).toBeGreaterThan(0)
+        // 注册处不再有该域前缀的字符串字面量(注释里的提及不算)
+        const handleRe = new RegExp(`ipcMain\\.handle\\(\\s*['"]${domain.name}:`, 'g')
+        expect(domain.src.match(handleRe) ?? []).toHaveLength(0)
+      })
 
-    const registryChannels = new Set<string>(Object.values(insightChannels))
-    expect(preloadChannels).toEqual(registryChannels)
-  })
+      it(`registry 通道集与 preload 的 ${domain.name} 通道集双向一致`, () => {
+        // 只认「常量定义行」里的字面量,避免注释/文案误报;不依赖块内顺序
+        const lineRe = new RegExp(`^\\s*[A-Z_]+:\\s*'(${domain.name}:[^']+)'`, 'gm')
+        const preloadChannels = new Set<string>()
+        let m: RegExpExecArray | null
+        while ((m = lineRe.exec(preloadSrc)) !== null) preloadChannels.add(m[1])
+        expect(preloadChannels.size).toBeGreaterThan(0)
+
+        const registryChannels = new Set<string>(Object.values(domain.channels))
+        expect(preloadChannels).toEqual(registryChannels)
+      })
+    })
+  }
 })
