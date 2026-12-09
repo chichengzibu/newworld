@@ -131,7 +131,6 @@ async function main() {
 
   const results = {}
   for (const [name, fn] of checks) {
-    // eslint-disable-next-line no-await-in-loop
     const result = await fn()
     results[name] = { tag: result[0], label: result[1] }
     console.log(fmt(result))

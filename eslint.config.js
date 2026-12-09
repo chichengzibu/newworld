@@ -41,10 +41,7 @@ export default [
       'sandbox/base/.cache/**',
       'tests/e2e-report/**',
       'tests/e2e/**/screenshots/**',
-      '*.config.js',
-      '*.config.ts',
-      '*.config.mjs',
-      'bin/postinstall.mjs',
+      // 配置文件与 bin/postinstall.mjs 已不再整体豁免 —— 见第 9 层(inc-80)
     ],
   },
 
@@ -207,7 +204,30 @@ export default [
     },
   },
 
-  // 9. 仓库卫生(inc-74):尾随空白全仓禁止。no-trailing-spaces 的修复器
+  // 9. 配置文件与安装钩子(inc-80):根构建/测试配置(*.config.*)、eslint.config.js 自身与
+  //    bin/postinstall.mjs —— 全部是一手 ESM/node 脚本,按 scripts 层(inc-77)同口径
+  //    node 全局 lint,消除仓库最后的 lint 盲区。必须放在全部推荐层之后,否则
+  //    no-unused-vars / no-empty 的宽松口径会被后置配置重新收紧。
+  {
+    files: ['*.config.{js,cjs,mjs,ts,mts,cts}', '**/*.config.{js,cjs,mjs,ts,mts,cts}', 'bin/postinstall.mjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: { ...globals.node },
+    },
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['warn', {
+        argsIgnorePattern: '^_',
+        caughtErrorsIgnorePattern: '^(e|err|error|ex)$',
+        varsIgnorePattern: '^_',
+        ignoreRestSiblings: true,
+        destructuredArrayIgnorePattern: '^_',
+      }],
+      'no-empty': ['error', { allowEmptyCatch: true }],
+    },
+  },
+
+  // 10. 仓库卫生(inc-74):尾随空白全仓禁止。no-trailing-spaces 的修复器
   // 会跳过 TemplateElement 内部空白,不会改动模板字符串内容;与冒烟的
   // git diff --check 门禁(只约束 diff)配合:lint 把整个仓库钉住。
   {
