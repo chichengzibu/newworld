@@ -14,7 +14,8 @@
  *     plugin(6)/schedule(6)/channel-webhook(6)/model(6)(后四者 inc-127),
  *     models(10)/window(10)/file(9)/permissions(11)(后四者 inc-128),
  *     app(4)/config(3)/dialog(3)/backup(7)/demo(6)(inc-129),
- *     channel(7)/im-permission(5)(inc-130);其余域按此模式继续增量迁移。
+ *     channel(7)/im-permission(5)(inc-130),
+ *     sandbox(4)(inc-131);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -56,6 +57,8 @@ import type { IMConfig } from '../channel/IMConfigStore'
 import type { ChannelHealth } from '../contracts/types'
 import type { StoredMessage } from '../channel/IMMessageStore'
 import type { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
+import type { SandboxTier } from '../sandbox/ApprovalGate'
+import type { DEFAULT_LIMITS } from '../sandbox/ProcessLimiter'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
 import type { PluginRecord } from '../plugin/PluginTypes'
@@ -1852,3 +1855,65 @@ type ImPermissionSchemaKeysMatchChannelKeys = [keyof ImPermissionChannelSchemas]
   : false
 const imPermissionSchemaKeysMatchChannelKeys: ImPermissionSchemaKeysMatchChannelKeys = true
 void imPermissionSchemaKeysMatchChannelKeys
+
+/** sandbox 域通道清单:沙箱双闸门用户面(档位/自动审查)+ 网络请求归因 */
+export const sandboxChannels = {
+  getApprovalConfig: 'sandbox:get-approval-config',
+  setApprovalConfig: 'sandbox:set-approval-config',
+  getNetworkAttribution: 'sandbox:get-network-attribution',
+  setNetworkAttribution: 'sandbox:set-network-attribution',
+} as const
+
+export type SandboxChannelKey = keyof typeof sandboxChannels
+
+/** ProcessLimiter 的限制形状:DEFAULT_LIMITS 是导出常量,typeof 钉住单一真源 */
+export type SandboxProcessLimits = typeof DEFAULT_LIMITS
+
+/** sandbox:get-approval-config 的 data:双闸门用户面全量视图(档位/自动审查/限制/工作区目录/默认项目目录) */
+export type SandboxApprovalConfigView = {
+  tier: SandboxTier
+  autoReview: boolean
+  limits: SandboxProcessLimits
+  workspaceDirs: string[]
+  defaultProjectDir: string
+}
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * set-approval-config 的 data 与 get 不对称:不含 limits(handler 写后不回读,
+ * 如实记录);patch 各字段失败开放——tier 在三档白名单内才写、autoReview
+ * 是 boolean 才写、limits 是 object 才写、workspaceDirs 是 array 才写,
+ * 非法字段静默跳过不报错(handler 的 tier as any 转换是 IPC 层放宽,领域层
+ * 真签名是 (tier: SandboxTier))。set-network-attribution 只改配置、重启后
+ * 生效;get-network-attribution 的 data 携固定 note 描述能力边界(只审计
+ * 不阻止、可被绕过),UI 必须展示。
+ */
+export interface SandboxChannelSchemas {
+  getApprovalConfig: {
+    request: never
+    response: SandboxApprovalConfigView
+  }
+  setApprovalConfig: {
+    request: { tier?: string; autoReview?: boolean; limits?: Partial<SandboxProcessLimits>; workspaceDirs?: string[] }
+    response: {
+      tier: SandboxTier
+      autoReview: boolean
+      workspaceDirs: string[]
+      defaultProjectDir: string
+    }
+  }
+  getNetworkAttribution: {
+    request: never
+    response: { enabled: boolean; running: boolean; port: number; note: string }
+  }
+  setNetworkAttribution: {
+    request: boolean
+    response: { saved: true; effectiveAfter: 'restart' }
+  }
+}
+
+type SandboxSchemaKeysMatchChannelKeys = [keyof SandboxChannelSchemas] extends [SandboxChannelKey]
+  ? ([SandboxChannelKey] extends [keyof SandboxChannelSchemas] ? true : false)
+  : false
+const sandboxSchemaKeysMatchChannelKeys: SandboxSchemaKeysMatchChannelKeys = true
+void sandboxSchemaKeysMatchChannelKeys

@@ -1,6 +1,6 @@
 /**
  * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
- * 共 28 域,inc-130,P1-10)。
+ * 共 29 域,inc-131,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -229,7 +229,17 @@ const domains = [
     expectedCount: 5,
     prefixes: ['permission'],
     src: readFileSync(join(root, 'electron/ipc/channel.ts'), 'utf8'),
-  },]
+  },
+  {
+    // sandbox 域:4 通道原经 preload api/agentRuntime.ts 内联字面量调用,
+    // inc-131 补 channels.ts 的 SANDBOX_* 常量并改引常量
+    name: 'sandbox',
+    mapName: 'sandboxChannels',
+    channels: sandboxChannels,
+    expectedCount: 4,
+    src: readFileSync(join(root, 'electron/ipc/sandbox.ts'), 'utf8'),
+  },
+]
 
 describe('IPC channel registry(多域三方一致性)', () => {
   for (const domain of domains) {

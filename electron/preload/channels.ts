@@ -251,6 +251,12 @@ export const IpcChannels = {
   COMMAND_CONFIRM_REQUEST: 'command:confirm-request',
   COMMAND_CONFIRM_REPLY: 'command:confirm-reply',
 
+  // ========== 沙箱双闸门 + 网络归因 (inc-131: 原 agentRuntime.ts 内联字面量,收拢进常量表) ==========
+  SANDBOX_GET_APPROVAL_CONFIG: 'sandbox:get-approval-config',
+  SANDBOX_SET_APPROVAL_CONFIG: 'sandbox:set-approval-config',
+  SANDBOX_GET_NETWORK_ATTRIBUTION: 'sandbox:get-network-attribution',
+  SANDBOX_SET_NETWORK_ATTRIBUTION: 'sandbox:set-network-attribution',
+
   // ========== 技能管理 ==========
   SKILLS_LIST: 'skills:list',
   SKILLS_TOGGLE: 'skills:toggle',

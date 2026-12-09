@@ -112,14 +112,14 @@ export const sandbox = {
       autoReview: boolean
       limits: { maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number; sampleIntervalMs: number }
       workspaceDirs?: string[]
-    }>> => ipcRenderer.invoke('sandbox:get-approval-config'),
+    }>> => ipcRenderer.invoke(IpcChannels.SANDBOX_GET_APPROVAL_CONFIG),
     setApprovalConfig: (patch: {
       tier?: 'read-only' | 'workspace' | 'full'
       autoReview?: boolean
       limits?: Partial<{ maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number }>
       workspaceDirs?: string[]
     }): Promise<IpcResponse<{ tier: string; autoReview: boolean; workspaceDirs?: string[] }>> =>
-      ipcRenderer.invoke('sandbox:set-approval-config', patch),
+      ipcRenderer.invoke(IpcChannels.SANDBOX_SET_APPROVAL_CONFIG, patch),
 
     /**
      * 网络请求归因（默认关闭）。
@@ -132,13 +132,13 @@ export const sandbox = {
       running: boolean
       port: number
       note: string
-    }>> => ipcRenderer.invoke('sandbox:get-network-attribution'),
+    }>> => ipcRenderer.invoke(IpcChannels.SANDBOX_GET_NETWORK_ATTRIBUTION),
 
     /** 切换网络归因；**重启后生效**（代理在 boot 阶段起，运行中切换会半生效） */
     setNetworkAttribution: (enabled: boolean): Promise<IpcResponse<{
       saved: boolean
       effectiveAfter: string
-    }>> => ipcRenderer.invoke('sandbox:set-network-attribution', enabled)
+    }>> => ipcRenderer.invoke(IpcChannels.SANDBOX_SET_NETWORK_ATTRIBUTION, enabled)
 };
 
 // ========== 命令确认 (v3 #5 弹窗, #002-v3 步骤 2.6/2.7) ==========
