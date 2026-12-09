@@ -16,6 +16,15 @@
       <button
         v-if="configured && !loading"
         type="button"
+        class="email-config__primary"
+        data-testid="email-inbox-open"
+        @click="inboxVisible = true"
+      >
+        {{ t('settings.emailInbox') }}
+      </button>
+      <button
+        v-if="configured && !loading"
+        type="button"
         class="email-config__danger"
         data-testid="email-revoke"
         :disabled="revoking"
@@ -140,6 +149,9 @@
     </form>
 
     <p class="email-config__boundary">{{ t('settings.emailBoundary') }}</p>
+
+    <!-- inc-66 邮箱查看：收件箱列举与单封正文（只读；HTML 经消毒渲染） -->
+    <EmailInboxDialog v-model="inboxVisible" />
   </div>
 </template>
 
@@ -149,6 +161,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import type { EmailAccountView } from '@/types/electron-api'
+import EmailInboxDialog from './EmailInboxDialog.vue'
 
 const { t } = useI18n()
 
@@ -158,6 +171,7 @@ const loading = ref(true)
 const saving = ref(false)
 const testing = ref(false)
 const revoking = ref(false)
+const inboxVisible = ref(false)
 const formError = ref('')
 const testResult = ref('')
 const form = reactive({ host: '', port: '', username: '', password: '', mailbox: '', label: '', smtpHost: '', smtpPort: '' })

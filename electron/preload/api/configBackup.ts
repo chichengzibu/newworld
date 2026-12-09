@@ -140,6 +140,26 @@ export const connectorEmail = {
       hasPassword: boolean
       configured: boolean
     }>> => ipcRenderer.invoke(IpcChannels.CONNECTOR_EMAIL_REVOKE),
+
+    // inc-66 邮箱查看：收件箱列举（只读，缺省 20 封、最多 50 封）
+    list: (input?: { limit?: number }): Promise<IpcResponse<{
+      mailbox: string
+      messages: Array<{ uid: string; subject: string; from: string; date: string }>
+    }>> => ipcRenderer.invoke(IpcChannels.CONNECTOR_EMAIL_LIST, input),
+
+    // inc-66 邮箱查看：单封读取（只读；html 为原始 HTML 正文，渲染前必须经 EMAIL_SANITIZE_CONFIG 消毒）
+    read: (input: { uid: string }): Promise<IpcResponse<{
+      uid: string
+      subject: string
+      from: string
+      to: string
+      date: string
+      text: string
+      attachments?: Array<{ filename: string; contentType: string; size: number; text?: string; textTruncated?: boolean }>
+      convertedFromHtml?: boolean
+      html?: string
+      htmlTruncated?: boolean
+    }>> => ipcRenderer.invoke(IpcChannels.CONNECTOR_EMAIL_READ, input),
 };
 
 // ========== 连接器配置（inc-45 云盘 WebDAV 只读；get 回脱敏视图，save 口令只写主进程） ==========

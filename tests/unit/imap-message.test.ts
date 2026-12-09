@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_ATTACHMENT_TEXT_CHARS,
+  MAX_HTML_CHARS,
   MAX_MESSAGE_BYTES,
   MAX_MIME_PARTS,
   MAX_TEXT_CHARS,
@@ -477,5 +478,65 @@ describe('ImapMessage - 日期', () => {
     expect(normalizeEmailDate('not a date')).toBe('not a date')
     expect(normalizeEmailDate(undefined)).toBe('')
     expect(normalizeEmailDate('  ')).toBe('')
+  })
+})
+
+describe('ImapMessage - HTML 正文透出（inc-66）', () => {
+  it('HTML-only 消息透出原始 HTML Markup（不转换、不执行）并保留 convertedFromHtml 标注', () => {
+    const raw = Buffer.from(
+      'Subject: html\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>only</p><script>x=1</script></body></html>\r\n',
+      'utf8',
+    )
+    const msg = buildEmailMessage(raw)
+    expect(msg.convertedFromHtml).toBe(true)
+    expect(msg.html).toContain('<script>x=1</script>')
+    expect(msg.html).toContain('<p>only</p>')
+    expect(msg.htmlTruncated).toBeUndefined()
+  })
+
+  it('multipart/alternative 双部件：text 走 plain，html 同时透出原始 Markup', () => {
+    const raw = Buffer.from(
+      'Subject: alt\r\nContent-Type: multipart/alternative; boundary="B"\r\n\r\n' +
+        '--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><b>rich</b></html>\r\n' +
+        '--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nplain wins\r\n' +
+        '--B--\r\n',
+      'utf8',
+    )
+    const msg = buildEmailMessage(raw)
+    expect(msg.text).toBe('plain wins\n')
+    expect(msg.convertedFromHtml).toBeUndefined()
+    expect(msg.html).toContain('<b>rich</b>')
+  })
+
+  it('纯 text/plain 消息不透出 html 字段（形状稳定）', () => {
+    const raw = Buffer.from(
+      'Subject: plain\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nplain body\r\n',
+      'utf8',
+    )
+    const msg = buildEmailMessage(raw)
+    expect(msg.html).toBeUndefined()
+    expect(msg.htmlTruncated).toBeUndefined()
+  })
+
+  it('html CRLF 归一为 LF', () => {
+    const raw = Buffer.from(
+      'Subject: crlf\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html>\r\n<p>a</p>\r\n</html>\r\n',
+      'utf8',
+    )
+    const msg = buildEmailMessage(raw)
+    expect(msg.html).toBeDefined()
+    expect(msg.html!.includes('\r')).toBe(false)
+  })
+
+  it('html 超上限带标记截断并如实标注 htmlTruncated', () => {
+    const big = '<p>' + 'a'.repeat(MAX_HTML_CHARS + 100) + '</p>'
+    const raw = Buffer.from(
+      'Subject: big\r\nContent-Type: text/html; charset=utf-8\r\n\r\n' + big + '\r\n',
+      'utf8',
+    )
+    const msg = buildEmailMessage(raw)
+    expect(msg.htmlTruncated).toBe(true)
+    expect(msg.html!.length).toBeLessThan(big.length)
+    expect(msg.html).toContain('已截断')
   })
 })

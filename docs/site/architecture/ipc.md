@@ -104,12 +104,15 @@
 
 ---
 
-## 连接器 Connectors (16)
+## 连接器 Connectors (18)
 
 日历订阅（inc-38）、邮箱账号（inc-39）、WebDAV 云盘（inc-45）、GitHub（inc-49）。
 每个连接器四个通道；get 回脱敏视图（口令/令牌只回 `hasPassword` / `hasToken` 标志），
 set 的凭据字段留空表示保留已存凭据，revoke（inc-63）是用户主动清除凭据的唯一入口，
 test 只发一次最小拉取验证连通，凭据均存加密 ConfigStore、不落日志。
+邮箱另有 inc-66 查看通道（只读）：list / read 复用 EmailConnector 的 list_inbox /
+read_message 纪律（BODY.PEEK 不置已读，未配置显式失败「邮件未接入」）；read 的
+html 字段是原始 HTML 正文，渲染端必须经 EMAIL_SANITIZE_CONFIG 消毒后才可 v-html。
 
 | Handler | 描述 |
 | --- | --- |
@@ -121,6 +124,8 @@ test 只发一次最小拉取验证连通，凭据均存加密 ConfigStore、不
 | `connector:email:set` | 保存邮箱账号与授权码 |
 | `connector:email:test` | 测试 IMAP 连通 |
 | `connector:email:revoke` | 清除邮箱账号与授权码 |
+| `connector:email:list` | 收件箱列举（inc-66 只读；缺省 20 封、最多 50 封） |
+| `connector:email:read` | 单封读取（inc-66 只读；html 渲染前必须消毒） |
 | `connector:webdav:get` | 读取云盘账号（脱敏） |
 | `connector:webdav:set` | 保存云盘账号与口令 |
 | `connector:webdav:test` | 测试 WebDAV 连通 |

@@ -292,6 +292,37 @@ export interface EmailAccountView {
   configured: boolean
 }
 
+/** 收件箱摘要条目（inc-66） */
+export interface EmailInboxMessage {
+  uid: string
+  subject: string
+  from: string
+  date: string
+}
+
+/** 邮件附件元数据视图（inc-66；与主进程 EmailAttachmentView 同形） */
+export interface EmailAttachmentMeta {
+  filename: string
+  contentType: string
+  size: number
+  text?: string
+  textTruncated?: boolean
+}
+
+/** 单封邮件详情视图（inc-66）；html 为原始 HTML 正文，渲染前必须经 EMAIL_SANITIZE_CONFIG 消毒 */
+export interface EmailMessageDetail {
+  uid: string
+  subject: string
+  from: string
+  to: string
+  date: string
+  text: string
+  attachments?: EmailAttachmentMeta[]
+  convertedFromHtml?: boolean
+  html?: string
+  htmlTruncated?: boolean
+}
+
 /** 云盘账号脱敏视图（inc-45）：不含口令，附 hasPassword 与 configured 标志 */
 export interface WebDavAccountView {
   enabled?: boolean
@@ -1130,6 +1161,10 @@ export interface NWElectronAPI {
     test: (input: { host?: string; port?: number; username?: string; password?: string; mailbox?: string }) => Promise<IpcResponse<{ messageCount: number }>>
     /** inc-63 撤销授权：清除邮箱账号与授权码，回空视图（configured=false） */
     revoke: () => Promise<IpcResponse<EmailAccountView>>
+    /** inc-66 邮箱查看：收件箱列举（只读，缺省 20 封、最多 50 封） */
+    list: (input?: { limit?: number }) => Promise<IpcResponse<{ mailbox: string; messages: EmailInboxMessage[] }>>
+    /** inc-66 邮箱查看：单封读取（只读；html 渲染前必须消毒） */
+    read: (input: { uid: string }) => Promise<IpcResponse<EmailMessageDetail>>
   }
 
   connectorWebDav: {

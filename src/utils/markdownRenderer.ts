@@ -9,6 +9,8 @@
  * 工具结果经提示注入被模型回显时不允许直达 v-html。
  * 调用方可提前 void ensureMarkdownLoaded() 利用 idle 时间预热。
  */
+import { SANITIZE_CONFIG, sanitizeHtml } from './sanitize'
+
 let markedInstance: typeof import('marked')['marked'] | null = null;
 let hljsInstance: typeof import('highlight.js').default | null = null;
 let purifyInstance: typeof import('dompurify').default | null = null;
@@ -70,18 +72,7 @@ export async function ensureMarkdownLoaded(): Promise<void> {
   return markdownReady
 }
 
-/**
- * inc-65: marked 解析输出的消毒配置。
- * 显式黑名单禁掉可执行/表单/嵌入类标签与 srcdoc/formaction 属性;
- * javascript: 等危险 URI 由 DOMPurify 默认协议白名单拦截,无需重复配置。
- * KEEP_CONTENT=false: 被禁标签的内容一并丢弃(如 script 正文),不留 inert 残文。
- */
-const SANITIZE_CONFIG: import('dompurify').Config = {
-  FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'meta', 'link', 'base', 'template'],
-  FORBID_ATTR: ['srcdoc', 'formaction'],
-  ALLOW_DATA_ATTR: false,
-  KEEP_CONTENT: false,
-}
+/** 消毒配置与 <a> 钩子统一在 ./sanitize(inc-65/66 共享,可审计) */
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
@@ -98,5 +89,5 @@ export function renderMarkdown(content: string): string {
     return content.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
   }
   // inc-65: marked 默认透传原始 HTML,解析结果必须消毒后才能交给 v-html
-  return purifyInstance!.sanitize(markedInstance.parse(content) as string, SANITIZE_CONFIG);
+  return sanitizeHtml(purifyInstance!, markedInstance.parse(content) as string, SANITIZE_CONFIG);
 }

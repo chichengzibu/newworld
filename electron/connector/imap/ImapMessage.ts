@@ -7,6 +7,8 @@
  *   · MIME 解析：头 unfold、multipart 递归拆分（boundary）、text/plain 优先选择、附件收集（inc-54）
  *   · HTML 回退（inc-64）：text/plain 缺失或纯空白且有 text/html 部件时，经 convertHtmlToText
  *     转成可读纯文本并以 convertedFromHtml 如实标注（有损转换不冒充原文）
+ *   · HTML 透出（inc-66）：存在 text/html 部件时原始 HTML 经解码与封顶后以 html 字段透出
+ *     （供展示层消毒渲染；agent 工具路径不消费该字段，正文仍走纯文本）
  *   · RFC 5322 日期归一（失败保留原文）
  *
  * 【v1 边界（如实）】
@@ -32,6 +34,8 @@ export const MAX_MIME_DEPTH = 16
 export const MAX_MIME_PARTS = 128
 /** 单个文本类附件的内容字符上限（inc-54），超过则带标记截断（如实告知） */
 export const MAX_ATTACHMENT_TEXT_CHARS = 50_000
+/** HTML 正文字符上限（inc-66，与 MAX_TEXT_CHARS 同界），超过则带标记截断（如实告知） */
+export const MAX_HTML_CHARS = 200_000
 
 import { convertHtmlToText } from './HtmlToText'
 
@@ -45,6 +49,10 @@ export interface EmailMessageView {
   attachments?: EmailAttachmentView[]
   /** 正文由 text/html 部件转换而来（inc-64）；有损转换的如实标注，仅在转换发生时出现 */
   convertedFromHtml?: boolean
+  /** 原始 HTML 正文（inc-66）：存在 text/html 部件时透出（与 plain 选择无关）；展示层渲染前必须消毒 */
+  html?: string
+  /** html 因超过上限被截断（inc-66） */
+  htmlTruncated?: boolean
 }
 
 /** 附件视图：read_message 暴露的附件元数据；文本类附件附解码内容（大小受限） */
@@ -440,6 +448,20 @@ export function buildEmailMessage(raw: Buffer): EmailMessageView {
   }
   const view: EmailMessageView = { subject, from, to, date, text }
   if (convertedFromHtml) view.convertedFromHtml = true
+  // inc-66: 原始 HTML 正文透出（与正文选择独立）—— 展示层决定是否渲染富文本。
+  // 本层只解码与封顶，不执行、不加载远程资源；展示层必须经 EMAIL_SANITIZE_CONFIG 消毒后才可 v-html。
+  if (htmlPart) {
+    let html = decodeBytes(
+      decodePartBytes(htmlPart.body, htmlPart.transferEncoding),
+      htmlPart.charset ? htmlPart.charset : charset,
+    )
+    html = html.replace(/\r\n/g, '\n')
+    if (html.length > MAX_HTML_CHARS) {
+      html = html.slice(0, MAX_HTML_CHARS) + '\n…[HTML 超过 ' + MAX_HTML_CHARS + ' 字符，已截断]'
+      view.htmlTruncated = true
+    }
+    view.html = html
+  }
   return withAttachments(view, attachments)
 }
 
@@ -464,7 +486,8 @@ function findHtmlPart(msg: ParsedMessage): ParsedMessage | null {
 }
 
 /** HTML 部件按部件字符集（缺省回退消息字符集）解码后转纯文本（inc-64） */
-function htmlPartToText(part: ParsedMessage, fallbackCharset: string): string {
+/** fallbackCharset 与 decodeBytes 同口径接受 string | undefined（缺省按 UTF-8 解码，inc-66 冒烟门禁暴露的类型修正） */
+function htmlPartToText(part: ParsedMessage, fallbackCharset: string | undefined): string {
   const partCharset = part.charset ? part.charset : fallbackCharset
   return convertHtmlToText(decodeBytes(decodePartBytes(part.body, part.transferEncoding), partCharset))
 }

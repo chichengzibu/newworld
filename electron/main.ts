@@ -20,6 +20,7 @@ import { StartupRecoveryLedger } from './core/StartupRecovery';
 import { UpdateRecoveryManager } from './core/UpdateRecoveryManager';
 import { shouldInjectE2EUpdateCrash } from './core/E2EUpdateCrash';
 import { NetworkAttribution } from './sandbox/NetworkAttribution';
+import { shouldBlockNavigation } from './core/navigationGuard';
 import {
   cleanupOrphanWindowsAppContainers,
   deriveAppContainerName,
@@ -895,5 +896,9 @@ app.on('web-contents-created', (_, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: 'deny' };
+  });
+  // inc-66: 拦截页内导航(v-html 链接/注入内容不可把 SPA 导航走);外链经上方 window-open 交系统浏览器
+  contents.on('will-navigate', (event, url) => {
+    if (shouldBlockNavigation(contents.getURL(), url)) event.preventDefault();
   });
 });

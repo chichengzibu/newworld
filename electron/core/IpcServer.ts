@@ -51,6 +51,7 @@ import { registerOpenClawIpc } from '../ipc/openclaw';
 import { registerIMWebhookIpc } from '../ipc/im-webhook';
 import { registerGitCredentialIpc } from '../ipc/git';
 import { registerConnectorConfigIpc } from '../ipc/connector-config';
+import { registerConnectorMailIpc } from '../ipc/connector-mail';
 import { registerDemoIpc } from '../ipc/demo';
 import type { IpcContext } from '../ipc/types';
 /**
@@ -201,6 +202,9 @@ export class IpcServer {
 
     // ========== 连接器配置（日历订阅源，已拆到 electron/ipc/connector-config.ts） ==========
     registerConnectorConfigIpc(this.ipcContext());
+
+    // ========== 邮箱查看（收件箱列举 / 单封读取，inc-66，已拆到 electron/ipc/connector-mail.ts） ==========
+    registerConnectorMailIpc(this.ipcContext());
 
 
     // ========== 模型管理（已拆到 electron/ipc/models.ts） ==========

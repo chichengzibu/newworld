@@ -74,6 +74,10 @@ export const IpcChannels = {
   CONNECTOR_EMAIL_SET: 'connector:email:set',
   CONNECTOR_EMAIL_TEST: 'connector:email:test',
 
+  // inc-66 邮箱查看：收件箱列举 / 单封读取（只读；html 字段展示层渲染前必须消毒）
+  CONNECTOR_EMAIL_LIST: 'connector:email:list',
+  CONNECTOR_EMAIL_READ: 'connector:email:read',
+
   CONNECTOR_WEBDAV_GET: 'connector:webdav:get',
   CONNECTOR_WEBDAV_SET: 'connector:webdav:set',
   CONNECTOR_WEBDAV_TEST: 'connector:webdav:test',
