@@ -1067,7 +1067,6 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed, nextTick, watch, markRaw } from 'vue';
-import { ElMessage } from "element-plus/es/components/message/index"
 import { useI18n } from 'vue-i18n';
 import ShortcutRecorder from '@/components/settings/ShortcutRecorder.vue';
 import FeedbackModal from '@/components/common/FeedbackModal.vue';
@@ -1085,9 +1084,7 @@ import OfficeTemplatePanel from '@/components/settings/OfficeTemplatePanel.vue';
 import { useAppStore } from '@/stores/app';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useModelsStore } from '@/stores/models';
-import { useCostBudgetStore, formatUsd } from '@/stores/costBudget';
 import { Plus } from '@element-plus/icons-vue';
-import { setLocale, type SupportedLocale } from '@/locales';
 import { SETTINGS_LINKS } from '@/components/layout/nav-config';
 import { useBackupManager } from '@/composables/useBackupManager';
 import { useAutoUpdater } from '@/composables/useAutoUpdater';
@@ -1098,6 +1095,8 @@ import { useVisionSettings } from '@/composables/useVisionSettings';
 import { useEmbeddingConfig } from '@/composables/useEmbeddingConfig';
 import { useShortcutConfig } from '@/composables/useShortcutConfig';
 import { useCoreMemory } from '@/composables/useCoreMemory';
+import { useCostBudgetPanel } from '@/composables/useCostBudgetPanel';
+import { useAppearanceSettings } from '@/composables/useAppearanceSettings';
 import { useRoute, useRouter } from 'vue-router';
 // v4.9：配置中心四项内嵌为设置页右侧面板（左侧选栏保留，右侧切换，不再整页跳转）
 import ImManagement from '@/views/ImManagement.vue';
@@ -1159,33 +1158,15 @@ watch(
 const appStore = useAppStore();
 const hermesMemoryStore = useHermesMemoryStore();
 const modelsStore = useModelsStore();
-const costBudget = useCostBudgetStore();
-
-// ===== 成本预算 v1：日上限即时生效；状态行如实标注「只提醒不阻断」 =====
-const budgetStatusText = computed(() => {
-  const s = costBudget.status;
-  if (s.level === 'disabled') return '日预算未启用。设置上限后，当日记账成本接近或到达上限时，聊天工具条会出现提醒 pill。';
-  const used = formatUsd(s.todayCostUsd);
-  const limit = formatUsd(s.dailyLimitUsd ?? 0);
-  const remaining = formatUsd(s.remainingUsd ?? 0);
-  if (s.level === 'exceeded') return `今日已用 ${used}，已到达日预算 ${limit}。预算守卫只提醒，不会自动停止发送。`;
-  if (s.level === 'warning') return `今日已用 ${used}，接近日预算 ${limit}（剩余 ${remaining}）。预算守卫只提醒，不会自动停止发送。`;
-  return `今日已用 ${used}，日预算 ${limit}（剩余 ${remaining}）。`;
-});
-function handleBudgetLimitChange(value: unknown) {
-  if (value === null || value === undefined) {
-    void costBudget.setDailyLimit(null);
-    return;
-  }
-  const num = Number(value);
-  if (Number.isFinite(num) && num >= 0) void costBudget.setDailyLimit(num);
-}
-function handleBudgetDisable() {
-  void costBudget.setDailyLimit(null);
-}
-function refreshBudgetStatus() {
-  void costBudget.refresh();
-}
+// 成本预算面板簇(useCostBudgetPanel):状态文案(四档)/上限即时生效/停用/刷新 ——
+// store 实例一并透出,模板 costBudget.dailyLimitUsd 绑定名不变
+const {
+  costBudget,
+  budgetStatusText,
+  handleBudgetLimitChange,
+  handleBudgetDisable,
+  refreshBudgetStatus,
+} = useCostBudgetPanel();
 
 // 配置中心四条路由直达时，初始选中对应配置项；否则从基础设置开始
 const activeTab = ref(
@@ -1208,28 +1189,21 @@ const {
   handleBackupShow,
   handleBackupOpenFolder,
 } = useBackupManager({ t });
-const selectedTheme = ref<'light' | 'dark' | 'system'>(appStore.themeMode);
+// 外观设置簇(useAppearanceSettings):主题选择/选项/切换与语言选择/选项/切换 —— 模板绑定名不变
+const {
+  selectedTheme,
+  themeOptions,
+  languageOptions,
+  currentLocale,
+  handleThemeChange,
+  handleLanguageChange,
+} = useAppearanceSettings({ t });
 const showFeedbackModal = ref(false);
 
 // v4.4: setting-row 列表用
 const autostartEnabled = ref<boolean>(false);
 const showThinkingBlock = ref<boolean>(true);
 const defaultModelId = ref<string>('');
-const currentLocale = ref<SupportedLocale>(
-  (typeof localStorage !== 'undefined' && (localStorage.getItem('nw:locale') as SupportedLocale)) || 'zh-CN'
-);
-
-const themeOptions = [
-  { value: 'light' as const, label: t('settings.themeLight') },
-  { value: 'dark' as const, label: t('settings.themeDark') },
-  { value: 'system' as const, label: t('settings.themeSystem') }
-];
-
-const languageOptions = [
-  { value: 'zh-CN' as const, label: '中文' },
-  { value: 'en-US' as const, label: 'English' }
-];
-
 // 执行安全与审批簇(useSandboxApproval):沙箱档位/自动审查/工作目录/网络归因
 const {
   sandboxTier,
@@ -1251,11 +1225,6 @@ const {
   handlePickWorkspaceDir,
   handleRemoveWorkspaceDir,
 } = useSandboxApproval();
-
-async function handleLanguageChange(locale: SupportedLocale): Promise<void> {
-  currentLocale.value = locale;
-  await setLocale(locale);
-}
 
 const navTabs = computed(() => [
   { key: 'basic', label: t('settings.basicTab'), icon: 'Setting' },
@@ -1372,11 +1341,6 @@ const {
   handleInstallUpdate,
   bindAutoUpdaterEvents,
 } = useAutoUpdater({ t });
-
-const handleThemeChange = (themeKey: 'light' | 'dark' | 'system'): void => {
-  appStore.setTheme(themeKey);
-  ElMessage.success(t('settings.themeChanged'));
-};
 
 // 核心记忆簇(useCoreMemory):输入防抖保存/显式保存/清空全部记忆
 const {
