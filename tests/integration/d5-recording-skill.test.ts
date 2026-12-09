@@ -98,6 +98,10 @@ describe('D5 recording draft integration', () => {
     expect(result.ok).toBe(true)
     expect(result.status).toBe('draft-only')
     expect(result.executable).toBe(false)
+
+    // inc-78: 落盘/签名前对最终内容(含 Hermes 关联记忆)复验,结果随返回值呈现
+    expect(result.draftValidation?.valid).toBe(true)
+    expect(result.draftValidation?.errors).toEqual([])
     expect(result.draftPath).toBeTruthy()
 
     const content = readFileSync(result.draftPath!, 'utf-8')

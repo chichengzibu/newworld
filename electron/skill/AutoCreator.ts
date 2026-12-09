@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { SkillManager } from './SkillManager'
+import { validateSkillDraft, type DraftValidationResult } from './SkillDraftValidator'
 
 export interface SkillDraft {
   id: string
@@ -13,6 +14,8 @@ export interface SkillDraft {
   triggers: string[]
   source: 'recording' | 'conversation' | 'template'
   createdAt: number
+  /** inc-78: 生成时结构验证结果;errors 为结构缺陷,warnings 为质量提示 */
+  validation: DraftValidationResult
 }
 
 export interface AutoCreatorInput {
@@ -46,6 +49,13 @@ export class AutoCreator {
 
     const content = this.renderTemplate(name, description, triggers, input.steps)
 
+    // inc-78: 生成时结构验证——草稿本就 draft-only,验证不阻塞生成,
+    // 结果附着在草稿上供调用方(AutoCreator 消费链 / D5 / 日志)如实呈现。
+    const validation = validateSkillDraft(content)
+    if (!validation.valid) {
+      this.log.warn(`AutoCreator: ${name} 草稿结构验证发现 ${validation.errors.length} 个错误: ${validation.errors.map(e => e.code).join(', ')}`)
+    }
+
     const draft: SkillDraft = {
       id,
       name,
@@ -54,6 +64,7 @@ export class AutoCreator {
       triggers,
       source: 'recording',
       createdAt: Date.now(),
+      validation,
     }
 
     void this.bus.publish('skill:auto-created', { id, name })

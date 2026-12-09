@@ -8,6 +8,7 @@ import { SkillRuntime } from '../../runtime/skill/SkillRuntime'
 import { SkillSigner } from '../SkillSigner'
 import { SkillVersioning } from '../SkillVersioning'
 import { HermesImporter } from '../HermesImporter'
+import { validateSkillDraft, type DraftValidationResult } from '../SkillDraftValidator'
 import { LogManager } from '../../core/LogManager'
 import { LlmClient } from '../../llm/LlmClient'
 import {
@@ -34,6 +35,8 @@ export interface D5Result {
   /** P1-4:录制窗口内系统审计动作时间线的动作条数 */
   actionCount?: number
   durationMs?: number
+  /** inc-78: 落盘/签名前对最终内容(含 Hermes 关联记忆)的结构验证结果 */
+  draftValidation?: DraftValidationResult
   warning?: string
   error?: string
 }
@@ -104,6 +107,13 @@ export async function runD5(input: D5Input): Promise<D5Result> {
 
     draft.content += hermes.importContext(input.triggerPhrase)
 
+    // inc-78: 落盘/签名前对最终内容复验;fail-soft——验证结果只随返回值
+    // 呈现,不阻塞草稿生成,草稿本来就不可执行(executable=false)。
+    const draftValidation = validateSkillDraft(draft.content)
+    if (draftValidation.errors.length > 0) {
+      log.warn(`D5: 草稿结构验证发现 ${draftValidation.errors.length} 个错误: ${draftValidation.errors.map(e => e.code).join(', ')}`)
+    }
+
     const filePath = await creator.saveDraftToDisk(draft)
     signer.sign(draft.name, draft.content)
     const versionMatch = draft.content.match(/version:\s*(\S+)/)
@@ -121,6 +131,7 @@ export async function runD5(input: D5Input): Promise<D5Result> {
       analyzedFrameCount: analysis.observations.length,
       durationMs: recording.durationMs,
       actionCount: timeline.actions.length,
+      draftValidation,
       warning:
         '仅生成 SKILL.md 草稿，未注册可执行技能。已融合关键帧视觉观察与系统审计动作时间线' +
         `(${timeline.actions.length} 个动作)；审计外的手动操作未被捕获，请审阅步骤并补齐可验证动作后再启用。`,
