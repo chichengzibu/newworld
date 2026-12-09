@@ -9,8 +9,8 @@
  * 【边界(如实声明)】
  * - 识别 PNG / JPEG / GIF(按文件头魔数,不信扩展名);WebP/BMP 暂不支持
  *   (exceljs 与 docx 均无对应支持,也没有真实渲染验收能背书);
- * - GIF 只嵌入演示文稿/电子表格成品:docx 渲染库(8.5)把媒体部件固定为 .png,
- *   嵌入 GIF 字节会产出损坏包,故 document 路径失败关闭并说明原因;
+ * - GIF 三类成品均嵌入:docx 渲染库(8.5)把媒体部件键固定为 .png,document 路径
+ *   经 docxMediaRepair.repairDocxGifMedia 后处理修复落真实 .gif 部件(inc-101);
  * - 路径必须落在 userData/workspace 内 —— 相对路径按 workspace 解析,
  *   绝对路径也必须在 workspace 下;realpath 复核防符号链接/junction 逃逸;
  * - 单文件 ≤ MAX_MEDIA_BYTES,超限拒绝,不静默截断。

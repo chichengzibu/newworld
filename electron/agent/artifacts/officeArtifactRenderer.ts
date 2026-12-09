@@ -31,6 +31,7 @@ import {
 } from './officeContent'
 import type { OfficeRenderTheme } from './officeTemplates'
 import { loadImageAsset, type MediaFormat } from './mediaAssets'
+import { repairDocxGifMedia } from './docxMediaRepair'
 
 export interface OfficeRenderInput {
   content: string
@@ -164,18 +165,14 @@ function docxTable(table: MarkdownTable, theme: OfficeRenderTheme): Table {
 const DOCX_IMAGE_MAX_WIDTH = 480
 const DOCX_IMAGE_MAX_HEIGHT = 640
 
-async function docxImageBlock(block: Extract<MarkdownBlock, { kind: 'image' }>): Promise<Paragraph> {
+async function docxImageBlock(block: Extract<MarkdownBlock, { kind: 'image' }>, mediaState: { usedGif: boolean }): Promise<Paragraph> {
   const loaded = await loadImageAsset(block.src)
   if (!loaded.ok) throw new Error(loaded.error)
   const { asset } = loaded
-  // docx 8.5 把所有媒体部件键硬编码为 .png:嵌入 GIF 字节会产出「.png 名字 + GIF 内容」的损坏包,
-  // 与其产出坏文档不如失败关闭并给出可执行的替代路径
-  if (asset.format === 'gif') {
-    throw new Error(
-      '文档成品暂不支持 GIF 图片:docx 渲染库把媒体部件固定为 png,嵌入 GIF 字节会产出损坏文档。' +
-        '请把图片转为 PNG/JPEG,或在演示文稿/电子表格成品中使用 GIF。',
-    )
-  }
+  // GIF 不再失败关闭（inc-101）：docx 8.5 把媒体部件键硬编码为 .png，
+  // renderDocumentArtifact 末尾由 repairDocxGifMedia 按文件头魔数做最小后处理
+  // （改名 + rels + content types），落真实 .gif 部件，与演示文稿/电子表格一致。
+  if (asset.format === 'gif') mediaState.usedGif = true
   const scale = Math.min(DOCX_IMAGE_MAX_WIDTH / asset.width, DOCX_IMAGE_MAX_HEIGHT / asset.height, 1)
   const width = Math.max(1, Math.round(asset.width * scale))
   const height = Math.max(1, Math.round(asset.height * scale))
@@ -201,11 +198,12 @@ export async function renderDocumentArtifact(input: OfficeRenderInput): Promise<
     ? titleBlock.text
     : input.filenameStem
   const children: Array<Paragraph | Table> = []
+  const mediaState = { usedGif: false }
   for (const block of blocks) {
     if (block.kind === 'table') {
       children.push(docxTable(block.table, input.theme))
     } else if (block.kind === 'image') {
-      children.push(await docxImageBlock(block))
+      children.push(await docxImageBlock(block, mediaState))
     } else if (block.kind === 'code') {
       children.push(...docxCodeBlock(block, input.theme))
     } else {
@@ -350,7 +348,18 @@ export async function renderDocumentArtifact(input: OfficeRenderInput): Promise<
     ],
   })
 
-  return Packer.toBuffer(document)
+  let buffer = await Packer.toBuffer(document)
+  if (mediaState.usedGif) {
+    try {
+      buffer = (await repairDocxGifMedia(buffer)).buffer
+    } catch (error) {
+      throw new Error(
+        '文档成品 GIF 媒体部件后处理修复失败:' + (error as Error).message +
+          '。请把图片转为 PNG/JPEG 后重试,或在演示文稿/电子表格成品中使用 GIF。',
+      )
+    }
+  }
+  return buffer
 }
 
 function uniqueHeaders(headers: string[]): string[] {

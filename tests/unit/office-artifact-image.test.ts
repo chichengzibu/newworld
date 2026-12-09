@@ -6,7 +6,7 @@
  *   - 等比缩放不变形;缺图/坏图/越界 → 整份失败,不落半成品
  *   - presentation 图片占位 → 真实嵌入(每页一张),表格同页时以表格为准,缺图整份失败
  *   - spreadsheet 图片列 → 真实嵌入(表头「图片」/image/img),空单元格跳过,缺图整份失败
- *   - GIF:presentation/spreadsheet 落真实 .gif 部件与 content type;document 失败关闭(docx 库限制)
+ *   - GIF:三类成品均落真实 .gif 部件与 content type(document 经 inc-101 zip 后处理修复)
  *   - 批量套版 × 图片:逐份嵌入各自数据图;某条缺图只失败那一条
  *   - 纯文本渲染零回归
  */
@@ -277,18 +277,28 @@ describe('图片占位 → 真实成品', () => {
     expect(media.some(m => m.equals(png))).toBe(true)
   })
 
-  it('IA12 document GIF → 失败关闭并说明原因,不落半成品', async () => {
-    fs.writeFileSync(path.join(WORKSPACE, 'anim.gif'), createTestGif(32, 32))
+  it('IA12 document GIF → 落真实 .gif 媒体部件、content type 声明、字节一致且关系可解析（inc-101）', async () => {
+    const gif = createTestGif(32, 32)
+    fs.writeFileSync(path.join(WORKSPACE, 'anim.gif'), gif)
     const r = await tool.execute({
       type: 'document',
       filename: 'GIF文档',
       content: '# 报告\n\n![动画](anim.gif)\n',
     })
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('GIF')
-    expect(fs.existsSync(path.join(WORKSPACE, 'GIF文档.docx'))).toBe(false)
+    expect(r.ok).toBe(true)
+    const a = r.artifacts![0]
+    const zip = await JSZip.loadAsync(fs.readFileSync(a.path))
+    const gifNames = Object.keys(zip.files).filter((name) => name.startsWith('word/media/') && name.endsWith('.gif'))
+    expect(gifNames).toHaveLength(1)
+    expect((await zip.file(gifNames[0])!.async('nodebuffer')).equals(gif)).toBe(true)
+    const ct = await zip.file('[Content_Types].xml')!.async('string')
+    expect(ct).toContain('Extension="gif"')
+    expect(ct).toContain('image/gif')
+    const rels = await zip.file('word/_rels/document.xml.rels')!.async('string')
+    for (const m of rels.matchAll(/Target="media\/([^"]+)"/g)) {
+      expect(zip.file('word/media/' + m[1])).toBeTruthy()
+    }
   })
-
   it('IG1 presentation GIF → pptx 包内真实 .gif 媒体部件且字节一致,content type 声明', async () => {
     const gif = createTestGif(24, 24)
     fs.writeFileSync(path.join(WORKSPACE, 'anim.gif'), gif)
