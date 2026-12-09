@@ -67,7 +67,7 @@ test.describe('T+0 新用户首次启动旅程', () => {
     if (await greeting.count() > 0) {
       const text = await greeting.textContent()
       // 中文问候含"好"或英文含 good
-      expect(text).toMatch(/好|晚上|早上|下午|深夜|night|morning|afternoon|evening/i)
+      expect(text).toMatch(/好|晚上|早上|下午|深夜|夜深|night|morning|afternoon|evening|late/i)
     }
   })
 

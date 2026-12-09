@@ -6,7 +6,7 @@
  *
  * 策略：
  *   - 真实 execCommand (不 mock 决策逻辑) + stub audit sink + stub confirm transport
- *   - gateway 重依赖 (PermissionManager/BrowserManager/OpenClawServer) mock 掉
+ *   - gateway 重依赖 (PermissionManager/OpenClawServer) mock 掉
  *   - 用 confirm 级命令 (node) 验证 source 对结果的真实影响
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -22,9 +22,6 @@ vi.mock('../../electron/permissions/PermissionManager', () => ({
       checkPermission: vi.fn(() => ({ allowed: true, reason: 'test-allow' })),
     })),
   },
-}))
-vi.mock('../../electron/browser/BrowserManager', () => ({
-  BrowserManager: { getInstance: vi.fn(() => ({})) },
 }))
 vi.mock('../../electron/openclaw/OpenClawServer', () => ({
   OpenClawServer: { getInstance: vi.fn(() => ({})) },

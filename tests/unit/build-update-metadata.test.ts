@@ -114,7 +114,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
     expect(r.status).toBe(0)
     expect(fs.existsSync(path.join(dir, 'latest.yml'))).toBe(false)
-    expect(r.stdout).toContain('没有找到安装包')
+    expect(r.stdout).toContain('has no win32 installer')
   })
 
   it('已有 latest.yml + blockmap 时不覆盖（尊重 electron-builder 的产出）', () => {
@@ -127,7 +127,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
     expect(r.status).toBe(0)
     expect(fs.readFileSync(path.join(dir, 'latest.yml'), 'utf-8')).toBe('ORIGINAL_CONTENT')
-    expect(r.stdout).toContain('跳过补写')
+    expect(r.stdout).toContain('keeping builder output')
   })
 
   it('已有 latest.yml + blockmap 时，SHA256SUMS.txt 仍要生成（不能被一起跳过）', () => {
@@ -156,8 +156,8 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
     // 告警在 stdout（console.warn 也走 stderr，两者都收）
     const all = (r.stdout || '') + (r.stderr || '')
-    expect(all).toContain('没有 blockmap')
-    expect(all).toContain('全量更新')
+    expect(all).toContain('missing blockmap')
+    expect(all).toContain('full downloads')
   })
 
   it('--dry 只打印不落盘', () => {
@@ -172,6 +172,63 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     expect(r.status).toBe(0)
     expect(fs.existsSync(path.join(dir, 'latest.yml'))).toBe(false)
     expect(r.stdout).toContain('(dry)')
+  })
+
+  it('macOS 写 latest-mac.yml，并列出 x64/arm64 两个 DMG', () => {
+    const dir = path.join(sandboxDir, 'release-mac')
+    fs.mkdirSync(dir, { recursive: true })
+    makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-x64.dmg', 2048)
+    makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-arm64.dmg', 3072)
+
+    const r = spawnSync(
+      process.execPath,
+      [GEN_SCRIPT, `--dir=${dir}`, '--platform=mac'],
+      { encoding: 'utf-8', cwd: repoRoot },
+    )
+    expect(r.status).toBe(0)
+
+    expect(fs.existsSync(path.join(dir, 'latest.yml'))).toBe(false)
+    const yml = fs.readFileSync(path.join(dir, 'latest-mac.yml'), 'utf-8')
+    expect(yml).toContain('url: NewWorld-4.5.0-alpha-x64.dmg')
+    expect(yml).toContain('url: NewWorld-4.5.0-alpha-arm64.dmg')
+    expect((yml.match(/^ {2}- url:/gm) || [])).toHaveLength(2)
+  })
+
+  it('Linux 写 latest-linux.yml，并列出所有可更新安装包', () => {
+    const dir = path.join(sandboxDir, 'release-linux')
+    fs.mkdirSync(dir, { recursive: true })
+    makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-x64.AppImage', 2048)
+    makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-x64.deb', 1024)
+    makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-x64.rpm', 1536)
+
+    const r = spawnSync(
+      process.execPath,
+      [GEN_SCRIPT, `--dir=${dir}`, '--platform=linux'],
+      { encoding: 'utf-8', cwd: repoRoot },
+    )
+    expect(r.status).toBe(0)
+
+    const yml = fs.readFileSync(path.join(dir, 'latest-linux.yml'), 'utf-8')
+    expect(yml).toContain('url: NewWorld-4.5.0-alpha-x64.AppImage')
+    expect(yml).toContain('url: NewWorld-4.5.0-alpha-x64.deb')
+    expect(yml).toContain('url: NewWorld-4.5.0-alpha-x64.rpm')
+    expect((yml.match(/^ {2}- url:/gm) || [])).toHaveLength(3)
+    const sums = fs.readFileSync(path.join(dir, 'SHA256SUMS.txt'), 'utf-8')
+    expect((sums.match(/[0-9a-f]{64}/g) || [])).toHaveLength(3)
+  })
+
+  it('构建门禁要求安装包时必须失败，不能只产出 unpacked 目录', () => {
+    const dir = path.join(sandboxDir, 'release-no-installer')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'x')
+
+    const r = spawnSync(
+      process.execPath,
+      [GEN_SCRIPT, `--dir=${dir}`, '--platform=win', '--expect-installer'],
+      { encoding: 'utf-8', cwd: repoRoot },
+    )
+    expect(r.status).not.toBe(0)
+    expect((r.stdout || '') + (r.stderr || '')).toContain('release is not installable')
   })
 })
 

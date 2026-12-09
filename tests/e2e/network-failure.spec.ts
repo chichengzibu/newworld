@@ -112,11 +112,13 @@ test.describe('T+600 Network 离线 / 黑洞 / 超时', () => {
   })
 
   test('NW3: 切到正确 Ollama → 可继续发消息', async ({ window }) => {
+    test.setTimeout(300_000)
+
     // 注入好 Ollama
     await addProviderAndReload(window, {
       name: 'Good Ollama (T+600)',
       baseUrl: 'http://127.0.0.1:11434/v1',
-      timeout: 60_000,
+      timeout: 240_000,
       models: [{ id: 'qwen3.5:9b', name: 'qwen3.5:9b', capabilities: ['chat'] }],
     })
 
@@ -124,6 +126,8 @@ test.describe('T+600 Network 离线 / 黑洞 / 超时', () => {
 
     // 选 Good Ollama + qwen3.5:9b
     await selectProviderAndModel(window, 'Good Ollama (T+600)', 'qwen3.5:9b')
+
+    const completedAssistants = await window.locator('.message.assistant:not(.streaming)').count()
 
     // 发消息
     const textarea = window.locator('.input-area textarea').first()
@@ -136,15 +140,20 @@ test.describe('T+600 Network 离线 / 黑洞 / 超时', () => {
       await textarea.press('Enter')
     }
 
-    // 等真实回复包含 2
-    await window.waitForFunction(() => {
-      const bubbles = document.querySelectorAll('.message.assistant, .assistant-message, [class*="message"][class*="assistant"]')
-      for (const b of Array.from(bubbles)) {
-        const text = b.textContent ?? ''
-        if (text.includes('2') && text.length > 3) return true
-      }
-      return false
-    }, { timeout: 60_000 })
+    // 这个用例验证网络恢复后能完成一次真实对话，不把模型是否恰好回答
+    // “2”当作网络恢复条件。只等待一条新增且非空的完整助手正文。
+    await window.waitForFunction((previousCount) => {
+      const messages = document.querySelectorAll('.message.assistant:not(.streaming)')
+      if (messages.length <= previousCount) return false
+      return Array.from(messages).some((message) => {
+        const body = message.querySelector('.message-text:not(.loading)')
+        return Boolean(body?.textContent?.trim())
+      })
+    }, completedAssistants, { timeout: 240_000 })
+
+    await expect(window.locator('.message.assistant.streaming')).toHaveCount(0, {
+      timeout: 240_000,
+    })
   })
 
   test('NW4: 清理:删除测试 provider', async ({ window }) => {

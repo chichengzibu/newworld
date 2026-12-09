@@ -18,6 +18,9 @@
  * 而 execFile 的语义做不到 —— 这正是换掉它的理由。
  */
 import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { runInSandbox, killProcessTree, defaultIsolation } from '../../electron/sandbox/ProcessSandbox'
 
 /** 该平台的隔离方式 */
@@ -80,7 +83,13 @@ describe('M3-C ProcessSandbox', () => {
     const r = await runInSandbox(
       process.execPath,
       ['-e', 'setTimeout(()=>{},60000)'],
-      { timeoutMs: 1200 },
+      {
+        timeoutMs: 1200,
+        // Keep timeout and resource-kill assertions independent. Running a
+        // full suite can create memory/sample pressure that legitimately
+        // trips the resource guard first; that path is covered separately.
+        enforceLimits: false,
+      },
     )
     expect(r.killed).toBe(true)
     expect(r.killReason).toBe('timeout')
@@ -93,7 +102,7 @@ describe('M3-C ProcessSandbox', () => {
     const r = await runInSandbox(
       process.execPath,
       ['-e', 'setTimeout(()=>{},60000)'],
-      { timeoutMs: 30000, signal: ac.signal },
+      { timeoutMs: 30000, signal: ac.signal, enforceLimits: false },
     )
     expect(r.killed).toBe(true)
     expect(r.killReason).toBe('aborted')
@@ -109,15 +118,16 @@ describe('M3-C ProcessSandbox', () => {
    * (不能另起一个进程树来测 —— 那样验的不是被沙箱命令的树。)
    */
   it('超时 → 整棵树被杀(孙进程不残留) —— execFile 做不到这件事', async () => {
-    const parentScript = process.platform === 'win32'
-      ? `$p = Start-Process node -ArgumentList '-e','setTimeout(()=>{},60000)' -PassThru -WindowStyle Hidden; Write-Output $p.Id; Start-Sleep 60`
-      : `node -e "setTimeout(()=>{},60000)" & echo $!; sleep 60`
+    const parentScript = [
+      "const { spawn } = require('node:child_process')",
+      "const p = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore' })",
+      "process.stdout.write(String(p.pid) + '\\n')",
+      "setTimeout(()=>{},60000)",
+    ].join('; ')
     const r = await runInSandbox(
-      process.platform === 'win32' ? 'powershell' : 'sh',
-      process.platform === 'win32'
-        ? ['-NoProfile', '-Command', parentScript]
-        : ['-c', parentScript],
-      { timeoutMs: 2500 },
+      process.execPath,
+      ['-e', parentScript],
+      { timeoutMs: 2500, enforceLimits: false },
     )
     expect(r.killed).toBe(true)
 
@@ -134,15 +144,66 @@ describe('M3-C ProcessSandbox', () => {
     expect(stillAlive).toBe(false)
   }, 60000)
 
+  it('资源超限 → 真实子进程树被杀并返回 resource 原因', async () => {
+    const { ProcessLimiter } = await import('../../electron/sandbox/ProcessLimiter')
+    const limiter = ProcessLimiter.getInstance()
+    limiter.__resetForTest()
+    limiter.setLimits({ maxChildProcesses: 2, sampleIntervalMs: 500 })
+
+    const parentScript = [
+      "const { spawn } = require('node:child_process')",
+      "const a = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore' })",
+      "const b = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore' })",
+      "process.stdout.write(String(a.pid) + ',' + String(b.pid) + '\\n')",
+      "setTimeout(()=>{},60000)",
+    ].join('; ')
+    try {
+      const r = await runInSandbox(
+        process.execPath,
+        ['-e', parentScript],
+        {
+          timeoutMs: 15000,
+          enforceLimits: true,
+          // This case verifies the application-level polling reason. The
+          // Windows Job Object hard cap is covered separately.
+          isolation: 'tree-kill',
+        },
+      )
+      expect(r.killed).toBe(true)
+      expect(r.killReason).toBe('resource')
+      expect(r.limitReason).toMatch(/进程树子进程数超限/)
+
+      if (process.platform === 'win32') {
+        for (const raw of r.stdout.split(/[,\r\n]+/)) {
+          const pid = Number(raw)
+          if (!Number.isSafeInteger(pid) || pid <= 0) continue
+          await sleep(800)
+          if (await isAlive(pid)) {
+            try { await killProcessTree(pid, ISOLATION) } catch { /* ignore */ }
+          }
+          expect(await isAlive(pid)).toBe(false)
+        }
+      }
+    } finally {
+      limiter.__resetForTest()
+    }
+  }, 30000)
+
   it('输出超限 → 截断并标注(不抛异常,也不丢全部)', async () => {
     const r = await runInSandbox(
       process.execPath,
       ['-e', 'process.stdout.write("x".repeat(50000))'],
-      { timeoutMs: 15000, maxBuffer: 1024 },
+      {
+        timeoutMs: 10000,
+        maxBuffer: 1024,
+        // Output budgeting is independent of the Windows job wrapper, which
+        // has dedicated lifecycle and resource tests in this suite.
+        isolation: 'none',
+      },
     )
     expect(r.stdout.length).toBeLessThan(50000)
     expect(r.stdout).toContain('已截断')
-  })
+  }, 30_000)
 
   it('命令不存在 → 报失败而不是抛异常', async () => {
     const r = await runInSandbox(
@@ -153,6 +214,61 @@ describe('M3-C ProcessSandbox', () => {
     expect(r.ok).toBe(false)
     expect(r.stderr).toContain('spawn')
   })
+
+  it('Windows Job Object 缺失时拒绝执行，不静默降级', async () => {
+    if (process.platform !== 'win32') return
+    const r = await runInSandbox(
+      process.execPath,
+      ['-e', 'process.stdout.write("must-not-run")'],
+      {
+        timeoutMs: 8000,
+        windowsJobRunnerPath: path.join(os.tmpdir(), 'definitely-missing-job-runner.exe'),
+      },
+    )
+    expect(r.ok).toBe(false)
+    expect(r.stdout).toBe('')
+    expect(r.stderr).toContain('隔离不可用，已拒绝执行')
+    expect(r.isolation).toBe('none')
+  })
+
+  it('Windows AppContainer blocks reads outside the workspace', async () => {
+    if (process.platform !== 'win32') return
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-process-appcontainer-'))
+    const workspace = path.join(root, 'workspace')
+    const outside = path.join(root, 'outside')
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(outside, { recursive: true })
+    const insideFile = path.join(workspace, 'inside.txt')
+    const outsideFile = path.join(outside, 'secret.txt')
+    fs.writeFileSync(insideFile, 'inside-ok')
+    fs.writeFileSync(outsideFile, 'outside-secret')
+    const script = [
+      "const fs=require('fs')",
+      "const out={}",
+      "try{out.inside=fs.readFileSync(process.argv[1],'utf8')}catch(e){out.inside='ERR:'+e.code}",
+      "try{out.outside=fs.readFileSync(process.argv[2],'utf8')}catch(e){out.outside='ERR:'+e.code}",
+      "process.stdout.write(JSON.stringify(out))",
+    ].join(';')
+    try {
+      const r = await runInSandbox(
+        process.execPath,
+        ['-e', script, insideFile, outsideFile],
+        {
+          cwd: workspace,
+          timeoutMs: 15000,
+          isolation: 'windows-appcontainer',
+        },
+      )
+      expect(r.ok, r.stderr).toBe(true)
+      expect(r.isolation).toBe('windows-appcontainer')
+      expect(JSON.parse(r.stdout)).toEqual({
+        inside: 'inside-ok',
+        outside: 'ERR:EPERM',
+      })
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 30000)
 
   it('cwd 生效', async () => {
     const r = await runInSandbox(
@@ -194,7 +310,7 @@ describe('M3-C ProcessSandbox', () => {
   }, 30000)
 
   it('平台默认隔离方式正确', () => {
-    if (process.platform === 'win32') expect(ISOLATION).toBe('tree-kill')
+    if (process.platform === 'win32') expect(ISOLATION).toBe('windows-job-object')
     else expect(ISOLATION).toBe('process-group')
   })
 })

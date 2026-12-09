@@ -91,6 +91,46 @@ describe('ToolGate 权限门', () => {
     })
   })
 
+  describe('2b. 工具专属审批预览与一次性凭证', () => {
+    it('确认前生成窗口绑定预览，确认后把上下文放进一次性 grant', async () => {
+      const preparePermission = vi.fn(async () => ({
+        prompt: '目标窗口：Notepad / Notes',
+        approvalContext: { planId: 'plan-1' },
+      }))
+      const tool = {
+        ...mkTool('computer_use', true),
+        preparePermission,
+      }
+      const confirm = vi.fn().mockResolvedValue(true)
+      const d = await ToolGate.check(tool, { action: 'click' }, UI, {
+        requestConfirmation: confirm,
+      })
+      expect(preparePermission).toHaveBeenCalledTimes(1)
+      expect(confirm.mock.calls[0][1]).toContain('目标窗口')
+      expect(d.allowed).toBe(true)
+      expect(d.approvalGrant).toMatchObject({
+        toolName: 'computer_use',
+        context: { planId: 'plan-1' },
+      })
+    })
+
+    it('headless 不执行确认预览，也不会产生 grant', async () => {
+      const preparePermission = vi.fn(async () => ({
+        prompt: 'should not run',
+        approvalContext: { planId: 'plan-1' },
+      }))
+      const d = await ToolGate.check(
+        { ...mkTool('computer_use', true), preparePermission },
+        { action: 'click' },
+        HEADLESS,
+        { requestConfirmation: async () => true },
+      )
+      expect(d.allowed).toBe(false)
+      expect(d.approvalGrant).toBeUndefined()
+      expect(preparePermission).not.toHaveBeenCalled()
+    })
+  })
+
   describe('3. 敏感路径硬拒 —— 即使用户点了确认', () => {
     it.each([
       ['~/.ssh/id_rsa', '/home/u/.ssh/id_rsa'],

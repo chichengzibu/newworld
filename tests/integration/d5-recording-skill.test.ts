@@ -1,0 +1,115 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const mocks = vi.hoisted(() => ({
+  skillsDir: '',
+  sign: vi.fn(),
+  record: vi.fn(),
+  startRecording: vi.fn(),
+  stopRecording: vi.fn(),
+  understandFrame: vi.fn(),
+  complete: vi.fn(),
+}))
+
+vi.mock('../../electron/core/LogManager', () => ({
+  LogManager: {
+    getInstance: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  },
+}))
+
+vi.mock('../../electron/runtime/bridge/EventBus', () => ({
+  EventBus: { getInstance: () => ({ publish: vi.fn() }) },
+}))
+
+vi.mock('../../electron/skill/SkillManager', () => ({
+  SkillManager: {
+    getSkillsDir: () => mocks.skillsDir,
+  },
+}))
+
+vi.mock('../../electron/skill/SkillSigner', () => ({
+  SkillSigner: { getInstance: () => ({ sign: mocks.sign }) },
+}))
+
+vi.mock('../../electron/skill/SkillVersioning', () => ({
+  SkillVersioning: { getInstance: () => ({ record: mocks.record }) },
+}))
+
+vi.mock('../../electron/skill/HermesImporter', () => ({
+  HermesImporter: {
+    getInstance: () => ({ importContext: vi.fn(() => '\n## 历史上下文\n团队策略:测试码') }),
+  },
+}))
+
+vi.mock('../../electron/computeruse/ScreenVision', () => ({
+  ScreenVision: {
+    getInstance: () => ({
+      isRecording: () => false,
+      startRecording: mocks.startRecording,
+      stopRecording: mocks.stopRecording,
+      understandFrame: mocks.understandFrame,
+    }),
+  },
+}))
+
+vi.mock('../../electron/llm/LlmClient', () => ({
+  LlmClient: {
+    getInstance: () => ({ complete: mocks.complete }),
+  },
+}))
+
+import { runD5 } from '../../electron/skill/builtin/D5RecordingToSkill'
+
+describe('D5 recording draft integration', () => {
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'newworld-d5-integration-'))
+    mocks.skillsDir = root
+    vi.clearAllMocks()
+    mocks.stopRecording.mockResolvedValue({
+      frames: [
+        { ts: 1000, dataUrl: 'data:image/png;base64,first' },
+        { ts: 2000, dataUrl: 'data:image/png;base64,last' },
+      ],
+      durationMs: 1000,
+    })
+    mocks.understandFrame.mockResolvedValue({
+      available: true,
+      description: '浏览器中打开了客户设置页面',
+      elements: [{ type: 'button', text: '保存设置', bbox: { x: 1, y: 2, w: 3, h: 4 } }],
+      clickable: [{ x: 10, y: 20, label: '保存设置' }],
+    })
+    mocks.complete.mockResolvedValue({ ok: false, error: 'no provider' })
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('writes the observed frames into a signed draft without stale stub text', async () => {
+    const result = await runD5({
+      triggerPhrase: '打开客户设置并保存',
+      description: '从设置页保存客户配置',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.status).toBe('draft-only')
+    expect(result.executable).toBe(false)
+    expect(result.draftPath).toBeTruthy()
+
+    const content = readFileSync(result.draftPath!, 'utf-8')
+    expect(content).toContain('## 关键帧观察')
+    expect(content).toContain('浏览器中打开了客户设置页面')
+    expect(content).toContain('保存设置')
+    expect(content).toContain('draft-only')
+    expect(content).toContain('团队策略:测试码')
+    expect(content).not.toContain('W6 stub')
+
+    expect(mocks.sign).toHaveBeenCalledTimes(1)
+    expect(mocks.sign).toHaveBeenCalledWith(result.skillName, content)
+    expect(mocks.record).toHaveBeenCalledTimes(1)
+  })
+})

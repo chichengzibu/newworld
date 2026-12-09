@@ -71,6 +71,14 @@ describe('M3-B ErrorClassifier', () => {
   })
 
   describe('特殊错误类型', () => {
+    it('已开始流式输出后禁止重放,即使底层是 5xx', () => {
+      const err = new Error('HTTP 503: stream reset')
+      Object.defineProperty(err, 'retryable', { value: false })
+      const c = classifyError(err)
+      expect(c.kind).toBe('partial-stream')
+      expect(c.retryable).toBe(false)
+    })
+
     it('context_length_exceeded → context-overflow(需压缩,同输入重试无意义)', () => {
       const c = classifyError(new Error('HTTP 400: context_length_exceeded'))
       expect(c.kind).toBe('context-overflow')

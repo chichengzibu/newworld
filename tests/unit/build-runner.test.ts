@@ -89,4 +89,21 @@ describe('M4-Z 构建脚本核心', () => {
     expect(results.artifactFound).toBe(true);
     expect(results.artifactMissingDir).toBe(false);
   });
+
+  it('降级输出目录也生成更新元数据', () => {
+    expect(results.updateMetadataDefault).toEqual(['--platform=win', '--expect-installer']);
+    expect(results.updateMetadataOverride).toHaveLength(3);
+    expect(results.updateMetadataOverride[0]).toMatch(/^--dir=.+temp-release$/);
+    expect(results.updateMetadataOverride).toContain('--platform=mac');
+    expect(results.updateMetadataOverride).toContain('--expect-installer');
+  });
+
+  it('记录真实发布目录，供 smoke 跟随临时输出', () => {
+    expect(results.buildOutputRecord.exists).toBe(true);
+    expect(results.buildOutputRecord.content).toMatchObject({
+      platform: 'darwin',
+      manifest: 'latest-mac.yml',
+    });
+    expect(results.buildOutputRecord.content.outputDir).toMatch(/temp-release$/);
+  });
 });

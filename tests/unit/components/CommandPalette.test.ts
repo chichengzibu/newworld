@@ -188,6 +188,43 @@ describe('P5-UX: CommandPalette 命令面板(逻辑层)', () => {
       expect((w.vm as any).open).toBe(false)
     }
   })
+
+  it('卸载后取消聊天输入填充', async () => {
+    vi.useFakeTimers()
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
+    const w = mount(CommandPalette, { global: { plugins: [i18n, router] } })
+
+    ;(w.vm as any).fillInput('不会在卸载后发送')
+    w.unmount()
+    vi.advanceTimersByTime(200)
+
+    expect(
+      dispatchSpy.mock.calls.some(
+        ([event]) => (event as CustomEvent).type === 'cmd:fill-chat',
+      ),
+    ).toBe(false)
+    dispatchSpy.mockRestore()
+    vi.useRealTimers()
+  })
+
+  it('关闭面板不会取消提示词输入填充', () => {
+    vi.useFakeTimers()
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
+    const w = mount(CommandPalette, { global: { plugins: [i18n, router] } })
+
+    ;(w.vm as any).fillInput('请生成今日工作日报')
+    ;(w.vm as any).close()
+    vi.advanceTimersByTime(200)
+
+    expect(
+      dispatchSpy.mock.calls.some(
+        ([event]) => (event as CustomEvent).type === 'cmd:fill-chat',
+      ),
+    ).toBe(true)
+    w.unmount()
+    dispatchSpy.mockRestore()
+    vi.useRealTimers()
+  })
 })
 
 describe('P5-UX: CommandPalette 全局快捷键', () => {

@@ -139,6 +139,39 @@ describe('LlmConfigStore + IMConfigStore safeStorage encryption', () => {
     expect(rawAsString).not.toContain('feishu')
   })
 
+  it('IMConfigStore migrates legacy plaintext and reports migration', async () => {
+    const legacyPath = path.join(TEST_USER_DATA, 'im-config.json')
+    fs.mkdirSync(TEST_USER_DATA, { recursive: true })
+    fs.writeFileSync(legacyPath, JSON.stringify([
+      { channelKind: 'telegram', botToken: 'legacy-token', enabled: true, updatedAt: 100 },
+    ], null, 2))
+
+    const { IMConfigStore } = await import('../../electron/channel/IMConfigStore')
+    ;(IMConfigStore as any).instance = null
+    const store = IMConfigStore.getInstance()
+
+    expect(store.get('telegram' as never)?.botToken).toBe('legacy-token')
+    expect(store.getPersistenceHealth()?.status).toBe('migrated')
+    expect(store.getPersistenceHealth()?.sourceSchemaVersion).toBe(1)
+    expect(fs.existsSync(legacyPath)).toBe(false)
+  })
+
+  it('IMConfigStore preserves corrupt legacy plaintext and blocks overwrite', async () => {
+    const legacyPath = path.join(TEST_USER_DATA, 'im-config.json')
+    fs.mkdirSync(TEST_USER_DATA, { recursive: true })
+    fs.writeFileSync(legacyPath, '[{"channelKind":', 'utf-8')
+
+    const { IMConfigStore } = await import('../../electron/channel/IMConfigStore')
+    ;(IMConfigStore as any).instance = null
+    const store = IMConfigStore.getInstance()
+
+    expect(store.list()).toEqual([])
+    expect(store.getPersistenceHealth()?.status).toBe('protected')
+    expect(store.getPersistenceHealth()?.preservedPath).toBeTruthy()
+    expect(() => store.set('telegram', { botToken: 'replacement' })).toThrow('保护')
+    expect(fs.existsSync(legacyPath)).toBe(true)
+  })
+
   it('IMConfigStore loads correctly after encrypt + decrypt roundtrip', async () => {
     const { IMConfigStore } = await import('../../electron/channel/IMConfigStore')
     ;(IMConfigStore as any).instance = null

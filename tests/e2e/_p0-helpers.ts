@@ -89,7 +89,15 @@ export async function launchAndProbe(userDataDir: string, extraEnv: Record<strin
     args: [`--user-data-dir=${userDataDir}`, '--no-sandbox', mainEntry],
     cwd: repoRoot,
     userDataDir,
-    env: { ...cleanEnv, NW_E2E: '1', ELECTRON_DISABLE_SECURITY_WARNINGS: '1', ...extraEnv },
+    env: {
+      ...cleanEnv,
+      NW_E2E: '1',
+      NW_APPCONTAINER_CACHE:
+        process.env.NW_APPCONTAINER_CACHE ??
+        path.join(userDataDir, 'appcontainer-grants-v1.txt'),
+      ELECTRON_DISABLE_SECURITY_WARNINGS: '1',
+      ...extraEnv,
+    },
     timeout: 30_000,
   })
   const win = await app.firstWindow({ timeout: 30_000 })
@@ -97,27 +105,4 @@ export async function launchAndProbe(userDataDir: string, extraEnv: Record<strin
   await win.waitForSelector('#app', { timeout: 15_000 })
   const gatewayPort = await probeGateway()
   return { app, win, gatewayPort }
-}
-
-/**
- * 从主进程 (esbuild bundled main.js) 拿 OpenClawServer 鉴权 token。
- * esbuild 把 OpenClawServer 编译为顶层 const `_OpenClawServer`, evaluate 跑在 main.js scope 共享。
- */
-export async function fetchTokenFromMain(app: ElectronApplication): Promise<string | null> {
-  try {
-    return await app.evaluate((): string | null => {
-      // @ts-ignore
-      const Cls = (typeof _OpenClawServer !== 'undefined') ? _OpenClawServer : null
-      if (Cls && typeof Cls.getInstance === 'function') {
-        const inst = Cls.getInstance()
-        if (inst && typeof inst.getAuthToken === 'function') {
-          return inst.getAuthToken()
-        }
-      }
-      return null
-    })
-  } catch (e) {
-    console.log(`  fetchTokenFromMain failed: ${e}`)
-    return null
-  }
 }

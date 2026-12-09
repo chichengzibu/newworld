@@ -103,6 +103,7 @@ const stubs = {
   FeedbackModal: { template: '<div class="feedback-modal-stub" />', props: ['modelValue'] },
   McpServerCard: { template: '<div class="mcp-card-stub" />', props: ['server'], emits: ['edit', 'delete', 'test'] },
   McpServerFormDialog: { template: '<div class="mcp-form-stub" />', props: ['modelValue', 'server'], emits: ['save', 'update:modelValue'] },
+  GitCredentialPanel: { template: '<div class="git-credential-panel-stub" />' },
   Plus: { template: '<i class="plus-stub" />' },
 }
 
@@ -169,6 +170,7 @@ describe('Settings.vue', () => {
     expect(wrapper.text()).toContain('基础设置')
     expect(wrapper.text()).toContain('模型管理')
     expect(wrapper.text()).toContain('MCP 配置')
+    expect(wrapper.text()).toContain('Git 凭据')
     expect(wrapper.text()).toContain('记忆管理')
     wrapper.unmount()
   })
@@ -191,12 +193,12 @@ describe('Settings.vue', () => {
     wrapper.unmount()
   })
 
-  it('saveShortcutConfig calls electronAPI.shortcut.set', async () => {
+  it('changing the toggle inline-saves through the watcher', async () => {
     const wrapper = mountComponent()
     await flushPromises()
     const vm: any = wrapper.vm
     vm.shortcutConfig.toggle = 'Ctrl+Shift+X'
-    await vm.saveShortcutConfig()
+    await flushPromises()
     expect(api.shortcut.set).toHaveBeenCalledWith('toggle', 'Ctrl+Shift+X')
     wrapper.unmount()
   })
@@ -319,6 +321,18 @@ describe('Settings.vue', () => {
     vm.handleTypeChange('anthropic')
     expect(vm.modelFormData.baseUrl).toBe('https://api.anthropic.com/v1')
     expect(vm.modelFormData.timeout).toBe(60000)
+    wrapper.unmount()
+  })
+
+  it('keeps chat capability when editing vision or tool model capabilities', async () => {
+    const wrapper = mountComponent()
+    await flushPromises()
+    const vm: any = wrapper.vm
+    const model = { capabilities: ['vision', 'function'] }
+
+    vm.ensureChatCapability(model)
+
+    expect(model.capabilities).toEqual(['chat', 'vision', 'function'])
     wrapper.unmount()
   })
 })

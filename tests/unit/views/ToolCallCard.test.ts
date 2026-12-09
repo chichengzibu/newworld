@@ -100,6 +100,64 @@ describe('M1-C ToolCallCard', () => {
     expect(items[1].classes()).toContain('failed')
   })
 
+  it('同一 run 内同名工具按 toolCallId 分别配对', async () => {
+    const w = mount(ToolCallCard, {
+      props: {
+        entries: [
+          mk({ type: 'tool_call', name: 'mcp__sync', toolCallId: 'call-1' }),
+          mk({ type: 'tool_call', name: 'mcp__sync', toolCallId: 'call-2' }),
+          mk({ type: 'tool_result', name: 'mcp__sync', toolCallId: 'call-1', ok: true }),
+          mk({ type: 'tool_result', name: 'mcp__sync', toolCallId: 'call-2', ok: false, error: 'boom' }),
+        ],
+      },
+      attachTo: document.body,
+    })
+    await w.find('.trace-toggle').trigger('click')
+    await nextTick()
+    const items = w.findAll('.trace-item')
+    expect(items).toHaveLength(2)
+    expect(items[0].classes()).toContain('ok')
+    expect(items[1].classes()).toContain('failed')
+  })
+
+  it('运行中的工具显示进度条和服务端安全消息，完成后隐藏进度', async () => {
+    const entries: AgentTraceEntry[] = [
+      mk({
+        type: 'tool_call',
+        name: 'mcp__sync',
+        toolCallId: 'call-1',
+      }),
+      mk({
+        type: 'tool_progress',
+        name: 'mcp__sync',
+        toolCallId: 'call-1',
+        progress: 3,
+        total: 10,
+        message: '同步远端索引',
+      }),
+    ]
+    const w = mount(ToolCallCard, {
+      props: { entries },
+      attachTo: document.body,
+    })
+    await w.find('.trace-toggle').trigger('click')
+    await nextTick()
+    expect(w.findAll('.trace-item')).toHaveLength(1)
+    expect(w.find('[role="progressbar"]').attributes('aria-valuenow')).toBe('3')
+    expect(w.text()).toContain('3/10 · 30%')
+    expect(w.text()).toContain('同步远端索引')
+
+    await w.setProps({
+      entries: [
+        ...entries,
+        mk({ type: 'tool_result', name: 'mcp__sync', toolCallId: 'call-1', ok: true }),
+      ],
+    })
+    await nextTick()
+    expect(w.find('.trace-progress').exists()).toBe(false)
+    expect(w.find('.trace-item').classes()).toContain('ok')
+  })
+
   it('大返回值被截断 —— 不把整个 tool result 塞进 DOM', async () => {
     const w = mount(ToolCallCard, {
       props: {

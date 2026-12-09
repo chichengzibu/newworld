@@ -192,4 +192,10 @@ describe('M3-E 成本记账链路', () => {
     expect(today.totalInputTokens).toBe(5000)
     expect(Object.keys(today.byModel)).toContain('qwen3.5:9b')
   })
+
+  it('能区分“已知零价本地模型”和“未配置定价的模型”', () => {
+    const tracker = CostTracker.getInstance()
+    expect(tracker.hasPricing('ollama-qwen3.5')).toBe(true)
+    expect(tracker.hasPricing('custom-relay-model')).toBe(false)
+  })
 })

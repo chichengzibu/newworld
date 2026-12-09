@@ -34,18 +34,47 @@ const ipcServer = readFileSync(ipcServerPath, 'utf8')
  * 只匹配单行的正则（ipcMain\.handle\('x'）会**整条漏掉** ——
  * 第七轮就是这样漏掉了 skills:clawhub:registry:install，
  * 是「IpcServer 只剩编排逻辑」那条断言把它揪出来的。
+ *
+ * 【P1-10 registry 感知】insight 域的 handler 已改引 channelRegistry 的
+ *   insightChannels 常量,字符串字面量正则看不见它们;这里解析 registry
+ *   的导出常量表,把 `insightChannels.key` 引用也解析成 channel 名。
+ *   只解析 registry 文件里真实存在的导出对象,不会误伤其他域。
  */
+const registryChannelMaps = new Map<string, Map<string, string>>()
+{
+  const registryPath = join(ipcDir, 'channelRegistry.ts')
+  if (existsSync(registryPath)) {
+    const registrySrc = readFileSync(registryPath, 'utf8')
+    const objectRe = /export const (\w+)\s*=\s*\{([^}]*)\}/g
+    let om: RegExpExecArray | null
+    while ((om = objectRe.exec(registrySrc)) !== null) {
+      const entries = new Map<string, string>()
+      const entryRe = /(\w+):\s*'([^']+)'/g
+      let em: RegExpExecArray | null
+      while ((em = entryRe.exec(om[2])) !== null) entries.set(em[1], em[2])
+      if (entries.size > 0) registryChannelMaps.set(om[1], entries)
+    }
+  }
+}
+
 function channelsIn(src: string): string[] {
   const out: string[] = []
   // 允许 handle( 与字符串之间有换行和空白
   const re = /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g
   let m: RegExpExecArray | null
   while ((m = re.exec(src)) !== null) out.push(m[1])
+  // registry 常量引用(仅解析已知 registry 导出对象)
+  const refRe = /\b(\w+)\.(\w+)\b/g
+  let rm: RegExpExecArray | null
+  while ((rm = refRe.exec(src)) !== null) {
+    const mapped = registryChannelMaps.get(rm[1])?.get(rm[2])
+    if (mapped) out.push(mapped)
+  }
   return out
 }
 
 const domainFiles = readdirSync(ipcDir)
-  .filter((f) => f.endsWith('.ts') && f !== 'types.ts')
+  .filter((f) => f.endsWith('.ts') && f !== 'types.ts' && f !== 'channelRegistry.ts')
   .sort()
 
 describe('IpcServer 拆分完整性', () => {
@@ -196,10 +225,15 @@ describe('IpcServer 拆分完整性', () => {
       expect(all.has(c), `${c} 不该再留在 IpcServer`).toBe(false)
     }
 
-    // insight 域 3 个
+    // insight 域 12 个（P1-9 观测看板追加 trends / anomalies / export；P1 失败归因追加 attribution；
+    // P1-9 趋势告警追加 alerts:view / alerts:config；P1-9 多维下钻追加 agent-runs:breakdown）
     const insightCh = channelsIn(readFileSync(join(ipcDir, 'insight.ts'), 'utf8'))
-    expect(insightCh.length, 'insight 域应有 3 个 channel').toBe(3)
-    for (const c of ['insight:setPricing', 'insight:getPricing', 'insight:cost:today']) {
+    expect(insightCh.length, 'insight 域应有 12 个 channel').toBe(12)
+    for (const c of [
+      'insight:setPricing', 'insight:getPricing', 'insight:cost:today', 'insight:agent-runs',
+      'insight:agent-runs:trends', 'insight:agent-runs:breakdown', 'insight:agent-runs:anomalies', 'insight:export',
+      'insight:agent-runs:attribution', 'insight:alerts:view', 'insight:alerts:config',
+    ]) {
       expect(insightCh, `insight 域缺少 ${c}`).toContain(c)
     }
 
@@ -217,16 +251,37 @@ describe('IpcServer 拆分完整性', () => {
     }
   })
 
+  it('公网 IM 回调域独立注册，且六个 channel 全部保留', () => {
+    const source = readFileSync(join(ipcDir, 'im-webhook.ts'), 'utf8')
+    const channels = channelsIn(source)
+    expect(channels).toHaveLength(6)
+    expect(channels.every((channel) => channel.startsWith('channel-webhook:'))).toBe(true)
+    for (const channel of [
+      'channel-webhook:get',
+      'channel-webhook:save-settings',
+      'channel-webhook:set-channel',
+      'channel-webhook:rotate-key',
+      'channel-webhook:revoke-key',
+      'channel-webhook:status',
+    ]) {
+      expect(channels, `im-webhook.ts 缺少 ${channel}`).toContain(channel)
+    }
+    expect(ipcServer).toContain('registerIMWebhookIpc')
+  })
+
   /**
    * 第三轮拆出的四个域，channel 数量必须对得上。
    * 这四个域原来都散落在非相邻位置（insight 2 处、nova 3 处、channel 2 处），
    * 批量搬迁最容易漏。
    */
-  it('第三轮四域 channel 数守恒（sandbox2 / insight3 / nova6 / channel7+5）', () => {
+  it('第三轮四域 channel 数守恒（sandbox4 / insight12 / nova6 / channel7+5）', () => {
     const expectCount: Record<string, number> = {
       // channel.ts 在第七轮把 permission:*（IM 用户授权，5 个）并了进来，
       // 所以是 7 + 5 = 12。不是回归，是有意的归档。
-      'sandbox.ts': 4, 'insight.ts': 3, 'nova.ts': 6, 'channel.ts': 12,
+      // insight.ts 在趋势告警追加 alerts:view / alerts:config 后是 8 + 2 = 10，
+      // 用户画像 v2 可见性追加 agent-runs:user-profile 后是 10 + 1 = 11，
+      // P1-9 多维下钻追加 agent-runs:breakdown 后是 11 + 1 = 12。
+      'sandbox.ts': 4, 'insight.ts': 12, 'nova.ts': 6, 'channel.ts': 12,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const src = readFileSync(join(ipcDir, file), 'utf8')
@@ -314,9 +369,9 @@ describe('IpcServer 拆分完整性', () => {
    *      必须留下（属于 chat / 执行模式域）
    *   ③ learning:* 原来散在两处（397 附近 + 1299 附近），要收拢
    */
-  it('第五轮四域 channel 数守恒（task7 / tasklog8 / gateway9 / learning7）', () => {
+  it('第五轮四域 channel 数守恒（task7 / tasklog8 / gateway8 / learning10）', () => {
     const expectCount: Record<string, number> = {
-      'task.ts': 7, 'task-log.ts': 8, 'gateway.ts': 9, 'learning.ts': 10,
+      'task.ts': 7, 'task-log.ts': 8, 'gateway.ts': 8, 'learning.ts': 10,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))
@@ -353,13 +408,13 @@ describe('IpcServer 拆分完整性', () => {
   })
 
   /**
-   * 第六轮：八个小型域一次搬完（34 个 channel）。
-   * schedule6 / hermes6 / model-usage6 / crash4 / routing3 /
+   * 第六轮：八个小型域一次搬完（36 个 channel）。
+   * schedule6 / hermes8 / model-usage6 / crash4 / routing3 /
    * channel-config4 / execution2 / llm-config3
    */
   it('第六轮八域 channel 数守恒', () => {
     const expectCount: Record<string, number> = {
-      'schedule.ts': 6, 'hermes.ts': 6, 'model-usage.ts': 6, 'crash.ts': 4,
+      'schedule.ts': 6, 'hermes.ts': 8, 'model-usage.ts': 6, 'crash.ts': 4,
       'routing.ts': 3, 'channel-config.ts': 4, 'execution.ts': 2, 'llm-config.ts': 3,
     }
     for (const [file, n] of Object.entries(expectCount)) {
@@ -393,9 +448,11 @@ describe('IpcServer 拆分完整性', () => {
    * 实际核查发现：两个域都零方法级局部状态，状态全在单例里。
    * 所以它们和普通域一样能整块搬。这个担心是多余的。
    */
-  it('终轮四域 channel 数守恒（chat14 / mcp14 / openclaw5 / demo6）', () => {
+  it('终轮四域 channel 数守恒（chat18 / mcp20 / openclaw5 / demo6）', () => {
     const expectCount: Record<string, number> = {
-      'chat.ts': 14, 'mcp.ts': 14, 'openclaw.ts': 5, 'demo.ts': 6,
+      // chat 新增 conversation:search 会话全文检索通道（17→18）。
+      // MCP resources / prompts 新增 6 个接口：list/read resources + list/get prompts。
+      'chat.ts': 18, 'mcp.ts': 20, 'openclaw.ts': 5, 'demo.ts': 6,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))

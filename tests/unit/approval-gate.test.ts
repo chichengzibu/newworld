@@ -57,6 +57,15 @@ describe('① 沙箱档位', () => {
     expect(g.precheckByTier('sed', ['-n', '1p', 'f'])?.kind).toBe('auto-allow')
   })
 
+  it('read-only 下语言执行器不再被当作只读查询', async () => {
+    const { ApprovalGate } = await import('../../electron/sandbox/ApprovalGate')
+    const g = ApprovalGate.getInstance()
+    g.setSandboxTier('read-only')
+
+    expect(g.precheckByTier('node', ['-e', 'require("fs").writeFileSync("x","y")'])?.kind).toBe('block')
+    expect(g.precheckByTier('python', ['-c', 'open("x","w").write("y")'])?.kind).toBe('block')
+  })
+
   it('full 档位不做预判', async () => {
     const { ApprovalGate } = await import('../../electron/sandbox/ApprovalGate')
     const g = ApprovalGate.getInstance()
@@ -103,6 +112,17 @@ describe('② 自动审查子代理', () => {
     g.setAutoReview(false)
     const r = await g.autoReview('mkdir', ['tmp'])
     expect(r.kind).toBe('need-human')
+  })
+
+  it('无 OS 隔离时任意执行器永不自动放行', async () => {
+    const { ApprovalGate } = await import('../../electron/sandbox/ApprovalGate')
+    const g = ApprovalGate.getInstance()
+    g.setAutoReview(true)
+
+    expect((await g.autoReview('node', ['-e', 'console.log(1)'])).kind).toBe('need-human')
+    expect((await g.autoReview('python', ['script.py'])).kind).toBe('need-human')
+    expect((await g.autoReview('git', ['status'])).kind).toBe('need-human')
+    expect((await g.autoReview('curl', ['https://registry.npmjs.org/'])).kind).toBe('need-human')
   })
 
   it('解析模型输出：allow / ask / deny', async () => {

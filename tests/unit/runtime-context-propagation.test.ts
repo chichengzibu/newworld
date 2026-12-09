@@ -115,8 +115,8 @@ describe('#005 Step 0 (DEV-014 切除): contextKind 显式贯穿', () => {
     const r = await tool.execute({ command: 'node', args: ['-e', 'console.log(1)'] })
     expect(r.ok).toBe(false)
     expect(r.error).toMatch(/headless|confirm|ui/)
-    // AUTO 级 (echo) 无 ctx → headless 也放行 (判决正确面, 非一律拒)
-    const rAuto = await tool.execute({ command: 'echo', args: ['safe'] })
+    // AUTO 级 (whoami) 无 ctx → headless 也放行 (判决正确面, 非一律拒)
+    const rAuto = await tool.execute({ command: 'whoami', args: [] })
     expect(rAuto.ok).toBe(true)
   })
 

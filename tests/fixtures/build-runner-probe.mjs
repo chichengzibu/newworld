@@ -12,7 +12,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { moveAside, runStep, readTail, findArtifact } from '../../scripts/lib/build-runner.mjs';
+import {
+  moveAside,
+  runStep,
+  readTail,
+  findArtifact,
+  buildUpdateMetadataArgs,
+  writeBuildOutputRecord,
+} from '../../scripts/lib/build-runner.mjs';
 
 const results = {};
 
@@ -118,6 +125,22 @@ async function main() {
     fs.writeFileSync(path.join(rel, 'win-unpacked', 'App.exe'), 'x');
     results.artifactFound = findArtifact(rel);
     results.artifactMissingDir = findArtifact(path.join(tmpRoot, 'nope-dir'));
+  }
+
+  // ⑧ 降级输出目录也必须生成更新元数据
+  {
+    const outputDir = path.join(tmpRoot, 'temp-release');
+    results.updateMetadataDefault = buildUpdateMetadataArgs('', 'win');
+    results.updateMetadataOverride = buildUpdateMetadataArgs(outputDir, 'mac');
+    const recordPath = writeBuildOutputRecord(logDir, {
+      platform: 'darwin',
+      outputDir,
+      manifest: 'latest-mac.yml',
+    });
+    results.buildOutputRecord = {
+      exists: fs.existsSync(recordPath),
+      content: JSON.parse(fs.readFileSync(recordPath, 'utf-8')),
+    };
   }
 
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* ignore */ }

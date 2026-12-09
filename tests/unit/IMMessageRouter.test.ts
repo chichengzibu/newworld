@@ -19,10 +19,17 @@ vi.mock('electron-log', () => ({
  */
 
 import { IMMessageRouter } from '../../electron/channel/IMMessageRouter'
+import { IMInboundGuard } from '../../electron/channel/IMInboundGuard'
+import { IMPermissionManager } from '../../electron/channel/IMPermissionManager'
+import { IMMessageStore } from '../../electron/channel/IMMessageStore'
 
 describe('P0-04: IMMessageRouter 路由规则', () => {
   beforeEach(() => {
+    ;(IMPermissionManager as unknown as { instance: IMPermissionManager | null }).instance = null
+    IMInboundGuard.reset()
     ;(IMMessageRouter as unknown as { instance: IMMessageRouter | null }).instance = null
+    IMMessageStore.getInstance().clear()
+    IMPermissionManager.getInstance().grant('im-feishu', 'u1')
   })
 
   it('singleton', () => {
@@ -96,5 +103,66 @@ describe('P0-04: IMMessageRouter 路由规则', () => {
       id: 'm1', text: 'no trigger', channel: 'im-feishu', from: 'u1', to: 'nwWorld', ts: Date.now(),
     } as any)
     expect(decision.rejectReason).toContain('no matching route rule')
+  })
+
+  it('未授权发送者默认拒绝，拒绝原因使用 from 而不是会话 to', async () => {
+    const r = IMMessageRouter.getInstance()
+    const decision = await r.handleIncoming('ch1', 'im-feishu' as any, {
+      id: 'm1',
+      text: 'hello',
+      from: 'intruder',
+      to: 'group-room',
+      subject: 'feishu-m1',
+    } as any)
+
+    expect(decision.allowed).toBe(false)
+    expect(decision.rejectReason).toContain('sender intruder')
+    expect(decision.rejectReason).not.toContain('group-room')
+  })
+
+  it('被拒绝消息不会写入消息台账', async () => {
+    const r = IMMessageRouter.getInstance()
+    await r.handleIncoming('ch1', 'im-feishu' as any, {
+      id: 'm1',
+      text: 'hello',
+      from: 'intruder',
+      to: 'group-room',
+    } as any)
+    expect(IMMessageStore.getInstance().query({ channelId: 'ch1' })).toHaveLength(0)
+  })
+
+  it('同一消息 ID 重放会被入口守卫拒绝', async () => {
+    const r = IMMessageRouter.getInstance()
+    const msg = {
+      id: 'm1',
+      text: 'hello',
+      from: 'u1',
+      to: 'group-room',
+      subject: 'feishu-m1',
+    } as any
+
+    expect((await r.handleIncoming('ch1', 'im-feishu' as any, msg)).allowed).toBe(true)
+    const replay = await r.handleIncoming('ch1', 'im-feishu' as any, msg)
+    expect(replay.allowed).toBe(false)
+    expect(replay.rejectReason).toContain('replay')
+  })
+
+  it('发送者突发超限时在权限与落盘前拒绝', async () => {
+    const r = IMMessageRouter.getInstance()
+    for (let i = 0; i < 5; i++) {
+      expect((await r.handleIncoming('ch1', 'im-feishu' as any, {
+        text: `message-${i}`,
+        from: 'u1',
+        to: 'group-room',
+      } as any)).allowed).toBe(true)
+    }
+    const limited = await r.handleIncoming('ch1', 'im-feishu' as any, {
+      text: 'message-6',
+      from: 'u1',
+      to: 'group-room',
+    } as any)
+    expect(limited.allowed).toBe(false)
+    expect(limited.rejectReason).toContain('rate limit')
+    expect(IMMessageStore.getInstance().query({ channelId: 'ch1' })).toHaveLength(5)
   })
 })

@@ -4,8 +4,7 @@
  * ═══ 被测机制 ═══
  *   isCwdInSandbox 唯一 cwd 校验点 (commandDecide.ts:140-154) 扩为 sandbox ∪ TRUSTED_DIRS。
  *   - TRUSTED_DIRS 走 ConfigStore 键 agent.trusted-dirs (裁决 #4); 默认空 = 零回归
- *   - 读时校验: 非绝对路径/不存在的条目跳过 (warn, 禁静默进名单); 比较词法归一
- *     (path.resolve + win32 大小写折叠); realpath 解析留 DEV-025 (诚实条款: 不做 symlink 解析)
+ *   - 读时校验: 非绝对路径条目不参与比较; cwd 使用 realpath 防 symlink 逃逸
  *   - 授权级别零改动 (解耦钉子):
  *       可信目录只扩 **cwd 触达面**, **不**改 AUTO/CONFIRM/deny 三级判决。
  *       D6-4 为最硬的断言: trusted 内 CONFIRM 级 (git) + headless → 拒绝理由必须是
@@ -114,6 +113,7 @@ import {
 const TRUSTED_DIR = pathNode.join(osNode.tmpdir(), `d6-trusted-${process.pid}`)
 /** 一个非 trusted 的临时目录 (用于 D6-3 目录外) */
 const UNTRUSTED_DIR = pathNode.join(osNode.tmpdir(), `d6-untrusted-${process.pid}`)
+const TRUSTED_ESCAPE_LINK = pathNode.join(TRUSTED_DIR, 'escape-link')
 
 beforeAll(() => {
   fsNode.mkdirSync(TRUSTED_DIR, { recursive: true })
@@ -215,7 +215,26 @@ describe('#005 D6 章 (可信目录 × 授权级别解耦)', () => {
     expect(isCwdInTrustedDir(pathNode.join(osNode.tmpdir(), 'another-dir'))).toBe(false)
   })
 
-  it('D6-7 诚实条款 (字面层): 不配 trusted + 探针 null → configGetTrustedDirs 返回 [] (ConfigStore 缺键归一)', () => {
+  it('D6-7 symlink 指向 trusted 目录外时不被误判为可信', () => {
+    try {
+      fsNode.symlinkSync(UNTRUSTED_DIR, TRUSTED_ESCAPE_LINK, 'dir')
+    } catch {
+      return // Windows 未开启开发者模式时无法创建 symlink
+    }
+    try {
+      setTrustedDirsForTest([TRUSTED_DIR])
+      expect(isCwdInTrustedDir(pathNode.join(TRUSTED_ESCAPE_LINK, 'sub'))).toBe(false)
+    } finally {
+      fsNode.unlinkSync(TRUSTED_ESCAPE_LINK)
+    }
+  })
+
+  it('D6-8 非绝对路径的可信目录条目不参与比较', () => {
+    setTrustedDirsForTest(['relative-trusted-dir'])
+    expect(isCwdInTrustedDir(pathNode.join(process.cwd(), 'relative-trusted-dir', 'sub'))).toBe(false)
+  })
+
+  it('D6-9 诚实条款 (字面层): 不配 trusted + 探针 null → configGetTrustedDirs 返回 [] (ConfigStore 缺键归一)', () => {
     setTrustedDirsForTest(null)
     // 探针 null → 回落 configGetTrustedDirs() → ConfigStore (mock 返 undefined) → 归一 []
     expect(configGetTrustedDirs()).toEqual([])

@@ -1,0 +1,578 @@
+/**
+ * P1-9 观测看板组件测试
+ * 盯的是诚实呈现：窗口摘要与周期对比、样本不足标注、异常过滤与下钻展开、
+ * 导出走 Blob 下载，以及 API 缺失（旧 stub 环境）时不崩溃。
+ */
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { message } = vi.hoisted(() => ({
+  message: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+}))
+vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
+
+import InsightsDashboard from '../../../src/components/settings/InsightsDashboard.vue'
+
+const stubs = {
+  'el-icon': { template: '<i><slot /></i>' },
+  'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' },
+  'el-switch': {
+    props: ['modelValue'],
+    emits: ['update:model-value', 'change'],
+    template: '<button class="el-switch-stub" @click="$emit(\'change\', !$props.modelValue)"><slot /></button>',
+  },
+  'el-input-number': {
+    props: ['modelValue', 'min', 'max', 'step'],
+    emits: ['update:model-value'],
+    template: '<input class="el-input-number-stub" type="number" :value="modelValue" @input="$emit(\'update:model-value\', Number($event.target.value))" />',
+  },
+}
+
+function makeTrends() {
+  return {
+    days: 14,
+    buckets: [
+      {
+        dateKey: '2026-12-07', dayStart: 1, total: 3, success: 2, failed: 1,
+        cancelled: 0, incomplete: 0, terminal: 3, successRate: 2 / 3,
+        costUsd: 0.5, toolCalls: 4, toolFailures: 1,
+      },
+      {
+        dateKey: '2026-12-08', dayStart: 2, total: 1, success: 1, failed: 0,
+        cancelled: 0, incomplete: 0, terminal: 1, successRate: 1,
+        costUsd: 0.25, toolCalls: 0, toolFailures: 0,
+      },
+    ],
+    comparison: {
+      days: 14,
+      currentRange: { from: 1, to: 3 },
+      previousRange: { from: 0, to: 1 },
+      current: {
+        sampleSize: 4, terminal: 4, success: 3, failed: 1, cancelled: 0, incomplete: 0,
+        successRate: 0.75, p95Ms: 4200, costUsd: 0.75, toolCalls: 4, toolFailures: 1,
+      },
+      previous: {
+        sampleSize: 2, terminal: 2, success: 1, failed: 1, cancelled: 0, incomplete: 0,
+        successRate: 0.5, p95Ms: 2100, costUsd: 0.5, toolCalls: 2, toolFailures: 0,
+      },
+    },
+    retention: { maxRuns: 2000, stored: 4 },
+    sampleGate: 30,
+    sampleSufficient: false,
+  }
+}
+
+function makeRun(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'run-rec-1',
+    runId: 'run-abc',
+    source: 'ui',
+    conversationId: 'conv-x',
+    startedAt: new Date(2026, 11, 8, 9, 0, 0).getTime(),
+    durationMs: 4200,
+    status: 'failed',
+    iterations: 3,
+    toolCallCount: 5,
+    toolFailureCount: 2,
+    tools: [{ name: 'bash', calls: 5, failures: 2 }],
+    approvalRequested: 1,
+    approvalApproved: 1,
+    approvalDenied: 0,
+    approvalTimedOut: 0,
+    promptTokens: 100,
+    completionTokens: 50,
+    totalTokens: 150,
+    costUsd: 0.0021,
+    costStatus: 'known',
+    appliedSkills: [],
+    ...overrides,
+  }
+}
+
+function makeAlertsView(overrides: Record<string, unknown> = {}) {
+  return {
+    notificationsEnabled: true,
+    cooldownMinutes: 60,
+    rules: [
+      { id: 'consecutive-failures', title: '连续失败', description: '最近窗口内连续多个终态 run 全部失败', severity: 'critical', enabled: true, lastFiredAt: null },
+      { id: 'success-rate-low', title: '成功率过低', description: '最近 24h 终态样本成功率低于阈值', severity: 'warning', enabled: true, lastFiredAt: 1733644800000 },
+      { id: 'p95-slow', title: 'p95 时长超标', description: '最近 24h 成功 run 的 p95 时长超过阈值', severity: 'warning', enabled: true, lastFiredAt: null },
+      { id: 'error-spike', title: '失败率突增', description: '最近 12h 失败率比前 12h 明显上升', severity: 'warning', enabled: false, lastFiredAt: null },
+      { id: 'cost-burn', title: '成本烧穿', description: '最近 24h 已知成本累计超过阈值', severity: 'warning', enabled: true, lastFiredAt: null },
+    ],
+    recentAlerts: [
+      {
+        id: 'consecutive-failures@1733659200000',
+        ruleId: 'consecutive-failures',
+        severity: 'critical',
+        title: '连续失败',
+        message: '最近 24h 内连续 3 个 run 失败(阈值 3)',
+        firedAt: 1733659200000,
+        runIds: ['f1', 'f2', 'f3'],
+        snapshot: { consecutiveFailures: 3, required: 3 },
+      },
+    ],
+    suppressed: [
+      { ruleId: 'p95-slow', reason: '成功且带时长的样本 2/5,不足最小样本数' },
+      { ruleId: 'cost-burn', reason: '已知成本样本 1/3,不足最小样本数' },
+    ],
+    evaluatedAt: 1733659260000,
+    thresholds: {
+      consecutiveFailures: { count: 3 },
+      successRate: { minSamples: 10, thresholdPercent: 60 },
+      p95: { minSamples: 5, thresholdMs: 300000 },
+      spike: { minSamplesPerWindow: 8, spikePercentPoints: 25 },
+      cost: { minKnownRuns: 3, thresholdUsd: 10 },
+    },
+    limitations: [
+      '本地规则告警:评估窗口固定(24h/突增 12h),阈值可自定义(见视图 thresholds)',
+      '只覆盖账本可观测的信号:窗口外或样本不足的劣化不会触发(见抑制清单)',
+      '没有告警不等于没有问题:本模块不能替代完整可观测平台',
+    ],
+    ...overrides,
+  }
+}
+
+function makeBreakdownView(overrides: Record<string, unknown> = {}) {
+  return {
+    dimension: 'model',
+    days: 14,
+    windowStart: 1733558400000,
+    windowEnd: 1733659260000,
+    buckets: [
+      {
+        key: 'deepseek/deepseek-chat', sampleSize: 4, terminal: 4, success: 3, failed: 1,
+        cancelled: 0, incomplete: 0, successRate: 0.75, p50Ms: 2100, p95Ms: 4200,
+        costUsd: 0.5, toolCalls: 4, toolFailures: 1,
+      },
+      {
+        key: 'ollama/qwen3:14b', sampleSize: 2, terminal: 1, success: 1, failed: 0,
+        cancelled: 0, incomplete: 1, successRate: 1, costUsd: 0.25, toolCalls: 0, toolFailures: 0,
+      },
+    ],
+    distinctCount: 2,
+    truncated: false,
+    sampleGate: 30,
+    sampleSufficient: false,
+    limitations: [
+      '维度分桶是同窗口相关性视图,不构成因果结论',
+      '技能与工具类别维度:一个 run 可计入多个桶(多技能/多类别),桶间样本之和可能大于窗口 run 数',
+      '窗口与每日趋势一致(本地日界,默认 14 天);桶内样本通常较小,比率波动属正常',
+    ],
+    ...overrides,
+  }
+}
+
+function makeProfileView(statsOverrides: Record<string, unknown> = {}) {
+  return {
+    stats: {
+      totalRuns: 12,
+      decidedRuns: 10,
+      successRuns: 8,
+      successRate: 0.8,
+      avgDurationMs: 42000,
+      periodStart: new Date(2026, 10, 20).getTime(),
+      periodEnd: new Date(2026, 11, 8).getTime(),
+      topModels: [
+        { provider: 'deepseek', model: 'deepseek-chat', uses: 6 },
+        { provider: 'ollama', model: 'qwen3:14b', uses: 4 },
+      ],
+      topSkills: [{ name: 'weekly-report', uses: 3 }],
+      topHours: [{ hour: 9, runs: 5 }, { hour: 14, runs: 4 }],
+      topTools: [],
+      approvalStats: null,
+      topErrorCodes: [],
+      avgIterations: null,
+      ...statsOverrides,
+    },
+    minRuns: 3,
+  }
+}
+
+function installApi(insightOverrides: Record<string, unknown> = {}) {
+  const insight = {
+    agentRunsTrends: vi.fn().mockResolvedValue({ success: true, data: makeTrends() }),
+    alertsView: vi.fn().mockResolvedValue({ success: true, data: makeAlertsView() }),
+    alertsConfig: vi.fn().mockResolvedValue({ success: true, data: makeAlertsView() }),
+    agentRunsAnomalies: vi.fn().mockResolvedValue({
+      success: true,
+      data: { filter: 'failed', total: 0, runs: [] },
+    }),
+    agentRunsBreakdown: vi.fn().mockResolvedValue({ success: true, data: makeBreakdownView() }),
+    exportMetrics: vi.fn().mockResolvedValue({
+      success: true,
+      data: { format: 'json', filename: 'agent-runs-x.json', content: '{}' },
+    }),
+    agentRunsAttribution: vi.fn().mockResolvedValue({
+      success: true,
+      data: { totalFailures: 0, attributed: 0, buckets: [], limitations: [] },
+    }),
+    userProfile: vi.fn().mockResolvedValue({ success: true, data: makeProfileView() }),
+    ...insightOverrides,
+  }
+  ;(window as any).electronAPI = { insight }
+  return insight
+}
+
+async function mountDashboard() {
+  const wrapper = mount(InsightsDashboard, { global: { stubs } })
+  await flushPromises()
+  await flushPromises()
+  return wrapper
+}
+
+describe('InsightsDashboard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(window as any).electronAPI = undefined
+  })
+
+  it('渲染窗口摘要、周期对比与样本不足标注', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    const text = wrapper.text()
+    expect(text).toContain('75.0%')
+    expect(text).toContain('+25.0pp')
+    expect(text).toContain('当前窗口终态样本不足')
+    expect(wrapper.text()).toContain('账本本地保留')
+  })
+
+  it('渲染每日趋势行与相对条宽', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('2026-12-08')
+    const bars = wrapper.findAll('.insights-trend-row__bar')
+    expect(bars).toHaveLength(2)
+    expect(bars[0].attributes('style')).toContain('width: 100%')
+    expect(bars[1].attributes('style')).toContain('width: 33%')
+  })
+
+  it('切换异常口径并下钻展开明细', async () => {
+    const runs = [makeRun()]
+    const insight = installApi({
+      agentRunsAnomalies: vi.fn().mockResolvedValue({
+        success: true,
+        data: { filter: 'failed', total: 1, runs },
+      }),
+    })
+    const wrapper = await mountDashboard()
+    expect(insight.agentRunsAnomalies).toHaveBeenCalledWith({ filter: 'failed', limit: 50 })
+    expect(wrapper.find('.insights-run__row').text()).toContain('失败')
+
+    const allButton = wrapper.findAll('.insights-filter').find((b) => b.text() === '全部')
+    expect(allButton).toBeTruthy()
+    await allButton!.trigger('click')
+    await flushPromises()
+    expect(insight.agentRunsAnomalies).toHaveBeenLastCalledWith({ filter: 'all', limit: 50 })
+
+    await wrapper.find('.insights-run__row').trigger('click')
+    const detail = wrapper.find('.insights-run__detail')
+    expect(detail.exists()).toBe(true)
+    expect(detail.text()).toContain('run-abc')
+    expect(detail.text()).toContain('conv-x')
+    expect(detail.text()).toContain('bash：5 次')
+  })
+
+  it('未定价 run 如实显示未定价', async () => {
+    installApi({
+      agentRunsAnomalies: vi.fn().mockResolvedValue({
+        success: true,
+        data: {
+          filter: 'unpriced',
+          total: 1,
+          runs: [makeRun({ status: 'success', costStatus: 'unpriced', costUsd: 0 })],
+        },
+      }),
+    })
+    const wrapper = await mountDashboard()
+    expect(wrapper.find('.insights-run__row').text()).toContain('未定价')
+  })
+
+  it('导出走 Blob 下载并提示成功', async () => {
+    const insight = installApi()
+    // 先挂载再装 createElement spy：spy 若在 mount 前生效，Vue 建元素会拿到普通对象。
+    const wrapper = await mountDashboard()
+
+    const anchor = { href: '', download: '', click: vi.fn() }
+    const createObjectURL = vi.fn(() => 'blob:insights')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL })
+    const realCreate = document.createElement.bind(document)
+    // 只接管 <a>；其余标签（含 Vue 重渲染需要的注释/元素节点）走真实实现。
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      if (String(tag).toLowerCase() === 'a') return anchor as unknown as HTMLElement
+      return realCreate(tag)
+    }) as any)
+    try {
+      const buttons = wrapper.findAll('.insights-actions button')
+      await buttons[0].trigger('click')
+      await flushPromises()
+
+      expect(insight.exportMetrics).toHaveBeenCalledWith({ format: 'json', days: 30 })
+      expect(anchor.download).toBe('agent-runs-x.json')
+      expect(anchor.click).toHaveBeenCalled()
+      expect(createObjectURL).toHaveBeenCalled()
+      expect(revokeObjectURL).toHaveBeenCalled()
+      expect(message.success).toHaveBeenCalledWith('已导出 agent-runs-x.json')
+    } finally {
+      createSpy.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('失败归因渲染类别占比与限制说明', async () => {
+    installApi({
+      agentRunsAttribution: vi.fn().mockResolvedValue({
+        success: true,
+        data: {
+          totalFailures: 3,
+          attributed: 2,
+          buckets: [
+            { category: 'tool', count: 2, rate: 2 / 3, samples: ['a', 'b'] },
+            { category: 'unknown', count: 1, rate: 1 / 3, samples: ['c'] },
+          ],
+          limitations: ['限制一', '限制二', '限制三'],
+        },
+      }),
+    })
+    const wrapper = await mountDashboard()
+    const text = wrapper.text()
+    expect(text).toContain('失败归因')
+    expect(text).toContain('工具失败')
+    expect(text).toContain('证据不足')
+    expect(text).toContain('66.7%')
+    expect(text).toContain('共 3 个失败 run，2 个命中信号')
+    expect(text).toContain('限制一')
+  })
+
+  it('无失败时失败归因显示空状态', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('暂无失败运行')
+  })
+
+  it('渲染趋势告警、规则开关、抑制清单与限制说明', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    const text = wrapper.text()
+    expect(text).toContain('趋势告警')
+    expect(text).toContain('最近 24h 内连续 3 个 run 失败(阈值 3)')
+    expect(text).toContain('严重')
+    expect(text).toContain('p95 时长超标')
+    expect(text).toContain('成功且带时长的样本 2/5,不足最小样本数')
+    expect(text).toContain('没有告警不等于没有问题')
+    expect(text).toContain('上次触发')
+    expect(wrapper.find('.insights-alert__badge--critical').exists()).toBe(true)
+  })
+
+  it('渲染阈值编辑区并回显当前阈值(p95 以秒)', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    const block = wrapper.find('.insights-alerts__thresholds')
+    expect(block.exists()).toBe(true)
+    expect(block.text()).toContain('告警阈值')
+    expect(block.text()).toContain('保存阈值')
+    expect(block.text()).toContain('评估窗口固定')
+    const inputs = wrapper.findAll('.insights-alerts__threshold-grid input')
+    expect(inputs).toHaveLength(9)
+    // 回显默认阈值:p95 300000ms 显示为 300 秒,成本 10 美元
+    expect((inputs[0].element as HTMLInputElement).value).toBe('3')
+    expect((inputs[4].element as HTMLInputElement).value).toBe('300')
+    expect((inputs[8].element as HTMLInputElement).value).toBe('10')
+  })
+
+  it('编辑阈值后保存走 alertsConfig 全量提交(p95 秒换毫秒)', async () => {
+    const insight = installApi()
+    const wrapper = await mountDashboard()
+    const inputs = wrapper.findAll('.insights-alerts__threshold-grid input')
+    await inputs[4].setValue(45)
+    await wrapper.find('.insights-alerts__thresholds-header button').trigger('click')
+    await flushPromises()
+    expect(insight.alertsConfig).toHaveBeenCalledWith({
+      thresholds: {
+        consecutiveFailures: { count: 3 },
+        successRate: { minSamples: 10, thresholdPercent: 60 },
+        p95: { minSamples: 5, thresholdMs: 45000 },
+        spike: { minSamplesPerWindow: 8, spikePercentPoints: 25 },
+        cost: { minKnownRuns: 3, thresholdUsd: 10 },
+      },
+    })
+  })
+
+  it('旧后端未返回阈值时阈值区整体隐藏', async () => {
+    installApi({
+      alertsView: vi.fn().mockResolvedValue({
+        success: true,
+        data: makeAlertsView({ thresholds: undefined }),
+      }),
+    })
+    const wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('趋势告警')
+    expect(wrapper.find('.insights-alerts__thresholds').exists()).toBe(false)
+  })
+
+  it('切换规则开关走 alertsConfig 并用返回视图替换', async () => {
+    const insight = installApi({
+      alertsConfig: vi.fn().mockResolvedValue({
+        success: true,
+        data: makeAlertsView({ recentAlerts: [] }),
+      }),
+    })
+    const wrapper = await mountDashboard()
+    const ruleRows = wrapper.findAll('.insights-alerts__rule')
+    expect(ruleRows).toHaveLength(5)
+    await ruleRows[2].find('.el-switch-stub').trigger('click')
+    await flushPromises()
+    expect(insight.alertsConfig).toHaveBeenCalledWith({ ruleId: 'p95-slow', enabled: false })
+    expect(wrapper.text()).toContain('最近没有触发告警')
+  })
+
+  it('通知总开关切换调用 alertsConfig', async () => {
+    const insight = installApi()
+    const wrapper = await mountDashboard()
+    const headerSwitch = wrapper.find('.insights-section__header .el-switch-stub')
+    expect(headerSwitch.exists()).toBe(true)
+    await headerSwitch.trigger('click')
+    await flushPromises()
+    expect(insight.alertsConfig).toHaveBeenCalledWith({ notificationsEnabled: false })
+  })
+
+  it('渲染多维下钻分桶与限制说明', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    const section = wrapper.findAll('.insights-section').find((s) => s.text().includes('多维下钻'))
+    expect(section).toBeTruthy()
+    expect(section!.text()).toContain('deepseek/deepseek-chat')
+    expect(section!.text()).toContain('75.0%')
+    expect(section!.text()).toContain('4.2s')
+    expect(section!.text()).toContain('$0.5000')
+    expect(section!.text()).toContain('不构成因果结论')
+    expect(section!.text()).toContain('当前窗口终态样本不足')
+    expect(wrapper.findAll('.insights-breakdown__row')).toHaveLength(3) // 表头 + 2 个桶
+  })
+
+  it('切换多维下钻维度走 agentRunsBreakdown 新维度', async () => {
+    const insight = installApi()
+    const wrapper = await mountDashboard()
+    expect(insight.agentRunsBreakdown).toHaveBeenCalledWith({ dimension: 'model', days: 14 })
+    const sourceButton = wrapper.findAll('.insights-filter').find((b) => b.text() === '来源')
+    expect(sourceButton).toBeTruthy()
+    await sourceButton!.trigger('click')
+    await flushPromises()
+    expect(insight.agentRunsBreakdown).toHaveBeenLastCalledWith({ dimension: 'source', days: 14 })
+  })
+
+  it('多维下钻加载失败只影响该区块', async () => {
+    installApi({
+      agentRunsBreakdown: vi.fn().mockResolvedValue({ success: false, error: 'boom' }),
+    })
+    const wrapper = await mountDashboard()
+    const section = wrapper.findAll('.insights-section').find((s) => s.text().includes('多维下钻'))
+    expect(section).toBeTruthy()
+    expect(section!.text()).toContain('加载失败')
+    expect(wrapper.text()).toContain('2026-12-08') // 其他区块不受影响
+  })
+
+  it('alertsView 失败时显示加载失败', async () => {
+    installApi({
+      alertsView: vi.fn().mockResolvedValue({ success: false, error: 'boom' }),
+    })
+    const wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('加载失败')
+  })
+
+  it('API 缺失时不崩溃并显示加载失败状态', async () => {
+    ;(window as any).electronAPI = {}
+    const wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('加载失败')
+  })
+
+  it('渲染用户画像维度与归纳口径标注', async () => {
+    const insight = installApi()
+    const wrapper = await mountDashboard()
+    expect(insight.userProfile).toHaveBeenCalled()
+    const text = wrapper.text()
+    expect(text).toContain('用户画像')
+    expect(text).toContain('非用户明示偏好')
+    expect(text).toContain('deepseek/deepseek-chat(6 次)')
+    expect(text).toContain('weekly-report(3 次)')
+    expect(text).toContain('9 时 / 14 时')
+    expect(text).toContain('80.0%')
+    expect(text).toContain('42.0s')
+    expect(text).toContain('2026-11-20 ~ 2026-12-08')
+  })
+
+  it('画像 v3 行为维度: 工具/审批/失败类型/迭代渲染', async () => {
+    installApi({
+      userProfile: vi.fn().mockResolvedValue({
+        success: true,
+        data: makeProfileView({
+          topTools: [
+            { name: 'Bash', calls: 12, failures: 1 },
+            { name: 'Read', calls: 3, failures: 0 },
+          ],
+          approvalStats: { requested: 5, approved: 4, denied: 1, timedOut: 0 },
+          topErrorCodes: [{ errorCode: 'timeout', runs: 2 }],
+          avgIterations: 3.5,
+        }),
+      }),
+    })
+    const wrapper = await mountDashboard()
+    const text = wrapper.text()
+    expect(text).toContain('Bash(12 次, 1 失败)')
+    expect(text).toContain('Read(3 次)')
+    expect(text).toContain('需审批 5 次')
+    expect(text).toContain('批准 4 / 拒绝 1 / 超时 0')
+    expect(text).toContain('timeout(2 次)')
+    expect(text).toContain('3.5 轮/次')
+  })
+
+  it('画像 v3 维度为空时对应行整体隐藏', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    const text = wrapper.text()
+    expect(text).toContain('常用模型')
+    expect(text).not.toContain('常用工具')
+    expect(text).not.toContain('审批行为')
+    expect(text).not.toContain('常见失败类型')
+    expect(text).not.toContain('平均迭代')
+  })
+
+  it('画像样本不足时如实标注门槛', async () => {
+    installApi({
+      userProfile: vi.fn().mockResolvedValue({
+        success: true,
+        data: makeProfileView({ totalRuns: 2 }),
+      }),
+    })
+    const wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('样本不足')
+    expect(wrapper.text()).toContain('2/3')
+  })
+
+  it('账本为空时显示尚未归纳', async () => {
+    installApi({
+      userProfile: vi.fn().mockResolvedValue({
+        success: true,
+        data: makeProfileView({
+          totalRuns: 0, decidedRuns: 0, successRuns: 0, successRate: null,
+          avgDurationMs: null, periodStart: null, periodEnd: null,
+          topModels: [], topSkills: [], topHours: [],
+        }),
+      }),
+    })
+    const wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('运行账本为空')
+  })
+
+  it('画像加载失败只影响画像区,不影响其他区块', async () => {
+    installApi({
+      userProfile: vi.fn().mockResolvedValue({ success: false, error: 'boom' }),
+    })
+    const wrapper = await mountDashboard()
+    const profileSection = wrapper.findAll('.insights-section').find((s) => s.text().includes('用户画像'))
+    expect(profileSection).toBeTruthy()
+    expect(profileSection!.text()).toContain('加载失败')
+    expect(wrapper.text()).toContain('2026-12-08')
+  })
+})

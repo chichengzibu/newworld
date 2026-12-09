@@ -239,6 +239,9 @@ export async function selectProviderAndModel(
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..')
 const mainEntry = path.join(repoRoot, 'dist-electron', 'main.js')
+const packagedExecutable = process.env.NW_E2E_EXECUTABLE
+  ? path.resolve(repoRoot, process.env.NW_E2E_EXECUTABLE)
+  : ''
 
 export const shouldRunElectronE2E = !!process.env.E2E_ELECTRON
 
@@ -283,6 +286,7 @@ export const test = base.extend<{
       )
     }
 
+    const launchArgs = ['--no-sandbox', `--user-data-dir=${userDataDir}`]
     const app = await electron.launch({
       // 【M4-K 实测发现】`--user-data-dir` 必须**显式**放进 args ——
       // Playwright 的 `_electron.launch()` **不支持** `userDataDir` 选项
@@ -292,8 +296,16 @@ export const test = base.extend<{
       //   ② 测试之间互相污染 —— 实测侧栏累积到 **192 个会话**,
       //      侧栏一次渲染 192 项 → DOM 持续重渲染 → Playwright 动作性检查超时 →
       //      「…」下拉菜单等交互点不动(实测 popper 数恒为 0)
-      args: [mainEntry, '--no-sandbox', `--user-data-dir=${userDataDir}`],
-      cwd: repoRoot,
+      ...(packagedExecutable
+        ? {
+            executablePath: packagedExecutable,
+            args: launchArgs,
+            cwd: path.dirname(packagedExecutable),
+          }
+        : {
+            args: [mainEntry, ...launchArgs],
+            cwd: repoRoot,
+          }),
       env: {
         // 【环境残留清除】宿主(WorkBuddy/CI)可能带 ELECTRON_RUN_AS_NODE=1,
         // 会让 electron.exe 按 Node 模式启动 → "bad option: --remote-debugging-port=0"。
@@ -305,6 +317,9 @@ export const test = base.extend<{
         // 强制 WindowManager 走 prod 路径(loadFile dist/index.html),
         // 否则会去找 vite dev server (localhost:5173)
         NW_E2E: '1',
+        NW_APPCONTAINER_CACHE:
+          process.env.NW_APPCONTAINER_CACHE ??
+          path.join(userDataDir, 'appcontainer-grants-v1.txt'),
         // NOVA #003-C · M2(第③笔): 显式 splash 旁路(命令 §F6 硬条件)。
         //   BootOrchestrator 对 NW_E2E='1' 同样 bypass, 此处显式声明是
         //   双保险 + 自文档化: 防止未来重构拆开 E2E/SPLASH 耦合时 splash 劫持

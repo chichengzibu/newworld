@@ -14,6 +14,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 // 共享 mock 状态：视觉调用结果由每个用例设置
 const visionMock = vi.hoisted(() => ({ response: { ok: false, content: '', error: 'not configured' } as any }))
 const configMock = vi.hoisted(() => ({ settings: { provider: '', model: '' } as any }))
+const llmMock = vi.hoisted(() => ({ complete: vi.fn() }))
 
 vi.mock('electron', () => ({
   app: { getPath: () => '/tmp/nw-cu-test', getAppPath: () => '/tmp/nw-cu-test', isPackaged: false },
@@ -31,6 +32,7 @@ vi.mock('../../electron/llm/LlmClient', () => ({
   LlmClient: {
     getInstance: () => ({
       visionComplete: vi.fn(async () => visionMock.response),
+      complete: llmMock.complete,
     }),
   },
 }))
@@ -44,6 +46,7 @@ const FAKE_FRAME = { ts: 0, dataUrl: 'data:image/png;base64,AAAA', width: 100, h
 beforeEach(() => {
   visionMock.response = { ok: false, content: '', error: 'vision model not configured' }
   configMock.settings = { provider: '', model: '' }
+  llmMock.complete.mockResolvedValue({ ok: false, error: 'no provider' })
 })
 
 describe('① 截屏：不依赖录制状态（v4.12 红线保留）', () => {
@@ -168,6 +171,94 @@ describe('⑤ ActionExecutor：不执行时如实说明（v4.12 红线保留）'
     executor.setAutoExecute(false)
     const r = await executor.execute({ kind: 'click', x: 10, y: 20 })
     expect(r.executed).toBe(false)
-    expect(r.note).toContain('没有开启')
+    expect(r.note).toContain('dry-run')
+  })
+})
+
+describe('⑥ ComputerUseHandler：失败和 dry-run 不混淆', () => {
+  it('视觉可用但 LLM 无决策时返回 ok:false，不把 stop 当成功', async () => {
+    configMock.settings = { provider: 'openai', model: 'gpt-4o' }
+    visionMock.response = {
+      ok: true,
+      content: JSON.stringify({ description: '桌面', elements: [], clickable: [] }),
+    }
+    const electron = await import('electron')
+    ;(electron as any).desktopCapturer.getSources = vi.fn(async () => [
+      { thumbnail: { toDataURL: () => 'data:image/png;base64,AAAA', getSize: () => ({ width: 640, height: 480 }) } },
+    ])
+
+    const { ComputerUseHandler } = await import('../../electron/computeruse/ComputerUseHandler')
+    const result = await ComputerUseHandler.getInstance().run({ instruction: '打开设置', maxSteps: 2 })
+
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('LLM')
+    expect(result.dryRun).toBe(true)
+    expect(result.executedActions).toBe(0)
+  })
+
+  it('显式 reply 在 dry-run 下成功，但实际动作数仍为 0', async () => {
+    configMock.settings = { provider: 'openai', model: 'gpt-4o' }
+    visionMock.response = {
+      ok: true,
+      content: JSON.stringify({ description: '桌面', elements: [], clickable: [] }),
+    }
+    llmMock.complete.mockResolvedValue({
+      ok: true,
+      content: '{"action":"reply","payload":{"text":"已完成"}}',
+      model: 'test',
+      durationMs: 1,
+    })
+    const electron = await import('electron')
+    ;(electron as any).desktopCapturer.getSources = vi.fn(async () => [
+      { thumbnail: { toDataURL: () => 'data:image/png;base64,AAAA', getSize: () => ({ width: 640, height: 480 }) } },
+    ])
+
+    const { ComputerUseHandler } = await import('../../electron/computeruse/ComputerUseHandler')
+    const result = await ComputerUseHandler.getInstance().run({ instruction: '检查桌面', maxSteps: 2 })
+
+    expect(result.ok).toBe(true)
+    expect(result.dryRun).toBe(true)
+    expect(result.executedActions).toBe(0)
+    expect(result.steps.at(-1)?.decision.action).toBe('reply')
+  })
+
+  it('输入动作执行失败时立即返回 ok:false', async () => {
+    configMock.settings = { provider: 'openai', model: 'gpt-4o' }
+    visionMock.response = {
+      ok: true,
+      content: JSON.stringify({ description: '桌面', elements: [], clickable: [] }),
+    }
+    llmMock.complete.mockResolvedValue({
+      ok: true,
+      content: '{"action":"click","payload":{"x":10,"y":20}}',
+      model: 'test',
+      durationMs: 1,
+    })
+    const electron = await import('electron')
+    ;(electron as any).desktopCapturer.getSources = vi.fn(async () => [
+      { thumbnail: { toDataURL: () => 'data:image/png;base64,AAAA', getSize: () => ({ width: 640, height: 480 }) } },
+    ])
+
+    const { ComputerUseHandler } = await import('../../electron/computeruse/ComputerUseHandler')
+    const result = await ComputerUseHandler.getInstance().run({
+      instruction: '点击按钮',
+      maxSteps: 2,
+      autoExecute: true,
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.dryRun).toBe(false)
+    expect(result.executedActions).toBe(0)
+    expect(result.error).toContain('人工审批')
+  })
+})
+
+describe('⑦ Computer Use 技能权限注册', () => {
+  it('A5 注册时必须要求 permissionToken', async () => {
+    const { SkillRuntime } = await import('../../electron/runtime/skill/SkillRuntime')
+    const { A5_SKILL_NAME, registerA5Skill } = await import('../../electron/skill/builtin/A5ComputerUse')
+    SkillRuntime.resetInstance()
+    registerA5Skill()
+    expect(SkillRuntime.getInstance().list().find(skill => skill.name === A5_SKILL_NAME)?.requiresPermission).toBe(true)
   })
 })

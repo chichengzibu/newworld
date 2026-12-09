@@ -74,6 +74,58 @@ describe('M3-A EmbeddingService', () => {
     expect(svc.getConfig().provider).toBeUndefined()
   })
 
+  it('渲染层配置只暴露密钥是否已保存，不回传明文', () => {
+    svc.setConfig({ provider: 'openai', apiKey: 'sk-secret', model: 'embed-x' })
+    const publicConfig = svc.getRedactedConfig()
+    expect(publicConfig.apiKey).toBeUndefined()
+    expect(publicConfig.apiKeyConfigured).toBe(true)
+    expect(svc.getConfig().apiKey).toBe('sk-secret')
+  })
+
+  it('编辑同 provider 的非敏感字段时保留已保存密钥', () => {
+    svc.setConfig({ provider: 'openai', apiKey: 'sk-keep', model: 'a' })
+    svc.setConfig({ provider: 'openai', model: 'b' })
+    expect(svc.getConfig().apiKey).toBe('sk-keep')
+    expect(svc.getConfig().model).toBe('b')
+  })
+
+  it('切换 provider 不复用上一个 provider 的密钥', () => {
+    svc.setConfig({ provider: 'openai', apiKey: 'sk-openai' })
+    svc.setConfig({ provider: 'zhipu', model: 'embedding-3' })
+    expect(svc.getConfig().apiKey).toBeUndefined()
+  })
+
+  it('更换服务地址后不复用旧密钥，避免把密钥发往新端点', () => {
+    svc.setConfig({
+      provider: 'openai',
+      apiKey: 'sk-endpoint-bound',
+      baseUrl: 'https://api.example.com/v1',
+    })
+    svc.setConfig({
+      provider: 'openai',
+      baseUrl: 'https://other.example.com/v1',
+      model: 'embed-v2',
+    })
+    expect(svc.getConfig().apiKey).toBeUndefined()
+  })
+
+  it('同一服务地址下显式空密钥会清除已保存凭据', () => {
+    const baseUrl = 'https://api.example.com/v1'
+    svc.setConfig({
+      provider: 'openai',
+      apiKey: 'sk-clear-me',
+      baseUrl,
+    })
+    svc.setConfig({
+      provider: 'openai',
+      apiKey: '',
+      baseUrl,
+      model: 'embed-v2',
+    })
+    expect(svc.getConfig().apiKey).toBeUndefined()
+    expect(svc.getConfig().model).toBe('embed-v2')
+  })
+
   it('配置 provider=ollama → 生效模型变为 ollama-nomic', () => {
     svc.setConfig({ provider: 'ollama' })
     expect(svc.getActiveModelName()).toBe('ollama-nomic')

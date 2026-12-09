@@ -25,6 +25,7 @@ vi.mock('element-plus/es/components/message-box/index', () => ({
 }))
 vi.mock('@/components/skills/SkillCard.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/skills/SkillImportDialog.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/skills/SkillEvolutionDialog.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@element-plus/icons-vue', () => ({
   Upload: { template: '<i />' }, MagicStick: { template: '<i />' }, Box: { template: '<i />' },
   SuccessFilled: { template: '<i />' }, Plus: { template: '<i />' },

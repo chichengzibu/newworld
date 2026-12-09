@@ -1,7 +1,29 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+// @vitest-environment node
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
+import http, { type IncomingMessage, type ServerResponse } from 'node:http'
+
+const forcedFileSizes = vi.hoisted(() => new Map<string, number>())
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  const path = await import('node:path')
+  return {
+    ...actual,
+    statSync: ((target: fs.PathLike, options?: fs.StatSyncOptions) => {
+      const forcedSize = forcedFileSizes.get(path.resolve(String(target)))
+      if (forcedSize === undefined) return actual.statSync(target, options as never)
+      return {
+        ...actual.statSync(target, options as never),
+        size: forcedSize,
+        isFile: () => true,
+      } as fs.Stats
+    }) as typeof actual.statSync,
+  }
+})
 
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => '/tmp/newworld-filetransfer-test') },
@@ -13,177 +35,561 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('electron-log', () => ({
-  default: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, transports: { file: { resolvePathFn: () => {}, maxSize: 0, format: '' }, console: { level: 'info' } } },
+  default: {
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    debug: () => {},
+    transports: {
+      file: { resolvePathFn: () => {}, maxSize: 0, format: '' },
+      console: { level: 'info' },
+    },
+  },
 }))
-
-/**
- * P0-06: 文件上传 FileTransferManager
- *
- * 验证 uploadToIM:
- * - 平台支持检查
- * - 文件存在性 + 大小校验
- * - 配置读取
- * - 进度回调
- */
 
 import { FileTransferManager } from '../../electron/channel/FileTransferManager'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 
 const TEST_USER_DATA = '/tmp/newworld-filetransfer-test'
+
+interface MockApi {
+  baseUrl: string
+  calls: string[]
+  uploadBodies: Buffer[]
+  close: () => Promise<void>
+}
+
 let tmpDir: string
+let api: MockApi | null = null
 
-describe('P0-06: FileTransferManager.uploadToIM', () => {
-  beforeEach(() => {
-    ;(FileTransferManager as unknown as { instance: FileTransferManager | null }).instance = null
-    ;(IMConfigStore as unknown as { instance: IMConfigStore | null }).instance = null
-    if (fs.existsSync(TEST_USER_DATA)) {
-      fs.rmSync(TEST_USER_DATA, { recursive: true, force: true })
+async function bodyOf(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) chunks.push(Buffer.from(chunk))
+  return Buffer.concat(chunks)
+}
+
+function json(res: ServerResponse, value: unknown, status = 200): void {
+  res.writeHead(status, { 'Content-Type': 'application/json' })
+  res.end(JSON.stringify(value))
+}
+
+async function startMockApi(
+  override?: (pathname: string, req: IncomingMessage, body: Buffer, res: ServerResponse) => boolean,
+): Promise<MockApi> {
+  const calls: string[] = []
+  const uploadBodies: Buffer[] = []
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    calls.push(`${req.method} ${url.pathname}`)
+    const body = await bodyOf(req)
+    if (override?.(url.pathname, req, body, res)) return
+    if (req.headers['content-type']?.includes('multipart/form-data')) uploadBodies.push(body)
+
+    if (url.pathname.startsWith('/bot') && url.pathname.endsWith('/sendDocument')) {
+      json(res, {
+        ok: true,
+        result: { message_id: 42, document: { file_id: 'telegram-file' } },
+      })
+      return
     }
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-filetransfer-'))
+    if (url.pathname === '/channels/ch-1/messages') {
+      json(res, { id: 'discord-message', attachments: [{ id: 'discord-file' }] })
+      return
+    }
+    if (url.pathname === '/files.getUploadURLExternal') {
+      json(res, {
+        ok: true,
+        upload_url: `${api!.baseUrl}/slack-upload/file-1`,
+        file_id: 'slack-file',
+      })
+      return
+    }
+    if (url.pathname === '/slack-upload/file-1') {
+      res.writeHead(200)
+      res.end('ok')
+      return
+    }
+    if (url.pathname === '/files.completeUploadExternal') {
+      json(res, { ok: true, files: [{ id: 'slack-file' }] })
+      return
+    }
+    if (url.pathname === '/open-apis/auth/v3/tenant_access_token/internal') {
+      json(res, { code: 0, tenant_access_token: 'feishu-minted-token', expire: 7200 })
+      return
+    }
+    if (url.pathname === '/open-apis/im/v1/files') {
+      json(res, { code: 0, data: { file_key: 'feishu-file' } })
+      return
+    }
+    if (url.pathname === '/open-apis/im/v1/messages') {
+      json(res, { code: 0, data: { message_id: 'feishu-message' } })
+      return
+    }
+    if (url.pathname === '/gettoken') {
+      json(res, { errcode: 0, access_token: 'dingtalk-minted-token' })
+      return
+    }
+    if (url.pathname === '/media/upload') {
+      json(res, { errcode: 0, media_id: 'dingtalk-file' })
+      return
+    }
+    if (url.pathname === '/topapi/message/corpconversation/asyncsend_v2') {
+      json(res, { errcode: 0, task_id: 314 })
+      return
+    }
+    if (url.pathname === '/cgi-bin/gettoken') {
+      json(res, { errcode: 0, access_token: 'wecom-minted-token' })
+      return
+    }
+    if (url.pathname === '/cgi-bin/media/upload') {
+      json(res, { errcode: 0, media_id: 'wecom-file' })
+      return
+    }
+    if (url.pathname === '/cgi-bin/message/send') {
+      json(res, { errcode: 0, msgid: 'wecom-message' })
+      return
+    }
+    json(res, { error: `unhandled ${req.method} ${url.pathname}` }, 404)
   })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('mock server failed to bind')
+  api = {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    calls,
+    uploadBodies,
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve())
+      server.closeAllConnections()
+    }),
+  }
+  return api
+}
 
-  it('singleton returns same instance', () => {
-    const a = FileTransferManager.getInstance()
-    const b = FileTransferManager.getInstance()
-    expect(a).toBe(b)
-  })
+beforeEach(() => {
+  ;(FileTransferManager as unknown as { instance: FileTransferManager | null }).instance = null
+  ;(IMConfigStore as unknown as { instance: IMConfigStore | null }).instance = null
+  if (fs.existsSync(TEST_USER_DATA)) fs.rmSync(TEST_USER_DATA, { recursive: true, force: true })
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-filetransfer-'))
+})
 
-  it('不支持的平台 → ok=false + error', async () => {
-    const mgr = FileTransferManager.getInstance()
-    const fp = path.join(tmpDir, 'a.txt')
-    fs.writeFileSync(fp, 'hello')
-    const r = await mgr.uploadToIM({
-      platform: 'im-feishu-NOT-A-REAL-PLATFORM' as any,
-      filePath: fp,
-      channelId: 'ch-1',
-      targetUserId: 'u-1',
-    })
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('unsupported platform')
-  })
+afterEach(async () => {
+  await api?.close()
+  api = null
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+})
 
-  it('文件不存在 → ok=false + error', async () => {
-    const mgr = FileTransferManager.getInstance()
-    const r = await mgr.uploadToIM({
+describe('FileTransferManager 真实 IM 上传', () => {
+  it('Telegram 发送 multipart 文件并返回平台 id', async () => {
+    api = await startMockApi()
+    const filePath = path.join(tmpDir, 'tiny.txt')
+    fs.writeFileSync(filePath, 'hello')
+    const result = await FileTransferManager.getInstance().uploadToIM({
       platform: 'im-telegram',
-      filePath: path.join(tmpDir, 'nope.txt'),
-      channelId: 'ch-1',
-      targetUserId: 'u-1',
-    })
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('file not found')
-  })
-
-  it('目录而非文件 → ok=false + not a file', async () => {
-    const mgr = FileTransferManager.getInstance()
-    const r = await mgr.uploadToIM({
-      platform: 'im-telegram',
-      filePath: tmpDir,
-      channelId: 'ch-1',
-      targetUserId: 'u-1',
-    })
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('not a file')
-  })
-
-  it('小文件 + 有 accessToken → ok=true + 模拟 messageId/fileId', async () => {
-    const mgr = FileTransferManager.getInstance()
-    const fp = path.join(tmpDir, 'tiny.txt')
-    fs.writeFileSync(fp, 'hello')
-    const r = await mgr.uploadToIM({
-      platform: 'im-telegram',
-      filePath: fp,
-      channelId: 'ch-1',
-      targetUserId: 'u-1',
+      filePath,
+      channelId: 'chat-1',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
       accessToken: 'test-token',
     })
-    expect(r.ok).toBe(true)
-    expect(r.messageId).toMatch(/^mock-msg-/)
-    expect(r.fileId).toMatch(/^mock-file-/)
-    expect(r.fileSize).toBe(5)
+
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      stub: false,
+      fileSize: 5,
+      messageId: '42',
+      fileId: 'telegram-file',
+    })
+    expect(api.calls).toContain('POST /bottest-token/sendDocument')
+    expect(api.uploadBodies[0].includes(Buffer.from('hello'))).toBe(true)
   })
 
-  it('无 accessToken 但 IMConfigStore 有 botToken → ok=true', async () => {
+  it('Discord、Slack、飞书、钉钉、企业微信均走真实平台接口', async () => {
+    api = await startMockApi()
+    const filePath = path.join(tmpDir, 'report.txt')
+    fs.writeFileSync(filePath, 'report')
+    const mgr = FileTransferManager.getInstance()
+
+    await expect(mgr.uploadToIM({
+      platform: 'im-discord',
+      filePath,
+      channelId: 'ch-1',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'discord-token',
+    })).resolves.toMatchObject({
+      ok: true,
+      messageId: 'discord-message',
+      fileId: 'discord-file',
+      stub: false,
+    })
+    await expect(mgr.uploadToIM({
+      platform: 'im-slack',
+      filePath,
+      channelId: 'C123',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'slack-token',
+    })).resolves.toMatchObject({ ok: true, fileId: 'slack-file', stub: false })
+
     const store = IMConfigStore.getInstance()
-    store.set('im-telegram', { botToken: 'bot-from-store', enabled: true })
-    const mgr = FileTransferManager.getInstance()
-    const fp = path.join(tmpDir, 'b.txt')
-    fs.writeFileSync(fp, 'data')
-    const r = await mgr.uploadToIM({
-      platform: 'im-telegram',
-      filePath: fp,
-      channelId: 'ch-1',
-      targetUserId: 'u-1',
+    store.set('im-feishu', { appId: 'app', appSecret: 'secret', enabled: true })
+    store.set('im-dingtalk', { appKey: 'key', appSecret: 'secret', agentId: '1', enabled: true })
+    store.set('im-wechat-work', { corpId: 'corp', corpSecret: 'secret', agentId: '2', enabled: true })
+
+    await expect(mgr.uploadToIM({
+      platform: 'im-feishu',
+      filePath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })).resolves.toMatchObject({
+      ok: true,
+      fileId: 'feishu-file',
+      messageId: 'feishu-message',
+      stub: false,
     })
-    expect(r.ok).toBe(true)
+    await expect(mgr.uploadToIM({
+      platform: 'im-dingtalk',
+      filePath,
+      channelId: '',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+    })).resolves.toMatchObject({
+      ok: true,
+      fileId: 'dingtalk-file',
+      messageId: '314',
+      stub: false,
+    })
+    await expect(mgr.uploadToIM({
+      platform: 'im-wechat-work',
+      filePath,
+      channelId: '',
+      targetUserId: 'user-2',
+      apiBaseUrl: api.baseUrl,
+    })).resolves.toMatchObject({
+      ok: true,
+      fileId: 'wecom-file',
+      messageId: 'wecom-message',
+      stub: false,
+    })
+
+    expect(api.calls).toContain('POST /open-apis/auth/v3/tenant_access_token/internal')
+    expect(api.calls).toContain('GET /gettoken')
+    expect(api.calls).toContain('GET /cgi-bin/gettoken')
+    expect(api.calls).toContain('POST /topapi/message/corpconversation/asyncsend_v2')
+    expect(api.calls).toContain('POST /cgi-bin/message/send')
+    expect(api.calls.filter(call => call === 'POST /open-apis/auth/v3/tenant_access_token/internal'))
+      .toHaveLength(1)
   })
 
-  it('accessToken 和 IMConfigStore 都没有 → ok=false + no access token', async () => {
-    const mgr = FileTransferManager.getInstance()
-    const fp = path.join(tmpDir, 'c.txt')
-    fs.writeFileSync(fp, 'data')
-    const r = await mgr.uploadToIM({
+  it('平台没有凭据时明确失败，不伪造成功', async () => {
+    api = await startMockApi()
+    const filePath = path.join(tmpDir, 'a.txt')
+    fs.writeFileSync(filePath, 'hello')
+    const result = await FileTransferManager.getInstance().uploadToIM({
       platform: 'im-telegram',
-      filePath: fp,
-      channelId: 'ch-1',
-      targetUserId: 'u-1',
+      filePath,
+      channelId: 'chat-1',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
     })
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('no access token')
+
+    expect(result).toMatchObject({ ok: false, stub: false })
+    expect(result.error).toContain('no access token')
   })
 
-  it('超过 50MB 限制 → ok=false + too large(用 60MB 文件测 Telegram)', async () => {
+  it('文件不存在、目录和体积超限都在联网前拒绝', async () => {
     const mgr = FileTransferManager.getInstance()
-    const fp = path.join(tmpDir, 'big.bin')
-    // 60MB = 60 * 1024 * 1024 bytes
-    const big = Buffer.alloc(60 * 1024 * 1024, 0)
-    fs.writeFileSync(fp, big)
-    const r = await mgr.uploadToIM({
+    const missing = await mgr.uploadToIM({
       platform: 'im-telegram',
-      filePath: fp,
-      channelId: 'ch-1',
-      targetUserId: 'u-1',
-      accessToken: 't',
-    })
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('too large')
-  })
-
-  it('onProgress 回调被调用', async () => {
-    const mgr = FileTransferManager.getInstance()
-    const fp = path.join(tmpDir, 'p.txt')
-    fs.writeFileSync(fp, 'progress')
-    const progress: number[] = []
-    const r = await mgr.uploadToIM({
-      platform: 'im-telegram',
-      filePath: fp,
+      filePath: path.join(tmpDir, 'nope.txt'),
       channelId: 'ch',
       targetUserId: 'u',
-      accessToken: 't',
-      onProgress: (p) => progress.push(p),
     })
-    expect(r.ok).toBe(true)
-    expect(progress.length).toBeGreaterThan(0)
+    expect(missing.error).toContain('file not found')
+
+    const directory = await mgr.uploadToIM({
+      platform: 'im-telegram',
+      filePath: tmpDir,
+      channelId: 'ch',
+      targetUserId: 'u',
+    })
+    expect(directory.error).toContain('not a file')
+
+    const filePath = path.join(tmpDir, 'big.bin')
+    fs.writeFileSync(filePath, 'x')
+    forcedFileSizes.set(path.resolve(filePath), 51 * 1024 * 1024)
+    try {
+      const tooLarge = await mgr.uploadToIM({
+        platform: 'im-telegram',
+        filePath,
+        channelId: 'ch',
+        targetUserId: 'u',
+        accessToken: 'token',
+      })
+      expect(tooLarge.error).toContain('too large')
+    } finally {
+      forcedFileSizes.delete(path.resolve(filePath))
+    }
+  })
+
+  it('进度由真实阶段驱动，最终为 100', async () => {
+    api = await startMockApi()
+    const filePath = path.join(tmpDir, 'p.txt')
+    fs.writeFileSync(filePath, 'progress')
+    const progress: number[] = []
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-telegram',
+      filePath,
+      channelId: 'chat',
+      targetUserId: 'user',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'token',
+      onProgress: percent => progress.push(percent),
+    })
+
+    expect(result.ok).toBe(true)
+    expect(progress[0]).toBe(1)
+    expect(progress).toContain(80)
     expect(progress[progress.length - 1]).toBe(100)
   })
 
-  it('durationMs 反映耗时', async () => {
-    const mgr = FileTransferManager.getInstance()
-    const fp = path.join(tmpDir, 'd.txt')
-    fs.writeFileSync(fp, 'data')
-    const r = await mgr.uploadToIM({
-      platform: 'im-telegram',
-      filePath: fp,
-      channelId: 'ch',
-      targetUserId: 'u',
-      accessToken: 't',
+  it('网络 5xx 会重试，恢复后返回真实 id', async () => {
+    let attempts = 0
+    api = await startMockApi((pathname, req, _body, res) => {
+      if (pathname === '/bottoken/sendDocument' && req.method === 'POST') {
+        if (attempts++ === 0) {
+          json(res, { ok: false }, 503)
+          return true
+        }
+      }
+      return false
     })
-    expect(r.durationMs).toBeGreaterThanOrEqual(0)
+    const filePath = path.join(tmpDir, 'retry.txt')
+    fs.writeFileSync(filePath, 'retry')
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-telegram',
+      filePath,
+      channelId: 'chat',
+      targetUserId: 'user',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'token',
+    })
+    expect(result).toMatchObject({ ok: true, messageId: '42', stub: false })
+    expect(attempts).toBeGreaterThanOrEqual(2)
+  })
+
+  it('过期租户 token 自动刷新并加密回写配置', async () => {
+    api = await startMockApi()
+    const filePath = path.join(tmpDir, 'refresh.txt')
+    fs.writeFileSync(filePath, 'refresh')
+    const store = IMConfigStore.getInstance()
+    store.set('im-feishu', {
+      appId: 'app',
+      appSecret: 'secret',
+      accessToken: 'stale-token',
+      accessTokenExpiresAt: Date.now() - 1,
+      enabled: true,
+    })
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-feishu',
+      filePath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })
+
+    expect(result, result.error).toMatchObject({ ok: true, stub: false })
+    expect(api.calls).toContain('POST /open-apis/auth/v3/tenant_access_token/internal')
+    const refreshed = store.get('im-feishu')
+    expect(refreshed?.accessToken).toBe('feishu-minted-token')
+    expect(refreshed?.accessTokenExpiresAt).toBeGreaterThan(Date.now())
+  })
+
+  it('飞书 200 + 鉴权错误码 → 刷新 token 后重试成功', async () => {
+    let uploadAttempts = 0
+    api = await startMockApi((pathname, req, _body, res) => {
+      if (pathname === '/open-apis/im/v1/files' && req.method === 'POST' && uploadAttempts++ === 0) {
+        json(res, { code: 99991663, msg: 'Invalid access token' })
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'feishu-refresh.txt')
+    fs.writeFileSync(filePath, 'refresh')
+    const store = IMConfigStore.getInstance()
+    store.set('im-feishu', {
+      appId: 'app',
+      appSecret: 'app-secret',
+      accessToken: 'stale-feishu-token',
+      accessTokenExpiresAt: Date.now() + 60 * 60 * 1000,
+      enabled: true,
+    })
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-feishu',
+      filePath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })
+
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      messageId: 'feishu-message',
+      fileId: 'feishu-file',
+      stub: false,
+    })
+    expect(uploadAttempts).toBe(2)
+    expect(api.calls.filter(call => call === 'POST /open-apis/auth/v3/tenant_access_token/internal'))
+      .toHaveLength(1)
+    expect(store.get('im-feishu')?.accessToken).toBe('feishu-minted-token')
+  })
+
+  it('钉钉 HTTP 401 → 刷新 token 后重试成功', async () => {
+    let uploadAttempts = 0
+    api = await startMockApi((pathname, req, _body, res) => {
+      if (pathname === '/media/upload' && req.method === 'POST' && uploadAttempts++ === 0) {
+        json(res, { errcode: 40014, errmsg: 'unauthorized' }, 401)
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'dingtalk-refresh.txt')
+    fs.writeFileSync(filePath, 'refresh')
+    const store = IMConfigStore.getInstance()
+    store.set('im-dingtalk', {
+      appKey: 'key',
+      appSecret: 'app-secret',
+      agentId: 'agent-1',
+      accessToken: 'stale-dingtalk-token',
+      accessTokenExpiresAt: Date.now() + 60 * 60 * 1000,
+      enabled: true,
+    })
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-dingtalk',
+      filePath,
+      channelId: '',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+    })
+
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      messageId: '314',
+      fileId: 'dingtalk-file',
+      stub: false,
+    })
+    expect(uploadAttempts).toBe(2)
+    expect(api.calls.filter(call => call === 'GET /gettoken')).toHaveLength(1)
+    expect(store.get('im-dingtalk')?.accessToken).toBe('dingtalk-minted-token')
+  })
+
+  it('企业微信 200 + 42001 → 发送阶段刷新 token 后重试成功', async () => {
+    let sendAttempts = 0
+    api = await startMockApi((pathname, req, _body, res) => {
+      if (pathname === '/cgi-bin/message/send' && req.method === 'POST' && sendAttempts++ === 0) {
+        json(res, { errcode: 42001, errmsg: 'access_token expired' })
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'wecom-refresh.txt')
+    fs.writeFileSync(filePath, 'refresh')
+    const store = IMConfigStore.getInstance()
+    store.set('im-wechat-work', {
+      corpId: 'corp',
+      corpSecret: 'corp-secret',
+      agentId: 'agent-2',
+      accessToken: 'stale-wecom-token',
+      accessTokenExpiresAt: Date.now() + 60 * 60 * 1000,
+      enabled: true,
+    })
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-wechat-work',
+      filePath,
+      channelId: '',
+      targetUserId: 'user-2',
+      apiBaseUrl: api.baseUrl,
+    })
+
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      messageId: 'wecom-message',
+      fileId: 'wecom-file',
+      stub: false,
+    })
+    expect(sendAttempts).toBe(2)
+    expect(api.calls.filter(call => call === 'GET /cgi-bin/gettoken')).toHaveLength(1)
+    expect(store.get('im-wechat-work')?.accessToken).toBe('wecom-minted-token')
+  })
+
+  it('刷新后仍鉴权失败时只重试一次，不进入循环', async () => {
+    let uploadAttempts = 0
+    api = await startMockApi((pathname, req, _body, res) => {
+      if (pathname === '/media/upload' && req.method === 'POST') {
+        uploadAttempts++
+        json(res, { errcode: 40014, errmsg: 'invalid access token' })
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'dingtalk-loop.txt')
+    fs.writeFileSync(filePath, 'refresh')
+    IMConfigStore.getInstance().set('im-dingtalk', {
+      appKey: 'key',
+      appSecret: 'app-secret',
+      accessToken: 'stale-dingtalk-token',
+      accessTokenExpiresAt: Date.now() + 60 * 60 * 1000,
+      enabled: true,
+    })
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-dingtalk',
+      filePath,
+      channelId: '',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+    })
+
+    expect(result).toMatchObject({ ok: false, stub: false })
+    expect(result.error).toContain('invalid access token')
+    expect(uploadAttempts).toBe(2)
+    expect(api.calls.filter(call => call === 'GET /gettoken')).toHaveLength(1)
+  })
+
+  it('显式 accessToken 失败时不会暗中替换调用方凭据', async () => {
+    api = await startMockApi((pathname, req, _body, res) => {
+      if (pathname === '/media/upload' && req.method === 'POST') {
+        json(res, { errcode: 40014, errmsg: 'invalid access token' })
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'explicit-token.txt')
+    fs.writeFileSync(filePath, 'explicit')
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-dingtalk',
+      filePath,
+      channelId: '',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'caller-token',
+    })
+
+    expect(result).toMatchObject({ ok: false, stub: false })
+    expect(api.calls).not.toContain('GET /gettoken')
   })
 })
 
-describe('P0-06: FileTransferManager 平台限制', () => {
-  it('getMaxFileSize: 6 个平台各不相同', () => {
+describe('FileTransferManager 平台限制', () => {
+  it('6 个平台的体积上限保持显式', () => {
     const mgr = FileTransferManager.getInstance()
     expect(mgr.getMaxFileSize('im-feishu')).toBe(30 * 1024 * 1024)
     expect(mgr.getMaxFileSize('im-dingtalk')).toBe(20 * 1024 * 1024)
@@ -193,11 +599,7 @@ describe('P0-06: FileTransferManager 平台限制', () => {
     expect(mgr.getMaxFileSize('im-discord')).toBe(25 * 1024 * 1024)
   })
 
-  it('listSupportedPlatforms: 6 个', () => {
-    const mgr = FileTransferManager.getInstance()
-    const list = mgr.listSupportedPlatforms()
-    expect(list.length).toBe(6)
-    expect(list).toContain('im-feishu')
-    expect(list).toContain('im-discord')
+  it('支持平台列表为 6 个', () => {
+    expect(FileTransferManager.getInstance().listSupportedPlatforms()).toHaveLength(6)
   })
 })
