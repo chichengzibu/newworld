@@ -30,6 +30,7 @@ import type { AgentDispatchResult } from './AgentDispatchCoordinator';
 export type { AgentDispatchResult };
 import { TaskPipelineCoordinator } from './TaskPipelineCoordinator';
 import { GoalModeCoordinator } from './GoalModeCoordinator';
+import { UserMessageCoordinator } from './UserMessageCoordinator';
 import type { TrialResult, TrialTask } from '../learning/SkillTrial';
 import { SelfLearner } from '../learning/SelfLearner';
 import { isProviderReadyForRequest } from '../llm/providerCredentials';
@@ -123,6 +124,12 @@ export class ChatManager {
     getExecutionMode: () => this.getExecutionMode(),
     broadcastMessage: (conversationId, message) => this.broadcastMessage(conversationId, message),
     broadcastConversationUpdate: (conversationId) => this.broadcastConversationUpdate(conversationId),
+  });
+
+  /** 用户消息放置协调器（P1-10 拆出；依赖面 = ChatConfig + 广播回调，承载故障转移幂等重试契约） */
+  private readonly userMessages = new UserMessageCoordinator({
+    getConfig: () => this.config,
+    broadcastMessage: (conversationId, message) => this.broadcastMessage(conversationId, message),
   });
 
   private constructor() {
@@ -964,11 +971,11 @@ export class ChatManager {
   }
 
   /**
-   * 放置用户消息并承载故障转移幂等重试契约。
+   * 放置用户消息并承载故障转移幂等重试契约(薄委托;放置编排已拆出 UserMessageCoordinator,P1-10)。
    *
-   * clientMessageId 首次出现时直接作为消息 id（渲染层复用其本地临时消息 id，
-   * 广播即可原地命中）；若该 id 已存在且是用户消息，则本次是重试：原地更新
-   * 模型字段、清理其后的 assistant 错误残留，绝不向持久化会话再追加一条用户
+   * clientMessageId 首次出现时直接作为消息 id(渲染层复用其本地临时消息 id,
+   * 广播即可原地命中);若该 id 已存在且是用户消息,则本次是重试:原地更新
+   * 模型字段、清理其后的 assistant 错误残留,绝不向持久化会话再追加一条用户
    * 消息——否则故障转移重试会在落盘历史里制造重复消息。
    */
   private placeUserMessage(
@@ -980,44 +987,7 @@ export class ChatManager {
     /** 用户消息附加元数据（截图问答带 capturedAt；普通聊天省略） */
     metadata?: ChatMessage['metadata'],
   ): ChatMessage {
-    const clientId = typeof clientMessageId === 'string' ? clientMessageId.trim() : '';
-    const existing = clientId ? this.config.getMessage(conversationId, clientId) : undefined;
-    if (existing && existing.role === 'user') {
-      const updates: Partial<ChatMessage> = {};
-      if (providerId !== undefined) updates.providerId = providerId;
-      if (modelId !== undefined) updates.modelId = modelId;
-      const updated = this.config.updateMessage(conversationId, existing.id, updates) ?? existing;
-      this.removeFailedAssistantTail(conversationId, existing.id);
-      this.broadcastMessage(conversationId, updated);
-      return updated;
-    }
-
-    const userMessage: ChatMessage = {
-      id: clientId || `user_${Date.now()}`,
-      role: 'user',
-      content,
-      timestamp: Date.now(),
-      status: 'sent',
-      providerId,
-      modelId,
-      ...(metadata ? { metadata } : {}),
-    };
-    this.config.addMessage(conversationId, userMessage);
-    this.broadcastMessage(conversationId, userMessage);
-    return userMessage;
-  }
-
-  /** 故障转移重试清理：只移除用户消息之后 status 为 'error' 的 assistant 消息，正常历史不动。 */
-  private removeFailedAssistantTail(conversationId: string, userMessageId: string): void {
-    const conv = this.config.getConversation(conversationId);
-    if (!conv) return;
-    const userIdx = conv.messages.findIndex(m => m.id === userMessageId);
-    if (userIdx === -1) return;
-    for (const msg of conv.messages.slice(userIdx + 1)) {
-      if (msg.role === 'assistant' && msg.status === 'error') {
-        this.config.removeMessage(conversationId, msg.id);
-      }
-    }
+    return this.userMessages.placeUserMessage(conversationId, content, providerId, modelId, clientMessageId, metadata);
   }
 
   /**
