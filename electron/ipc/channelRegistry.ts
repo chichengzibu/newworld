@@ -13,7 +13,8 @@
  *     execution(2)/channel-config(4)/git(4)(后四者 inc-126),
  *     plugin(6)/schedule(6)/channel-webhook(6)/model(6)(后四者 inc-127),
  *     models(10)/window(10)/file(9)/permissions(11)(后四者 inc-128),
- *     app(4)/config(3)/dialog(3)/backup(7)/demo(6)(inc-129);其余域按此模式继续增量迁移。
+ *     app(4)/config(3)/dialog(3)/backup(7)/demo(6)(inc-129),
+ *     channel(7)/im-permission(5)(inc-130);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -35,7 +36,7 @@ import type { UserProfileStats } from '../hermes/UserProfile'
 import type { SkillAcceptance } from '../learning/AcceptanceLog'
 import type { SkillProposal } from '../learning/SelfLearner'
 import type { LlmConfig, LlmResponse } from '../llm/types'
-import type { RouteRule } from '../channel/ChannelTypes'
+import type { RouteRule, ChannelKind } from '../channel/ChannelTypes'
 import type { CrashReportData } from '../insight/CrashReport'
 import type { GatewayStatus } from '../openclaw/OpenClawGateway'
 import type { OpenClawAuditLogEntry } from '../types/openclaw'
@@ -52,6 +53,9 @@ import type { OfficeTemplateCatalogView, OfficeTemplateCatalogEntry } from '../a
 import type { OfficeRenderTheme } from '../agent/artifacts/officeTemplates'
 import type { ExecutionMode } from '../task/TaskExecutionMode'
 import type { IMConfig } from '../channel/IMConfigStore'
+import type { ChannelHealth } from '../contracts/types'
+import type { StoredMessage } from '../channel/IMMessageStore'
+import type { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
 import type { PluginRecord } from '../plugin/PluginTypes'
@@ -1364,7 +1368,7 @@ void fileSchemaKeysMatchChannelKeys
 
 /**
  * permissions 域通道清单:权限集 CRUD(模板、规则、激活态)。
- * 与 permission 域(单数,IM 通道用户授权 grant/revoke,在 channel.ts、未迁移)
+ * 与 permission 域(单数,IM 通道用户授权 grant/revoke,在 channel.ts、inc-130 已迁移)
  * 是两套完全不同的东西(见 ipc/permissions.ts 文件头注释)。
  */
 export const permissionsChannels = {
@@ -1708,3 +1712,143 @@ type DemoSchemaKeysMatchChannelKeys = [keyof DemoChannelSchemas] extends [DemoCh
   : false
 const demoSchemaKeysMatchChannelKeys: DemoSchemaKeysMatchChannelKeys = true
 void demoSchemaKeysMatchChannelKeys
+
+/** channel 域通道清单:IM 通道能力面(列表/健康/发送/消息/入站状态) */
+export const channelChannels = {
+  list: 'channel:list',
+  health: 'channel:health',
+  pollerStatus: 'channel:poller-status',
+  messageStats: 'channel:message-stats',
+  messageHistory: 'channel:message-history',
+  send: 'channel:send',
+  inboundStatus: 'channel:inbound-status',
+} as const
+
+export type ChannelChannelKey = keyof typeof channelChannels
+
+/**
+ * channel:list 的 data:ChannelMetadata 与真实健康检查的现场投影
+ * (handler 拼装,name 取 displayName,healthError 仅在健康检查出错时出现)。
+ */
+export type ChannelListItemView = {
+  id: string
+  name: string
+  kind: ChannelKind
+  enabled: boolean
+  healthy: boolean
+  healthError?: string
+}
+
+/** channel:health 的 data:ChannelHealth + 回显 channelId */
+export type ChannelHealthView = ChannelHealth & { channelId: string }
+
+/** channel:message-stats 的 data:与 IMMessageStore.getStats() 返回形状一致(handler 不传参,即今日统计) */
+export type ChannelMessageStatsView = {
+  total: number
+  byChannel: Record<string, { in: number; out: number; total: number }>
+  sinceMs: number
+}
+
+/**
+ * channel:poller-status / channel:inbound-status 的 data:领域层函数返回类型
+ * 是匿名内联类型,用 ReturnType 钉住单一真源(inbound-status 的值含各免公网
+ * 通道的回调子状态与消息计数)。
+ */
+export type TelegramPollerStatusView = ReturnType<typeof getTelegramPollerStatus>
+export type ChannelInboundStatusView = ReturnType<typeof getInboundStatus>
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。list 的健康检查并行 +
+ * 8s 截止(不可达端点不拖死 UI);send 的请求 replyToId 字段已声明但 handler
+ * 不消费(如实记录),data 只回真实已发送的 channelId/to、不编造平台
+ * messageId;message-history 的 handler 只向 query 传 channelId/limit
+ * (direction/sinceMs 不经边界)。
+ */
+export interface ChannelChannelSchemas {
+  list: {
+    request: never
+    response: ChannelListItemView[]
+  }
+  health: {
+    request: string
+    response: ChannelHealthView
+  }
+  pollerStatus: {
+    request: never
+    response: TelegramPollerStatusView
+  }
+  messageStats: {
+    request: never
+    response: ChannelMessageStatsView
+  }
+  messageHistory: {
+    request: { channelId?: string; limit?: number } | undefined
+    response: StoredMessage[]
+  }
+  send: {
+    request: { channelId: string; to: string; text?: string; replyToId?: string }
+    response: { channelId: string; to: string }
+  }
+  inboundStatus: {
+    request: never
+    response: ChannelInboundStatusView
+  }
+}
+
+type ChannelSchemaKeysMatchChannelKeys = [keyof ChannelChannelSchemas] extends [ChannelChannelKey]
+  ? ([ChannelChannelKey] extends [keyof ChannelChannelSchemas] ? true : false)
+  : false
+const channelSchemaKeysMatchChannelKeys: ChannelSchemaKeysMatchChannelKeys = true
+void channelSchemaKeysMatchChannelKeys
+
+/**
+ * im-permission 域通道清单:IM 用户授权(permission: 单数)。与 permissions
+ * 域(复数,permissions.ts,agent 权限集 CRUD)是完全不同的两套东西——
+ * 这里管「某个 IM 用户能不能用 bot」。
+ */
+export const imPermissionChannels = {
+  list: 'permission:list',
+  grant: 'permission:grant',
+  revoke: 'permission:revoke',
+  export: 'permission:export',
+  import: 'permission:import',
+} as const
+
+export type ImPermissionChannelKey = keyof typeof imPermissionChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。grant/revoke 的 channelKind 是 wire 字符串,
+ * 领域层真签名是 (channelKind: ChannelKind, userId),handler 的 as any 转换
+ * 是 IPC 层放宽;两通道对缺参失败关闭。list 的 data 是 UI 行投影(id 为
+ * channel:userId 拼接、scope 即 channelKind)。export 的 data 是 JSON 字符串
+ * (handler 有防御性 '{}' 兜底,领域层 exportToJson 真实存在);import 的响应
+ * 与 importFromJson 真签名一致(handler 的 as any 是 IPC 层放宽)。
+ */
+export interface ImPermissionChannelSchemas {
+  list: {
+    request: never
+    response: Array<{ id: string; subject: string; scope: string }>
+  }
+  grant: {
+    request: { channelKind: string; userId: string }
+    response: void
+  }
+  revoke: {
+    request: { channelKind: string; userId: string }
+    response: { revoked: boolean }
+  }
+  export: {
+    request: never
+    response: string
+  }
+  import: {
+    request: { json: string; mode?: 'merge' | 'replace' }
+    response: { imported: number; skipped: number }
+  }
+}
+
+type ImPermissionSchemaKeysMatchChannelKeys = [keyof ImPermissionChannelSchemas] extends [ImPermissionChannelKey]
+  ? ([ImPermissionChannelKey] extends [keyof ImPermissionChannelSchemas] ? true : false)
+  : false
+const imPermissionSchemaKeysMatchChannelKeys: ImPermissionSchemaKeysMatchChannelKeys = true
+void imPermissionSchemaKeysMatchChannelKeys

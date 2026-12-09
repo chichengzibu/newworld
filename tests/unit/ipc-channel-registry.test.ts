@@ -1,6 +1,6 @@
 /**
  * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
- * 共 26 域,inc-129,P1-10)。
+ * 共 28 域,inc-130,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -213,7 +213,23 @@ const domains = [
     prefixes: ['d5', 'd5-demo', 'd1-demo', 'd2-prime-demo', 'd3-demo', 'a5-demo'],
     src: readFileSync(join(root, 'electron/ipc/demo.ts'), 'utf8'),
   },
-]
+  {
+    // channel.ts 同文件承载 im-permission 域(permission: 单数),两域各自登记、各自核对
+    name: 'channel',
+    mapName: 'channelChannels',
+    channels: channelChannels,
+    expectedCount: 7,
+    src: readFileSync(join(root, 'electron/ipc/channel.ts'), 'utf8'),
+  },
+  {
+    // im-permission:wire 前缀是 permission:(单数),与 permissions 域(复数,permissions.ts)是两套东西
+    name: 'im-permission',
+    mapName: 'imPermissionChannels',
+    channels: imPermissionChannels,
+    expectedCount: 5,
+    prefixes: ['permission'],
+    src: readFileSync(join(root, 'electron/ipc/channel.ts'), 'utf8'),
+  },]
 
 describe('IPC channel registry(多域三方一致性)', () => {
   for (const domain of domains) {
