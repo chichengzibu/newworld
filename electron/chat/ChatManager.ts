@@ -32,6 +32,7 @@ import { GoalModeCoordinator } from './GoalModeCoordinator';
 import { UserMessageCoordinator } from './UserMessageCoordinator';
 import { ScreenshotQACoordinator } from './ScreenshotQACoordinator';
 import { ModeGateCoordinator } from './ModeGateCoordinator';
+import { ResumeCoordinator } from './ResumeCoordinator';
 import type { TrialResult, TrialTask } from '../learning/SkillTrial';
 import { SelfLearner } from '../learning/SelfLearner';
 import { AcceptanceLog } from '../learning/AcceptanceLog';
@@ -54,8 +55,6 @@ export class ChatManager {
    * 这里按会话登记当前 run,stopGeneration 一并中止父 run 及其所有子任务。
    */
   private agentAborts: Map<string, Set<{ runId: string; abort: () => boolean }>> = new Map();
-  // 正在恢复中的 checkpoint runId：同步加锁，防止并发 continueGeneration 重复恢复同一 checkpoint
-  private inFlightResumeRunIds = new Set<string>();
   /** 确认门协调器（P1-10 拆出；依赖仅 log）—— 工具级确认 + 执行计划确认 + 相关广播 */
   private readonly confirmation = new ConfirmationCoordinator({ log: this.log });
 
@@ -142,6 +141,22 @@ export class ChatManager {
   private readonly modeGate = new ModeGateCoordinator({
     getRegisteredAgent: () => this.registeredAgent,
     getModelManager: () => this.modelManager,
+    log: this.log,
+  });
+
+  /** 恢复入口协调器（P1-10 拆出；依赖面 = ChatConfig getter + run 中止句柄表 + 门控/恢复/学习协调器 + 派发/发送/广播回调 + 日志） */
+  private readonly resume = new ResumeCoordinator({
+    getConfig: () => this.config,
+    agentAborts: this.agentAborts,
+    modeGate: this.modeGate,
+    recovery: this.recovery,
+    learning: this.learning,
+    dispatchToAgent: (conversationId, content, contextKind, suppressedSkills, restoreRunId) =>
+      this.dispatchToAgent(conversationId, content, contextKind, suppressedSkills, restoreRunId),
+    sendMessage: (conversationId, content, providerId, modelId) =>
+      this.sendMessage(conversationId, content, providerId, modelId),
+    broadcastMessage: (conversationId, message) => this.broadcastMessage(conversationId, message),
+    broadcastConversationUpdate: (conversationId) => this.broadcastConversationUpdate(conversationId),
     log: this.log,
   });
 
@@ -767,73 +782,12 @@ export class ChatManager {
     return this.streaming.streamModelResponse(conversationId, messageId, providerId, modelId, messages, settings);
   }
 
+  /**
+   * 继续上次未完成的执行（薄委托；恢复入口编排已拆出 ResumeCoordinator,P1-10）。
+   * checkpoint 续跑走 agent 派发(restoreRunId),无 checkpoint 时回落旧管道 sendMessage。
+   */
   public async continueGeneration(conversationId: string): Promise<void> {
-    const conv = this.config.getConversation(conversationId);
-    if (!conv) throw new Error('会话不存在');
-    if ((this.agentAborts.get(conversationId)?.size ?? 0) > 0) {
-      throw new Error('当前会话仍在执行，不能重复恢复');
-    }
-
-    const recoverable = this.shouldUseAgentLoop()
-      ? this.recovery.findLatestRecoverable(conversationId)
-      : null;
-    if (recoverable) {
-      if (this.recovery.isRunLive(recoverable.runId)) {
-        throw new Error('该 checkpoint 仍由活跃任务持有，不能重复恢复');
-      }
-      if (this.inFlightResumeRunIds.has(recoverable.runId)) {
-        throw new Error('该 checkpoint 正在恢复中，不能重复恢复');
-      }
-      // 在任何 await 之前同步加锁，防止双击等并发调用重复恢复同一 checkpoint
-      this.inFlightResumeRunIds.add(recoverable.runId);
-      try {
-        const content = '继续上次未完成的执行';
-        const userMessage: ChatMessage = {
-          id: `user_resume_${Date.now()}`,
-          role: 'user',
-          content,
-          timestamp: Date.now(),
-          status: 'sent',
-          providerId: conv.providerId,
-          modelId: conv.modelId,
-        };
-        this.config.addMessage(conversationId, userMessage);
-        this.broadcastMessage(conversationId, userMessage);
-
-        const result = await this.dispatchToAgent(
-          conversationId,
-          content,
-          'ui',
-          [],
-          recoverable.runId,
-        );
-        if (!result.handled) {
-          this.log.warn(`[ChatManager] checkpoint ${recoverable.runId} 续跑失败: ${result.reason ?? 'unknown'}`);
-          return;
-        }
-
-        this.learning.recordAgentOutcome(conversationId, content, result);
-        try {
-          if (result.messageId) {
-            AcceptanceLog.getInstance().registerRun({
-              conversationId,
-              messageId: result.messageId,
-              skills: result.appliedSkills ?? [],
-              category: this.learning.normalizeTaskCategory(content),
-              ts: Date.now(),
-            });
-          }
-        } catch (e) {
-          this.log.warn('[ChatManager] checkpoint 续跑接受度登记失败(不阻塞)', e);
-        }
-        this.broadcastConversationUpdate(conversationId);
-        return;
-      } finally {
-        this.inFlightResumeRunIds.delete(recoverable.runId);
-      }
-    }
-
-    await this.sendMessage(conversationId, '请继续', conv.providerId, conv.modelId);
+    return this.resume.continueGeneration(conversationId);
   }
 
   // ============ 事件广播方法 ============
