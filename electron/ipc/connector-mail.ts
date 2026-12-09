@@ -1,5 +1,5 @@
 /**
- * IPC 域：邮箱查看（connector:email:list / read，inc-66）
+ * IPC 域：邮箱查看（connector:email:list / read / search，inc-66 / inc-67）
  *
  * 【承载】渲染端邮箱查看器的收件箱列举与单封读取。复用 EmailConnector 的
  * 只读纪律：BODY.PEEK 不置 \Seen；未配置账号时维持「邮件未接入」显式失败，
@@ -33,6 +33,24 @@ export function registerConnectorMailIpc(ctx: IpcContext): void {
       return { success: true, data: result.data }
     } catch (error) {
       ctx.log.error('connector:email:list 失败', error)
+      return { success: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  })
+
+  // inc-67 邮箱搜索：复用 search_messages 只读纪律（IMAP UID SEARCH，不置已读）；
+  // 条件语义校验全在连接器层（至少一个条件、类型失败关闭），本层只做透传与 limit 钳制。
+  ipcMain.handle('connector:email:search', async (_: unknown, args?: { from?: unknown; subject?: unknown; since?: unknown; unseen?: unknown; limit?: unknown }) => {
+    try {
+      const intentArgs: Record<string, unknown> = { limit: toListLimit(args?.limit) }
+      if (typeof args?.from === 'string') intentArgs.from = args.from
+      if (typeof args?.subject === 'string') intentArgs.subject = args.subject
+      if (typeof args?.since === 'string') intentArgs.since = args.since
+      if (args?.unseen === true) intentArgs.unseen = true
+      const result = await email.execute({ verb: 'search_messages', args: intentArgs }, {})
+      if (!result.ok) return { success: false, error: result.error ?? '搜索邮件失败' }
+      return { success: true, data: result.data }
+    } catch (error) {
+      ctx.log.error('connector:email:search 失败', error)
       return { success: false, error: error instanceof Error ? error.message : String(error) }
     }
   })

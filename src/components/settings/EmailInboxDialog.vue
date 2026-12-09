@@ -17,6 +17,37 @@
         <span v-if="mailboxLabel" class="email-inbox__mailbox">{{ mailboxLabel }}</span>
       </div>
 
+      <!-- inc-67 搜索栏：IMAP UID SEARCH 只读（不置已读）；条件语义校验在连接器层 -->
+      <div class="email-inbox__search">
+        <el-input
+          v-model="searchForm.from"
+          size="small"
+          :placeholder="t('settings.emailInboxSearchFrom')"
+          data-testid="email-inbox-search-from"
+        />
+        <el-input
+          v-model="searchForm.subject"
+          size="small"
+          :placeholder="t('settings.emailInboxSearchSubject')"
+          data-testid="email-inbox-search-subject"
+        />
+        <el-input
+          v-model="searchForm.since"
+          size="small"
+          :placeholder="t('settings.emailInboxSearchSince')"
+          data-testid="email-inbox-search-since"
+        />
+        <el-checkbox v-model="searchForm.unseen" data-testid="email-inbox-search-unseen">
+          {{ t('settings.emailInboxSearchUnseen') }}
+        </el-checkbox>
+        <el-button size="small" type="primary" data-testid="email-inbox-search-submit" :loading="listLoading" @click="runSearch">
+          {{ t('settings.emailInboxSearchSubmit') }}
+        </el-button>
+        <el-button v-if="searchActive" size="small" data-testid="email-inbox-back" @click="backToList">
+          {{ t('settings.emailInboxBack') }}
+        </el-button>
+      </div>
+
       <el-alert
         v-if="listError"
         type="error"
@@ -31,7 +62,7 @@
         <div class="email-inbox__list" data-testid="email-inbox-list">
           <el-skeleton v-if="listLoading && messages.length === 0" :rows="6" animated />
           <p v-else-if="messages.length === 0" class="email-inbox__empty" data-testid="email-inbox-empty">
-            {{ t('settings.emailInboxEmpty') }}
+            {{ searchActive ? t('settings.emailInboxSearchEmpty') : t('settings.emailInboxEmpty') }}
           </p>
           <button
             v-for="m in messages"
@@ -97,7 +128,8 @@
  * New World - 邮箱收件箱查看对话框（inc-66）
  *
  * 【承载】设置页邮箱面板的「收件箱」入口：列举最近邮件、读取单封正文。
- * 只读：复用 connector:email:list / read（BODY.PEEK 不置已读），无发送/删除。
+ * 只读：复用 connector:email:list / read / search（BODY.PEEK 不置已读，搜索走
+ * IMAP UID SEARCH），无发送/删除。
  *
  * 【安全】read 返回的 html 是原始 HTML 正文 —— 渲染前必须经
  * EMAIL_SANITIZE_CONFIG 消毒（src/utils/sanitize.ts：禁脚本/表单/图片与
@@ -105,7 +137,7 @@
  * 宁失版式不执行。链接经 <a> 钩子 target=_blank 交系统浏览器，
  * 页内导航由 navigationGuard 拦截。
  */
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
 import { Refresh } from '@element-plus/icons-vue'
@@ -147,6 +179,44 @@ async function loadList(): Promise<void> {
   } finally {
     listLoading.value = false
   }
+}
+
+/** inc-67 搜索表单与结果态（searchActive 决定空态文案与「回收件箱」按钮显隐） */
+const searchForm = reactive({ from: '', subject: '', unseen: false, since: '' })
+const searchActive = ref(false)
+
+async function runSearch(): Promise<void> {
+  listLoading.value = true
+  listError.value = ''
+  try {
+    const result = await window.electronAPI.connectorEmail.search({
+      ...(searchForm.from.trim() ? { from: searchForm.from.trim() } : {}),
+      ...(searchForm.subject.trim() ? { subject: searchForm.subject.trim() } : {}),
+      ...(searchForm.since.trim() ? { since: searchForm.since.trim() } : {}),
+      ...(searchForm.unseen ? { unseen: true } : {}),
+      limit: 20,
+    })
+    if (result.success && result.data) {
+      mailboxLabel.value = result.data.mailbox
+      messages.value = result.data.messages
+      searchActive.value = true
+    } else {
+      listError.value = result.error ?? t('settings.emailInboxLoadFailed')
+    }
+  } catch (error) {
+    listError.value = error instanceof Error ? error.message : t('settings.emailInboxLoadFailed')
+  } finally {
+    listLoading.value = false
+  }
+}
+
+function backToList(): void {
+  searchActive.value = false
+  searchForm.from = ''
+  searchForm.subject = ''
+  searchForm.unseen = false
+  searchForm.since = ''
+  void loadList()
 }
 
 async function selectMessage(m: EmailInboxMessage): Promise<void> {
@@ -196,6 +266,17 @@ function formatSize(bytes: number): string {
     display: flex;
     align-items: center;
     gap: 12px;
+  }
+
+  &__search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+
+    .el-input {
+      width: 150px;
+    }
   }
 
   &__mailbox {

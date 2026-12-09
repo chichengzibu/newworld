@@ -1165,6 +1165,8 @@ export interface NWElectronAPI {
     list: (input?: { limit?: number }) => Promise<IpcResponse<{ mailbox: string; messages: EmailInboxMessage[] }>>
     /** inc-66 邮箱查看：单封读取（只读；html 渲染前必须消毒） */
     read: (input: { uid: string }) => Promise<IpcResponse<EmailMessageDetail>>
+    /** inc-67 邮箱搜索：IMAP UID SEARCH 只读（from/subject/unseen/since 至少一个） */
+    search: (input: { from?: string; subject?: string; unseen?: boolean; since?: string; limit?: number }) => Promise<IpcResponse<{ mailbox: string; messages: EmailInboxMessage[] }>>
   }
 
   connectorWebDav: {

@@ -47,6 +47,10 @@ function installApi(overrides: { list?: unknown; read?: Record<string, unknown> 
           ],
         },
       }),
+      search: vi.fn().mockResolvedValue({
+        success: true,
+        data: { mailbox: 'INBOX', messages: [{ uid: '301', subject: 're: project', from: 'c@x', date: '2026-12-02' }] },
+      }),
       read: vi.fn().mockImplementation(async (input: { uid: string }) => {
         const msg = input.uid === '201' ? HTML_MESSAGE : TEXT_MESSAGE
         return { success: true, data: msg }
@@ -82,6 +86,18 @@ function mountDialog() {
         'el-icon': { template: '<i><slot /></i>' },
         'el-alert': { props: ['title', 'type'], template: '<div class="alert-stub" :data-type="type">{{ title }}</div>' },
         'el-button': { props: ['loading'], template: '<button v-on="$attrs"><slot /></button>' },
+        'el-input': {
+          props: ['modelValue', 'placeholder'],
+          emits: ['update:modelValue'],
+          template: '<input class="input-stub" :value="modelValue" @input="onInput" />',
+          methods: { onInput(e) { this.$emit('update:modelValue', e.target.value) } },
+        },
+        'el-checkbox': {
+          props: ['modelValue'],
+          emits: ['update:modelValue'],
+          template: '<label class="checkbox-stub"><input type="checkbox" :checked="modelValue" @change="onChange" /><slot /></label>',
+          methods: { onChange(e) { this.$emit('update:modelValue', e.target.checked) } },
+        },
       },
     },
   })
@@ -157,6 +173,52 @@ describe('EmailInboxDialog（inc-66）', () => {
     await wrapper.find('[data-testid="email-inbox-item-201"]').trigger('click')
     await settle()
     expect(wrapper.find('[data-testid="email-inbox-detail-error"]').text()).toContain('UID 不存在')
+  })
+
+  it('搜索：无条件提交只带 limit，结果替换列表并出现「回收件箱」', async () => {
+    const api = installApi()
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('[data-testid="email-inbox-search-submit"]').trigger('click')
+    await settle()
+    expect(api.connectorEmail.search).toHaveBeenCalledWith({ limit: 20 })
+    expect(wrapper.find('[data-testid="email-inbox-list"]').text()).toContain('re: project')
+    expect(wrapper.find('[data-testid="email-inbox-back"]').exists()).toBe(true)
+  })
+
+  it('搜索：发件人条件经 trim 后透传', async () => {
+    const api = installApi()
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('.input-stub').setValue('  c@x  ')
+    await wrapper.find('[data-testid="email-inbox-search-submit"]').trigger('click')
+    await settle()
+    expect(api.connectorEmail.search).toHaveBeenCalledWith({ from: 'c@x', limit: 20 })
+  })
+
+  it('搜索失败：如实展示错误', async () => {
+    installApi()
+    const api = (window as any).electronAPI
+    api.connectorEmail.search.mockResolvedValue({ success: false, error: 'search_messages 需要至少一个条件（from / subject / unseen / since）' })
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('[data-testid="email-inbox-search-submit"]').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-testid="email-inbox-list-error"]').text()).toContain('至少一个条件')
+  })
+
+  it('回收件箱：清空条件并重新加载列表', async () => {
+    const api = installApi()
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('[data-testid="email-inbox-search-submit"]').trigger('click')
+    await settle()
+    api.connectorEmail.list.mockClear()
+    await wrapper.find('[data-testid="email-inbox-back"]').trigger('click')
+    await settle()
+    expect(api.connectorEmail.list).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="email-inbox-back"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="email-inbox-list"]').text()).toContain('富文本邮件')
   })
 
   it('htmlTruncated：如实警示截断', async () => {

@@ -44,6 +44,9 @@ describe('connector:email:list / read IPC（inc-66）', () => {
         { uid: '101', subject: 's1', from: 'a@x', date: '2026-12-01' },
       ]),
       fetchRaw: vi.fn(async () => HTML_RAW),
+      searchMessages: vi.fn(async () => [
+        { uid: '301', subject: 're: project', from: 'c@x', date: '2026-12-02' },
+      ]),
       close: vi.fn(),
     }
   }
@@ -131,5 +134,49 @@ describe('connector:email:list / read IPC（inc-66）', () => {
     const got = await invoke('connector:email:read', { uid: '101' }) as { success: boolean; error?: string }
     expect(got.success).toBe(false)
     expect(got.error).toContain('邮件未接入')
+  })
+
+  // ===== inc-67 搜索 =====
+
+  it('search 已配置：回匹配摘要，criteria 透传，会话关闭', async () => {
+    const session = fakeSession()
+    imapMocks.connect.mockResolvedValue(session)
+    const { invoke } = register()
+    await configure(invoke)
+    const got = await invoke('connector:email:search', { from: 'project', limit: 5 }) as {
+      success: boolean
+      data: { mailbox: string; messages: Array<{ uid: string }> }
+    }
+    expect(got.success).toBe(true)
+    expect(got.data.messages[0].uid).toBe('301')
+    expect(session.searchMessages).toHaveBeenCalledWith({ from: 'project' }, 5)
+    expect(session.close).toHaveBeenCalled()
+  })
+
+  it('search 无条件：连接器如实拒绝「至少一个条件」', async () => {
+    const session = fakeSession()
+    imapMocks.connect.mockResolvedValue(session)
+    const { invoke } = register()
+    await configure(invoke)
+    const got = await invoke('connector:email:search', { limit: 10 }) as { success: boolean; error?: string }
+    expect(got.success).toBe(false)
+    expect(got.error).toContain('至少一个条件')
+  })
+
+  it('search 未配置：显式失败「邮件未接入」，不建立连接', async () => {
+    const { invoke } = register()
+    const got = await invoke('connector:email:search', { from: 'x' }) as { success: boolean; error?: string }
+    expect(got.success).toBe(false)
+    expect(got.error).toContain('邮件未接入')
+    expect(imapMocks.connect).not.toHaveBeenCalled()
+  })
+
+  it('search 连接失败：如实回错', async () => {
+    imapMocks.connect.mockRejectedValue(new Error('ETIMEDOUT'))
+    const { invoke } = register()
+    await configure(invoke)
+    const got = await invoke('connector:email:search', { subject: '周报' }) as { success: boolean; error?: string }
+    expect(got.success).toBe(false)
+    expect(got.error).toContain('ETIMEDOUT')
   })
 })

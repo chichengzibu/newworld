@@ -160,6 +160,12 @@ export const connectorEmail = {
       html?: string
       htmlTruncated?: boolean
     }>> => ipcRenderer.invoke(IpcChannels.CONNECTOR_EMAIL_READ, input),
+
+    // inc-67 邮箱搜索：IMAP UID SEARCH 只读（from/subject/unseen/since 至少一个，语义校验在连接器层）
+    search: (input: { from?: string; subject?: string; unseen?: boolean; since?: string; limit?: number }): Promise<IpcResponse<{
+      mailbox: string
+      messages: Array<{ uid: string; subject: string; from: string; date: string }>
+    }>> => ipcRenderer.invoke(IpcChannels.CONNECTOR_EMAIL_SEARCH, input),
 };
 
 // ========== 连接器配置（inc-45 云盘 WebDAV 只读；get 回脱敏视图，save 口令只写主进程） ==========
