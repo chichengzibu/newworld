@@ -8,7 +8,7 @@
  * 模式增量迁移,不一次性硬搬。
  *
  * 【v1 边界(如实)】
- *   · 只覆盖 insight 域(12 个通道);其余域的迁移是后续包的事。
+ *   · 只覆盖 insight 域(13 个通道);其余域的迁移是后续包的事。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -23,6 +23,7 @@ import type { FailureAttributionResult } from '../insight/FailureAttribution'
 import type { MetricsExportFile } from '../insight/MetricsExport'
 import type { RunAnomaliesResult, RunTrendsResult } from '../insight/RunTrends'
 import type { RunBreakdownResult } from '../insight/RunBreakdown'
+import type { BudgetForecastResult } from '../insight/BudgetForecast'
 import type { TrendAlertsView, TrendAlertThresholds } from '../insight/TrendAlerts'
 import type { UserProfileStats } from '../hermes/UserProfile'
 
@@ -35,6 +36,7 @@ export const insightChannels = {
   agentRunsTrends: 'insight:agent-runs:trends',
   agentRunsAnomalies: 'insight:agent-runs:anomalies',
   agentRunsBreakdown: 'insight:agent-runs:breakdown',
+  budgetForecast: 'insight:agent-runs:budget-forecast',
   export: 'insight:export',
   attribution: 'insight:agent-runs:attribution',
   userProfile: 'insight:agent-runs:user-profile',
@@ -85,6 +87,10 @@ export interface InsightChannelSchemas {
   agentRunsBreakdown: {
     request: { dimension?: string; days?: number; top?: number }
     response: RunBreakdownResult
+  }
+  budgetForecast: {
+    request: { days?: number }
+    response: BudgetForecastResult
   }
   export: {
     request: { format?: 'json' | 'csv'; days?: number }

@@ -458,6 +458,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:新增 11 例(media-assets 7:GIF 魔数/LSD 宽高/截断/零尺寸/真实加载/拒绝文案;office-artifact-image 4:IA12 document GIF 失败关闭不落半成品、IG1 pptx .gif 部件字节与 content type、IG2 xlsx .gif 部件与 exceljs 回读、IG3 同表 PNG+GIF 混合各按格式落部件);定向 2 文件 41 passed;主进程 tsc / vue-tsc / ESLint 全绿;全量 4702 passed / 0 failed;冒烟 32/0。
 
+- **预算预测 v1(inc-72)**:P1-6「预算预测」落地 —— 新增 `electron/insight/BudgetForecast.ts` 纯函数:按模型聚合账本样本的每 run 成本/token 证据(avg/p95 最近秩/平均 token),与趋势同窗口口径(本地日界,默认 14 天);样本资格如实:只取窗口内有模型归属、已终态(success/failed)且定价已知(costStatus=known)的 run,cancelled/unknown 用量口径不确定不计入,未定价与无归属分别计数(unpricedRuns/unattributedRuns);样本低于 5 次的模型不产出条目、排除数计入 excludedRuns 不静默;置信度分档 low<10 / medium<30 / high>=30(high 与 DEFAULT_SAMPLE_GATE 对齐)。链路:AgentRunMetrics.getBudgetForecast → `insight:agent-runs:budget-forecast`(channelRegistry schema 契约 + preload 消费者 + electron-api.d.ts 视图类型)→ 观测看板新增「预算预测」段(6 列网格、样本口径与排除计数、限制说明如实展示)。仅展示参考,不参与模型选型,不宣传成自适应智能路由。
+
+- 验证:新增 budget-forecast 8 例(空账本/样本资格/模型键口径/窗口与 days 钳制/门槛排除/置信度分档/avg-p95-token 计算/排序确定性),IPC 契约守卫 5 例通过;ESLint / 主进程 tsc / vue-tsc 全绿;全量 398 文件 4710 passed / 0 failed / 31 skipped(约 416 秒),构建通过;通道数守卫同步 12→13;冒烟 32/0(298 IPC handler,+1 budget-forecast 通道)。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。

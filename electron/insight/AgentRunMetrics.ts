@@ -29,6 +29,7 @@ import {
 import { buildMetricsExport, EXPORT_TREND_DAYS, type MetricsExportFile } from './MetricsExport'
 import { attributeFailures, type FailureAttributionResult } from './FailureAttribution'
 import { buildRunBreakdown, type RunBreakdownResult } from './RunBreakdown'
+import { buildBudgetForecast, type BudgetForecastResult } from './BudgetForecast'
 import { categoryOf } from './toolCategories'
 
 const SCHEMA_VERSION = 1
@@ -492,6 +493,11 @@ export class AgentRunMetrics {
   /** P1-9 多维下钻：按维度分桶聚合（纯函数实现见 RunBreakdown；与趋势同窗口口径）。 */
   public getBreakdown(options: { dimension?: unknown; days?: unknown; now?: unknown; top?: unknown } = {}): RunBreakdownResult {
     return buildRunBreakdown(this.runs, options)
+  }
+
+  /** P1-6 预算预测：按模型聚合账本样本的每 run 成本/token 证据（纯函数实现见 BudgetForecast；仅展示，不参与选型）。 */
+  public getBudgetForecast(options: { days?: unknown; now?: unknown } = {}): BudgetForecastResult {
+    return buildBudgetForecast(this.runs, options)
   }
 
   private summarize(runs: AgentRunRecord[]): AgentRunMetricsSummary {

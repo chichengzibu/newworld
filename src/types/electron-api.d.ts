@@ -520,6 +520,34 @@ export interface RunBreakdownResultView {
   limitations: string[]
 }
 
+export interface BudgetForecastEntryView {
+  /** Model key (same convention as RunBreakdown's model dimension: provider/model or model) */
+  key: string
+  samples: number
+  /** Average cost per run (USD) */
+  avgCostUsd: number
+  /** p95 of per-run cost (nearest-rank) */
+  p95CostUsd: number
+  /** Average total tokens per run */
+  avgTotalTokens: number
+  confidence: 'low' | 'medium' | 'high'
+}
+
+export interface BudgetForecastResultView {
+  days: number
+  windowStart: number
+  windowEnd: number
+  /** Sample threshold; models below this threshold produce no entries */
+  minSamples: number
+  entries: BudgetForecastEntryView[]
+  attributedRuns: number
+  pricedRuns: number
+  unpricedRuns: number
+  unattributedRuns: number
+  excludedRuns: number
+  limitations: string[]
+}
+
 export interface MetricsExportResult {
   format: 'json' | 'csv'
   filename: string
@@ -800,6 +828,8 @@ export interface NWElectronAPI {
     agentRunsAnomalies: (payload?: { filter?: AgentRunAnomalyFilter | string; limit?: number }) => Promise<IpcResponse<AgentRunAnomaliesResult>>
     /** 【P1-9】多维下钻：按维度分桶聚合（与趋势同窗口，top 截断如实标注） */
     agentRunsBreakdown: (payload?: { dimension?: string; days?: number; top?: number }) => Promise<IpcResponse<RunBreakdownResultView>>
+    /** 【P1-6】Budget forecast: per-model cost/token evidence aggregated from ledger samples (display only, not used for selection) */
+    agentRunsBudgetForecast: (payload?: { days?: number }) => Promise<IpcResponse<BudgetForecastResultView>>
     /** 【P1-9】指标导出：JSON 快照或 CSV 明细 */
     exportMetrics: (payload?: { format?: 'json' | 'csv'; days?: number }) => Promise<IpcResponse<MetricsExportResult>>
     /** 【P1】失败归因：失败 run 的规则化主归因类别（相关性证据） */

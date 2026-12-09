@@ -13,6 +13,7 @@ import { Download, Refresh } from '@element-plus/icons-vue'
 import type {
   AgentRunAnomaliesResult,
   AgentRunRecordView,
+  BudgetForecastResultView,
   FailureAttributionResult,
   RunBreakdownResultView,
   RunTrendsResult,
@@ -108,6 +109,11 @@ const loadingBreakdown = ref(true)
 const breakdownFailed = ref(false)
 const breakdownDimension = ref<string>('model')
 
+/** 【P1-6 预算预测】按模型的成本/token 样本聚合;失败/样本不足时如实标注 */
+const forecast = ref<BudgetForecastResultView | null>(null)
+const loadingForecast = ref(true)
+const forecastFailed = ref(false)
+
 // 视图变化(加载/配置保存/开关切换)时同步编辑草稿
 watch(alerts, (view) => {
   thresholdForm.value = view?.thresholds ? toThresholdForm(view.thresholds) : null
@@ -136,6 +142,17 @@ const maxAttributionCount = computed(() => {
 
 function categoryLabel(category: string): string {
   return CATEGORY_LABELS[category] ?? category
+}
+
+/** 【P1-6 预算预测】置信度分档文案(门槛:low<10 / medium<30 / high>=30) */
+const CONFIDENCE_LABELS: Record<string, string> = {
+  low: '低',
+  medium: '中',
+  high: '高',
+}
+
+function confidenceLabel(level: string): string {
+  return CONFIDENCE_LABELS[level] ?? level
 }
 
 function attributionBarWidth(count: number): string {
@@ -305,6 +322,28 @@ function selectBreakdownDimension(key: string): void {
   void refreshBreakdown()
 }
 
+/** 【P1-6 预算预测】拉取按模型的成本样本;窗口与趋势一致(14 天) */
+async function refreshForecast(): Promise<void> {
+  loadingForecast.value = true
+  try {
+    const result = await window.electronAPI?.insight?.agentRunsBudgetForecast?.({ days: 14 })
+    if (result?.success) {
+      forecast.value = result.data ?? null
+      forecastFailed.value = false
+    } else {
+      forecast.value = null
+      forecastFailed.value = true
+      if (result) console.warn('[Insights] 预算预测加载失败:', result.error)
+    }
+  } catch (error) {
+    forecast.value = null
+    forecastFailed.value = true
+    console.warn('[Insights] 预算预测加载异常:', error)
+  } finally {
+    loadingForecast.value = false
+  }
+}
+
 async function refreshAttribution(): Promise<void> {
   loadingAttribution.value = true
   try {
@@ -469,6 +508,7 @@ async function handleExport(format: 'json' | 'csv'): Promise<void> {
 function refreshAll(): void {
   void refreshTrends()
   void refreshBreakdown()
+  void refreshForecast()
   void refreshAnomalies()
   void refreshAttribution()
   void refreshAlerts()
@@ -672,6 +712,46 @@ onMounted(refreshAll)
           当前窗口终态样本不足（门槛 {{ breakdown.sampleGate }}），分桶比率仅供参考。
         </p>
         <p v-for="note in breakdown.limitations" :key="note" class="insights-note insights-note--dim">
+          {{ note }}
+        </p>
+      </template>
+    </div>
+
+    <div class="insights-section">
+      <div class="insights-section__header">
+        <span>预算预测</span>
+      </div>
+      <div v-if="loadingForecast" class="insights-empty">加载中…</div>
+      <div v-else-if="forecastFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div v-else-if="!forecast || forecast.entries.length === 0" class="insights-empty">
+        最近 {{ forecast?.days ?? 14 }} 天暂无定价已知的完成 run，无法给出预测
+      </div>
+      <template v-else>
+        <div class="insights-breakdown">
+          <div class="insights-breakdown__row insights-breakdown__row--head insights-breakdown__row--forecast">
+            <span class="insights-breakdown__key">模型</span>
+            <span>样本</span>
+            <span>平均成本</span>
+            <span>p95 成本</span>
+            <span>平均 token</span>
+            <span>置信度</span>
+          </div>
+          <div v-for="entry in forecast.entries" :key="entry.key" class="insights-breakdown__row insights-breakdown__row--forecast">
+            <span class="insights-breakdown__key" :title="entry.key">{{ entry.key }}</span>
+            <span>{{ entry.samples }}</span>
+            <span>{{ fmtMoney(entry.avgCostUsd) }}</span>
+            <span>{{ fmtMoney(entry.p95CostUsd) }}</span>
+            <span>{{ entry.avgTotalTokens }}</span>
+            <span>{{ confidenceLabel(entry.confidence) }}</span>
+          </div>
+        </div>
+        <p v-if="forecast.excludedRuns > 0" class="insights-note insights-note--dim">
+          有 {{ forecast.excludedRuns }} 个样本的模型运行不足 {{ forecast.minSamples }} 次，未产出预测条目。
+        </p>
+        <p class="insights-note insights-note--dim">
+          样本口径：定价已知 {{ forecast.pricedRuns }} 次（另有未定价 {{ forecast.unpricedRuns }} 次、无模型归属 {{ forecast.unattributedRuns }} 次）。
+        </p>
+        <p v-for="note in forecast.limitations" :key="note" class="insights-note insights-note--dim">
           {{ note }}
         </p>
       </template>
@@ -1342,6 +1422,11 @@ onMounted(refreshAll)
   color: var(--el-text-color-secondary);
   font-size: 11px;
   border-bottom: 1px solid var(--el-border-color-light);
+}
+
+/* 【P1-6 预算预测】6 列网格:模型/样本/平均成本/p95 成本/平均 token/置信度 */
+.insights-breakdown__row--forecast {
+  grid-template-columns: minmax(0, 1.6fr) repeat(5, minmax(0, 1fr));
 }
 
 .insights-breakdown__key {

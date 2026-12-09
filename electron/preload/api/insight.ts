@@ -54,6 +54,10 @@ export const insight = {
     agentRunsBreakdown: (payload?: { dimension?: string; days?: number; top?: number }): Promise<IpcResponse<any>> =>
       ipcRenderer.invoke(IpcChannels.INSIGHT_AGENT_RUNS_BREAKDOWN, payload ?? {}),
 
+    /** 【P1-6】预算预测：按模型聚合账本样本的每 run 成本/token 证据（仅展示，不参与选型） */
+    agentRunsBudgetForecast: (payload?: { days?: number }): Promise<IpcResponse<any>> =>
+      ipcRenderer.invoke(IpcChannels.INSIGHT_AGENT_RUNS_BUDGET_FORECAST, payload ?? {}),
+
     /** 【P1-9】指标导出：JSON 快照或 CSV 明细，渲染层触发下载 */
     exportMetrics: (payload?: { format?: 'json' | 'csv'; days?: number }): Promise<IpcResponse<any>> =>
       ipcRenderer.invoke(IpcChannels.INSIGHT_EXPORT, payload ?? {}),
