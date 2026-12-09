@@ -22,6 +22,10 @@ export interface AutoCreatorInput {
   triggerPhrase: string
   steps: string
   skillName?: string
+  /** 【inc-90】可选描述（如 LLM 语义归纳，来自 D5）；未提供或消毒后无效时回落 triggerPhrase */
+  description?: string
+  /** 【inc-90】可选触发词列表；未提供或消毒后为空时回落 triggerPhrase 切分 */
+  triggers?: string[]
 }
 
 /**
@@ -44,8 +48,10 @@ export class AutoCreator {
   async createSkill(input: AutoCreatorInput): Promise<SkillDraft> {
     const id = randomUUID().slice(0, 8)
     const name = input.skillName ?? this.slugify(input.triggerPhrase)
-    const description = input.triggerPhrase
-    const triggers = input.triggerPhrase.split(/[,，;；]/).map(t => t.trim()).filter(Boolean)
+    // 【inc-90】可选元数据（LLM 语义归纳等）：提供且消毒后有效才用，否则回落触发短语推导（现行为）。
+    const description = this.sanitizeDescription(input.description) ?? input.triggerPhrase
+    const triggers = this.sanitizeTriggers(input.triggers)
+      ?? input.triggerPhrase.split(/[,，;；]/).map(t => t.trim()).filter(Boolean)
 
     const content = this.renderTemplate(name, description, triggers, input.steps)
 
@@ -118,6 +124,33 @@ export class AutoCreator {
       '(draft-only: 内容由 AutoCreator 根据当前输入渲染。请核对动作、预期结果和失败检查后再启用；该草稿尚未经过可执行链路验证。)',
       '',
     ].join('\n')
+  }
+
+  /**
+   * 【inc-90】描述消毒：空白/换行折叠为单空格（frontmatter 单行），截断 160 字；
+   * 非字符串或空返回 null（调用方回落 triggerPhrase）。
+   */
+  private sanitizeDescription(value: unknown): string | null {
+    if (typeof value !== 'string') return null
+    const collapsed = value.replace(/\s+/g, ' ').trim()
+    if (!collapsed) return null
+    return collapsed.slice(0, 160)
+  }
+
+  /**
+   * 【inc-90】触发词消毒：去掉引号/换行/反斜杠（模板以双引号内嵌），每条截断 60 字、
+   * 去重、最多 6 条；非数组或消毒后为空返回 null（调用方回落 triggerPhrase 切分）。
+   */
+  private sanitizeTriggers(value: unknown): string[] | null {
+    if (!Array.isArray(value)) return null
+    const cleaned: string[] = []
+    for (const item of value) {
+      if (typeof item !== 'string') continue
+      const t = item.replace(/[\r\n"\\]/g, '').trim().slice(0, 60)
+      if (t && !cleaned.includes(t)) cleaned.push(t)
+      if (cleaned.length >= 6) break
+    }
+    return cleaned.length > 0 ? cleaned : null
   }
 
   private slugify(text: string): string {

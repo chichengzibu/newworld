@@ -84,3 +84,46 @@ describe('AutoCreator draft validation (inc-78)', () => {
     expect(revalidated.errors).toEqual([])
   })
 })
+
+describe('AutoCreator 可选元数据 (inc-90)', () => {
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'newworld-autocreator-meta-'))
+    mocks.skillsDir = root
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('承接消毒后的描述与触发词并进入 frontmatter 与正文', async () => {
+    const creator = AutoCreator.getInstance()
+    const draft = await creator.createSkill({
+      triggerPhrase: '打开设置，保存配置',
+      steps: '1. 打开设置页\n2. 点击保存',
+      description: '  从设置页\n保存客户配置  ',
+      triggers: [' 打开设置 ', '保存配置', '打开设置', '', 42, 'x'.repeat(80)] as unknown as string[],
+    })
+
+    expect(draft.description).toBe('从设置页 保存客户配置')
+    expect(draft.triggers).toEqual(['打开设置', '保存配置', 'x'.repeat(60)])
+    expect(draft.content).toContain('description: 从设置页 保存客户配置')
+    expect(draft.content).toContain('- "打开设置"')
+    expect(draft.validation.valid).toBe(true)
+  })
+
+  it('元数据无效或为空时回落触发短语推导（现行为零回归）', async () => {
+    const creator = AutoCreator.getInstance()
+    const draft = await creator.createSkill({
+      triggerPhrase: '打开设置，保存配置',
+      steps: '1. 打开设置页',
+      description: '   ',
+      triggers: ['  ', 7, null] as unknown as string[],
+    })
+
+    expect(draft.description).toBe('打开设置，保存配置')
+    expect(draft.triggers).toEqual(['打开设置', '保存配置'])
+  })
+})

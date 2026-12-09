@@ -116,4 +116,34 @@ describe('D5 recording draft integration', () => {
     expect(mocks.sign).toHaveBeenCalledWith(result.skillName, content)
     expect(mocks.record).toHaveBeenCalledTimes(1)
   })
+
+  it('adopts LLM-structured draft metadata and falls back on invalid output', async () => {
+    mocks.complete.mockResolvedValue({
+      ok: true,
+      model: 'test-model',
+      durationMs: 10,
+      content: '```json\n{"description": "从客户设置页保存配置", "triggers": ["打开客户设置", "保存客户配置"], "steps": "1. 打开客户设置页\\n2. 点击保存设置\\n3. 核对保存结果"}\n```',
+    })
+    const result = await runD5({
+      triggerPhrase: '打开客户设置并保存',
+      description: '从设置页保存客户配置',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.llmDraftMetadata).toBe(true)
+    expect(result.warning).toContain('LLM 归纳')
+    const content = readFileSync(result.draftPath!, 'utf-8')
+    expect(content).toContain('description: 从客户设置页保存配置')
+    expect(content).toContain('- "打开客户设置"')
+    expect(content).toContain('点击保存设置')
+
+    // 无效 JSON 输出 → 回落基础文本，不标注元数据来源
+    mocks.complete.mockResolvedValue({ ok: true, model: 'test-model', durationMs: 10, content: 'not json at all' })
+    const fallback = await runD5({ triggerPhrase: '打开客户设置并保存' })
+    expect(fallback.ok).toBe(true)
+    expect(fallback.llmDraftMetadata).toBe(false)
+    const fallbackContent = readFileSync(fallback.draftPath!, 'utf-8')
+    expect(fallbackContent).toContain('用户填写的描述')
+    expect(fallbackContent).not.toContain('description: 从客户设置页保存配置')
+  })
 })

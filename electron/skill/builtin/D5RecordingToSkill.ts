@@ -37,6 +37,8 @@ export interface D5Result {
   durationMs?: number
   /** inc-78: 落盘/签名前对最终内容(含 Hermes 关联记忆)的结构验证结果 */
   draftValidation?: DraftValidationResult
+  /** 【inc-90】描述与触发短语是否来自 LLM 结构化归纳（诚实来源标注） */
+  llmDraftMetadata?: boolean
   warning?: string
   error?: string
 }
@@ -91,7 +93,7 @@ export async function runD5(input: D5Input): Promise<D5Result> {
       log.warn('D5: 动作时间线读取失败,仅用关键帧生成草稿', e)
     }
 
-    const stepsText = await synthesizeStepsWithLlm(
+    const synthesis = await synthesizeDraftWithLlm(
       input,
       analysis.observations,
       recording.frames.length,
@@ -102,7 +104,9 @@ export async function runD5(input: D5Input): Promise<D5Result> {
 
     const draft = await creator.createSkill({
       triggerPhrase: input.triggerPhrase,
-      steps: stepsText,
+      steps: synthesis.stepsText,
+      description: synthesis.description,
+      triggers: synthesis.triggers,
     })
 
     draft.content += hermes.importContext(input.triggerPhrase)
@@ -132,9 +136,11 @@ export async function runD5(input: D5Input): Promise<D5Result> {
       durationMs: recording.durationMs,
       actionCount: timeline.actions.length,
       draftValidation,
+      llmDraftMetadata: synthesis.fromLlm,
       warning:
         '仅生成 SKILL.md 草稿，未注册可执行技能。已融合关键帧视觉观察与系统审计动作时间线' +
-        `(${timeline.actions.length} 个动作)；审计外的手动操作未被捕获，请审阅步骤并补齐可验证动作后再启用。`,
+        `(${timeline.actions.length} 个动作)；审计外的手动操作未被捕获，请审阅步骤并补齐可验证动作后再启用。` +
+        (synthesis.fromLlm ? '描述与触发短语由 LLM 归纳，请重点核对。' : ''),
     }
   } catch (e) {
     log.error('D5: 失败', e)
@@ -232,14 +238,23 @@ function formatTimelineSection(timeline: AuditTimelineResult): string {
 /**
  * 用真实关键帧观察结果与系统审计动作时间线生成步骤；文本模型不可用时仍保留画面+审计的fallback。
  */
-async function synthesizeStepsWithLlm(
+/** 【inc-90】合成结果：步骤文本 + 可选 LLM 归纳元数据（诚实来源标注）。 */
+interface DraftSynthesis {
+  stepsText: string
+  description?: string
+  triggers?: string[]
+  /** 描述与触发短语是否来自 LLM 结构化输出（false = 回落基础文本） */
+  fromLlm: boolean
+}
+
+async function synthesizeDraftWithLlm(
   input: D5Input,
   observations: FrameObservation[],
   frameCount: number,
   durationMs: number,
   timeline: AuditTimelineResult,
   log: ReturnType<typeof LogManager.getInstance>,
-): Promise<string> {
+): Promise<DraftSynthesis> {
   const observationText = observations.map((observation, index) => {
     const labels = observation.elements
       .map(element => element.text)
@@ -259,12 +274,10 @@ async function synthesizeStepsWithLlm(
 
   const timelineSection = formatTimelineSection(timeline)
 
-  const baseText = [
+  const compose = (stepsBody: string): string => [
     '1. 用户打开屏幕录制(本 skill 自动触发)',
     `2. 录屏时长 ${durationMs}ms，捕获 ${frameCount} 帧，分析 ${observations.length} 个关键帧，系统审计动作 ${timeline.actions.length} 个`,
-    `3. 用户填写的描述:${input.description ?? '(无)'}`,
-    '4. 根据动作时间线核对操作步骤,根据关键帧观察核对界面与操作对象',
-    '5. 为每个动作补充预期结果和失败检查后再启用',
+    stepsBody,
     '',
     timelineSection,
     '',
@@ -272,15 +285,20 @@ async function synthesizeStepsWithLlm(
     '',
     observationText,
   ].join('\n')
+  const baseSteps = [
+    `3. 用户填写的描述:${input.description ?? '(无)'}`,
+    '4. 根据动作时间线核对操作步骤,根据关键帧观察核对界面与操作对象',
+    '5. 为每个动作补充预期结果和失败检查后再启用',
+  ].join('\n')
 
   const llm = LlmClient.getInstance()
   const systemPrompt = [
-    '你是 New World 的 SKILL.md 生成助手。',
-    '根据触发短语、用户描述和录屏关键帧的真实视觉观察，产出 4-8 行候选步骤,',
-    '每行以 "N. " 开头,使用简体中文,可包含鼠标动作 / 键盘动作 / 等待 / 截图 / 检查等动词。',
+    '你是 New World 的 SKILL.md 草稿助手。',
+    '根据触发短语、用户描述和录屏关键帧的真实视觉观察，输出一个 JSON 对象(不要 markdown 围栏、不要额外说明)，格式:',
+    '{"description": "一句话技能描述(不超过40字)", "triggers": ["2-6个简短触发短语"], "steps": "4-8行候选步骤,每行以 N. 开头"}',
     '动作时间线来自系统审计(只有动作类型/目标进程/按键/文本长度/耗时/结果,不含文本内容);执行成功/失败/已取消是已发生的动作,已批准未执行/仅请求不是。',
     '优先从动作时间线归纳步骤,关键帧观察用作界面上下文;时间线之外的操作(如手动鼠标键盘)要写成待验证步骤,不要声称发生过。',
-    '只输出步骤文本,不要输出任何额外的说明或前言。',
+    'steps 使用简体中文,可包含鼠标动作 / 键盘动作 / 等待 / 截图 / 检查等动词;description 与 triggers 也用简体中文。',
   ].join('')
   const userPrompt = [
     `触发短语:${input.triggerPhrase}`,
@@ -290,32 +308,64 @@ async function synthesizeStepsWithLlm(
     '',
     '关键帧视觉观察：',
     observationText,
-    '请基于动作时间线与视觉观察生成 SKILL.md 的候选步骤。',
+    '请基于动作时间线与视觉观察输出一个 JSON 草稿对象（含 description、triggers、steps）。',
   ].join('\n')
 
   try {
     const res = await llm.complete(userPrompt, {
       system: systemPrompt,
-      maxTokens: 512,
+      maxTokens: 768,
       temperature: 0.4,
     })
     if (res.ok && res.content.trim()) {
-      log.info(`D5: LLM synthesize steps OK (${res.model}, ${res.durationMs}ms)`)
-      return [
-        `1. 用户打开屏幕录制(本 skill 自动触发)`,
-        `2. 录屏时长 ${durationMs}ms，捕获 ${frameCount} 帧，分析 ${observations.length} 个关键帧，系统审计动作 ${timeline.actions.length} 个`,
-        res.content.trim(),
-        '',
-        timelineSection,
-        '',
-        '## 关键帧观察',
-        '',
-        observationText,
-      ].join('\n')
+      const parsed = parseDraftJson(res.content)
+      if (parsed) {
+        log.info(`D5: LLM draft OK (${res.model}, ${res.durationMs}ms)`)
+        return {
+          stepsText: compose(parsed.steps),
+          ...(parsed.description ? { description: parsed.description } : {}),
+          ...(parsed.triggers ? { triggers: parsed.triggers } : {}),
+          fromLlm: true,
+        }
+      }
+      log.warn('D5: LLM 输出不是有效草稿 JSON，回落基础文本')
+    } else {
+      log.warn(`D5: LLM unavailable, fallback to base text. reason=${res.error ?? 'empty'}`)
     }
-    log.warn(`D5: LLM unavailable, fallback to base text. reason=${res.error ?? 'empty'}`)
   } catch (e) {
     log.warn('D5: LLM call failed', e)
   }
-  return baseText
+  return { stepsText: compose(baseSteps), fromLlm: false }
+}
+
+/**
+ * 【inc-90】从 LLM 输出中稳健提取草稿 JSON 对象：容忍 markdown 围栏与前后多余散文，
+ * 取第一个完整 {...} 块；steps 缺失或为空视为整体解析失败（返回 null，调用方回落
+ * 基础文本）；description/triggers 类型缺失按缺失处理（AutoCreator 端还会再消毒）。
+ */
+function parseDraftJson(raw: string): { description?: string; triggers?: string[]; steps: string } | null {
+  const start = raw.indexOf('{')
+  const end = raw.lastIndexOf('}')
+  if (start < 0 || end <= start) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw.slice(start, end + 1))
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const record = parsed as Record<string, unknown>
+  const steps = typeof record.steps === 'string' ? record.steps.trim() : ''
+  if (!steps) return null
+  const description = typeof record.description === 'string' && record.description.trim()
+    ? record.description.trim()
+    : undefined
+  let triggers: string[] | undefined
+  if (Array.isArray(record.triggers)) {
+    const cleaned = record.triggers
+      .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+      .map((item) => item.trim())
+    triggers = cleaned.length > 0 ? cleaned : undefined
+  }
+  return { ...(description ? { description } : {}), ...(triggers ? { triggers } : {}), steps }
 }
