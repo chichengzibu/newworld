@@ -11,7 +11,8 @@
  *   · 覆盖 insight(14)、learning(10,inc-121)、llm-config/routing/crash(3/3/4,inc-122)、
  *     gateway(8,inc-123)、nova(6,inc-124)、hermes(8)/openclaw(5,inc-125)、officeTemplate(5)/
  *     execution(2)/channel-config(4)/git(4)(后四者 inc-126),
- *     plugin(6)/schedule(6)/channel-webhook(6)/model(6)(后四者 inc-127);其余域按此模式继续增量迁移。
+ *     plugin(6)/schedule(6)/channel-webhook(6)/model(6)(后四者 inc-127),
+ *     models(10)/window(10)/file(9)/permissions(11)(后四者 inc-128);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -58,6 +59,16 @@ import type { IMWebhookIngressView, IMWebhookServerSettings, RotatedIMWebhookKey
 import type { IMWebhookServerStatus } from '../channel/IMWebhookServer'
 import type { ModelRating, ModelStats } from '../models/ModelRatingManager'
 import type { UsageTopRow } from '../models/ModelUsageTracker'
+import type { ProviderConfig, ModelInfo, ModelTestResult } from '../models/ModelProvider'
+import type { FileInfo, ParseResult } from '../utils/FileParser'
+import type { UploadResult, SupportedUploadPlatform } from '../channel/FileTransferManager'
+import type {
+  PermissionSet,
+  PermissionRule,
+  PermissionCheckRequest,
+  PermissionCheckResult,
+  PermissionTemplate,
+} from '../permissions/PermissionTypes'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -1025,7 +1036,7 @@ void channelWebhookSchemaKeysMatchChannelKeys
 
 /**
  * model 域通道清单:模型评分与用量统计(只读统计 + 打分)。
- * 与 models 域(模型配置管理,未迁移)的 wire 名只差一个 s 字符,职责完全不同,
+ * 与 models 域(模型配置管理,inc-128 已迁移)的 wire 名只差一个 s 字符,职责完全不同,
  * 千万别合并(见 ipc/model-usage.ts 文件头注释)。
  */
 export const modelChannels = {
@@ -1085,3 +1096,353 @@ type ModelSchemaKeysMatchChannelKeys = [keyof ModelChannelSchemas] extends [Mode
   : false
 const modelSchemaKeysMatchChannelKeys: ModelSchemaKeysMatchChannelKeys = true
 void modelSchemaKeysMatchChannelKeys
+
+/**
+ * models 域通道清单:模型与 Provider 配置管理(增删改查、连通性测试、Ollama 同步)。
+ * 与 model 域(评分与用量,inc-127 已迁移)的 wire 名只差一个 s 字符,职责完全不同,
+ * 千万别合并(见 ipc/models.ts 文件头注释)。
+ */
+export const modelsChannels = {
+  list: 'models:list',
+  get: 'models:get',
+  add: 'models:add',
+  update: 'models:update',
+  delete: 'models:delete',
+  toggle: 'models:toggle',
+  test: 'models:test',
+  syncOllama: 'models:syncOllama',
+  fetch: 'models:fetch',
+  getTemplates: 'models:getTemplates',
+} as const
+
+export type ModelsChannelKey = keyof typeof modelsChannels
+
+/**
+ * models:add 请求:与 ModelManager.addProvider 实参形状一致(领域层为内联类型,
+ * 无可上收的具名单一真源,此处如实描述);handler 的 any 注记是 IPC 层放宽,
+ * 缺省字段由 addProvider 补默认(baseUrl/apiKey 空串、timeout 60000、maxRetries 3)。
+ */
+export interface ModelProviderAddRequest {
+  name: string
+  type: ProviderConfig['type']
+  enabled: boolean
+  baseUrl?: string
+  apiKey?: string
+  organization?: string
+  deploymentName?: string
+  apiVersion?: string
+  models?: ModelInfo[]
+  defaultModel?: string
+  timeout?: number
+  maxRetries?: number
+}
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * 多实参通道(update/toggle/test)的请求按位置参数元组建模,与 invoke 的多个实参一致。
+ * get 的 data 为 getProvider 原样返回(可能 undefined);update 的 data 为
+ * updateProvider 原样返回(任务不存在为 null 时 handler 不加 success:false 分支,
+ * 如实记录)。fetch 是本域唯一把领域结果直接返回的通道(handler 不包 data),
+ * 响应即 fetchModels 的完整信封 {success, models, error?}。
+ */
+export interface ModelsChannelSchemas {
+  list: {
+    request: never
+    response: ProviderConfig[]
+  }
+  get: {
+    request: string
+    response: ProviderConfig | undefined
+  }
+  add: {
+    request: ModelProviderAddRequest
+    response: ProviderConfig
+  }
+  update: {
+    request: [id: string, updates: Partial<ProviderConfig>]
+    response: ProviderConfig | null
+  }
+  delete: {
+    request: string
+    response: boolean
+  }
+  toggle: {
+    request: [id: string, enabled: boolean]
+    response: boolean
+  }
+  test: {
+    request: [providerId: string, modelId?: string]
+    response: ModelTestResult
+  }
+  syncOllama: {
+    request: string
+    response: ModelInfo[]
+  }
+  fetch: {
+    request: string
+    response: { success: boolean; models: ModelInfo[]; error?: string }
+  }
+  getTemplates: {
+    request: never
+    response: Array<{ name: string; type: string; defaultConfig: Partial<ProviderConfig> }>
+  }
+}
+
+type ModelsSchemaKeysMatchChannelKeys = [keyof ModelsChannelSchemas] extends [ModelsChannelKey]
+  ? ([ModelsChannelKey] extends [keyof ModelsChannelSchemas] ? true : false)
+  : false
+const modelsSchemaKeysMatchChannelKeys: ModelsSchemaKeysMatchChannelKeys = true
+void modelsSchemaKeysMatchChannelKeys
+
+/** window 域通道清单:主窗口 / 迷你窗 / 托盘窗口管理。 */
+export const windowChannels = {
+  minimize: 'window:minimize',
+  maximize: 'window:maximize',
+  close: 'window:close',
+  isMaximized: 'window:isMaximized',
+  setAlwaysOnTop: 'window:setAlwaysOnTop',
+  isAlwaysOnTop: 'window:isAlwaysOnTop',
+  setEdgeHide: 'window:setEdgeHide',
+  isEdgeHide: 'window:isEdgeHide',
+  showMini: 'window:showMini',
+  hideToTray: 'window:hideToTray',
+} as const
+
+export type WindowChannelKey = keyof typeof windowChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * 动作类通道成功响应无 data 字段,按口径建模为 void;查询类(is*)响应为裸布尔。
+ * 两处如实注记:window:maximize 的 wire 名为 maximize,实际行为调用
+ * WindowManager.toggleMaximize(切换);三个查询类通道的失败路径降级返回 false
+ * 且仍为 success:true(窗口状态读取失败不阻塞 UI)。
+ * 事件通道 window:onMaximizeChange 按 :on* 约定自动排除,不在本清单。
+ */
+export interface WindowChannelSchemas {
+  minimize: {
+    request: never
+    response: void
+  }
+  maximize: {
+    request: never
+    response: void
+  }
+  close: {
+    request: never
+    response: void
+  }
+  isMaximized: {
+    request: never
+    response: boolean
+  }
+  setAlwaysOnTop: {
+    request: boolean
+    response: void
+  }
+  isAlwaysOnTop: {
+    request: never
+    response: boolean
+  }
+  setEdgeHide: {
+    request: boolean
+    response: void
+  }
+  isEdgeHide: {
+    request: never
+    response: boolean
+  }
+  showMini: {
+    request: never
+    response: void
+  }
+  hideToTray: {
+    request: never
+    response: void
+  }
+}
+
+type WindowSchemaKeysMatchChannelKeys = [keyof WindowChannelSchemas] extends [WindowChannelKey]
+  ? ([WindowChannelKey] extends [keyof WindowChannelSchemas] ? true : false)
+  : false
+const windowSchemaKeysMatchChannelKeys: WindowSchemaKeysMatchChannelKeys = true
+void windowSchemaKeysMatchChannelKeys
+
+/** file 域通道清单:文件解析、产物打开与 IM 文件上传。 */
+export const fileChannels = {
+  parse: 'file:parse',
+  parseBatch: 'file:parseBatch',
+  readClipboardImage: 'file:readClipboardImage',
+  getInfo: 'file:getInfo',
+  getAllowedExtensions: 'file:getAllowedExtensions',
+  open: 'file:open',
+  showInFolder: 'file:showInFolder',
+  uploadToIm: 'file:upload-to-im',
+  listSupportedPlatforms: 'file:list-supported-platforms',
+} as const
+
+export type FileChannelKey = keyof typeof fileChannels
+
+/**
+ * file:parse 响应信封:handler 把 ParseResult.file 摊平进 data 字段、guidance
+ * 在顶层透出,非领域原形也非标准 data-only 包装,如实按完整 wire 信封描述。
+ */
+export interface FileParseResponse {
+  success: boolean
+  data?: FileInfo
+  error?: string
+  guidance?: string
+}
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷;例外是 parse 的完整信封)。
+ * open / showInFolder 走 resolveArtifact:realpath 解析 + 产物目录白名单
+ * (userData/workspace、userData/sandbox、downloads)+ 文件类型校验,白名单外
+ * 失败关闭,data 为解析后的真实路径;upload-to-im 的 platform 是 wire 字符串,
+ * handler cast 透传、领域层 PLATFORM_LIMITS 检查失败关闭(UploadArgs 的
+ * apiBaseUrl/onProgress 不经 IPC 边界,handler 不读取)。
+ */
+export interface FileChannelSchemas {
+  parse: {
+    request: string
+    response: FileParseResponse
+  }
+  parseBatch: {
+    request: string[]
+    response: ParseResult[]
+  }
+  readClipboardImage: {
+    request: never
+    response: { base64?: string }
+  }
+  getInfo: {
+    request: string
+    response: FileInfo | undefined
+  }
+  getAllowedExtensions: {
+    request: never
+    response: string[]
+  }
+  open: {
+    request: string
+    response: { path: string }
+  }
+  showInFolder: {
+    request: string
+    response: { path: string }
+  }
+  uploadToIm: {
+    request: {
+      platform: string
+      filePath: string
+      channelId: string
+      targetUserId: string
+      accessToken?: string
+    }
+    response: UploadResult
+  }
+  listSupportedPlatforms: {
+    request: never
+    response: SupportedUploadPlatform[]
+  }
+}
+
+type FileSchemaKeysMatchChannelKeys = [keyof FileChannelSchemas] extends [FileChannelKey]
+  ? ([FileChannelKey] extends [keyof FileChannelSchemas] ? true : false)
+  : false
+const fileSchemaKeysMatchChannelKeys: FileSchemaKeysMatchChannelKeys = true
+void fileSchemaKeysMatchChannelKeys
+
+/**
+ * permissions 域通道清单:权限集 CRUD(模板、规则、激活态)。
+ * 与 permission 域(单数,IM 通道用户授权 grant/revoke,在 channel.ts、未迁移)
+ * 是两套完全不同的东西(见 ipc/permissions.ts 文件头注释)。
+ */
+export const permissionsChannels = {
+  list: 'permissions:list',
+  get: 'permissions:get',
+  active: 'permissions:active',
+  setActive: 'permissions:setActive',
+  create: 'permissions:create',
+  update: 'permissions:update',
+  updateRule: 'permissions:updateRule',
+  delete: 'permissions:delete',
+  duplicate: 'permissions:duplicate',
+  check: 'permissions:check',
+  reset: 'permissions:reset',
+} as const
+
+export type PermissionsChannelKey = keyof typeof permissionsChannels
+
+/**
+ * permissions:create 请求:与 PermissionManager.createPermissionSet 实参形状一致
+ * (领域层为内联类型);handler 的 any 注记是 IPC 层放宽。
+ */
+export interface PermissionSetCreateRequest {
+  name: string
+  template: PermissionTemplate
+  description: string
+  rules?: PermissionRule[]
+}
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * 多实参通道(update/updateRule/duplicate)的请求按位置参数元组建模;update 的
+ * updates 类型为 updatePermissionSet 实参(Partial<Omit<PermissionSet,'id'|'createdAt'>>),
+ * handler 的 any 注记是 IPC 层放宽。get/active 的 data 为领域原样返回(可能
+ * undefined)。check 的请求为 PermissionCheckRequest(handler 只传一个实参,
+ * checkPermission 的可选第二实参 permissionSetId 不经边界)。reset 是危险操作:
+ * 强制重置为 unrestricted(UI 显式动作),失败时 success:false 失败关闭,
+ * handler 保持原行为不加新校验。
+ */
+export interface PermissionsChannelSchemas {
+  list: {
+    request: never
+    response: PermissionSet[]
+  }
+  get: {
+    request: string
+    response: PermissionSet | undefined
+  }
+  active: {
+    request: never
+    response: PermissionSet | undefined
+  }
+  setActive: {
+    request: string
+    response: boolean
+  }
+  create: {
+    request: PermissionSetCreateRequest
+    response: PermissionSet
+  }
+  update: {
+    request: [id: string, updates: Partial<Omit<PermissionSet, 'id' | 'createdAt'>>]
+    response: PermissionSet | null
+  }
+  updateRule: {
+    request: [setId: string, ruleId: string, updates: Partial<PermissionRule>]
+    response: PermissionRule | null
+  }
+  delete: {
+    request: string
+    response: boolean
+  }
+  duplicate: {
+    request: [id: string, newName: string]
+    response: PermissionSet | null
+  }
+  check: {
+    request: PermissionCheckRequest
+    response: PermissionCheckResult
+  }
+  reset: {
+    request: never
+    response: void
+  }
+}
+
+type PermissionsSchemaKeysMatchChannelKeys = [keyof PermissionsChannelSchemas] extends [PermissionsChannelKey]
+  ? ([PermissionsChannelKey] extends [keyof PermissionsChannelSchemas] ? true : false)
+  : false
+const permissionsSchemaKeysMatchChannelKeys: PermissionsSchemaKeysMatchChannelKeys = true
+void permissionsSchemaKeysMatchChannelKeys

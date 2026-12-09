@@ -7,18 +7,21 @@
  *
  * 【为什么先拆这个域】它只依赖 WindowManager / MiniWindow / TrayManager 三个单例，
  * 不碰 ChatManager / ConfigStore 之类的重对象，是最干净的样板。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 windowChannels(inc-128),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { WindowManager } from '../core/WindowManager'
 import { MiniWindow } from '../core/MiniWindow'
 import { TrayManager } from '../core/TrayManager'
+import { windowChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerWindowIpc(ctx: IpcContext): void {
     // ========== 窗口管理 ==========
 
-    ipcMain.handle('window:minimize', async () => {
+    ipcMain.handle(windowChannels.minimize, async () => {
       try {
         const windowManager = WindowManager.getInstance();
         windowManager.minimize();
@@ -29,7 +32,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:maximize', async () => {
+    ipcMain.handle(windowChannels.maximize, async () => {
       try {
         const windowManager = WindowManager.getInstance();
         windowManager.toggleMaximize();
@@ -40,7 +43,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:close', async () => {
+    ipcMain.handle(windowChannels.close, async () => {
       try {
         const windowManager = WindowManager.getInstance();
         windowManager.close();
@@ -51,7 +54,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:isMaximized', async () => {
+    ipcMain.handle(windowChannels.isMaximized, async () => {
       try {
         const windowManager = WindowManager.getInstance();
         const isMaximized = windowManager.isMaximized();
@@ -62,7 +65,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:setAlwaysOnTop', (_, value: boolean) => {
+    ipcMain.handle(windowChannels.setAlwaysOnTop, (_, value: boolean) => {
       try {
         const windowManager = WindowManager.getInstance();
         windowManager.setAlwaysOnTop(value);
@@ -73,7 +76,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:isAlwaysOnTop', () => {
+    ipcMain.handle(windowChannels.isAlwaysOnTop, () => {
       try {
         const windowManager = WindowManager.getInstance();
         return { success: true, data: windowManager.isAlwaysOnTop() };
@@ -83,7 +86,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:setEdgeHide', (_, value: boolean) => {
+    ipcMain.handle(windowChannels.setEdgeHide, (_, value: boolean) => {
       try {
         const windowManager = WindowManager.getInstance();
         windowManager.setEdgeHideEnabled(value);
@@ -97,7 +100,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:isEdgeHide', () => {
+    ipcMain.handle(windowChannels.isEdgeHide, () => {
       try {
         const windowManager = WindowManager.getInstance();
         return { success: true, data: windowManager.isEdgeHideEnabled() };
@@ -107,7 +110,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:showMini', () => {
+    ipcMain.handle(windowChannels.showMini, () => {
       try {
         MiniWindow.getInstance().show();
         return { success: true };
@@ -117,7 +120,7 @@ export function registerWindowIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('window:hideToTray', () => {
+    ipcMain.handle(windowChannels.hideToTray, () => {
       try {
         TrayManager.getInstance().hideMainWindow();
         return { success: true };

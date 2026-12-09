@@ -1,6 +1,6 @@
 /**
  * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
- * 共 17 域,inc-127,P1-10)。
+ * 共 21 域,inc-128,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -137,12 +137,41 @@ const domains = [
     src: readFileSync(join(root, 'electron/ipc/im-webhook.ts'), 'utf8'),
   },
   {
-    // model-usage.ts 承载 model 域;与未迁移的 models 域(wire 名差一个 s 字符)勿混淆
+    // model-usage.ts 承载 model 域;与 models 域(wire 名差一个 s 字符)勿混淆
     name: 'model',
     mapName: 'modelChannels',
     channels: modelChannels,
     expectedCount: 6,
     src: readFileSync(join(root, 'electron/ipc/model-usage.ts'), 'utf8'),
+  },
+  {
+    name: 'models',
+    mapName: 'modelsChannels',
+    channels: modelsChannels,
+    expectedCount: 10,
+    src: readFileSync(join(root, 'electron/ipc/models.ts'), 'utf8'),
+  },
+  {
+    // window 域的事件通道 window:onMaximizeChange 按 :on* 约定自动排除,无需 eventChannels 登记
+    name: 'window',
+    mapName: 'windowChannels',
+    channels: windowChannels,
+    expectedCount: 10,
+    src: readFileSync(join(root, 'electron/ipc/window.ts'), 'utf8'),
+  },
+  {
+    name: 'file',
+    mapName: 'fileChannels',
+    channels: fileChannels,
+    expectedCount: 9,
+    src: readFileSync(join(root, 'electron/ipc/file.ts'), 'utf8'),
+  },
+  {
+    name: 'permissions',
+    mapName: 'permissionsChannels',
+    channels: permissionsChannels,
+    expectedCount: 11,
+    src: readFileSync(join(root, 'electron/ipc/permissions.ts'), 'utf8'),
   },
 ]
 
