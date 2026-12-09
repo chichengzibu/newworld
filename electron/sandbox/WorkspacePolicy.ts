@@ -72,6 +72,23 @@ function norm(p: string): string {
   return resolveSafe(p).replace(/[\\/]+$/, '').toLowerCase()
 }
 
+/**
+ * 【NTFS 交换数据流（ADS）边界】Windows 文件名本身禁止 `:`（盘符除外），
+ * 但 `report.xlsx:payload`、`file::$DATA` 这类形式会经 Win32 API 读写隐藏流：
+ * realpath 与前缀检查看起来仍是普通的“工作区内”路径，实际触碰的却是隐藏流，
+ * 可被提示注入用来把数据藏进常规文件列表与内容审计看不到的地方（ steganography 面）。
+ * 失败关闭：剥离合法前缀（`\\?\`、盘符 `X:`、`\\?\UNC\`）后路径仍含 `:` 即视为 ADS。
+ * 仅 win32 生效；POSIX 上 `:` 是合法文件名字符，不做此判定。
+ */
+function hasAlternateDataStream(p: string): boolean {
+  if (process.platform !== 'win32') return false
+  let rest = p
+  if (rest.startsWith('\\\\?\\')) rest = rest.slice(4)
+  if (/^[a-z]:/i.test(rest)) rest = rest.slice(2)
+  if (rest.startsWith('UNC\\')) rest = rest.slice(4)
+  return rest.includes(':')
+}
+
 export class WorkspacePolicy {
   private static instance: WorkspacePolicy
   private constructor() {}
@@ -156,6 +173,10 @@ export class WorkspacePolicy {
       return { inside: true, matchedRoot: null, resolved: input }
     }
     const resolved = path.resolve(input)
+    // NTFS 交换数据流失败关闭：见 hasAlternateDataStream 注释（inc-99）
+    if (hasAlternateDataStream(resolved)) {
+      return { inside: false, matchedRoot: null, resolved }
+    }
     const real = norm(resolved)
     for (const root of this.getRoots()) {
       const rootNorm = norm(root)
@@ -178,6 +199,9 @@ export class WorkspacePolicy {
     const raw = input.trim()
     if (!raw) throw new Error('file_path 不能为空')
     if (raw.includes('\0')) throw new Error('file_path 含 NUL 字符')
+    if (hasAlternateDataStream(raw)) {
+      throw new Error(`file_path 不允许 NTFS 交换数据流(ADS)路径: ${raw}`)
+    }
 
     // On Windows, drive-relative paths such as `C:foo` depend on per-drive cwd
     // and are too ambiguous to validate safely.
