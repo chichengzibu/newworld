@@ -19,6 +19,8 @@ import { LogManager } from './LogManager';
  * e2e goal-mode.spec.ts 把它暴露出来。
  */
 import { ConversationExporter } from '../utils/ConversationExporter';
+import { LlmClient } from '../llm/LlmClient';
+import { EventBus } from '../runtime/bridge/EventBus';
 // M1 P0-4: 静态 import runD5 (修复 d5:run 内部 require 在 bundled main.js 路径错位, qa report line 184)
 import { registerDialogAndBackupIpc } from '../ipc/dialog-backup';
 import { registerWindowIpc } from '../ipc/window';
@@ -413,7 +415,6 @@ export class IpcServer {
 
     ipcMain.handle('llm:chat', async (_: any, args: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }) => {
       try {
-        const { LlmClient } = await import('../llm/LlmClient')
         const result = await LlmClient.getInstance().chat({
           model: args.model ?? '',
           messages: args.messages,
@@ -430,7 +431,6 @@ export class IpcServer {
     // ============ W13: WebContainerRunner renderer-ready 接收(renderer 加载 @webcontainer/api 后回 ack) ============
     ipcMain.handle('webcontainer:renderer-ready', async () => {
       try {
-        const { EventBus } = await import('../runtime/bridge/EventBus')
         void EventBus.getInstance().publish('webcontainer:renderer-acknowledged', { ts: Date.now() })
         return { ok: true }
       } catch (error) {

@@ -19,6 +19,7 @@ import { basename } from 'node:path'
 import { SelfLearner } from '../learning/SelfLearner'
 import { SkillEvolver } from '../skill/SkillEvolver'
 import { SkillLoader } from '../skill/SkillLoader'
+import { AcceptanceLog } from '../learning/AcceptanceLog'
 import type { IpcContext } from './types'
 
 const MAX_REVISION_ADDITIONS = 20
@@ -53,7 +54,6 @@ export function registerLearningIpc(ctx: IpcContext): void {
       conversationId: string; messageId: string; verdict: 'accepted' | 'rejected' | 'unknown'; reason?: string;
     }) => {
       try {
-        const { AcceptanceLog } = await import('../learning/AcceptanceLog');
         const messageId = String(payload?.messageId ?? '').trim();
         if (!messageId) return { success: false, error: 'messageId 不能为空' };
         const verdict = payload?.verdict;
@@ -80,7 +80,6 @@ export function registerLearningIpc(ctx: IpcContext): void {
      */
     ipcMain.handle('learning:getAcceptance', async (_, skillId?: string) => {
       try {
-        const { AcceptanceLog } = await import('../learning/AcceptanceLog');
         const log = AcceptanceLog.getInstance();
         if (skillId) {
           return { success: true, data: log.skillAcceptance(skillId) };

@@ -13,6 +13,7 @@
 
 import { ipcMain } from 'electron'
 import { ConfigStore } from '../core/ConfigStore'
+import { getWebSearchSettings, setWebSearchEnabled } from '../llm/webSearchSettings'
 import type { IpcContext } from './types'
 
 /**
@@ -59,7 +60,7 @@ export function registerNovaIpc(ctx: IpcContext): void {
     // ========== NOVA #004-B · M3 — 联网搜索 (第②笔, 追加式; NovaBootBridge 零改) ==========
     // 命名空间 nova:* 续段; 与 nova:renderer-ready (M2) 同命名空间分属。
     // 红线: 不进 commandDecide / 安全确认链(稿 F3 §2 结论); 端点域名硬编码在 provider 内。
-    // 动态 import(对齐本文件 llm-config:test / llm:chat 段的 await import 既有惯例)。
+    // core/search 保持动态 import(全图无静态引用,惰性加载真实生效);其余 webSearchSettings 已统一为静态 import。
     // 单例注册只发生一次(static 标志); 单测隔离由 vitest pool:forks 天然保证。
     ipcMain.handle('nova:search', async (_: unknown, args: { query: string; count?: number; locale?: string }) => {
       type NovaSearchModule = typeof import('../core/search');
@@ -101,7 +102,6 @@ export function registerNovaIpc(ctx: IpcContext): void {
     // 静态 import webSearchSettings(纯 ConfigStore 读写,零 electron 依赖)。
     ipcMain.handle('nova:search:get-settings', async () => {
       try {
-        const { getWebSearchSettings } = await import('../llm/webSearchSettings')
         return { success: true, data: getWebSearchSettings() }
       } catch (error) {
         return { success: false, error: String(error) }
@@ -110,7 +110,6 @@ export function registerNovaIpc(ctx: IpcContext): void {
 
     ipcMain.handle('nova:search:set-settings', async (_: unknown, patch: { enabled?: boolean }) => {
       try {
-        const { setWebSearchEnabled, getWebSearchSettings } = await import('../llm/webSearchSettings')
         if (typeof patch?.enabled === 'boolean') setWebSearchEnabled(patch.enabled)
         return { success: true, data: getWebSearchSettings() }
       } catch (error) {

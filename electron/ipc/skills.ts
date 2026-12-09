@@ -20,6 +20,9 @@ import { SkillEffectivenessTracker } from '../learning/SkillEffectivenessTracker
 import { ClawHubRegistry } from '../skill/ClawHubRegistry'
 import { ModelManager } from '../models/ModelManager'
 import { SelfLearner } from '../learning/SelfLearner'
+import { ChatManager } from '../chat/ChatManager'
+import { SkillHub } from '../skill/SkillHub'
+import { requiredPairsForPower } from '../learning/TrialStatistics'
 import type { IpcContext } from './types'
 
 export function registerSkillsIpc(ctx: IpcContext): void {
@@ -68,7 +71,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
         if (!skillId) return { success: false, error: '技能 id 不能为空' };
         const tasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
         if (tasks.length === 0) return { success: false, error: '至少要有一个任务' };
-        const { ChatManager } = await import('../chat/ChatManager');
         const result = await ChatManager.getInstance().runSkillUtilityTrial(
           skillId,
           tasks as any,
@@ -100,7 +102,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      */
     ipcMain.handle('skills:hub:search', async (_, payload: { q?: string; sourceId?: string; category?: string; limit?: number; excludeInstalled?: boolean }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const hub = SkillHub.getInstance();
         // 索引过期就在后台悄悄刷一次 —— 本次先用缓存返回,不让用户等网络
         if (hub.isStale()) void hub.refresh().catch(() => { /* 刷不到就用缓存 */ });
@@ -119,7 +120,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
     ipcMain.handle('skills:hub:recommend', async (_, payload: { limit?: number }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const hub = SkillHub.getInstance();
         if (hub.isStale()) void hub.refresh().catch(() => { /* 刷不到就用缓存 */ });
         const cached = hub.getCached();
@@ -143,7 +143,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
     ipcMain.handle('skills:hub:refresh', async () => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const index = await SkillHub.getInstance().refresh();
         return { success: true, data: { fetchedAt: index.fetchedAt, count: index.entries.length, sources: index.sources } };
       } catch (error) {
@@ -160,7 +159,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      */
     ipcMain.handle('skills:hub:sources:list', async () => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         return { success: true, data: SkillHub.getInstance().listSources() };
       } catch (error) {
         ctx.log.error('skills:hub:sources:list 失败', error);
@@ -170,7 +168,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
     ipcMain.handle('skills:hub:sources:add', async (_, payload: { name?: string; repo?: string; branch?: string; indexUrl?: string; kind?: string }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const res = SkillHub.getInstance().addExtraSource({
           name: payload?.name,
           repo: payload?.repo,
@@ -188,7 +185,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
     ipcMain.handle('skills:hub:sources:remove', async (_, payload: { id: string }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const res = SkillHub.getInstance().removeExtraSource(String(payload?.id ?? ''));
         if (!res.ok) return { success: false, error: res.error ?? '删除失败' };
         return { success: true, data: SkillHub.getInstance().listSources() };
@@ -206,7 +202,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      */
     ipcMain.handle('skills:hub:preview', async (_, payload: { id: string }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const hub = SkillHub.getInstance();
         const entry = hub.getCached()?.entries.find(e => e.id === payload?.id);
         if (!entry) return { success: false, error: '索引里找不到该技能(请先刷新索引)' };
@@ -221,8 +216,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
     ipcMain.handle('skills:hub:install', async (_, payload: { id: string }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
-        const { SkillLoader } = await import('../skill/SkillLoader');
         const hub = SkillHub.getInstance();
         const entry = hub.getCached()?.entries.find(e => e.id === payload?.id);
         if (!entry) return { success: false, error: '索引里找不到该技能(请先刷新索引)' };
@@ -247,7 +240,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      */
     ipcMain.handle('skills:trialGuidance', async () => {
       try {
-        const { requiredPairsForPower } = await import('../learning/TrialStatistics');
         const effects = [0.5, 0.3, 0.2];
         return {
           success: true,
@@ -265,7 +257,6 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
     ipcMain.handle('skills:judgeTrust', async () => {
       try {
-        const { ChatManager } = await import('../chat/ChatManager');
         return { success: true, data: ChatManager.getInstance().getJudgeTrust() };
       } catch (error) {
         ctx.log.error('skills:judgeTrust 失败', error);

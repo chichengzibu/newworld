@@ -29,6 +29,7 @@ import { listMcpTools, syncMcpTools, MCP_NAME_SEPARATOR } from './McpToolAdapter
 import { syncPluginTools as syncPluginToolsIntoMap, PLUGIN_NAME_SEPARATOR as PLUGIN_TOOL_SEPARATOR } from '../plugin/PluginToolAdapter'
 import { LlmRetryRegistry } from './LlmRetryRegistry'
 import { SkillLoader } from '../skill/SkillLoader'
+import { CostTracker } from '../insight/CostTracker'
 import type { PiPiTool, ToolExecResult, ProducedArtifact, RuntimeToolContext } from './tools'
 import type { InlineLlmConfig, LlmMessage, LlmToolCall, LlmStreamChunk } from '../llm/types'
 import type { AgentBrain, AgentContext, Decision, ToolCall, ToolResult, SubTask, SubAgent } from '../contracts/types'
@@ -572,14 +573,14 @@ export class LlmAgentBrain implements AgentBrain {
           conversationId: opts.conversationId,
           onChildUsage: (u) => {
             if (u.promptTokens <= 0 && u.completionTokens <= 0) return
-            void import('../insight/CostTracker').then(({ CostTracker }) => {
+            try {
               CostTracker.getInstance().recordUsage({
                 model: u.model || opts.model || 'agent-loop',
                 inputTokens: u.promptTokens,
                 outputTokens: u.completionTokens,
                 conversationId: u.conversationId,
               })
-            }).catch(() => { /* 记账失败不影响编排结果 */ })
+            } catch { /* 记账失败不影响编排结果 */ }
           },
           ...(opts.suppressedSkills?.length ? { suppressedSkills: opts.suppressedSkills } : {}),
           emit: (e) => LlmAgentBrainEvents.emit(e),

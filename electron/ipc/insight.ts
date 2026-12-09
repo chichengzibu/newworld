@@ -19,6 +19,10 @@
 
 import { ipcMain } from 'electron'
 import { insightChannels } from './channelRegistry'
+import { CostTracker } from '../insight/CostTracker'
+import { AgentRunMetrics } from '../insight/AgentRunMetrics'
+import { TrendAlertMonitor } from '../insight/TrendAlertMonitor'
+import { buildUserProfileStats, USER_PROFILE_MIN_RUNS, USER_PROFILE_SAMPLE_LIMIT } from '../hermes/UserProfile'
 import type { IpcContext } from './types'
 
 export function registerInsightIpc(ctx: IpcContext): void {
@@ -28,7 +32,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.setPricing, async (_, payload: { model: string; inputPer1kUsd: number; outputPer1kUsd: number }) => {
       try {
-        const { CostTracker } = await import('../insight/CostTracker');
         const model = String(payload?.model ?? '').trim();
         if (!model) return { success: false, error: '模型名不能为空' };
         const inputPer1kUsd = Number(payload?.inputPer1kUsd);
@@ -48,7 +51,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
     /** 列出已知定价(默认表 + 用户自定义) */
     ipcMain.handle(insightChannels.getPricing, async () => {
       try {
-        const { CostTracker } = await import('../insight/CostTracker');
         return { success: true, data: CostTracker.getInstance().listPricing() };
       } catch (error) {
         ctx.log.error('insight:getPricing 失败', error);
@@ -71,7 +73,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.costToday, async () => {
       try {
-        const { CostTracker } = await import('../insight/CostTracker');
         const tracker = CostTracker.getInstance();
         const today = tracker.getTodayCost();
         return {
@@ -98,7 +99,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.agentRuns, async (_, payload?: { limit?: number }) => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
         const requested = Number(payload?.limit);
         const limit = Number.isFinite(requested)
           ? Math.max(1, Math.min(200, Math.floor(requested)))
@@ -119,7 +119,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.agentRunsTrends, async (_, payload?: { days?: number }) => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
         return { success: true, data: AgentRunMetrics.getInstance().getTrends(payload?.days) };
       } catch (error) {
         ctx.log.error('insight:agent-runs:trends 失败', error);
@@ -134,7 +133,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.agentRunsBreakdown, async (_, payload?: { dimension?: string; days?: number; top?: number }) => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
         return { success: true, data: AgentRunMetrics.getInstance().getBreakdown(payload ?? {}) };
       } catch (error) {
         ctx.log.error('insight:agent-runs:breakdown 失败', error);
@@ -149,7 +147,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.budgetForecast, async (_, payload?: { days?: number }) => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
         return { success: true, data: AgentRunMetrics.getInstance().getBudgetForecast(payload ?? {}) };
       } catch (error) {
         ctx.log.error('insight:agent-runs:budget-forecast 失败', error);
@@ -166,7 +163,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.routingEvidence, async (_, payload?: { days?: number }) => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
         const metrics = AgentRunMetrics.getInstance();
         const providerEvidence = metrics.getRoutingEvidence(payload ?? {});
         const models = metrics.getRoutingEvidenceModels(payload ?? {});
@@ -183,7 +179,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.agentRunsAnomalies, async (_, payload?: { filter?: string; limit?: number }) => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
         return { success: true, data: AgentRunMetrics.getInstance().listAnomalies(payload?.filter, payload?.limit) };
       } catch (error) {
         ctx.log.error('insight:agent-runs:anomalies 失败', error);
@@ -197,7 +192,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.export, async (_, payload?: { format?: 'json' | 'csv'; days?: number }) => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
         return { success: true, data: AgentRunMetrics.getInstance().exportMetrics(payload?.format, payload?.days) };
       } catch (error) {
         ctx.log.error('insight:export 失败', error);
@@ -211,7 +205,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.attribution, async () => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
         return { success: true, data: AgentRunMetrics.getInstance().getFailureAttribution() };
       } catch (error) {
         ctx.log.error('insight:agent-runs:attribution 失败', error);
@@ -226,8 +219,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.userProfile, async () => {
       try {
-        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
-        const { buildUserProfileStats, USER_PROFILE_MIN_RUNS, USER_PROFILE_SAMPLE_LIMIT } = await import('../hermes/UserProfile');
         const runs = AgentRunMetrics.getInstance().listRecent(USER_PROFILE_SAMPLE_LIMIT);
         return { success: true, data: { stats: buildUserProfileStats(runs), minRuns: USER_PROFILE_MIN_RUNS } };
       } catch (error) {
@@ -242,7 +233,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.alertsView, async () => {
       try {
-        const { TrendAlertMonitor } = await import('../insight/TrendAlertMonitor');
         const view = await TrendAlertMonitor.getInstance().evaluateNow();
         return { success: true, data: view };
       } catch (error) {
@@ -257,7 +247,6 @@ export function registerInsightIpc(ctx: IpcContext): void {
      */
     ipcMain.handle(insightChannels.alertsConfig, async (_, payload?: { ruleId?: string; enabled?: boolean; notificationsEnabled?: boolean; thresholds?: unknown }) => {
       try {
-        const { TrendAlertMonitor } = await import('../insight/TrendAlertMonitor');
         return { success: true, data: TrendAlertMonitor.getInstance().setConfig(payload ?? {}) };
       } catch (error) {
         ctx.log.error('insight:alerts:config 失败', error);

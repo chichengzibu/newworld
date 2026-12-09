@@ -19,6 +19,7 @@
  */
 import * as path from 'node:path'
 import { LogManager } from '../core/LogManager'
+import { AgentRunMetrics } from './AgentRunMetrics'
 import {
   healthForRead,
   preserveJsonFile,
@@ -350,7 +351,6 @@ export class TrendAlertMonitor {
   }
 
   private async defaultListRuns(limit: number): Promise<AgentRunRecord[]> {
-    const { AgentRunMetrics } = await import('./AgentRunMetrics')
     return AgentRunMetrics.getInstance().listRecent(limit)
   }
 

@@ -12,6 +12,7 @@
 
 import { ipcMain } from 'electron'
 import { OpenClawGateway } from '../openclaw/OpenClawGateway'
+import { OpenClawServer } from '../openclaw/OpenClawServer'
 import { ConfigStore } from '../core/ConfigStore'
 import type { IpcContext } from './types'
 
@@ -64,7 +65,6 @@ export function registerGatewayIpc(ctx: IpcContext): void {
     // 返回 OpenClaw HTTP 鉴权 token (供外部 partner 集成使用)
     ipcMain.handle('gateway:auth-token', async () => {
       try {
-        const { OpenClawServer } = await import('../openclaw/OpenClawServer');
         const server = OpenClawServer.getInstance();
         return { success: true, data: { token: server.getAuthToken() } };
       } catch (error) {

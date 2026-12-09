@@ -10,6 +10,7 @@
 
 import { ipcMain } from 'electron'
 import { LlmConfigStore } from '../llm/LlmConfigStore'
+import { LlmClient } from '../llm/LlmClient'
 import type { IpcContext } from './types'
 
 export function registerLlmConfigIpc(ctx: IpcContext): void {
@@ -34,8 +35,6 @@ export function registerLlmConfigIpc(ctx: IpcContext): void {
 
   ipcMain.handle('llm-config:test', async (_: any, args: { provider: 'openai' | 'anthropic' | 'zhipu'; prompt?: string }) => {
     try {
-      // 动态 import：LlmClient 依赖各 provider SDK，只在真正测试时加载
-      const { LlmClient } = await import('../llm/LlmClient')
       const result = await LlmClient.getInstance().complete(
         args.prompt || 'ping',
         { provider: args.provider, maxTokens: 64 }
