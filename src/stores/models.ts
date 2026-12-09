@@ -150,7 +150,7 @@ export const useModelsStore = defineStore('models', () => {
       console.log('ModelsStore - 开始调用 getTemplates');
       const result = await (window as any).electronAPI?.models?.getTemplates();
       console.log('ModelsStore - getTemplates 返回结果:', result);
-      
+
       if (result?.success && result.data && result.data.length > 0) {
         providerTemplates.value = result.data;
         console.log('ModelsStore - providerTemplates 已更新:', providerTemplates.value);
@@ -173,7 +173,7 @@ export const useModelsStore = defineStore('models', () => {
       }
     } catch (err) {
       console.error('获取模型提供商模板失败:', err);
-      
+
       // 出错时也回退到本地默认配置
       const defaultTemplates = Object.entries(PROVIDER_DEFAULTS).map(([type, defaults]) => ({
         name: defaults.name || type,

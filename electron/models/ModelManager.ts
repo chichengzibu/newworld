@@ -1,6 +1,6 @@
 /**
  * New World - 模型管理器
- * 
+ *
  * 职责：
  * 1. 模型配置的增删改查
  * 2. 模型连接测试
@@ -280,7 +280,7 @@ export class ModelManager {
         res.on('data', (chunk) => { data += chunk; });
         res.on('end', () => {
           clearTimeout(timeoutHandle);
-          
+
           // 响应后详细日志 - 打印完整原始响应体
           this.log.info('收到 HTTP 响应', {
             statusCode: res.statusCode,
@@ -299,10 +299,10 @@ export class ModelManager {
               resolve({ success: false, error: errorMsg });
             }
           } catch (error: any) {
-            this.log.error('JSON 解析失败', { 
+            this.log.error('JSON 解析失败', {
               errorMessage: error.message,
               errorStack: error.stack,
-              rawBody: data 
+              rawBody: data
             });
             resolve({ success: false, error: 'Invalid response format' });
           }
@@ -331,7 +331,7 @@ export class ModelManager {
     if (isVolcEngine) {
       // 火山引擎特殊处理
       const testModelId = modelId || provider.defaultModel || (provider.models && provider.models.length > 0 ? provider.models[0].id : undefined);
-      
+
       if (!testModelId) {
         return {
           success: false,

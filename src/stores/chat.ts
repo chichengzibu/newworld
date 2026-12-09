@@ -1,6 +1,6 @@
 /**
  * New World - 聊天状态管理 (Pinia Store)
- * 
+ *
  * 核心功能：
  * 1. 会话管理（创建、删除、归档、置顶）
  * 2. 消息发送（乐观更新 + 实时同步）
@@ -170,11 +170,11 @@ export const useChatStore = defineStore('chat', () => {
   const conversations = ref<Conversation[]>([]);
   const currentConversationId = ref<string | null>(null);
   const recoverableRuns = ref<RecoverableRun[]>([]);
-  
+
   // 全局模型选择：记录最后使用的模型，用于新建会话时继承
   const lastProviderId = ref<string | null>(null);
   const lastModelId = ref<string | null>(null);
-  
+
   // 从 localStorage 加载
   function loadLastModelFromStorage(): void {
     try {
@@ -186,7 +186,7 @@ export const useChatStore = defineStore('chat', () => {
       // 忽略 localStorage 错误
     }
   }
-  
+
   // 监听 lastProviderId 变化并持久化
   watch(lastProviderId, (newVal) => {
     try {
@@ -199,7 +199,7 @@ export const useChatStore = defineStore('chat', () => {
       // 忽略 localStorage 错误
     }
   });
-  
+
   // 监听 lastModelId 变化并持久化
   watch(lastModelId, (newVal) => {
     try {
@@ -212,7 +212,7 @@ export const useChatStore = defineStore('chat', () => {
       // 忽略 localStorage 错误
     }
   });
-  
+
   const settings = ref<ChatSettings>({
     temperature: 0.7,
     maxTokens: 4096,
@@ -253,7 +253,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ========== 计算属性 ==========
-  
+
   /**
    * 当前会话
    */
@@ -395,7 +395,7 @@ export const useChatStore = defineStore('chat', () => {
 
   /**
    * 创建新会话
-   * 
+   *
    * 核心逻辑：
    * - 如果没有指定模型，自动继承上一个会话的模型配置
    * - 这样用户不需要每次都重新选择模型
@@ -417,13 +417,13 @@ export const useChatStore = defineStore('chat', () => {
       const result = await electronAPI?.chat?.createConversation(finalData);
       if (result?.success && result.data) {
         const conv = result.data;
-        
+
         // 添加到本地列表
         conversations.value.unshift(conv);
-        
+
         // 选中新会话
         currentConversationId.value = conv.id;
-        
+
         // 更新全局模型选择（如果会话没有指定模型但全局有，则同步过去）
         if (!conv.providerId && lastProviderId.value) {
           await updateConversation(conv.id, { providerId: lastProviderId.value });
@@ -431,7 +431,7 @@ export const useChatStore = defineStore('chat', () => {
         if (!conv.modelId && lastModelId.value) {
           await updateConversation(conv.id, { modelId: lastModelId.value });
         }
-        
+
         console.log('[ChatStore] 创建会话:', conv.id, '模型:', conv.providerId, conv.modelId);
         return conv;
       } else if (result?.error) {
@@ -606,7 +606,7 @@ export const useChatStore = defineStore('chat', () => {
     userMsg.content = newContent;
     userMsg.timestamp = Date.now();
     userMsg.status = 'sending';
-    
+
     if (msgIndex + 1 < conv.messages.length) {
       const aiMsgIndex = msgIndex + 1;
       if (conv.messages[aiMsgIndex].role === 'assistant') {
@@ -618,7 +618,7 @@ export const useChatStore = defineStore('chat', () => {
     const effectiveProviderId = userMsg.providerId || lastProviderId.value;
     const effectiveModelId = userMsg.modelId || lastModelId.value;
     const attemptStartedAt = Date.now();
-    
+
     const assistantMsgId = `msg_${Date.now()}_assistant`;
     const assistantMessage: ChatMessage = {
       id: assistantMsgId,
@@ -1208,10 +1208,10 @@ export const useChatStore = defineStore('chat', () => {
    */
   async function stopGeneration(): Promise<void> {
     if (!currentConversationId.value) return;
-    
+
     try {
       await electronAPI?.chat?.stopGeneration(currentConversationId.value);
-      
+
       // 更新最后一条助手消息状态
       const conv = currentConversation.value;
       if (conv && conv.messages.length > 0) {
@@ -1222,7 +1222,7 @@ export const useChatStore = defineStore('chat', () => {
           });
         }
       }
-      
+
       isGenerating.value = false;
       sending.value = false;
     } catch (err) {
@@ -1240,7 +1240,7 @@ export const useChatStore = defineStore('chat', () => {
       ElMessage.warning('上次工具执行结果尚未核对，系统不会自动重放');
       return;
     }
-    
+
     const conv = currentConversation.value;
     if (!conv || conv.messages.length === 0) return;
 
@@ -1297,7 +1297,7 @@ export const useChatStore = defineStore('chat', () => {
 
   /**
    * 更新当前会话的模型
-   * 
+   *
    * 核心逻辑：
    * - 更新当前会话绑定的模型
    * - 同时更新全局最后使用的模型
@@ -1313,11 +1313,11 @@ export const useChatStore = defineStore('chat', () => {
 
     // 更新当前会话的模型
     const success = await updateConversation(conv.id, { providerId, modelId });
-    
+
     if (success) {
       console.log('[ChatStore] 设置模型:', providerId, modelId, '会话:', conv.id);
     }
-    
+
     return success;
   }
 
@@ -1339,18 +1339,18 @@ export const useChatStore = defineStore('chat', () => {
 
   /**
    * 选择会话
-   * 
+   *
    * 核心逻辑：
    * - 切换到指定会话
    * - 如果会话没有模型配置，自动继承全局最后使用的模型
    */
   function selectConversation(id: string): void {
     currentConversationId.value = id;
-    
+
     const conv = conversations.value.find(c => c.id === id);
     if (conv) {
       console.log('[ChatStore] 切换到会话:', id, '当前模型:', conv.providerId, conv.modelId);
-      
+
       // 如果会话没有模型但全局有最后使用的模型，自动同步
       if ((!conv.providerId || !conv.modelId) && lastProviderId.value && lastModelId.value) {
         console.log('[ChatStore] 会话缺少模型配置，自动继承全局模型');
@@ -1420,7 +1420,7 @@ export const useChatStore = defineStore('chat', () => {
    */
   function handleMessageEvent(data: { conversationId: string; message: ChatMessage }): void {
     const { conversationId, message } = data;
-    
+
     // 查找会话
     const conv = conversations.value.find(c => c.id === conversationId);
     if (!conv) {
@@ -1432,31 +1432,31 @@ export const useChatStore = defineStore('chat', () => {
 
     // 检查消息是否已存在（ID相同）
     const existingMsgIndex = conv.messages.findIndex(m => m.id === message.id);
-    
+
     if (existingMsgIndex !== -1) {
       // 消息已存在，执行更新操作
       console.log('[ChatStore] 更新已有消息:', message.id, '内容长度:', message.content.length);
       conv.messages.splice(existingMsgIndex, 1, message);
     } else {
       // 消息不存在，先检查是否有需要替换的临时消息（包括 msg_ 开头的）
-      const tempMsgIndex = conv.messages.findIndex(m => 
-        (m.id.startsWith('tmp_') || m.id.startsWith('msg_')) && 
+      const tempMsgIndex = conv.messages.findIndex(m =>
+        (m.id.startsWith('tmp_') || m.id.startsWith('msg_')) &&
         m.role === message.role &&
         m.content === message.content
       );
-      
+
       if (tempMsgIndex !== -1) {
         // 找到临时消息，替换为真实消息
         console.log('[ChatStore] 替换临时消息:', conv.messages[tempMsgIndex].id, '->', message.id);
         conv.messages.splice(tempMsgIndex, 1, message);
       } else {
         // 额外检查：是否有内容相同且角色相同的消息（防止重复）
-        const duplicateMsgIndex = conv.messages.findIndex(m => 
-          m.role === message.role && 
+        const duplicateMsgIndex = conv.messages.findIndex(m =>
+          m.role === message.role &&
           m.content === message.content &&
           Math.abs(m.timestamp - message.timestamp) < 5000 // 5秒内
         );
-        
+
         if (duplicateMsgIndex !== -1) {
           console.log('[ChatStore] 发现重复消息，跳过添加:', message.id);
         } else {
@@ -1588,7 +1588,7 @@ export const useChatStore = defineStore('chat', () => {
     // 加载数据
     fetchConversations();
     fetchSettings();
-    
+
     // 加载最后使用的模型（从后端）
     fetchLastModel();
 

@@ -1,6 +1,6 @@
 /**
  * New World - 系统托盘管理器
- * 
+ *
  * 职责：
  * 1. 创建和管理系统托盘图标
  * 2. 处理托盘菜单
@@ -59,9 +59,9 @@ export class TrayManager {
 
       this.tray = new Tray(icon);
       this.tray.setToolTip('New World - 桌面AI助手');
-      
+
       this.updateContextMenu();
-      
+
       this.tray.on('click', () => {
         this.toggleMainWindow();
       });
@@ -89,16 +89,16 @@ export class TrayManager {
   private createDefaultIcon(): Electron.NativeImage {
     const size = 16;
     const canvas = Buffer.alloc(size * size * 4);
-    
+
     for (let i = 0; i < size * size; i++) {
       const x = i % size;
       const y = Math.floor(i / size);
       const idx = i * 4;
-      
+
       const centerX = size / 2;
       const centerY = size / 2;
       const distance = Math.sqrt((x - centerX) ** 2 + (y - centerY) ** 2);
-      
+
       if (distance < size / 2 - 1) {
         canvas[idx] = 102;
         canvas[idx + 1] = 126;

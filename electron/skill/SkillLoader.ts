@@ -1,6 +1,6 @@
 /**
  * New World - 技能加载器
- * 
+ *
  * 职责：
  * 1. 扫描 skills/ 目录下所有子文件夹
  * 2. 解析每个 skill.md 的技能信息
@@ -101,7 +101,7 @@ export class SkillLoader {
   private constructor() {
     this.configStore = ConfigStore.getInstance();
     this.modelManager = ModelManager.getInstance();
-    
+
     // 使用 SkillManager.getSkillsDir() 作为路径单点(W7.0.4)
     // 【M4-X】该目录现在是**应用自身结构目录**下的 skills(不可写时落回 userData),
     // 且**不再有"首启从项目目录拷贝样例技能"的行为** —— 技能不随应用集成,
@@ -152,20 +152,20 @@ export class SkillLoader {
     if (!fs.existsSync(dest)) {
       fs.mkdirSync(dest, { recursive: true });
     }
-    
+
     const entries = fs.readdirSync(source, { withFileTypes: true });
-    
+
     for (const entry of entries) {
       const srcPath = path.join(source, entry.name);
       const destPath = path.join(dest, entry.name);
-      
+
       if (entry.isDirectory()) {
         this.copyDirectory(srcPath, destPath);
       } else {
         fs.copyFileSync(srcPath, destPath);
       }
     }
-    
+
     this.log.info('[SkillLoader] 目录复制完成', { source, dest });
   }
 
@@ -695,7 +695,7 @@ export class SkillLoader {
    */
   private findMatchingSkill(userMessage: string): SkillDefinition | null {
     const lowerMessage = userMessage.toLowerCase();
-    
+
     for (const skill of this.skills.values()) {
       for (const keyword of skill.triggerKeywords) {
         if (lowerMessage.includes(keyword.toLowerCase())) {
@@ -703,7 +703,7 @@ export class SkillLoader {
         }
       }
     }
-    
+
     return null;
   }
 
@@ -852,10 +852,10 @@ export class SkillLoader {
     }
 
     skill.enabled = enabled;
-    
+
     // 保存状态
     this.saveSkillStates();
-    
+
     this.log.info('[SkillLoader] 技能状态已更新', { skillId, enabled });
     return true;
   }
@@ -868,13 +868,13 @@ export class SkillLoader {
     if (!skill) return;
 
     skill.usageCount += 1;
-    
+
     // 更新成功率
     if (skill.usageCount > 0) {
       const successCount = (skill.successRate * (skill.usageCount - 1) + (success ? 100 : 0)) / skill.usageCount;
       skill.successRate = Math.round(successCount);
     }
-    
+
     this.saveSkillStates();
   }
 
@@ -903,32 +903,32 @@ export class SkillLoader {
       }
 
       const content = fs.readFileSync(filePath, 'utf-8');
-      
+
       // 生成技能ID
       const fileName = path.basename(filePath, path.extname(filePath));
       const skillId = `imported_${fileName}_${Date.now()}`;
-      
+
       // 解析技能
       const skill = this.parseSkillMd(skillId, content);
       if (!skill) {
         return { success: false, error: '技能文件解析失败' };
       }
-      
+
       // 创建技能目录
       const skillDir = path.join(this.skillsDir, skillId);
       if (!fs.existsSync(skillDir)) {
         fs.mkdirSync(skillDir, { recursive: true });
       }
-      
+
       // 保存技能文件
       const skillMdPath = path.join(skillDir, 'skill.md');
       fs.writeFileSync(skillMdPath, content, 'utf-8');
-      
+
       // 加载新技能
       this.loadSkill(skillId);
-      
+
       this.log.info('[SkillLoader] 技能导入成功', { skillId, name: skill.name });
-      
+
       return { success: true, skillId };
     } catch (error: any) {
       this.log.error('[SkillLoader] 技能导入失败', error);
@@ -1157,7 +1157,7 @@ export class SkillLoader {
 
       const existingSkillDir = path.join(this.skillsDir, existingSkillId);
       const existingSkillMdPath = path.join(existingSkillDir, 'skill.md');
-      
+
       // 备份原文件
       const backupPath = `${existingSkillMdPath}.backup_${Date.now()}`;
       if (fs.existsSync(existingSkillMdPath)) {
@@ -1167,7 +1167,7 @@ export class SkillLoader {
 
       // 合并触发关键词
       const mergedKeywords = [...new Set([...existingSkill.triggerKeywords, ...(proposal.keywords || [])])];
-      
+
       // 合并操作步骤
       const mergedSteps = [...new Set([...existingSkill.operationSteps, ...(proposal.operationSteps || [])])];
 

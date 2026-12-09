@@ -159,7 +159,7 @@ export class HermesMemory {
     this.memoryDir = path.join(getHost().getPath('userData'), 'hermes-memory');
     this.coreMemoryPath = path.join(this.memoryDir, 'USER.md');
     this.experienceMemoryPath = path.join(this.memoryDir, 'MEMORY.md');
-    
+
     this.ensureMemoryDir();
     this.loadMemories();
   }
@@ -175,7 +175,7 @@ export class HermesMemory {
     if (!fs.existsSync(this.memoryDir)) {
       fs.mkdirSync(this.memoryDir, { recursive: true });
     }
-    
+
     // 初始化默认记忆文件
     if (!fs.existsSync(this.coreMemoryPath)) {
       writeFileAtomic(this.coreMemoryPath, '# 用户核心记忆\n\n');
@@ -344,7 +344,7 @@ export class HermesMemory {
       tags: [conversationId],
       importance
     };
-    
+
     this.memories.push(item);
     this.saveMemories();
     this.log.info('[HermesMemory] 对话记忆已添加', item);
@@ -712,11 +712,11 @@ export class HermesMemory {
   public clearAllMemories(): void {
     this.memories = [];
     this.saveMemories();
-    
+
     // 重置记忆文件
     writeFileAtomic(this.coreMemoryPath, '# 用户核心记忆\n\n');
     writeFileAtomic(this.experienceMemoryPath, '# 经验记忆\n\n');
-    
+
     this.log.info('[HermesMemory] 所有记忆已清空');
   }
 

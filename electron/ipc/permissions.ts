@@ -143,7 +143,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
         const permissionConfig = PermissionConfig.getInstance();
         // force: true 因为这是用户主动从 UI 点 "重置" 按钮,必须执行
         const success = permissionConfig.forceResetToPermissive({ force: true });
-        
+
         if (success) {
           ctx.log.info('[IpcServer] 权限重置成功');
           return { success: true };

@@ -1,6 +1,6 @@
 /**
  * New World - Electron主进程入口（修复版）
- * 
+ *
  * 核心改进：
  * 1. 简化网关启动逻辑，移除对不存在文件的依赖
  * 2. 使用内置的OpenClawServer直接启动HTTP服务
@@ -414,14 +414,14 @@ app.whenReady().then(async () => {
     const permissionConfig = PermissionConfig.getInstance();
     void permissionConfig; // 保留 import, forceResetToPermissive 通过 IPC 调用
     boot.pushBootLog('INFO', '权限配置已加载', 'config');
-    
+
     // 7. 加载配置
     const configStore = ConfigStore.getInstance();
     const alwaysOnTop = configStore.get('window.alwaysOnTop') || false;
     if (alwaysOnTop) {
       windowManager.setAlwaysOnTop(true);
     }
-    
+
     const edgeHideEnabled = configStore.get('window.edgeHideEnabled') || false;
     if (edgeHideEnabled) {
       windowManager.setEdgeHideEnabled(true);
@@ -812,7 +812,7 @@ app.on('activate', () => {
 
 app.on('before-quit', async () => {
   log.info('应用即将退出');
-  
+
   trayManager?.setQuitting(true);
 
   // IM 真连通:停止 Telegram 入站长轮询与入站桥接,避免退出后残留后台请求
@@ -859,7 +859,7 @@ app.on('before-quit', async () => {
   globalShortcut?.destroy();
   trayManager?.destroy();
   MiniWindow.getInstance().destroy();
-  
+
   if (ipcServer) {
     ipcServer.destroy();
   }

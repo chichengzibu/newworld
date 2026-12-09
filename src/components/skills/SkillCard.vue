@@ -3,7 +3,7 @@
     <div class="skill-icon" :style="{ backgroundColor: iconColor }">
       <el-icon class="icon-emoji" :size="28" color="#fff"><Box /></el-icon>
     </div>
-    
+
     <div class="skill-content">
       <div class="skill-header">
         <h3 class="skill-name">{{ skill.name }}</h3>
@@ -24,9 +24,9 @@
           />
         </div>
       </div>
-      
+
       <p class="skill-description">{{ skill.description }}</p>
-      
+
       <div class="skill-keywords">
         <el-tag
           v-for="keyword in skill.triggerKeywords"
@@ -37,7 +37,7 @@
           {{ keyword }}
         </el-tag>
       </div>
-      
+
       <div class="skill-stats">
         <span class="stat-item">
           <el-icon><View /></el-icon>

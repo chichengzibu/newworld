@@ -1,6 +1,6 @@
 /**
  * New World - 任务系统类型定义
- * 
+ *
  * 核心类型：
  * 1. Task - 任务单元
  * 2. TaskStep - 执行步骤
@@ -69,7 +69,7 @@ export enum StepType {
 /**
  * 文件系统操作类型
  */
-export type FileOperation = 
+export type FileOperation =
   | 'read_file'
   | 'write_file'
   | 'create_file'
@@ -173,11 +173,11 @@ export interface SystemParams {
 /**
  * 任务步骤参数（联合类型）
  */
-export type StepParams = 
-  | FileSystemParams 
-  | NetworkParams 
-  | ShellParams 
-  | ProcessParams 
+export type StepParams =
+  | FileSystemParams
+  | NetworkParams
+  | ShellParams
+  | ProcessParams
   | SystemParams
   | Record<string, any>;
 

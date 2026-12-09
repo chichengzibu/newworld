@@ -466,6 +466,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:新增 trend-alert 7 例(触发/条目达标低于规则门槛/无条目/未超阈/多模型合并与 runId 有界/自定义阈值/阈值归一化)与 forecastRunIdsForKeys 3 例(排序与 20 条上界/资格过滤/裸模型键与空集合);monitor 视图形状 6 规则、看板组件测试同步(11 个阈值输入/全量 payload/6 规则行);ESLint / 主进程 tsc / vue-tsc 全绿;全量 398 文件 4720 passed / 0 failed / 31 skipped(约 423 秒),构建通过;冒烟 32/0(298 IPC handler,本增量无新增通道)。
 
+- **全仓尾随空白治理(inc-74)**:消化 inc-70 记录的债务 —— ESLint 新增第 8 层全局 `no-trailing-spaces: error`(置于全部层之后,不被后置配置覆盖),`eslint . --fix` 修复全仓 68 个文件 424 处既有违规。安全性依据:规则修复器跳过 TemplateElement 内部空白(规则源码行为),模板字符串内容不变;`git diff -w`(除 eslint.config.js 外)为空,验证全部为纯空白变更;Chat.vue 的 pre-wrap 区域逐行核对,变更均为属性行与块级元素间空白行,渲染等价。ignore 面不变:scripts/、*.config.*、tests/fixtures/ 等仍不在 lint 管辖,继续由冒烟 diff 门禁覆盖,形成「lint 钉住全仓 + 门禁约束 diff」双层防线。
+
+- 验证:ESLint 424→0;tsc / vue-tsc / vite build 全绿;全量 398 文件 4720 passed / 0 failed / 31 skipped(约 423 秒,与清理前一致);冒烟 32/0(298 IPC handler)。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。

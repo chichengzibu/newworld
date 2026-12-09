@@ -441,15 +441,15 @@ export function registerSkillsIpc(ctx: IpcContext): void {
     });
 
     // ========== 技能去重合并 ==========
-    
+
     ipcMain.handle('skills:merge-candidates', async () => {
       try {
         const selfLearner = SelfLearner.getInstance();
         const skillLoader = SkillLoader.getInstance();
         const modelManager = ModelManager.getInstance();
-        
+
         const skills = skillLoader.getAllSkills();
-        
+
         if (skills.length < 2) {
           return { success: true, data: [] };
         }
@@ -464,7 +464,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
           for (let j = i + 1; j < skills.length; j++) {
             const skill1 = skills[i];
             const skill2 = skills[j];
-            
+
             let similarity = 0;
             if (hasModel) {
               try {
@@ -507,9 +507,9 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
         // 按相似度排序，返回最高的
         candidates.sort((a, b) => b.similarity - a.similarity);
-        
+
         ctx.log.info('技能合并候选检查完成', { candidateCount: candidates.length });
-        
+
         return { success: true, data: candidates };
       } catch (error) {
         ctx.log.error('skills:merge-candidates 失败', error);
@@ -521,10 +521,10 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       try {
         const skillLoader = SkillLoader.getInstance();
         const skills = skillLoader.getAllSkills();
-        
+
         const skill1 = skills.find(s => s.id === skillId1);
         const skill2 = skills.find(s => s.id === skillId2);
-        
+
         if (!skill1 || !skill2) {
           return { success: false, error: '技能不存在' };
         }
@@ -532,7 +532,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
         // 合并到第一个技能
         const mergedKeywords = [...new Set([...skill1.triggerKeywords, ...skill2.triggerKeywords])];
         const mergedSteps = [...new Set([...skill1.operationSteps, ...skill2.operationSteps])];
-        
+
         // 构建合并提案
         const mergeProposal = {
           name: skill1.name,
@@ -543,7 +543,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
         };
 
         const success = skillLoader.mergeSkill(mergeProposal, skillId1);
-        
+
         if (success) {
           // 可以删除第二个技能，或者保留备份
           return { success: true, data: { mergedTo: skillId1 } };

@@ -141,7 +141,7 @@ export class ScheduleTaskManager {
   public deleteTask(id: string): boolean {
     const index = this.tasks.findIndex(t => t.id === id);
     if (index === -1) return false;
-    
+
     this.runningTasks.delete(id);
     this.tasks.splice(index, 1);
     this.saveTasks();
@@ -152,13 +152,13 @@ export class ScheduleTaskManager {
   public toggleTask(id: string): boolean {
     const task = this.tasks.find(t => t.id === id);
     if (!task) return false;
-    
+
     task.enabled = !task.enabled;
     task.updatedAt = Date.now();
-    
+
     task.nextRunTime = task.enabled ? calculateNextRun(task)?.getTime() : undefined
     if (task.enabled) this.startScheduler()
-    
+
     this.saveTasks();
     return true;
   }
@@ -315,7 +315,7 @@ export class ScheduleTaskManager {
 
           if (!permCheck.allowed) {
             const errorMsg = `权限不足: [${category}:${action}] ${permCheck.reason || ''}`;
-            this.taskLog.updateStep(logId, step.order, { 
+            this.taskLog.updateStep(logId, step.order, {
               status: 'blocked',
               error: errorMsg,
               permissionCheck: {
@@ -329,7 +329,7 @@ export class ScheduleTaskManager {
             throw new Error(errorMsg);
           }
 
-          this.taskLog.updateStep(logId, step.order, { 
+          this.taskLog.updateStep(logId, step.order, {
             permissionCheck: {
               category,
               action,
@@ -386,7 +386,7 @@ export class ScheduleTaskManager {
         history.error = lastError;
         history.endTime = Date.now();
         history.duration = history.startTime ? history.endTime - history.startTime : 0;
-        
+
         this.taskLog.completeTask(logId, {
           success: false,
           summary: '定时任务执行失败',

@@ -32,7 +32,7 @@
 import { LlmClient } from '../llm/LlmClient'
 import { LogManager } from '../core/LogManager'
 import type { GradableRun, TaskExpectation } from './TaskGrader'
-import type { LlmProvider } from '../llm/types' 
+import type { LlmProvider } from '../llm/types'
 
 /** 裁判结论 */
 export interface JudgeVerdict {

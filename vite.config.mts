@@ -45,10 +45,10 @@ function copyMcpBinPlugin() {
         const dst = resolve(outDir, f);
         try {
           copyFileSync(src, dst);
-           
+
           console.log(`[copyMcpBin] ${src} → ${dst}`);
         } catch (e) {
-           
+
           console.warn(`[copyMcpBin] failed: ${(e as Error).message}`);
         }
       }

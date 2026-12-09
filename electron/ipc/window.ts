@@ -17,7 +17,7 @@ import type { IpcContext } from './types'
 
 export function registerWindowIpc(ctx: IpcContext): void {
     // ========== 窗口管理 ==========
-    
+
     ipcMain.handle('window:minimize', async () => {
       try {
         const windowManager = WindowManager.getInstance();

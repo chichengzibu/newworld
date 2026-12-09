@@ -186,4 +186,12 @@ export default [
     },
   },
 
+  // 8. 仓库卫生(inc-74):尾随空白全仓禁止。no-trailing-spaces 的修复器
+  // 会跳过 TemplateElement 内部空白,不会改动模板字符串内容;与冒烟的
+  // git diff --check 门禁(只约束 diff)配合:lint 把整个仓库钉住。
+  {
+    rules: {
+      'no-trailing-spaces': 'error',
+    },
+  },
 ]

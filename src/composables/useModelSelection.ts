@@ -122,7 +122,7 @@ export function useModelSelection() {
     // 获取当前 provider
     if (!currentProviderId.value) return;
     const provider = modelsStore.getProviderById(currentProviderId.value);
-    
+
     // 如果该 provider 有模型并且有默认模型，则自动选择
     if (provider?.models && provider.models.length > 0) {
       if (provider.defaultModel && provider.models.some(m => m.id === provider.defaultModel)) {

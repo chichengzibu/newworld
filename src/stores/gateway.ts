@@ -37,7 +37,7 @@ export interface GatewayConfig {
 
 export const useGatewayStore = defineStore('gateway', () => {
   // ========== 状态 ==========
-  
+
   /** 网关状态 */
   const status = ref<GatewayStatus>({
     state: 'stopped',
@@ -70,27 +70,27 @@ export const useGatewayStore = defineStore('gateway', () => {
 
   /** 是否运行中 */
   const isRunning = computed(() => status.value.state === 'running');
-  
+
   /** 是否启动中 */
   const isStarting = computed(() => status.value.state === 'starting');
 
   /** 是否停止中 */
   const isStopping = computed(() => status.value.state === 'stopping');
-  
+
   /** 是否已停止 */
   const isStopped = computed(() => status.value.state === 'stopped');
-  
+
   /** 是否失败 */
   const isFailed = computed(() => status.value.state === 'failed');
-  
+
   /** 是否可以启动 */
-  const canStart = computed(() => 
+  const canStart = computed(() =>
     status.value.state === 'stopped' || status.value.state === 'failed'
   );
-  
+
   /** 是否可以停止 */
   const canStop = computed(() => status.value.state === 'running');
-  
+
   /** 状态文本 */
   const stateText = computed(() => {
     const stateMap: Record<GatewayState, string> = {
@@ -153,7 +153,7 @@ export const useGatewayStore = defineStore('gateway', () => {
   async function start(options?: { port?: number; timeout?: number }): Promise<void> {
     loading.value = true;
     error.value = null;
-    
+
     try {
       const result = await (window as any).electronAPI?.gateway?.start(options);
       if (!result?.success) {
@@ -173,7 +173,7 @@ export const useGatewayStore = defineStore('gateway', () => {
   async function stop(): Promise<void> {
     loading.value = true;
     error.value = null;
-    
+
     try {
       const result = await (window as any).electronAPI?.gateway?.stop();
       if (!result?.success) {
@@ -193,7 +193,7 @@ export const useGatewayStore = defineStore('gateway', () => {
   async function restart(): Promise<void> {
     loading.value = true;
     error.value = null;
-    
+
     try {
       const result = await (window as any).electronAPI?.gateway?.restart();
       if (!result?.success) {
@@ -213,7 +213,7 @@ export const useGatewayStore = defineStore('gateway', () => {
    */
   async function ensureRunning(): Promise<boolean> {
     if (isRunning.value) return true;
-    
+
     // 如果正在启动中，等待一段时间
     if (isStarting.value) {
       let attempts = 0;
@@ -223,7 +223,7 @@ export const useGatewayStore = defineStore('gateway', () => {
       }
       if (isRunning.value) return true;
     }
-    
+
     // 尝试启动
     await start();
     return isRunning.value;
@@ -290,7 +290,7 @@ export const useGatewayStore = defineStore('gateway', () => {
     config,
     loading,
     error,
-    
+
     // 计算属性
     isRunning,
     isStarting,
@@ -300,7 +300,7 @@ export const useGatewayStore = defineStore('gateway', () => {
     canStart,
     canStop,
     stateText,
-    
+
     // 方法
     fetchStatus,
     fetchLogs,

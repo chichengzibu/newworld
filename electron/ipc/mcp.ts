@@ -24,7 +24,7 @@ import type { IpcContext } from './types'
 
 export function registerMcpIpc(ctx: IpcContext): void {
     // ========== MCP 配置管理 ==========
-    
+
     ipcMain.handle('mcp:list', () => {
       try {
         const mcpServers = McpConfigStore.getInstance().list();
@@ -38,7 +38,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     ipcMain.handle('mcp:add', (_, data: any) => {
       try {
         const newServer = McpConfigStore.getInstance().add(data);
-        
+
         ctx.log.info('MCP Server 添加成功', { name: data.name });
         return { success: true, data: newServer };
       } catch (error) {
@@ -50,7 +50,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     ipcMain.handle('mcp:update', (_, data: any) => {
       try {
         const updated = McpConfigStore.getInstance().update(data.name, data);
-        
+
         ctx.log.info('MCP Server 更新成功', { name: data.name });
         return { success: true, data: updated };
       } catch (error) {
@@ -64,7 +64,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
         if (!McpConfigStore.getInstance().remove(name)) {
           return { success: false, error: 'MCP Server 不存在' };
         }
-        
+
         ctx.log.info('MCP Server 删除成功', { name });
         return { success: true };
       } catch (error) {
@@ -76,7 +76,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     ipcMain.handle('mcp:toggle', (_, name: string, enabled: boolean) => {
       try {
         McpConfigStore.getInstance().setEnabled(name, enabled);
-        
+
         ctx.log.info('MCP Server 状态更新成功', { name, enabled });
         return { success: true };
       } catch (error) {

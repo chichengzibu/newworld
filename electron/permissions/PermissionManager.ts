@@ -1,6 +1,6 @@
 /**
  * New World - 权限管理器
- * 
+ *
  * 职责：
  * 1. 权限集管理（CRUD）
  * 2. 权限检查
@@ -81,7 +81,7 @@ export class PermissionManager {
 
   public checkPermission(request: PermissionCheckRequest, permissionSetId?: string): PermissionCheckResult {
     let activeSet: PermissionSet | undefined;
-    
+
     if (permissionSetId) {
       activeSet = this.config.getPermissionSet(permissionSetId);
     } else {
@@ -167,8 +167,8 @@ export class PermissionManager {
   }
 
   private checkResourcePermission(
-    rule: PermissionRule, 
-    action: string, 
+    rule: PermissionRule,
+    action: string,
     resource: string
   ): PermissionCheckResult {
     if (rule.deniedPaths && rule.deniedPaths.length > 0) {
@@ -191,7 +191,7 @@ export class PermissionManager {
           break;
         }
       }
-      
+
       if (!allowed) {
         return {
           allowed: false,

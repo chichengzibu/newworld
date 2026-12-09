@@ -17,7 +17,7 @@ import type { IpcContext } from './types'
 
 export function registerGatewayIpc(ctx: IpcContext): void {
     // ========== 网关管理 ==========
-    
+
     ipcMain.handle('gateway:start', async (_, options?: any) => {
       try {
         const gateway = OpenClawGateway.getInstance();

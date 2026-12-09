@@ -1,6 +1,6 @@
 /**
  * New World - 对话导出工具
- * 
+ *
  * 职责：
  * 1. 将会话内容导出为Markdown/PDF/Word格式
  * 2. 前置对接PermissionManager做权限校验
@@ -147,7 +147,7 @@ export class ConversationExporter {
    */
   private generateMarkdown(conversation: Conversation): string {
     const lines: string[] = [];
-    
+
     lines.push(`# ${conversation.title}`);
     lines.push('');
     lines.push(`**创建时间:** ${new Date(conversation.createdAt).toLocaleString('zh-CN')}`);
@@ -160,7 +160,7 @@ export class ConversationExporter {
       const roleIcon = message.role === 'user' ? '👤' : '🤖';
       const roleName = message.role === 'user' ? '用户' : 'AI';
       const time = new Date(message.timestamp).toLocaleString('zh-CN');
-      
+
       lines.push(`### ${roleIcon} ${roleName} - ${time}`);
       lines.push('');
 
@@ -181,7 +181,7 @@ export class ConversationExporter {
 
     lines.push('');
     lines.push(`*导出时间: ${new Date().toLocaleString('zh-CN')}*`);
-    
+
     return lines.join('\n');
   }
 

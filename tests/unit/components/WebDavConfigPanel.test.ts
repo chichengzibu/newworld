@@ -217,7 +217,7 @@ describe('WebDavConfigPanel', () => {
     expect(message.success).toHaveBeenCalledWith('云盘授权已撤销')
     expect(vm.account.configured).toBe(false)
     expect(wrapper.text()).toContain('未配置')
-    
+
     wrapper.unmount()
   })
 

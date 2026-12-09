@@ -106,7 +106,7 @@ export class TaskPipelineCoordinator {
       const _history = HistoryAssembler.buildHistory(_conv?.messages ?? [], userMessageId);
 
       const steps = await instructionGenerator.generateTaskSteps(content, providerId, modelId, _history);
-      
+
       if (steps && steps.length > 0) {
         this.deps.log.info(`[ChatManager] [${traceId}] 大模型生成了 ${steps.length} 个步骤，准备执行`);
 
@@ -267,7 +267,7 @@ export class TaskPipelineCoordinator {
         this.deps.getConfig().updateMessage(conversationId, placeholderId, finalMsg);
         this.deps.broadcastMessage(conversationId, finalMsg);
         this.deps.broadcastConversationUpdate(conversationId);
-        
+
         // ============ Hermes 自我学习 ============
         /**
          * 【M4-B 修正】此前【只观察成功的执行】(if (result.success))——

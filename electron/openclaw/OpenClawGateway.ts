@@ -1,6 +1,6 @@
 /**
  * New World - OpenClaw 核心网关执行引擎
- * 
+ *
  * 职责：
  * 1. 本地文件系统操作
  * 2. 系统命令执行（安全）
@@ -71,7 +71,7 @@ export class OpenClawGateway {
   private restartAttempts: number = 0;
   private maxRestartAttempts: number = 3;
   private healthCheckInterval: NodeJS.Timeout | null = null;
-  
+
   private constructor() {
     this.log.info('[OpenClawGateway] 初始化中...');
     // 不在这里初始化 OpenClawServer，避免循环依赖
@@ -255,7 +255,7 @@ export class OpenClawGateway {
   public checkPermission(request: OpenClawPermissionCheckRequest): OpenClawPermissionCheckResult {
     const { operationType, resource } = request;
     const permConfig = getOpenClawOperationPermission(operationType);
-    
+
     this.log.info(`[OpenClawGateway] 权限校验: ${operationType}, 资源: ${resource || 'N/A'}`);
 
     if (!permConfig) {
@@ -275,8 +275,8 @@ export class OpenClawGateway {
       resource
     });
 
-    const guidance = result.allowed 
-      ? undefined 
+    const guidance = result.allowed
+      ? undefined
       : `请在权限管理中启用「${permConfig.category}」的「${permConfig.action}」权限`;
 
     return {
@@ -550,7 +550,7 @@ export class OpenClawGateway {
   private async writeFile(params: FileOperationParams): Promise<{ filePath: string; wasFallback: boolean }> {
     const { path: filePath, content = '', encoding = 'utf-8' } = params;
     const resolvedPath = this.resolvePath(filePath);
-    
+
     // 详细日志
     this.log.info('[OpenClawGateway] writeFile 开始执行');
     this.log.debug('[OpenClawGateway] writeFile 原始 filePath:', filePath);
@@ -558,19 +558,19 @@ export class OpenClawGateway {
     this.log.debug('[OpenClawGateway] writeFile content:', content);
     this.log.debug('[OpenClawGateway] writeFile content 长度:', content.length);
     this.log.debug('[OpenClawGateway] writeFile 完整 params:', params);
-    
+
     // 检查路径是否可写
     const pathCheck = await this.checkPathWritable(resolvedPath);
     if (!pathCheck.writable) {
       this.log.error('[OpenClawGateway] writeFile 路径不可写:', pathCheck);
       throw new Error(pathCheck.error, { cause: { guidance: pathCheck.guidance } });
     }
-    
+
     // 确保目录存在
     const dir = path.dirname(resolvedPath);
     this.log.debug('[OpenClawGateway] writeFile 确保目录存在:', dir);
     await fs.promises.mkdir(dir, { recursive: true });
-    
+
     // 检查是否是 docx 文件
     const ext = path.extname(resolvedPath).toLowerCase();
     if (ext === '.docx') {
@@ -584,8 +584,8 @@ export class OpenClawGateway {
         const txtPath = resolvedPath.replace(/\.docx$/i, '.txt');
         await fs.promises.writeFile(txtPath, content, encoding);
         throw new Error(`DOCX生成失败，已自动保存为TXT文件：${txtPath}。原因：${docxError.message}`, {
-          cause: { 
-            guidance: '您可以使用其他文本编辑器打开TXT文件，或尝试再次生成DOCX文件' 
+          cause: {
+            guidance: '您可以使用其他文本编辑器打开TXT文件，或尝试再次生成DOCX文件'
           }
         });
       }
@@ -605,7 +605,7 @@ export class OpenClawGateway {
   private async createDocxFile(filePath: string, content: string): Promise<void> {
     // 将文本内容按行分割
     const lines = content.split(/\r?\n/);
-    
+
     // 创建段落
     const paragraphs: Paragraph[] = lines.map(line => {
       if (!line.trim()) {
@@ -620,7 +620,7 @@ export class OpenClawGateway {
         ]
       });
     });
-    
+
     // 创建文档
     const doc = new Document({
       sections: [{
@@ -628,7 +628,7 @@ export class OpenClawGateway {
         children: paragraphs
       }]
     });
-    
+
     // 生成并写入文件
     const buffer = await Packer.toBuffer(doc);
     await fs.promises.writeFile(filePath, buffer);
@@ -644,14 +644,14 @@ export class OpenClawGateway {
   private async renameFile(params: FileOperationParams): Promise<void> {
     const { path: oldPath, newPath } = params;
     if (!newPath) throw new Error('缺少新路径参数');
-    
+
     const resolvedOldPath = this.resolvePath(oldPath);
     const resolvedNewPath = this.resolvePath(newPath);
-    
+
     // 确保目标目录存在
     const dir = path.dirname(resolvedNewPath);
     await fs.promises.mkdir(dir, { recursive: true });
-    
+
     this.log.debug('[OpenClawGateway] 重命名文件:', resolvedOldPath, '→', resolvedNewPath);
     await fs.promises.rename(resolvedOldPath, resolvedNewPath);
   }
@@ -740,7 +740,7 @@ export class OpenClawGateway {
 
   private async openUrl(params: { url: string }): Promise<void> {
     const { url } = params;
-    
+
     // 安全限制：只允许http/https协议
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       throw new Error('仅支持http/https协议的URL');
@@ -887,34 +887,34 @@ export class OpenClawGateway {
   private async checkPathWritable(filePath: string): Promise<{ writable: boolean; error?: string; guidance?: string }> {
     try {
       const dir = path.dirname(filePath);
-      
+
       // 确保目录存在
       await fs.promises.mkdir(dir, { recursive: true });
-      
+
       // 尝试写入测试文件
       const testPath = path.join(dir, `.write_test_${Date.now()}`);
       await fs.promises.writeFile(testPath, 'test');
       await fs.promises.unlink(testPath);
-      
+
       return { writable: true };
     } catch (error: any) {
       if (error.code === 'EACCES') {
-        return { 
-          writable: false, 
-          error: '权限不足：没有写入该路径的权限', 
-          guidance: '请检查文件或文件夹的权限设置，或尝试使用其他路径' 
+        return {
+          writable: false,
+          error: '权限不足：没有写入该路径的权限',
+          guidance: '请检查文件或文件夹的权限设置，或尝试使用其他路径'
         };
       } else if (error.code === 'ENOENT') {
-        return { 
-          writable: false, 
-          error: '路径不存在：无法找到该目录', 
-          guidance: '请确保路径正确，或使用其他路径' 
+        return {
+          writable: false,
+          error: '路径不存在：无法找到该目录',
+          guidance: '请确保路径正确，或使用其他路径'
         };
       } else {
-        return { 
-          writable: false, 
-          error: `路径不可写：${error.message}`, 
-          guidance: '请检查路径是否正确，或尝试使用其他路径' 
+        return {
+          writable: false,
+          error: `路径不可写：${error.message}`,
+          guidance: '请检查路径是否正确，或尝试使用其他路径'
         };
       }
     }
@@ -926,7 +926,7 @@ export class OpenClawGateway {
   private resolvePath(inputPath: string): string {
     // Windows/macOS兼容
     let resolved = inputPath;
-    
+
     // 扩展~
     if (resolved.startsWith('~')) {
       const home = process.env.HOME || process.env.USERPROFILE || '';
@@ -955,7 +955,7 @@ export class OpenClawGateway {
 
     // 规范化路径
     resolved = path.normalize(resolved);
-    
+
     this.log.debug('[OpenClawGateway] 路径解析:', inputPath, '→', resolved);
     return resolved;
   }

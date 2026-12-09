@@ -204,9 +204,9 @@ export class OpenClawServer {
       // 启动监听
       await new Promise<void>((resolve, reject) => {
         this.server!.listen(this.config.port, this.config.host, () => {
-          this.log.info('[OpenClawServer] 网关服务启动成功', { 
-            host: this.config.host, 
-            port: this.config.port 
+          this.log.info('[OpenClawServer] 网关服务启动成功', {
+            host: this.config.host,
+            port: this.config.port
           });
           resolve();
         });
@@ -460,7 +460,7 @@ export class OpenClawServer {
         return;
       }
 
-      this.log.info('[OpenClawServer] 收到执行请求', { 
+      this.log.info('[OpenClawServer] 收到执行请求', {
         operation: request.operation,
         timestamp: request.timestamp
       });

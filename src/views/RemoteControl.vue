@@ -4,7 +4,7 @@
       <h1 class="page-title">远程控制</h1>
       <!-- 【设计审计 #P1-5】面包屑已移除 -->
     </div>
-    
+
     <div class="control-content">
       <el-card class="control-card">
         <template #header>
@@ -44,7 +44,7 @@
           </el-collapse-item>
         </el-collapse>
       </el-card>
-      
+
       <el-card class="control-card">
         <template #header>
           <div class="control-card__head">
@@ -81,7 +81,7 @@
           </el-collapse-item>
         </el-collapse>
       </el-card>
-      
+
       <el-card class="control-card">
         <template #header>
           <div class="control-card__head">
@@ -118,7 +118,7 @@
           </el-collapse-item>
         </el-collapse>
       </el-card>
-      
+
       <div class="action-bar">
         <el-button type="primary" @click="saveConfig">保存配置</el-button>
       </div>

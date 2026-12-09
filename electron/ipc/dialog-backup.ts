@@ -18,7 +18,7 @@ import type { IpcContext } from './types'
 
 export function registerDialogAndBackupIpc(ctx: IpcContext): void {
     // ========== 文件选择器 ==========
-    
+
     ipcMain.handle('dialog:openFile', async (_, options: any) => {
       try {
         const result = await dialog.showOpenDialog(options);

@@ -27,8 +27,8 @@ export const useHermesMemoryStore = defineStore('hermesMemory', () => {
   const editingCoreMemory = ref(''); // 新增：编辑中的核心记忆
 
   const hasMemory = computed(() => {
-    return coreMemory.value.trim().length > 0 || 
-           experienceMemory.value.trim().length > 0 || 
+    return coreMemory.value.trim().length > 0 ||
+           experienceMemory.value.trim().length > 0 ||
            memories.value.length > 0;
   });
 
@@ -93,24 +93,24 @@ export const useHermesMemoryStore = defineStore('hermesMemory', () => {
   // 生成本次对话注入的记忆内容
   function generateInjectedMemory(): string {
     if (!memoryEnabled.value) return '';
-    
+
     let memoryContent = '';
-    
+
     if (coreMemory.value.trim()) {
       memoryContent += '【核心记忆】\n' + coreMemory.value + '\n\n';
     }
-    
+
     if (experienceMemory.value.trim()) {
       memoryContent += '【经验记忆】\n' + experienceMemory.value + '\n\n';
     }
-    
+
     if (memories.value.length > 0) {
       memoryContent += '【对话记忆】\n';
       memories.value.slice(-5).forEach(mem => {
         memoryContent += `${new Date(mem.timestamp).toLocaleString()}: ${mem.content}\n`;
       });
     }
-    
+
     return memoryContent.trim();
   }
 

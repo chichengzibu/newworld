@@ -22,7 +22,7 @@ import type { IpcContext } from './types'
 
 export function registerAppConfigIpc(ctx: IpcContext): void {
     // ========== 应用信息 ==========
-    
+
     ipcMain.handle('app:version', async () => {
       try {
         return { success: true, data: app.getVersion() };
@@ -117,7 +117,7 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
     });
 
     // ========== 配置管理 ==========
-    
+
     ipcMain.handle('config:get', (_, key: string) => {
       try {
         const configStore = ConfigStore.getInstance();

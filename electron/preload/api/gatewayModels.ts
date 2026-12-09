@@ -11,44 +11,44 @@ import type { IpcCallback, GatewayStatus, GatewayLog, GatewayConfig, GatewayStar
 // ========== 网关管理 ==========
 export const gateway = {
     // 启动网关
-    start: (options?: GatewayStartOptions): Promise<IpcResponse<GatewayStatus>> => 
+    start: (options?: GatewayStartOptions): Promise<IpcResponse<GatewayStatus>> =>
       ipcRenderer.invoke(IpcChannels.GATEWAY_START, options),
-    
+
     // 停止网关
-    stop: (): Promise<IpcResponse<void>> => 
+    stop: (): Promise<IpcResponse<void>> =>
       ipcRenderer.invoke(IpcChannels.GATEWAY_STOP),
-    
+
     // 重启网关
-    restart: (): Promise<IpcResponse<GatewayStatus>> => 
+    restart: (): Promise<IpcResponse<GatewayStatus>> =>
       ipcRenderer.invoke(IpcChannels.GATEWAY_RESTART),
-    
+
     // 获取状态
-    status: (): Promise<IpcResponse<GatewayStatus>> => 
+    status: (): Promise<IpcResponse<GatewayStatus>> =>
       ipcRenderer.invoke(IpcChannels.GATEWAY_STATUS),
-    
+
     // 获取日志
-    logs: (): Promise<IpcResponse<GatewayLog[]>> => 
+    logs: (): Promise<IpcResponse<GatewayLog[]>> =>
       ipcRenderer.invoke(IpcChannels.GATEWAY_LOGS),
-    
+
     // 获取配置
     config: {
-      get: (): Promise<IpcResponse<GatewayConfig>> => 
+      get: (): Promise<IpcResponse<GatewayConfig>> =>
         ipcRenderer.invoke(IpcChannels.GATEWAY_CONFIG_GET),
-      set: (config: Partial<GatewayConfig>): Promise<IpcResponse<void>> => 
+      set: (config: Partial<GatewayConfig>): Promise<IpcResponse<void>> =>
         ipcRenderer.invoke(IpcChannels.GATEWAY_CONFIG_SET, config)
     },
 
     /** 本机网关访问令牌，仅供受信任的渲染进程连接外部集成。 */
     getAuthToken: (): Promise<IpcResponse<{ token: string | null }>> =>
       ipcRenderer.invoke(IpcChannels.GATEWAY_AUTH_TOKEN),
-    
+
     // 监听状态变更
     onStatusChange: (callback: (data: { oldState: string; newState: string; info: GatewayStatus }) => void) => {
       const handler: IpcCallback = (_, data) => callback(data);
       ipcRenderer.on(IpcChannels.GATEWAY_ON_STATUS_CHANGE, handler);
       return () => ipcRenderer.removeListener(IpcChannels.GATEWAY_ON_STATUS_CHANGE, handler);
     },
-    
+
     // 监听日志
     onLog: (callback: (entry: GatewayLog) => void) => {
       const handler: IpcCallback = (_, entry: GatewayLog) => callback(entry);

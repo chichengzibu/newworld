@@ -295,7 +295,7 @@ describe('EmailConfigPanel', () => {
     expect(message.success).toHaveBeenCalledWith('邮箱账号已撤销')
     expect(vm.account.configured).toBe(false)
     expect(wrapper.text()).toContain('未配置')
-    
+
     wrapper.unmount()
   })
 

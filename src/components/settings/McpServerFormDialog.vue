@@ -265,7 +265,7 @@ watch(() => props.modelValue, (visible) => {
     headersText.value = Object.entries(props.server.headers ?? {})
       .map(([key, value]) => `${key}: ${value}`)
       .join(String.fromCharCode(10));
-    
+
     formData.env = {};
     formData.envKeys = {};
     if (props.server.env) {

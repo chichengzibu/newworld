@@ -1,8 +1,8 @@
 <template>
   <div class="file-preview-container">
-    <div 
-      v-for="(file, index) in files" 
-      :key="index" 
+    <div
+      v-for="(file, index) in files"
+      :key="index"
       class="file-preview-item"
     >
       <div v-if="file.type === 'image'" class="image-preview">
@@ -15,9 +15,9 @@
         <div class="file-name" :title="file.name">{{ file.name }}</div>
         <div class="file-size">{{ formatFileSize(file.size) }}</div>
       </div>
-      <el-button 
-        size="small" 
-        text 
+      <el-button
+        size="small"
+        text
         class="delete-btn"
         @click="removeFile(index)"
       >

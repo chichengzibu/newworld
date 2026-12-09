@@ -79,11 +79,11 @@ export function registerOpenClawIpc(ctx: IpcContext): void {
         ctx.log.info('[IpcServer] openclaw:health-check 被调用');
         const taskExecutor = TaskExecutor.getInstance();
         const isRunning = taskExecutor.isGatewayRunning();
-        
+
         // 检查网关状态
         const gateway = OpenClawGateway.getInstance();
         const gatewayStatus = gateway.getStatus();
-        
+
         const healthy = isRunning && gatewayStatus.state === 'running';
         const result = {
           healthy,
@@ -92,13 +92,13 @@ export function registerOpenClawIpc(ctx: IpcContext): void {
           timestamp: Date.now(),
           error: healthy ? undefined : gatewayStatus.error
         };
-        
+
         ctx.log.info('[IpcServer] 健康检查结果', result);
         return { success: true, data: result };
       } catch (error) {
         ctx.log.error('openclaw:health-check 失败', error);
-        return { 
-          success: false, 
+        return {
+          success: false,
           error: String(error),
           data: {
             healthy: false,

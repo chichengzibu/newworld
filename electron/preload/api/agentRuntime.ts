@@ -13,7 +13,7 @@ export const openclaw = {
     // 健康检查
     healthCheck: (): Promise<IpcResponse<{ healthy: boolean; status: string; version?: string; timestamp: number; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.OPENCLAW_HEALTH_CHECK),
-    
+
     // 执行操作
     execute: (request: any): Promise<IpcResponse<any>> =>
       ipcRenderer.invoke(IpcChannels.OPENCLAW_EXECUTE, request),

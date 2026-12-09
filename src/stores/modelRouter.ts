@@ -217,7 +217,7 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
   const lastDecision = ref<RoutingDecision | null>(null);
   const feedback = ref<StoredRoutingFeedback[]>(loadFeedback());
   const routingHistory = ref<RoutingHistoryEntry[]>(loadHistory());
-  
+
   const modelsStore = useModelsStore();
 
   const pricing = ref<RoutingPricingEntry[]>([]);

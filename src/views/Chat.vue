@@ -50,9 +50,9 @@
                    <span>Hermes 记忆注入</span>
                  </div>
                  <div class="memory-panel-actions">
-                   <el-switch 
-                     v-model="hermesMemoryStore.memoryEnabled" 
-                     active-text="启用" 
+                   <el-switch
+                     v-model="hermesMemoryStore.memoryEnabled"
+                     active-text="启用"
                      inactive-text="禁用"
                      size="small"
                    />
@@ -80,9 +80,9 @@
                    <div v-if="hermesMemoryStore.memories.length > 0" class="memory-section">
                      <div class="memory-section-title"><el-icon :size="13"><ChatDotRound /></el-icon> 对话记忆 ({{ hermesMemoryStore.memories.length }})</div>
                      <div class="memory-list">
-                       <div 
-                         v-for="mem in hermesMemoryStore.memories.slice(-5).reverse()" 
-                         :key="mem.id" 
+                       <div
+                         v-for="mem in hermesMemoryStore.memories.slice(-5).reverse()"
+                         :key="mem.id"
                          class="memory-item"
                        >
                          <div class="memory-item-time">{{ new Date(mem.timestamp).toLocaleString('zh-CN') }}</div>
@@ -164,7 +164,7 @@
                     :entries="chatStore.subtaskTrace"
                   />
                   <!-- 任务执行结果详情 -->
-                  <TaskResultCard 
+                  <TaskResultCard
                     v-if="row.message.taskResult"
                     :success="row.message.taskResult.success"
                     :duration="row.message.taskResult.duration"
@@ -434,7 +434,7 @@
            <div class="task-confirm-label">执行指令：</div>
            <div class="task-confirm-text">{{ chatStore.pendingTaskPlan?.instruction }}</div>
          </div>
-         
+
          <div class="task-confirm-steps">
            <div class="task-confirm-label">执行计划：</div>
            <div class="task-steps-preview">
@@ -465,8 +465,8 @@
            <el-button @click="chatStore.cancelExecuteTask">
              取消
            </el-button>
-           <el-button 
-             type="primary" 
+           <el-button
+             type="primary"
              @click="handleConfirmExecute"
              :loading="chatStore.executingTask"
            >
@@ -570,8 +570,8 @@
              <el-icon><Close /></el-icon>
              取消
            </el-button>
-           <el-button 
-             type="primary" 
+           <el-button
+             type="primary"
              @click="handlePreviewConfirm"
              :loading="chatStore.executingTask"
            >
@@ -712,7 +712,7 @@ function startChatSidebarResize(_e: MouseEvent): void {
 
 function handleChatSidebarResize(e: MouseEvent): void {
   if (!isChatSidebarResizing) return;
-  
+
   const newWidth = e.clientX;
   if (newWidth >= CHAT_SIDEBAR_MIN_WIDTH && newWidth <= CHAT_SIDEBAR_MAX_WIDTH) {
     chatSidebarWidth.value = newWidth;
@@ -806,15 +806,15 @@ onMounted(async () => {
   if (currentConv?.providerId) {
     console.log('[Chat] 初始化模型选择:', currentConv.providerId, currentConv.modelId);
   }
-  
+
   // Phase 2: 启动预览事件监听
   listenForPreviewEvents();
-  
+
   // 处理从首页跳转过来的示例指令
   if (route.query.prompt) {
     inputMessage.value = route.query.prompt as string;
   }
-  
+
   // 从本地存储恢复聊天侧边栏宽度
   const savedChatSidebarWidth = localStorage.getItem('chatSidebarWidth');
   if (savedChatSidebarWidth) {
@@ -972,7 +972,7 @@ async function handleSend(): Promise<void> {
 
   console.log('[Chat.vue] ========== handleSend 被调用 ==========');
   console.log('[Chat.vue] 消息内容:', content);
-  
+
   // 不再强制启动网关，本地执行不需要
 
   const imageAttachment = attachedFiles.value.find((file) => file.type === 'image')
@@ -1019,17 +1019,17 @@ async function handleSend(): Promise<void> {
 
   // 构建包含附件的消息
   let fullContent = content;
-  
+
   // 处理文档附件 - 简单拼接内容（实际项目中需更复杂处理）
   for (const file of attachedFiles.value) {
     if (file.type === 'document' && file.content) {
       fullContent += `\n\n---\n【附件：${file.name}】\n${file.content}`;
     }
   }
-  
+
   const route = resolveModelRoute(fullContent || '请查看附件')
   if (!route) return
-  
+
   // 发送消息（附件透传：故障转移重路由时保持意图分类一致）
   const sent = await chatStore.sendMessage(
     fullContent || '请查看附件',
@@ -1043,10 +1043,10 @@ async function handleSend(): Promise<void> {
   }
 
   inputMessage.value = '';
-  
+
   // 强制滚动到底部（发送新消息后）
   scrollToBottom(true);
-  
+
   // 清空附件
   clearAllAttachedFiles();
 }
@@ -1322,12 +1322,12 @@ async function handleSaveSettings(): Promise<void> {
   justify-content: center;
   background: linear-gradient(135deg, #fef3c7 0%, #fcd34d 100%);
   position: relative;
-  
+
   &::before {
     content: '';
     position: absolute;
     inset: 0;
-    background-image: 
+    background-image:
       radial-gradient(circle at 30% 40%, rgba(255, 150, 0, 0.3) 2px, transparent 2px),
       radial-gradient(circle at 70% 30%, rgba(255, 200, 0, 0.25) 1px, transparent 1px),
       radial-gradient(circle at 50% 60%, rgba(255, 180, 0, 0.2) 2px, transparent 2px);

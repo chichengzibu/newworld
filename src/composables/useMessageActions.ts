@@ -24,15 +24,15 @@ export function useMessageActions() {
   async function handleCopy(message: any): Promise<void> {
     try {
       let text = '';
-      
+
       // 如果有思考过程，添加到复制内容中
       if (message.thinking) {
         text += '【思考过程】\n' + message.thinking + '\n\n';
       }
-      
+
       // 添加正文
       text += message.content;
-      
+
       await navigator.clipboard.writeText(text);
       ElMessage.success('已复制');
     } catch {

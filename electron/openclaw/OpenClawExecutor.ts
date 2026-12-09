@@ -1,6 +1,6 @@
 /**
  * New World - OpenClaw 执行器
- * 
+ *
  * 职责：
  * 1. 接收执行计划，拆解为单步操作
  * 2. 逐行调用OpenClawGateway执行操作
@@ -59,7 +59,7 @@ export class OpenClawExecutor {
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
         this.log.debug(`[OpenClawExecutor] 尝试执行第 ${attempt + 1}/${retries + 1} 次`);
-        
+
         const result = await this.gateway.executeOperation({
           ...request,
           operationId
@@ -113,7 +113,7 @@ export class OpenClawExecutor {
       if (parallel) {
         // 并行执行
         this.log.debug('[OpenClawExecutor] 使用并行执行模式');
-        const promises = operations.map((op, index) => 
+        const promises = operations.map((op, index) =>
           this.executeWithRetry({ ...op, operationId: op.operationId || `batch_op_${index}` })
         );
         results.push(...(await Promise.all(promises)));
@@ -126,7 +126,7 @@ export class OpenClawExecutor {
             ...op,
             operationId: op.operationId || `batch_op_${i}`
           });
-          
+
           results.push(result);
 
           // 如果启用了快速失败，且当前操作失败，则停止后续操作
@@ -142,7 +142,7 @@ export class OpenClawExecutor {
       const failedCount = results.filter(r => !r.success).length;
       const allSuccess = failedCount === 0;
 
-      const summary = allSuccess 
+      const summary = allSuccess
         ? `所有 ${operations.length} 个操作执行成功`
         : `${successCount} 个操作成功, ${failedCount} 个操作失败`;
 
@@ -161,7 +161,7 @@ export class OpenClawExecutor {
 
     } catch (error: any) {
       this.log.error('[OpenClawExecutor] 批量执行异常:', error);
-      
+
       return {
         success: false,
         total: operations.length,

@@ -74,7 +74,7 @@ export class InstructionGenerator {
         provider = providers[0];
         model = provider.models.find((m: any) => m.enabled) || provider.models[0];
       }
-      
+
       if (!model) {
         this.log.error('[InstructionGenerator] 没有可用的模型');
         return null;
@@ -84,12 +84,12 @@ export class InstructionGenerator {
 
       // 生成步骤
       let steps = await this.callModel(userInstruction, provider, model, history);
-      
+
       // 【修改2：增加本地校验与补救】
       if (steps && steps.length > 0) {
         steps = await this.validateAndFixSteps(steps, userInstruction, provider, model);
       }
-      
+
       if (steps && steps.length > 0) {
         this.log.info(`[InstructionGenerator] 生成成功: ${steps.length} 个步骤`);
         this.log.info('[InstructionGenerator] 最终步骤:', JSON.stringify(steps, null, 2));
@@ -116,18 +116,18 @@ export class InstructionGenerator {
 
     for (let i = 0; i < fixedSteps.length; i++) {
       const step = fixedSteps[i];
-      
+
       // 检查 write_file 是否有 content
       if (step.action === 'write_file') {
         const hasContent = step.params?.content && step.params.content.trim() !== '';
-        
+
         if (!hasContent) {
           this.log.warn('[InstructionGenerator] write_file 缺少 content，尝试补充生成...');
-          
+
           try {
             // 补充生成 content
             const content = await this.generateMissingContent(userInstruction, provider, model);
-            
+
             if (content && content.trim() !== '') {
               step.params.content = content;
               this.log.info('[InstructionGenerator] 成功补充 content，长度:', content.length);
@@ -214,7 +214,7 @@ export class InstructionGenerator {
               if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
                 const parsed = JSON.parse(data);
                 let content = '';
-                
+
                 if (provider.type === 'ollama' && parsed.message) {
                   content = parsed.message.content;
                 } else if (parsed.choices?.[0]?.message?.content) {
@@ -259,7 +259,7 @@ export class InstructionGenerator {
     //   if 恒为真 → 字符串插值出字面量 "[object Promise]" 注入 systemPrompt。
     //   用户的每一轮对话都在向 LLM 发送这段垃圾。
     const matchedSkillContext = await this.skillLoader.getSkillContext(userInstruction);
-    
+
     // 构建包含技能系统的系统提示词
     let systemPrompt = `你是专业的桌面自动化助手。根据用户指令生成结构化操作步骤。
 
@@ -331,7 +331,7 @@ export class InstructionGenerator {
 
     // 尝试第一次调用
     let result = await this.makeRequest(messages, provider, model);
-    
+
     // 如果失败，重试一次
     if (!result) {
       this.log.warn('[InstructionGenerator] 第一次调用失败，重试...');
@@ -398,7 +398,7 @@ export class InstructionGenerator {
         }
         url = new URL(baseUrl + endpoint);
         headers['Authorization'] = `Bearer ${provider.apiKey || ''}`;
-        
+
         body = {
           model: model.id,
           messages,
@@ -410,7 +410,7 @@ export class InstructionGenerator {
         const deploymentName = provider.deploymentName || model.id;
         url = new URL(`${baseUrl}/openai/deployments/${deploymentName}/chat/completions?api-version=${provider.apiVersion || '2024-02-01'}`);
         headers['api-key'] = provider.apiKey || '';
-        
+
         body = {
           model: model.id,
           messages,
@@ -441,7 +441,7 @@ export class InstructionGenerator {
               if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
                 const parsed = JSON.parse(data);
                 let content = '';
-                
+
                 if (provider.type === 'anthropic') {
                   content = parsed.content?.[0]?.text || '';
                 } else if (provider.type === 'ollama' && parsed.message) {
@@ -458,10 +458,10 @@ export class InstructionGenerator {
 
                 // 尝试解析 JSON
                 this.log.info('[InstructionGenerator] 模型返回:', content);
-                
+
                 // 清理返回内容（去除可能的 markdown 包裹）
                 const cleanContent = content.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-                
+
                 try {
                   const steps = JSON.parse(cleanContent);
                   if (Array.isArray(steps)) {

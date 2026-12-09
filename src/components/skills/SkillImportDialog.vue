@@ -44,7 +44,7 @@
           </div>
         </div>
       </el-tab-pane>
-      
+
       <el-tab-pane label="从 ClawHub 导入" name="url">
         <div class="url-area">
           <el-input
@@ -57,7 +57,7 @@
               <el-icon><Link /></el-icon>
             </template>
           </el-input>
-          
+
           <div class="url-hint">
             <el-icon><InfoFilled /></el-icon>
             <span>从 ClawHub 社区导入分享的技能模板</span>
@@ -65,7 +65,7 @@
         </div>
       </el-tab-pane>
     </el-tabs>
-    
+
     <template #footer>
       <div class="dialog-footer">
         <el-button @click="visible = false">取消</el-button>

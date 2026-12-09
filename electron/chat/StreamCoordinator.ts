@@ -152,19 +152,19 @@ export class StreamCoordinator {
             res.on('end', () => {
               clearTimeout(timeout);
               this.abortControllers.delete(conversationId);
-              
+
               let errorMessage = `请求失败: HTTP ${res.statusCode}`;
               try {
                 const errorJson = JSON.parse(errorData);
                 errorMessage = errorJson.error?.message || errorJson.message || errorMessage;
               } catch { /* ignore parse error */ }
-              
+
               if (res.statusCode === 401) {
                 errorMessage = 'API Key无效，请检查您的Anthropic API Key';
               } else if (res.statusCode === 429) {
                 errorMessage = '请求过于频繁，请稍后再试';
               }
-              
+
               this.handleStreamError(conversationId, messageId, errorMessage);
               reject(new Error(errorMessage));
             });
@@ -214,12 +214,12 @@ export class StreamCoordinator {
       req.on('error', (error) => {
         clearTimeout(timeout);
         this.abortControllers.delete(conversationId);
-        
+
         // 火山引擎错误日志
         if (provider.type === 'volc_ark') {
           this.deps.log.error('[火山引擎] 聊天请求失败', { error: error.message });
         }
-        
+
         if (error.name === 'AbortError') {
           this.handleStreamError(conversationId, messageId, '用户停止了生成或请求超时');
           reject(new Error('用户停止了生成或请求超时'));
@@ -316,7 +316,7 @@ export class StreamCoordinator {
           res.on('end', () => {
             clearTimeout(timeout);
             this.abortControllers.delete(conversationId);
-            
+
             // 火山引擎响应日志
             if (provider.type === 'volc_ark') {
               if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
@@ -325,7 +325,7 @@ export class StreamCoordinator {
                 this.deps.log.error('[火山引擎] 聊天请求失败', { statusCode: res.statusCode });
               }
             }
-            
+
             this.deps.getConfig().appendStreamingContent(conversationId, messageId, accumulatedContent, accumulatedThinking);
             this.deps.getConfig().finalizeStreamingMessage(conversationId, messageId, 'sent');
             this.deps.broadcastConversationUpdate(conversationId);
@@ -377,7 +377,7 @@ export class StreamCoordinator {
       if (provider.type === 'openai' || provider.type === 'deepseek' || provider.type === 'custom' || provider.type === 'volc_ark') {
         url = this.buildUrl(baseUrl, '/chat/completions');
         headers['Authorization'] = `Bearer ${provider.apiKey || ''}`;
-        
+
         // 火山引擎诊断日志
         if (provider.type === 'volc_ark') {
           this.deps.log.info('[火山引擎] 发起聊天请求', {

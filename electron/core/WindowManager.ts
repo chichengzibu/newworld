@@ -119,7 +119,7 @@ export class WindowManager {
       !app.isPackaged &&
       process.env.NW_E2E !== '1' &&
       !process.env.CI;
-    
+
     const primaryDisplay = screen.getPrimaryDisplay();
     const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
 
@@ -290,7 +290,7 @@ export class WindowManager {
 
     this.mainWindow.on('move', () => {
       if (!this.edgeHideEnabled) return;
-      
+
       if (this.hideTimer) {
         clearTimeout(this.hideTimer);
       }

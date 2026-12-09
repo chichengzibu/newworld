@@ -24,7 +24,7 @@
              ③ 自建仓库(私有技能仓库)是另一件事 —— 低频,放到侧栏/命令面板即可。 -->
       </div>
     </div>
-    
+
     <!-- 技能过多提示 -->
     <el-alert
       v-if="skills.length > 20"
@@ -33,7 +33,7 @@
       :closable="true"
       style="margin-bottom: var(--space-md);"
     />
-    
+
     <!-- 技能提案横幅 -->
     <div v-if="pendingProposal" class="proposal-banner" data-testid="proposal-banner">
       <div class="banner-content">
@@ -54,7 +54,7 @@
         <div class="banner-expiry" data-testid="proposal-expiry">已挂起 {{ proposalAgeText }} (30 分钟未操作自动忽略)</div>
       </div>
     </div>
-    
+
     <!-- 重启提示 -->
     <el-alert
       v-if="showNeedsRestartNotice"
@@ -64,7 +64,7 @@
       @close="showNeedsRestartNotice = false"
       style="margin-bottom: var(--space-lg);"
     />
-    
+
     <div class="skills-content">
       <div v-if="skills.length > 0" class="skills-grid">
         <SkillCard
@@ -75,7 +75,7 @@
           @manage="openSkillEvolution"
         />
       </div>
-      
+
       <div v-else class="empty-state">
         <el-icon class="empty-icon" :size="40" color="var(--fg-tertiary)"><Box /></el-icon>
         <h3 class="empty-title">暂无技能</h3>
@@ -87,7 +87,7 @@
         </el-button>
       </div>
     </div>
-    
+
     <div v-if="skills.length > 0" class="page-footer">
       <div class="stats-bar">
         <span class="stat-item">
@@ -353,7 +353,7 @@
         </p>
       </el-collapse-item>
     </el-collapse>
-    
+
     <!--
       【M4-D】边际效用 —— 「这个技能到底有没有用」
       效果统计面板给的是【绝对成功率】,而绝对成功率说明不了效用:
@@ -554,7 +554,7 @@
       v-model="showImportDialog"
       @success="handleImportSuccess"
     />
-    
+
     <!-- 技能提案详情对话框 -->
     <el-dialog
       v-model="showProposalDetail"
@@ -566,17 +566,17 @@
           <div class="detail-label">技能名称</div>
           <div class="detail-value">{{ pendingProposal.name }}</div>
         </div>
-        
+
         <div class="detail-section">
           <div class="detail-label">描述</div>
           <div class="detail-value">{{ pendingProposal.description }}</div>
         </div>
-        
+
         <div class="detail-section">
           <div class="detail-label">触发条件（语义）</div>
           <div class="detail-value">{{ pendingProposal.triggerCondition || '-' }}</div>
         </div>
-        
+
         <div class="detail-section">
           <div class="detail-label">关键词</div>
           <div class="detail-value">
@@ -590,7 +590,7 @@
             </el-tag>
           </div>
         </div>
-        
+
         <div class="detail-section">
           <div class="detail-label">操作步骤</div>
           <div class="detail-value">
@@ -644,13 +644,13 @@
           </div>
         </div>
       </div>
-      
+
       <template #footer>
         <el-button @click="showProposalDetail = false">关闭</el-button>
         <el-button type="primary" @click="handleAcceptProposal">保存技能</el-button>
       </template>
     </el-dialog>
-    
+
     <!-- 技能合并候选对话框 -->
     <el-dialog
       v-model="showMergeDialog"
@@ -686,7 +686,7 @@
         <el-icon class="no-candidates-icon" :size="36" color="var(--el-color-success)"><SuccessFilled /></el-icon>
         <p>没有发现可合并的技能，所有技能都是唯一的！</p>
       </div>
-      
+
       <template #footer>
         <el-button @click="showMergeDialog = false">关闭</el-button>
       </template>
@@ -1071,7 +1071,7 @@ const handleNewProposal = (proposal: SkillProposal) => {
 
 const handleAcceptProposal = async () => {
   if (!pendingProposal.value) return;
-  
+
   try {
     const result = await (window as any).electronAPI?.learning?.saveSkillProposal(pendingProposal.value);
     if (result?.success) {
@@ -1146,14 +1146,14 @@ const handleMerge = async (candidate: any) => {
         type: 'warning'
       }
     );
-    
+
     mergingIndex.value = mergeCandidates.value.indexOf(candidate);
-    
+
     const result = await (window as any).electronAPI?.skills?.performMerge(
       candidate.skillId1,
       candidate.skillId2
     );
-    
+
     if (result?.success) {
       ElMessage.success('技能合并成功！');
       mergeCandidates.value = mergeCandidates.value.filter(c => c !== candidate);

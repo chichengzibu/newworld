@@ -96,7 +96,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
     });
 
     // ========== Hermes 学习统计 ==========
-    
+
     ipcMain.handle('learning:get-stats', () => {
       try {
         const selfLearner = SelfLearner.getInstance();
@@ -121,7 +121,7 @@ export function registerLearningIpc(ctx: IpcContext): void {
     });
 
     // ========== 技能提案管理 ==========
-    
+
     ipcMain.handle('learning:save-skill-proposal', (_, proposal: any) => {
       try {
         const selfLearner = SelfLearner.getInstance();

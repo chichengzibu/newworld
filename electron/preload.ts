@@ -1,11 +1,11 @@
 /**
  * New World - 预加载脚本（入口）
- * 
+ *
  * 职责：
  * 1. 暴露安全的contextBridge API
  * 2. 隔离主进程和渲染进程
  * 3. 提供类型安全的IPC调用接口
- * 
+ *
  * P1-10 模块拆分：通道常量→ ./preload/channels.ts；类型定义→ ./preload/types.ts；
  * 各 API 命名空间→ ./preload/api/*.ts。本文件只负责组合与暴露，不再添加实现。
  */

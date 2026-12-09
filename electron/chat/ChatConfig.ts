@@ -1,6 +1,6 @@
 /**
  * New World - 聊天配置管理器
- * 
+ *
  * 职责：
  * 1. 会话和消息的持久化存储
  * 2. 聊天设置的存储
@@ -282,7 +282,7 @@ export class ChatConfig {
   }): Conversation {
     const id = `conv_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     const now = Date.now();
-    
+
     const conversation: Conversation = {
       id,
       title: data?.title || `新对话 ${new Date().toLocaleString('zh-CN')}`,

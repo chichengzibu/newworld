@@ -63,13 +63,13 @@ export function useChatAttachments() {
   async function processFiles(files: File[]): Promise<void> {
     for (const file of files) {
       const ext = '.' + file.name.split('.').pop()?.toLowerCase() || '';
-    
+
       // 校验格式
       if (!ALLOWED_EXTENSIONS.has(ext)) {
         ElMessage.warning(`不支持的文件格式: ${ext}`);
         continue;
       }
-    
+
       // 校验大小
       if (file.size > MAX_FILE_SIZE) {
         ElMessage.warning(`文件大小超过限制 (${MAX_FILE_SIZE / 1024 / 1024}MB)`);
@@ -77,10 +77,10 @@ export function useChatAttachments() {
       }
 
       const isImage = ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp'].includes(ext);
-    
+
       // 读取文件内容
       const fileData = await readFileAsData(file, isImage);
-    
+
       attachedFiles.value.push({
         id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
         name: file.name,

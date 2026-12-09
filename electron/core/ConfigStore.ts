@@ -1,6 +1,6 @@
 /**
  * New World - 配置存储管理器
- * 
+ *
  * 职责：
  * 1. 管理应用配置（JSON文件存储）
  * 2. 配置的读取、写入、持久化
@@ -26,13 +26,13 @@ const BLOCKED_CONFIG_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 export class ConfigStore {
   // 单例实例
   private static instance: ConfigStore;
-  
+
   // 日志管理器
   private log = LogManager.getInstance();
-  
+
   // 配置文件路径
   private configPath: string;
-  
+
   // 内存中的配置数据
   private config: Record<string, any> = {};
 
@@ -45,7 +45,7 @@ export class ConfigStore {
     // 配置文件路径：用户数据目录下的config.json
     const userDataPath = getHost().getPath('userData');
     this.configPath = join(userDataPath, 'config.json');
-    
+
     this.loadConfig();
   }
 
@@ -223,7 +223,7 @@ export class ConfigStore {
         startMinimized: false,
         autoLaunch: false
       },
-      
+
       // 窗口设置
       window: {
         width: 1280,
@@ -232,26 +232,26 @@ export class ConfigStore {
         y: undefined,
         isMaximized: false
       },
-      
+
       // 网关设置（预留）
       gateway: {
         port: 18789,
         autoStart: true,
         logLevel: 'info'
       },
-      
+
       // 模型配置（预留）
       models: [],
-      
+
       // 权限配置（预留）
       permissions: {
         enabled: true,
         template: 'safe'
       },
-      
+
       // 首次运行标记
       firstRun: true,
-      
+
       // 版本信息
       version: getHost().getVersion()
     };
@@ -263,7 +263,7 @@ export class ConfigStore {
   public get(key: string): any {
     const keys = this.parseConfigKey(key);
     let value = this.config;
-    
+
     for (const k of keys) {
       if (value && typeof value === 'object' && k in value) {
         value = value[k];
@@ -271,7 +271,7 @@ export class ConfigStore {
         return undefined;
       }
     }
-    
+
     return value;
   }
 
@@ -281,7 +281,7 @@ export class ConfigStore {
   public set(key: string, value: any): void {
     const keys = this.parseConfigKey(key);
     let target = this.config;
-    
+
     for (let i = 0; i < keys.length - 1; i++) {
       const k = keys[i];
       if (!(k in target) || typeof target[k] !== 'object') {
@@ -289,7 +289,7 @@ export class ConfigStore {
       }
       target = target[k];
     }
-    
+
     target[keys[keys.length - 1]] = sanitizeJsonValue(value, `配置项 ${key}`);
     this.saveConfig();
   }

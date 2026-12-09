@@ -95,7 +95,7 @@ function paintFatalError(source: string, payload: unknown) {
 // 业务模块（Voice 等）与这里的全局钩子共用同一条 IPC 路径。
 
 app.config.errorHandler = (err, _instance, info) => {
-   
+
   console.error('[New World] Vue error:', err, info);
   reportToLedger(`vue:${info}`, err);
   // 真实用户监控:Vue 渲染/逻辑错误上报到 Sentry(未配置 DSN 时 no-op)

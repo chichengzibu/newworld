@@ -1,6 +1,6 @@
 /**
  * New World - 聊天管理器
- * 
+ *
  * 职责：
  * 1. 聊天消息处理（流式/非流式）
  * 2. 对话管理（新建/历史）
@@ -423,11 +423,11 @@ export class ChatManager {
     if (content.trim() === '是' || content.trim() === '确认' || content.trim() === 'yes') {
       const selfLearner = SelfLearner.getInstance();
       const pendingProposal = selfLearner.getPendingProposal();
-      
+
       if (pendingProposal) {
         // 用户确认保存技能
         this.log.info('[ChatManager] 用户确认保存技能', { name: pendingProposal.name });
-        
+
         // 添加用户消息
         const userMessage: ChatMessage = {
           id: `user_${Date.now()}`,
@@ -440,7 +440,7 @@ export class ChatManager {
         };
         this.config.addMessage(conversationId, userMessage);
         this.broadcastMessage(conversationId, userMessage);
-        
+
         // 保存技能
         const saved = selfLearner.saveSkillFromProposal(pendingProposal);
         // 自进化闭环反向回路：技能落盘后写一条记忆，让下次召回知道"我会这个了"
@@ -452,12 +452,12 @@ export class ChatManager {
             keywords: pendingProposal.keywords ?? [],
           });
         }
-        
+
         // 回复用户
         const replyMessage: ChatMessage = {
           id: `assistant_${Date.now()}`,
           role: 'assistant',
-          content: saved 
+          content: saved
             ? `✅ 太棒了！我已经把这个操作保存为技能"${pendingProposal.name}"了。以后你可以直接用关键词触发它。`
             : '❌ 保存技能失败，请稍后重试。',
           timestamp: Date.now(),
@@ -465,11 +465,11 @@ export class ChatManager {
           providerId,
           modelId
         };
-        
+
         this.config.addMessage(conversationId, replyMessage);
         this.broadcastMessage(conversationId, replyMessage);
         this.broadcastConversationUpdate(conversationId);
-        
+
         // 通知前端有新技能提案
         const windows = BrowserWindow.getAllWindows();
         windows.forEach(w => {
@@ -477,7 +477,7 @@ export class ChatManager {
             w.webContents.send('skills:new-proposal', pendingProposal);
           }
         });
-        
+
         return replyMessage;
       }
     }

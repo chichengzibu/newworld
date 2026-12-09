@@ -1,6 +1,6 @@
 /**
  * New World - 全局快捷键管理器
- * 
+ *
  * 职责：
  * 1. 管理全局快捷键注册/注销
  * 2. 支持快捷键自定义配置
@@ -177,9 +177,9 @@ export class GlobalShortcut {
   public updateShortcut(key: keyof ShortcutConfig, accelerator: string): boolean {
     try {
       this.configStore.set(`shortcuts.${key}`, accelerator);
-      
+
       this.getShortcutConfig();
-      
+
       if (key === 'toggleWindow') {
         this.unregisterAll();
         this.registerAll();
