@@ -6,6 +6,7 @@
  *   - 等比缩放不变形;缺图/坏图/越界 → 整份失败,不落半成品
  *   - presentation 图片占位 → 真实嵌入(每页一张),表格同页时以表格为准,缺图整份失败
  *   - spreadsheet 图片列 → 真实嵌入(表头「图片」/image/img),空单元格跳过,缺图整份失败
+ *   - GIF:presentation/spreadsheet 落真实 .gif 部件与 content type;document 失败关闭(docx 库限制)
  *   - 批量套版 × 图片:逐份嵌入各自数据图;某条缺图只失败那一条
  *   - 纯文本渲染零回归
  */
@@ -17,7 +18,7 @@ import { TestHost, TEST_USER_DATA } from './test-host'
 import { setHost } from '../../electron/platform/runtime'
 import { CreateArtifactTool } from '../../electron/agent/tools/CreateArtifactTool'
 import { CreateArtifactBatchTool } from '../../electron/agent/tools/CreateArtifactBatchTool'
-import { createTestPng } from './mediaFixtures'
+import { createTestGif, createTestPng } from './mediaFixtures'
 
 const WORKSPACE = path.join(TEST_USER_DATA, 'workspace')
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04])
@@ -274,5 +275,77 @@ describe('图片占位 → 真实成品', () => {
     expect(r.ok).toBe(true)
     const media = await mediaEntries(r.artifacts![0].path, 'xl/media/')
     expect(media.some(m => m.equals(png))).toBe(true)
+  })
+
+  it('IA12 document GIF → 失败关闭并说明原因,不落半成品', async () => {
+    fs.writeFileSync(path.join(WORKSPACE, 'anim.gif'), createTestGif(32, 32))
+    const r = await tool.execute({
+      type: 'document',
+      filename: 'GIF文档',
+      content: '# 报告\n\n![动画](anim.gif)\n',
+    })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('GIF')
+    expect(fs.existsSync(path.join(WORKSPACE, 'GIF文档.docx'))).toBe(false)
+  })
+
+  it('IG1 presentation GIF → pptx 包内真实 .gif 媒体部件且字节一致,content type 声明', async () => {
+    const gif = createTestGif(24, 24)
+    fs.writeFileSync(path.join(WORKSPACE, 'anim.gif'), gif)
+    const r = await tool.execute({
+      type: 'presentation',
+      filename: 'GIF页',
+      content: '第一页\n![动画](anim.gif)\n- 要点',
+    })
+    expect(r.ok).toBe(true)
+    const zip = await JSZip.loadAsync(fs.readFileSync(r.artifacts![0].path))
+    const gifNames = Object.keys(zip.files).filter(n => n.startsWith('ppt/media/') && n.endsWith('.gif'))
+    expect(gifNames).toHaveLength(1)
+    expect((await zip.file(gifNames[0])!.async('nodebuffer')).equals(gif)).toBe(true)
+    const ct = await zip.file('[Content_Types].xml')!.async('string')
+    expect(ct).toContain('Extension="gif"')
+    expect(ct).toContain('image/gif')
+  })
+
+  it('IG2 spreadsheet GIF 列 → xlsx 包内真实 .gif 部件与 content type,锚点可回读', async () => {
+    const gif = createTestGif(40, 30)
+    fs.writeFileSync(path.join(WORKSPACE, 'anim.gif'), gif)
+    const r = await tool.execute({
+      type: 'spreadsheet',
+      filename: 'GIF清单',
+      content: '名称,图片\n苹果,anim.gif',
+    })
+    expect(r.ok).toBe(true)
+    const zip = await JSZip.loadAsync(fs.readFileSync(r.artifacts![0].path))
+    const gifNames = Object.keys(zip.files).filter(n => n.startsWith('xl/media/') && n.endsWith('.gif'))
+    expect(gifNames).toHaveLength(1)
+    expect((await zip.file(gifNames[0])!.async('nodebuffer')).equals(gif)).toBe(true)
+    const ct = await zip.file('[Content_Types].xml')!.async('string')
+    expect(ct).toContain('Extension="gif"')
+    expect(ct).toContain('image/gif')
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(fs.readFileSync(r.artifacts![0].path))
+    expect(wb.worksheets[0].getImages()).toHaveLength(1)
+  })
+
+  it('IG3 同一 xlsx 混合 PNG+GIF → 各按自身格式落部件', async () => {
+    const png = createTestPng(20, 20)
+    const gif = createTestGif(30, 30)
+    fs.writeFileSync(path.join(WORKSPACE, 'a.png'), png)
+    fs.writeFileSync(path.join(WORKSPACE, 'a.gif'), gif)
+    const r = await tool.execute({
+      type: 'spreadsheet',
+      filename: '混合清单',
+      content: '名称,图片\n苹果,a.png\n香蕉,a.gif',
+    })
+    expect(r.ok).toBe(true)
+    const zip = await JSZip.loadAsync(fs.readFileSync(r.artifacts![0].path))
+    const pngNames = Object.keys(zip.files).filter(n => n.startsWith('xl/media/') && n.endsWith('.png'))
+    const gifNames = Object.keys(zip.files).filter(n => n.startsWith('xl/media/') && n.endsWith('.gif'))
+    expect(pngNames).toHaveLength(1)
+    expect(gifNames).toHaveLength(1)
+    expect((await zip.file(pngNames[0])!.async('nodebuffer')).equals(png)).toBe(true)
+    expect((await zip.file(gifNames[0])!.async('nodebuffer')).equals(gif)).toBe(true)
   })
 })

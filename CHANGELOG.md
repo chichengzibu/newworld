@@ -454,6 +454,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:负向验证临时追加尾随空格行被门禁捕获(trailing whitespace 报告)后逐字节还原;冒烟 32 passed/0 failed/297 IPC handler;node --check 通过;全量 vitest 与 vite build 复跑通过。
 
+- **Office GIF 媒体库 v1(inc-71)**:图片占位从 PNG/JPEG 扩展到 GIF —— sniffImageFormat 识别 GIF87a/GIF89a 魔数(仍不信扩展名),新增 gifDimensions 解析逻辑屏幕描述符(LSD)小端宽高;presentation 经 pptxgenjs 从 data URL mime 提取媒体部件扩展名落真实 `ppt/media/image-N.gif` 与内置 image/gif content type,spreadsheet 经 exceljs `addImage({extension: 'gif'})` 落真实 `xl/media/imageN.gif` 与 content type 声明(锚点回读正常);document 失败关闭 —— docx 8.5 把所有媒体部件键硬编码为 `.png`,嵌入 GIF 字节会产出「png 名字 + GIF 内容」的损坏包,现抛错并给出转 PNG/JPEG 或改用演示文稿/电子表格的可执行替代路径。WebP 仍不支持(exceljs 与 docx 均无对应支持,也无真机渲染验收背书),理由记录在 mediaAssets 模块文档。新增 createTestGif 夹具(合法 GIF89a:LSD 尺寸、2 色全局色表、图像描述符、稳定 LZW —— 每个字面码前发 CLEAR 使字典永不增长、0x3B 结尾)。
+
+- 验证:新增 11 例(media-assets 7:GIF 魔数/LSD 宽高/截断/零尺寸/真实加载/拒绝文案;office-artifact-image 4:IA12 document GIF 失败关闭不落半成品、IG1 pptx .gif 部件字节与 content type、IG2 xlsx .gif 部件与 exceljs 回读、IG3 同表 PNG+GIF 混合各按格式落部件);定向 2 文件 41 passed;主进程 tsc / vue-tsc / ESLint 全绿;全量 4702 passed / 0 failed;冒烟 32/0。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。

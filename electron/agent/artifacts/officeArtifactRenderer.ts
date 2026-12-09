@@ -30,7 +30,7 @@ import {
   splitMarkdownSections,
 } from './officeContent'
 import type { OfficeRenderTheme } from './officeTemplates'
-import { loadImageAsset } from './mediaAssets'
+import { loadImageAsset, type MediaFormat } from './mediaAssets'
 
 export interface OfficeRenderInput {
   content: string
@@ -166,6 +166,14 @@ async function docxImageBlock(block: Extract<MarkdownBlock, { kind: 'image' }>):
   const loaded = await loadImageAsset(block.src)
   if (!loaded.ok) throw new Error(loaded.error)
   const { asset } = loaded
+  // docx 8.5 把所有媒体部件键硬编码为 .png:嵌入 GIF 字节会产出「.png 名字 + GIF 内容」的损坏包,
+  // 与其产出坏文档不如失败关闭并给出可执行的替代路径
+  if (asset.format === 'gif') {
+    throw new Error(
+      '文档成品暂不支持 GIF 图片:docx 渲染库把媒体部件固定为 png,嵌入 GIF 字节会产出损坏文档。' +
+        '请把图片转为 PNG/JPEG,或在演示文稿/电子表格成品中使用 GIF。',
+    )
+  }
   const scale = Math.min(DOCX_IMAGE_MAX_WIDTH / asset.width, DOCX_IMAGE_MAX_HEIGHT / asset.height, 1)
   const width = Math.max(1, Math.round(asset.width * scale))
   const height = Math.max(1, Math.round(asset.height * scale))
@@ -727,6 +735,13 @@ const PPTX_IMAGE_MAX_WIDTH_IN = 8.0
 const PPTX_IMAGE_MAX_HEIGHT_IN = 4.2
 const PPTX_IMAGE_DPI = 96
 
+/** format → mime:pptxgenjs 从 data URL 的 mime 提取媒体部件扩展名(png/jpeg/gif 均有内置 content type) */
+const IMAGE_MIME_BY_FORMAT: Record<MediaFormat, string> = {
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+}
+
 async function addSlideImage(
   pptx: PptxGenJS,
   slide: PptxGenJS.Slide,
@@ -737,7 +752,7 @@ async function addSlideImage(
   const loaded = await loadImageAsset(image.src)
   if (!loaded.ok) throw new Error(loaded.error)
   const { asset } = loaded
-  const mime = asset.format === 'png' ? 'image/png' : 'image/jpeg'
+  const mime = IMAGE_MIME_BY_FORMAT[asset.format]
   const naturalW = asset.width / PPTX_IMAGE_DPI
   const naturalH = asset.height / PPTX_IMAGE_DPI
   const scale = Math.min(PPTX_IMAGE_MAX_WIDTH_IN / naturalW, PPTX_IMAGE_MAX_HEIGHT_IN / naturalH, 1)

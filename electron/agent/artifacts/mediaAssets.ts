@@ -1,14 +1,16 @@
 /**
- * New World - 媒体资产加载(图片占位 v1:PNG/JPEG)
+ * New World - 媒体资产加载(图片占位:PNG/JPEG/GIF)
  *
  * 【要补的短板】create_artifact 此前只能产出纯文本成品;中文办公的
  * 报告/通知/合同常要嵌公司 logo、产品图、签名图 —— 图片占位是
  * readiness 点名的 Office 缺口(图片/媒体占位)。本模块是图片进入
  * 成品的唯一入口:识别、限尺寸、限路径,全部 fail-closed。
  *
- * 【v1 边界(如实声明)】
- * - 只识别 PNG / JPEG(按文件头魔数,不信扩展名);GIF/WebP/BMP 暂不支持;
- * - 只服务 document 渲染(presentation/spreadsheet 的图片占位后续增量);
+ * 【边界(如实声明)】
+ * - 识别 PNG / JPEG / GIF(按文件头魔数,不信扩展名);WebP/BMP 暂不支持
+ *   (exceljs 与 docx 均无对应支持,也没有真实渲染验收能背书);
+ * - GIF 只嵌入演示文稿/电子表格成品:docx 渲染库(8.5)把媒体部件固定为 .png,
+ *   嵌入 GIF 字节会产出损坏包,故 document 路径失败关闭并说明原因;
  * - 路径必须落在 userData/workspace 内 —— 相对路径按 workspace 解析,
  *   绝对路径也必须在 workspace 下;realpath 复核防符号链接/junction 逃逸;
  * - 单文件 ≤ MAX_MEDIA_BYTES,超限拒绝,不静默截断。
@@ -20,7 +22,7 @@ import { getHost } from '../../platform/runtime'
 /** 单张图片上限:防把超大文件塞进成品;8 MiB 对办公图(logo/照片/截图)绰绰有余 */
 export const MAX_MEDIA_BYTES = 8 * 1024 * 1024
 
-export type MediaFormat = 'png' | 'jpeg'
+export type MediaFormat = 'png' | 'jpeg' | 'gif'
 
 export interface MediaAsset {
   buffer: Buffer
@@ -45,6 +47,9 @@ export function sniffImageFormat(buffer: Buffer): MediaFormat | null {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return 'jpeg'
   }
+  // GIF:字节 0-5 为 ASCII "GIF87a" / "GIF89a"(长度 < 8 的截断形态已被首行拒绝)
+  const gifMagic = buffer.toString('ascii', 0, 6)
+  if (gifMagic === 'GIF87a' || gifMagic === 'GIF89a') return 'gif'
   return null
 }
 
@@ -86,6 +91,17 @@ export function jpegDimensions(buffer: Buffer): { width: number; height: number 
     offset += 2 + length
   }
   return null
+}
+
+/** GIF 尺寸:逻辑屏幕描述符(LSD)的宽高(小端 uint16),位于字节 6-9 */
+export function gifDimensions(buffer: Buffer): { width: number; height: number } | null {
+  if (buffer.length < 10) return null
+  const magic = buffer.toString('ascii', 0, 6)
+  if (magic !== 'GIF87a' && magic !== 'GIF89a') return null
+  const width = buffer.readUInt16LE(6)
+  const height = buffer.readUInt16LE(8)
+  if (width === 0 || height === 0) return null
+  return { width, height }
 }
 
 /**
@@ -130,9 +146,10 @@ export async function loadImageAsset(rawSrc: string): Promise<MediaLoadResult> {
 
   const format = sniffImageFormat(buffer)
   if (!format) {
-    return { ok: false, error: `暂只支持 PNG/JPEG 图片(按文件头识别):${src}` }
+    return { ok: false, error: `暂只支持 PNG/JPEG/GIF 图片(按文件头识别):${src}` }
   }
-  const dimensions = format === 'png' ? pngDimensions(buffer) : jpegDimensions(buffer)
+  const dimensions =
+    format === 'png' ? pngDimensions(buffer) : format === 'jpeg' ? jpegDimensions(buffer) : gifDimensions(buffer)
   if (!dimensions) {
     return { ok: false, error: `图片头损坏,无法解析尺寸:${src}` }
   }

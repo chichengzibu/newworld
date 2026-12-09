@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * 媒体资产加载(mediaAssets)回归 —— 图片占位 v1 的纯逻辑与 fail-closed 边界。
- * 盯的是:魔数识别(不信扩展名)、PNG/JPEG 尺寸解析、workspace 路径限制、
+ * 盯的是:魔数识别(不信扩展名)、PNG/JPEG/GIF 尺寸解析、workspace 路径限制、
  * 超大拒绝、非图片拒绝 —— 缺图/坏图/越界绝不生成半成品。
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
@@ -11,12 +11,13 @@ import { TestHost, TEST_USER_DATA } from './test-host'
 import { setHost } from '../../electron/platform/runtime'
 import {
   MAX_MEDIA_BYTES,
+  gifDimensions,
   jpegDimensions,
   loadImageAsset,
   pngDimensions,
   sniffImageFormat,
 } from '../../electron/agent/artifacts/mediaAssets'
-import { createTestPng } from './mediaFixtures'
+import { createTestGif, createTestPng } from './mediaFixtures'
 
 const WORKSPACE = path.join(TEST_USER_DATA, 'workspace')
 
@@ -51,6 +52,11 @@ describe('sniffImageFormat', () => {
     expect(sniffImageFormat(Buffer.from('not an image at all!!!!'))).toBeNull()
     expect(sniffImageFormat(Buffer.from([0x89, 0x50]))).toBeNull()
   })
+  it('GIF89a / GIF87a 魔数 → gif', () => {
+    expect(sniffImageFormat(createTestGif(4, 4))).toBe('gif')
+    const gif87 = Buffer.concat([Buffer.from('GIF87a', 'ascii'), Buffer.alloc(4)])
+    expect(sniffImageFormat(gif87)).toBe('gif')
+  })
 })
 
 describe('pngDimensions / jpegDimensions', () => {
@@ -67,6 +73,24 @@ describe('pngDimensions / jpegDimensions', () => {
   it('JPEG 到 SOS 无 SOF / 非 SOI → null', () => {
     expect(jpegDimensions(Buffer.from([0xff, 0xd8, 0xff, 0xda, 0x00, 0x02]))).toBeNull()
     expect(jpegDimensions(Buffer.from([0x00, 0x01, 0x02, 0x03]))).toBeNull()
+  })
+})
+
+describe('gifDimensions', () => {
+  it('LSD 宽高(小端 uint16)', () => {
+    expect(gifDimensions(createTestGif(320, 240))).toEqual({ width: 320, height: 240 })
+  })
+  it('缺 LSD(过短)→ null', () => {
+    expect(gifDimensions(Buffer.from('GIF89a', 'ascii'))).toBeNull()
+    expect(gifDimensions(createTestGif(8, 8).subarray(0, 6))).toBeNull()
+  })
+  it('非 GIF 魔数 → null', () => {
+    expect(gifDimensions(pngHeader(4, 4))).toBeNull()
+  })
+  it('零宽高 → null', () => {
+    const zero = createTestGif(8, 8)
+    zero.writeUInt16LE(0, 6)
+    expect(gifDimensions(zero)).toBeNull()
   })
 })
 
@@ -127,6 +151,26 @@ describe('loadImageAsset', () => {
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error).toContain('PNG/JPEG')
+  })
+
+  it('workspace 内真实 GIF → 加载成功并带回尺寸与字节', async () => {
+    const gif = createTestGif(64, 48)
+    fs.writeFileSync(path.join(WORKSPACE, 'anim.gif'), gif)
+    const r = await loadImageAsset('anim.gif')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.asset.format).toBe('gif')
+    expect(r.asset.width).toBe(64)
+    expect(r.asset.height).toBe(48)
+    expect(r.asset.buffer.equals(gif)).toBe(true)
+  })
+
+  it('非图片文件(即使 .gif 扩展名)→ 拒绝文案含 GIF', async () => {
+    fs.writeFileSync(path.join(WORKSPACE, 'fake.gif'), 'this is text not a gif')
+    const r = await loadImageAsset('fake.gif')
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error).toContain('PNG/JPEG/GIF')
   })
 
   it('超过 8 MiB → 拒绝', async () => {
