@@ -1,5 +1,5 @@
 /**
- * SkillDraftValidator: 技能草稿结构验证器(inc-78)。
+ * SkillDraftValidator: 技能结构验证器(inc-78 草稿口径 / inc-79 已安装技能宽松口径)。
  *
  * 背景:AutoCreator / D5 产出的都是 draft-only SKILL.md,此前没有任何环节
  * 验证结构——name 缺失、步骤为空、frontmatter 解析不出来,都要等到
@@ -247,6 +247,48 @@ export function validateSkillDraft(content: string): DraftValidationResult {
   }
   if (!content.includes('draft-only')) {
     warnings.push({ code: 'no-draft-marker', message: '内容未标注 draft-only,草稿应声明未经过可执行链路验证' })
+  }
+
+  return { valid: errors.length === 0, errors, warnings, checkedAt: Date.now() }
+}
+
+/**
+ * 已安装技能的宽松口径健康检查(inc-79)。
+ *
+ * 与草稿口径(validateSkillDraft)的区别:第三方技能遵循 Anthropic 规范,
+ * 正文完全自由形式——没有操作步骤小节、没有触发关键词小节都合法;
+ * SkillLoader 也会用目录名兜底 name、用名称兜底 description。所以:
+ * - error 只保留真正的结构缺陷:empty-content(空文件解析不出任何内容)
+ * - name / description / 触发信号缺失降级为 warning(加载器有兜底,
+ *   但技能卡应如实告知用户「这个技能可能不会被自动触发」)
+ * - 草稿专属提示(few-steps / no-draft-marker 等)一概不适用
+ *
+ * 消费链:SkillLoader.loadSkill(启动加载与文件/URL/ZIP/目录导入全部汇聚)
+ * → skills:list 透传 → 技能卡「结构缺陷 / 结构提示」徽标。
+ */
+export function validateInstalledSkill(content: string): DraftValidationResult {
+  const errors: DraftValidationIssue[] = []
+  const warnings: DraftValidationIssue[] = []
+
+  if (!content || !content.trim()) {
+    errors.push({ code: 'empty-content', message: '技能文档为空,无法解析出任何内容' })
+    return { valid: false, errors, warnings, checkedAt: Date.now() }
+  }
+
+  const parsed = parseDraft(content)
+  const triggerSignalCount =
+    parsed.frontmatterTriggers.length +
+    parsed.keywords.length +
+    (parsed.whenToUse.trim() ? 1 : 0)
+
+  if (!parsed.name.trim()) {
+    warnings.push({ code: 'no-name', message: '文档没有名称(frontmatter name 与一级标题均缺失),技能卡将按目录名显示' })
+  }
+  if (!parsed.description.trim()) {
+    warnings.push({ code: 'no-description', message: '文档没有描述,技能卡将按名称显示' })
+  }
+  if (triggerSignalCount === 0) {
+    warnings.push({ code: 'no-trigger', message: '缺少触发信号(when_to_use、triggers 与触发关键词小节均为空),自动触发可能失效' })
   }
 
   return { valid: errors.length === 0, errors, warnings, checkedAt: Date.now() }

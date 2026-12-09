@@ -6,7 +6,20 @@
 
     <div class="skill-content">
       <div class="skill-header">
-        <h3 class="skill-name">{{ skill.name }}</h3>
+        <div class="skill-title">
+          <h3 class="skill-name">{{ skill.name }}</h3>
+          <!-- inc-79: 结构健康检查徽标 —— errors 为结构缺陷,warnings 为结构提示;quality 缺失(旧数据)不渲染 -->
+          <el-tag
+            v-if="qualityIssues.length > 0"
+            size="small"
+            :type="hasQualityErrors ? 'danger' : 'warning'"
+            :title="qualityIssueText"
+            class="quality-tag"
+          >
+            <el-icon><Warning /></el-icon>
+            {{ hasQualityErrors ? '结构缺陷' : '结构提示' }}
+          </el-tag>
+        </div>
         <div class="skill-actions">
           <el-button
             size="small"
@@ -63,7 +76,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { View, CircleCheck, Document, Box, Clock } from '@element-plus/icons-vue';
+import { View, CircleCheck, Document, Box, Clock, Warning } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 
 interface SkillProps {
@@ -77,6 +90,12 @@ interface SkillProps {
     /** 【M4-D】null = 暂无使用记录(此前恒为 100,是编造的) */
     successRate: number | null;
     fileSize?: number;
+    /** 【inc-79】结构健康检查(inc-78 验证器已安装技能宽松口径);undefined = 无数据不渲染徽标 */
+    quality?: {
+      valid: boolean;
+      errors: Array<{ code: string; message: string }>;
+      warnings: Array<{ code: string; message: string }>;
+    };
   };
 }
 
@@ -105,6 +124,17 @@ const iconColor = computed(() => {
   const index = props.skill.id.length % iconColors.length;
   return iconColors[index];
 });
+
+// inc-79: 结构健康检查徽标数据 —— errors 是结构缺陷,warnings 是质量提示
+const qualityIssues = computed(() => {
+  const q = props.skill.quality;
+  if (!q) return [];
+  return [...q.errors, ...q.warnings];
+});
+
+const hasQualityErrors = computed(() => Boolean(props.skill.quality && !props.skill.quality.valid));
+
+const qualityIssueText = computed(() => qualityIssues.value.map(i => i.message).join('；'));
 
 const handleToggle = (value: boolean) => {
   isEnabled.value = value;
@@ -166,6 +196,20 @@ const handleManage = () => {
   justify-content: space-between;
   margin-bottom: 8px;
   gap: 12px;
+}
+
+.skill-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.quality-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .skill-actions {

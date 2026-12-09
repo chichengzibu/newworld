@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { validateSkillDraft } from '../../electron/skill/SkillDraftValidator'
+import { validateSkillDraft, validateInstalledSkill } from '../../electron/skill/SkillDraftValidator'
 
 /** AutoCreator 模板渲染出的标准 frontmatter 草稿(带 draft-only 标注) */
 const TEMPLATE_DRAFT = [
@@ -277,5 +277,90 @@ describe('SkillDraftValidator', () => {
     const result = validateSkillDraft(content)
     expect(result.valid).toBe(true)
     expect(result.errors).toEqual([])
+  })
+})
+describe('validateInstalledSkill (inc-79 已安装技能宽松口径)', () => {
+  it('accepts a well-formed installed skill without errors or warnings', () => {
+    const content = [
+      '---',
+      'name: export-report',
+      'description: 把当前表格导出为 Excel 文件并通知用户',
+      'triggers:',
+      '  - "导出报表"',
+      '  - "导出Excel"',
+      '---',
+      '',
+      '# export-report',
+      '',
+      '## Instructions',
+      '',
+      '按第三方技能规范,正文完全自由形式。',
+      '',
+    ].join('\n')
+    const result = validateInstalledSkill(content)
+    expect(result.valid).toBe(true)
+    expect(result.errors).toEqual([])
+    expect(result.warnings).toEqual([])
+  })
+
+  it('rejects empty content as the only hard error', () => {
+    const result = validateInstalledSkill('  \n ')
+    expect(result.valid).toBe(false)
+    expect(codes(result.errors)).toEqual(['empty-content'])
+    expect(result.warnings).toEqual([])
+  })
+
+  it('downgrades missing description and triggers to warnings', () => {
+    const content = [
+      '---',
+      'name: only-name',
+      '---',
+      '',
+    ].join('\n')
+    const result = validateInstalledSkill(content)
+    expect(result.valid).toBe(true)
+    const warningCodes = codes(result.warnings)
+    expect(warningCodes).toContain('no-description')
+    expect(warningCodes).toContain('no-trigger')
+    expect(warningCodes).not.toContain('no-name')
+  })
+
+  it('flags no-name when neither frontmatter name nor heading exists', () => {
+    const content = [
+      '---',
+      'description: 一个没有名称字段但目录名兜底的技能',
+      'when_to_use: 当用户提到导出时',
+      '---',
+      '',
+      '正文。',
+      '',
+    ].join('\n')
+    const result = validateInstalledSkill(content)
+    expect(result.valid).toBe(true)
+    expect(codes(result.warnings)).toContain('no-name')
+  })
+
+  it('does not apply draft-only checks to installed skills', () => {
+    // 单步骤、无 draft-only 标注、无示例/陷阱小节 —— 草稿口径会告警,安装口径不告警
+    const content = [
+      '# 极简技能',
+      '',
+      '## 描述',
+      '只做一件事的技能。',
+      '',
+      '## 触发关键词',
+      '- 极简',
+      '',
+      '## 操作步骤',
+      '1. 做一件事',
+      '',
+    ].join('\n')
+    const installed = validateInstalledSkill(content)
+    expect(installed.valid).toBe(true)
+    expect(installed.warnings).toEqual([])
+
+    const draft = validateSkillDraft(content)
+    expect(draft.warnings.map(w => w.code)).toContain('few-steps')
+    expect(draft.warnings.map(w => w.code)).toContain('no-draft-marker')
   })
 })

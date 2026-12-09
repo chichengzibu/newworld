@@ -45,6 +45,18 @@ export interface ModelTestResult {
   model?: string
 }
 
+export interface SkillQualityIssue {
+  code: string
+  message: string
+}
+
+export interface SkillQuality {
+  valid: boolean
+  errors: SkillQualityIssue[]
+  warnings: SkillQualityIssue[]
+  checkedAt: number
+}
+
 export interface SkillSummary {
   id: string
   name: string
@@ -54,6 +66,8 @@ export interface SkillSummary {
   usageCount: number
   successRate: number | null
   fileSize?: number
+  /** 【inc-79】结构健康检查(SkillDraftValidator 已安装技能宽松口径);旧数据可能缺失 */
+  quality?: SkillQuality
 }
 
 export interface SkillHistoryEntry {

@@ -16,6 +16,7 @@ import { LogManager } from '../core/LogManager';
 import { ConfigStore } from '../core/ConfigStore';
 import { ModelManager } from '../models/ModelManager';
 import { SkillManager } from './SkillManager';
+import { validateInstalledSkill, type DraftValidationResult } from './SkillDraftValidator';
 import { StartupRecoveryLedger } from '../core/StartupRecovery';
 import {
   extractArchiveEntry,
@@ -76,6 +77,12 @@ export interface SkillState {
   hasReferences: boolean;
   hasScripts: boolean;
   hasAssets: boolean;
+  /**
+   * 【inc-79】结构健康检查 —— inc-78 验证器的已安装技能宽松口径。
+   * 启动加载与所有导入(文件/URL/ZIP/目录)都汇聚到 loadSkill,一处计算全链覆盖;
+   * skills:list 透传后由技能卡渲染「结构缺陷 / 结构提示」徽标。
+   */
+  quality?: DraftValidationResult;
 }
 
 /**
@@ -366,6 +373,8 @@ export class SkillLoader {
       const content = fs.readFileSync(skillMdPath, 'utf-8');
       const fileSize = Buffer.byteLength(content, 'utf-8');
       const skill = this.parseSkillMd(skillDir, content);
+      // 【inc-79】结构健康检查:fail-soft —— 验证结果只附着到技能条目,不影响加载与触发
+      const quality = validateInstalledSkill(content);
 
       if (skill) {
         /**
@@ -401,6 +410,7 @@ export class SkillLoader {
           hasAssets: hasDir('assets'),
           // 【M3-D】记来源目录 —— 删除技能时要知道删哪个,界面也要显示来源
           sourceDir: baseDir ?? this.skillsDir,
+          quality,
         });
 
         this.log.info('[SkillLoader] 加载技能成功', { id: skill.id, name: skill.name, fileSize });
