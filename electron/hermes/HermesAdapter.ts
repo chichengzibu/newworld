@@ -3,6 +3,8 @@ import { MemoryVectorStore, memoryContentFingerprint } from './MemoryVectorStore
 import { EmbeddingService } from './EmbeddingService'
 import { KeywordRetriever } from './KeywordRetriever'
 import { MemoryFeedback } from './MemoryFeedback'
+import { planSemanticMerges, SEMANTIC_MERGE_CANDIDATE_WINDOW } from './MemoryConsolidation'
+import type { SemanticMergeCandidate } from './MemoryConsolidation'
 import { LogManager } from '../core/LogManager'
 import { ConfigStore } from '../core/ConfigStore'
 import type { HermesMemory as HermesMemoryInterface, Memory, RecallOptions, CuratorReport, EvolutionReport } from '../contracts/types'
@@ -406,9 +408,11 @@ export class HermesAdapter implements HermesMemoryInterface {
    * 记忆演化：从「高价值 + 近期」的真实候选里做归并，而不是随机拼字符串。
    *
    * 【M4.9 修空转】旧实现是 `随机取一条 + 拼 "(变体 xxxx)"` —— 纯占位。
-   * 现在做两件有语义的事：
+   * 现在做三件有语义的事：
    *   ① 合并同主题碎片：找出词面高度重叠的两条，合成一条更完整的记忆（保留更高重要性）
-   *   ② 强化被反复召回的记忆：把近期高重要性条目的 importance 上调（边际递减）
+   *   ② 语义归并（长期记忆闭环 v2）：换措辞的语义重复经由向量余弦相似度检出并归并
+   *      （stub 伪向量无语义判别力，该阶段跳过 —— 见 mergeSemanticDuplicates 的诚实边界）
+   *   ③ 强化被反复召回的记忆：把近期高重要性条目的 importance 上调（边际递减）
    */
   async evolve(): Promise<EvolutionReport> {
     const all = this.legacy.getAllMemories()
@@ -458,7 +462,18 @@ export class HermesAdapter implements HermesMemoryInterface {
       mutated += 1
     }
 
-    // ② 强化近期高价值记忆（边际递减：每次 +2，上限 100）
+    // ② 语义归并（长期记忆闭环 v2）：换措辞的重复经由向量余弦相似度检出并归并。
+    //    诚实边界：stub 伪向量的相似度是噪声，在噪声上归并等于随机删记忆 ——
+    //    stub 下 mergeSemanticDuplicates 内部跳过并如实记日志。失败只 warn，不影响词面归并/强化主链。
+    let semanticMerged = 0
+    try {
+      semanticMerged = await this.mergeSemanticDuplicates()
+      mutated += semanticMerged
+    } catch (e) {
+      this.log.warn('[HermesAdapter] 语义归并失败（跳过，不影响本轮演化）', e)
+    }
+
+    // ③ 强化近期高价值记忆（边际递减：每次 +2，上限 100）
     const recentCut = Date.now() - 7 * 86400000
     const toReinforce = all
       .filter((m) => m.timestamp >= recentCut && (m.importance ?? 0) >= 60 && (m.importance ?? 0) < 100)
@@ -469,8 +484,71 @@ export class HermesAdapter implements HermesMemoryInterface {
     }
 
     if (mutated > 0 || newMemories > 0) {
-      this.log.info('[HermesAdapter] evolve 完成', { newMemories, mutated })
+      this.log.info('[HermesAdapter] evolve 完成', { newMemories, mutated, semanticMerged })
     }
-    return { newMemories, mutated }
+    return { newMemories, mutated, semanticMerged }
+  }
+
+  /**
+   * 语义归并（长期记忆闭环 v2）—— 用向量层余弦相似度检出换措辞的语义重复，按方案归并。
+   *
+   * 只在配置了真实 embedding 时运行（诚实边界：stub 伪向量的相似度是噪声，
+   * 在噪声上归并等于随机删用户记忆）。候选新鲜度双锚定：
+   *   · 条目嵌入模型 === 当前 active 模型（跨模型余弦没有语义含义）；
+   *   · 条目 contentHash === 文本层当前正文指纹（正文改过未重嵌的旧向量，
+   *     相似度结论不可信 —— 与召回侧 contentHash 失效重嵌同一纪律）。
+   * 无向量缓存的记忆（LRU 淘汰/未嵌入）不参与 —— 窗口覆盖近期记忆，重复天然近期。
+   */
+  private async mergeSemanticDuplicates(): Promise<number> {
+    const activeModel = this.embedder.getActiveModelName()
+    if (activeModel === 'stub-deterministic') {
+      this.log.info('[HermesAdapter] 语义归并跳过：stub 伪向量无语义判别力（需配置真实 embedding）')
+      return 0
+    }
+    const snapshot = this.vectorStore.entriesSnapshot()
+    if (snapshot.length === 0) return 0
+
+    const fresh = this.legacy.getAllMemories()
+    const memoriesById = new Map(fresh.map((m) => [m.id, m]))
+    const candidates: SemanticMergeCandidate[] = []
+    for (const entry of snapshot.sort((a, b) => b.ts - a.ts)) {
+      if (candidates.length >= SEMANTIC_MERGE_CANDIDATE_WINDOW) break
+      if (entry.model !== activeModel) continue
+      const memory = memoriesById.get(entry.id)
+      if (!memory) continue
+      if (!entry.contentHash || entry.contentHash !== memoryContentFingerprint(memory.content)) continue
+      candidates.push({
+        id: memory.id,
+        content: memory.content,
+        importance: memory.importance ?? 50,
+        timestamp: memory.timestamp,
+        tags: memory.tags,
+        type: memory.type,
+        vector: entry.vector,
+        norm: entry.norm,
+        model: entry.model,
+        contentHash: entry.contentHash,
+      })
+    }
+
+    const plans = planSemanticMerges(candidates)
+    let merged = 0
+    for (const plan of plans) {
+      this.legacy.updateMemory(plan.keepId, {
+        importance: plan.keepImportance,
+        tags: plan.keepTags,
+      })
+      this.legacy.removeByIds([plan.dropId])
+      try {
+        await this.vectorStore.delete(plan.dropId)
+      } catch {
+        /* 向量层删除失败不影响文本层（与词面归并同一纪律） */
+      }
+      merged += 1
+    }
+    if (merged > 0) {
+      this.log.info('[HermesAdapter] 语义归并完成', { merged, candidates: candidates.length })
+    }
+    return merged
   }
 }

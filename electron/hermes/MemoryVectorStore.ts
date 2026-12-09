@@ -206,6 +206,12 @@ export class MemoryVectorStore {
     return scored.slice(0, topK)
   }
 
+  // ── 快照读(语义归并候选源等只读消费) ────────────────────────────────
+  /** 只读快照:返回当前内存索引的浅拷贝,调用方不得原地修改条目。 */
+  public entriesSnapshot(): VectorEntry[] {
+    return Array.from(this.entries.values())
+  }
+
   // ── delete (写路径 = N1 串行 + N2 立即落盘) ──────────────────────────
   async delete(id: string): Promise<boolean> {
     const removed = this.entries.delete(id)

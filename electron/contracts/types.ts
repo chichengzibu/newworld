@@ -137,7 +137,12 @@ export interface CuratorReport {
   /** 使用反馈修正冷却条数（长期记忆闭环 v1，旧实现可省略） */
   cooled?: number
 }
-export interface EvolutionReport { newMemories: number; mutated: number }
+export interface EvolutionReport {
+  newMemories: number
+  mutated: number
+  /** 语义归并条数（长期记忆闭环 v2；词面归并与强化计入 mutated，旧实现可省略） */
+  semanticMerged?: number
+}
 export interface SkillInput { [k: string]: unknown }
 export interface SkillContext { userId?: string; permissionToken?: string }
 export interface SkillOutput { ok: boolean; data?: unknown; error?: string }
