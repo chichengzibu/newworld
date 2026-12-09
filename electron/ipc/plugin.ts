@@ -1,5 +1,5 @@
 /**
- * IPC 域:插件 SDK 管理(plugin:*,5 个)
+ * IPC 域:插件 SDK 管理(plugin:*,6 个)
  *
  * 【承载】list / get / enable / disable / refresh / install。
  * 【口径】
@@ -9,11 +9,14 @@
  *   · 清单无效插件以 state=error 列出,enable 会被宿主拒绝(不静默)。
  * 【信任】插件代码缺省在专属子进程沙箱执行(进程边界 + 资源限额 + 崩溃
  * 隔离);工具默认走 ToolGate 确认门。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 pluginChannels(inc-127),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 import { ipcMain } from 'electron'
 import { LlmAgentBrain } from '../agent/LlmAgentBrain'
 import { PluginManager } from '../plugin/PluginManager'
 import { PluginInstaller } from '../plugin/PluginInstaller'
+import { pluginChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 /** 把当前所有激活插件工具同步进 agent(内置优先,幂等) */
@@ -29,7 +32,7 @@ function syncAllPluginTools(ctx: IpcContext): { added: string[]; skipped: string
 
 export function registerPluginIpc(ctx: IpcContext): void {
   // 插件列表(含清单无效者,state=error)
-  ipcMain.handle('plugin:list', () => {
+  ipcMain.handle(pluginChannels.list, () => {
     try {
       return { success: true, data: PluginManager.getInstance().list() }
     } catch (error) {
@@ -39,7 +42,7 @@ export function registerPluginIpc(ctx: IpcContext): void {
   })
 
   // 单插件详情
-  ipcMain.handle('plugin:get', (_, id: string) => {
+  ipcMain.handle(pluginChannels.get, (_, id: string) => {
     try {
       const record = PluginManager.getInstance().get(id)
       if (!record) return { success: false, error: `插件不存在: ${id}` }
@@ -51,7 +54,7 @@ export function registerPluginIpc(ctx: IpcContext): void {
   })
 
   // 启用插件 → 激活 → 同步工具进 agent
-  ipcMain.handle('plugin:enable', async (_, id: string) => {
+  ipcMain.handle(pluginChannels.enable, async (_, id: string) => {
     try {
       const plugin = await PluginManager.getInstance().enable(id)
       const sync = syncAllPluginTools(ctx)
@@ -63,7 +66,7 @@ export function registerPluginIpc(ctx: IpcContext): void {
   })
 
   // 停用插件 → deactivate → 从工具表移除
-  ipcMain.handle('plugin:disable', async (_, id: string) => {
+  ipcMain.handle(pluginChannels.disable, async (_, id: string) => {
     try {
       const plugin = await PluginManager.getInstance().disable(id)
       let removed = 0
@@ -80,7 +83,7 @@ export function registerPluginIpc(ctx: IpcContext): void {
   })
 
   // 重新扫描目录(用户手动增删插件目录后)+ 恢复启用态 + 同步
-  ipcMain.handle('plugin:refresh', async () => {
+  ipcMain.handle(pluginChannels.refresh, async () => {
     try {
       const plugins = await PluginManager.getInstance().refresh()
       const sync = syncAllPluginTools(ctx)
@@ -92,7 +95,7 @@ export function registerPluginIpc(ctx: IpcContext): void {
   })
 
   // 从 zip 包安装插件(解压+校验+提交;安装 ≠ 启用)→ refresh 收编后由用户显式启用
-  ipcMain.handle('plugin:install', async (_, zipPath: string) => {
+  ipcMain.handle(pluginChannels.install, async (_, zipPath: string) => {
     try {
       const result = await new PluginInstaller().installFromZip(String(zipPath ?? ''))
       if (!result.ok) return { success: false, error: result.error }

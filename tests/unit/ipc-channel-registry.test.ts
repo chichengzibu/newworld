@@ -1,6 +1,6 @@
 /**
- * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 + llm-config/routing/crash
- * 小域批量 inc-122,P1-10)。
+ * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
+ * 共 17 域,inc-127,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -113,6 +113,36 @@ const domains = [
     channels: gitChannels,
     expectedCount: 4,
     src: readFileSync(join(root, 'electron/ipc/git.ts'), 'utf8'),
+  },
+  {
+    name: 'plugin',
+    mapName: 'pluginChannels',
+    channels: pluginChannels,
+    expectedCount: 6,
+    src: readFileSync(join(root, 'electron/ipc/plugin.ts'), 'utf8'),
+  },
+  {
+    name: 'schedule',
+    mapName: 'scheduleChannels',
+    channels: scheduleChannels,
+    expectedCount: 6,
+    src: readFileSync(join(root, 'electron/ipc/schedule.ts'), 'utf8'),
+  },
+  {
+    // im-webhook.ts 承载 channel-webhook 域(wire 前缀与文件名不同,守卫以 wire 前缀为准)
+    name: 'channel-webhook',
+    mapName: 'channelWebhookChannels',
+    channels: channelWebhookChannels,
+    expectedCount: 6,
+    src: readFileSync(join(root, 'electron/ipc/im-webhook.ts'), 'utf8'),
+  },
+  {
+    // model-usage.ts 承载 model 域;与未迁移的 models 域(wire 名差一个 s 字符)勿混淆
+    name: 'model',
+    mapName: 'modelChannels',
+    channels: modelChannels,
+    expectedCount: 6,
+    src: readFileSync(join(root, 'electron/ipc/model-usage.ts'), 'utf8'),
   },
 ]
 

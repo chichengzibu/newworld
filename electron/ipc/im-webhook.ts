@@ -1,6 +1,16 @@
+/**
+ * IPC 域:IM 公网回调中继入口配置(channel-webhook:*,6 个)
+ *
+ * 【承载】get / save-settings / set-channel / rotate-key / revoke-key / status。
+ * 【口径】读侧只回 IMWebhookIngressView 脱敏视图(签名密钥 secret 不出主进程);
+ * rotate-key 是唯一携新 secret 跨边界的通道(用户需据此配置厂商回调)。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 channelWebhookChannels(inc-127),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
+ */
 import { ipcMain } from 'electron'
 import { IMWebhookConfigStore } from '../channel/IMWebhookConfigStore'
 import { refreshChannels, getWebhookIngressStatus } from '../channel/bootstrap'
+import { channelWebhookChannels } from './channelRegistry'
 import type { ChannelKind } from '../channel/ChannelTypes'
 import type { IpcContext } from './types'
 
@@ -12,7 +22,7 @@ function channelKind(value: unknown): ChannelKind {
 }
 
 export function registerIMWebhookIpc(ctx: IpcContext): void {
-  ipcMain.handle('channel-webhook:get', () => {
+  ipcMain.handle(channelWebhookChannels.get, () => {
     try {
       return {
         success: true,
@@ -27,7 +37,7 @@ export function registerIMWebhookIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('channel-webhook:save-settings', async (
+  ipcMain.handle(channelWebhookChannels.saveSettings, async (
     _,
     settings: {
       enabled?: boolean
@@ -54,7 +64,7 @@ export function registerIMWebhookIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('channel-webhook:set-channel', async (
+  ipcMain.handle(channelWebhookChannels.setChannel, async (
     _,
     args: { channelKind: string; enabled: boolean },
   ) => {
@@ -71,7 +81,7 @@ export function registerIMWebhookIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('channel-webhook:rotate-key', async (
+  ipcMain.handle(channelWebhookChannels.rotateKey, async (
     _,
     args: { channelKind: string; overlapMs?: number },
   ) => {
@@ -88,7 +98,7 @@ export function registerIMWebhookIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('channel-webhook:revoke-key', async (
+  ipcMain.handle(channelWebhookChannels.revokeKey, async (
     _,
     args: { channelKind: string; keyId: string },
   ) => {
@@ -108,7 +118,7 @@ export function registerIMWebhookIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('channel-webhook:status', () => {
+  ipcMain.handle(channelWebhookChannels.status, () => {
     try {
       return {
         success: true,

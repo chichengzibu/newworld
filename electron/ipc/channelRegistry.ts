@@ -10,7 +10,8 @@
  * 【v1 边界(如实)】
  *   · 覆盖 insight(14)、learning(10,inc-121)、llm-config/routing/crash(3/3/4,inc-122)、
  *     gateway(8,inc-123)、nova(6,inc-124)、hermes(8)/openclaw(5,inc-125)、officeTemplate(5)/
- *     execution(2)/channel-config(4)/git(4)(后四者 inc-126);其余域按此模式继续增量迁移。
+ *     execution(2)/channel-config(4)/git(4)(后四者 inc-126),
+ *     plugin(6)/schedule(6)/channel-webhook(6)/model(6)(后四者 inc-127);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -51,6 +52,12 @@ import type { ExecutionMode } from '../task/TaskExecutionMode'
 import type { IMConfig } from '../channel/IMConfigStore'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
+import type { PluginRecord } from '../plugin/PluginTypes'
+import type { ScheduleTask, TaskExecutionHistory } from '../task/ScheduleTask'
+import type { IMWebhookIngressView, IMWebhookServerSettings, RotatedIMWebhookKey } from '../channel/IMWebhookConfigStore'
+import type { IMWebhookServerStatus } from '../channel/IMWebhookServer'
+import type { ModelRating, ModelStats } from '../models/ModelRatingManager'
+import type { UsageTopRow } from '../models/ModelUsageTracker'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -804,3 +811,277 @@ type GitSchemaKeysMatchChannelKeys = [keyof GitChannelSchemas] extends [GitChann
   : false
 const gitSchemaKeysMatchChannelKeys: GitSchemaKeysMatchChannelKeys = true
 void gitSchemaKeysMatchChannelKeys
+
+/** plugin 域通道清单:插件 SDK 管理(列表/详情/启用/停用/重扫/zip 安装) */
+export const pluginChannels = {
+  list: 'plugin:list',
+  get: 'plugin:get',
+  enable: 'plugin:enable',
+  disable: 'plugin:disable',
+  refresh: 'plugin:refresh',
+  install: 'plugin:install',
+} as const
+
+export type PluginChannelKey = keyof typeof pluginChannels
+
+/**
+ * LlmAgentBrain.syncPluginTools 的返回形状({added, skipped},领域层为内联类型,
+ * 无可上收的具名单一真源,此处如实描述);handler 本地包装把同步异常转为
+ * null —— 工具同步失败非致命,插件启停状态仍正常落盘。
+ */
+export interface PluginToolSyncView {
+  added: string[]
+  skipped: string[]
+}
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * data 载荷为 handler 实际组装:enable/refresh 带 sync(null = 同步失败,非致命),
+ * disable 带 removed(按命名空间前缀从 agent 工具表移除的工具条数);
+ * get 不存在 / install 失败走 success:false 分支,无 data 跨界;
+ * install 响应只取 PluginInstallOutcome ok 分支的 pluginId/dir,
+ * plugins 为 refresh 收编后的全量列表(安装 ≠ 启用,启用仍由用户显式动作)。
+ */
+export interface PluginChannelSchemas {
+  list: {
+    request: never
+    response: PluginRecord[]
+  }
+  get: {
+    request: string
+    response: PluginRecord
+  }
+  enable: {
+    request: string
+    response: { plugin: PluginRecord; sync: PluginToolSyncView | null }
+  }
+  disable: {
+    request: string
+    response: { plugin: PluginRecord; removed: number }
+  }
+  refresh: {
+    request: never
+    response: { plugins: PluginRecord[]; sync: PluginToolSyncView | null }
+  }
+  install: {
+    request: string
+    response: { pluginId: string; dir: string; plugins: PluginRecord[] }
+  }
+}
+
+type PluginSchemaKeysMatchChannelKeys = [keyof PluginChannelSchemas] extends [PluginChannelKey]
+  ? ([PluginChannelKey] extends [keyof PluginChannelSchemas] ? true : false)
+  : false
+const pluginSchemaKeysMatchChannelKeys: PluginSchemaKeysMatchChannelKeys = true
+void pluginSchemaKeysMatchChannelKeys
+
+/** schedule 域通道清单:定时任务 CRUD + 历史(应用内 Cron,inc-91 时区支持) */
+export const scheduleChannels = {
+  list: 'schedule:list',
+  add: 'schedule:add',
+  update: 'schedule:update',
+  remove: 'schedule:remove',
+  setEnabled: 'schedule:setEnabled',
+  history: 'schedule:history',
+} as const
+
+export type ScheduleChannelKey = keyof typeof scheduleChannels
+
+/**
+ * schedule:add / update 请求载荷(前端契约;handler 的 any 注记是 IPC 层放宽)。
+ * 按 handler 实际读取的字段如实建模: cron/retryCount 是前端命名,handler 内
+ * 归一为 ScheduleTaskManager 后端形状(scheduleValue/maxRetries);scheduleValue
+ * 与 cron 二选一,cron 优先;timezone 非字符串/空串归一为系统本地;
+ * 定时规则有效性与 once 时间晚于当前由 createTask/updateTask fail-closed 校验。
+ */
+export interface ScheduleTaskPayload {
+  name: string
+  description?: string
+  instruction: string
+  scheduleType: ScheduleTask['scheduleType']
+  cron?: string
+  scheduleValue?: string
+  timezone?: string
+  enabled?: boolean
+  retryCount?: number
+}
+
+export interface ScheduleUpdatePayload extends ScheduleTaskPayload {
+  id: string
+}
+
+/**
+ * schedule:history 响应视图:handler 对 TaskExecutionHistory 的投影
+ * (executedAt 本地化字符串、duration 带 ms 后缀字符串、缺失值以 '-' 占位),
+ * 不是领域完整记录。
+ */
+export interface ScheduleHistoryView {
+  executedAt: string
+  status: TaskExecutionHistory['status']
+  duration: string
+  errorMessage: string
+}
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * add 响应为 createTask 校验通过后创建的 ScheduleTask;update 的 data 为
+ * updateTask 返回值(任务不存在时为 null,此时 success:false);
+ * remove/setEnabled 成功响应无 data 字段,按口径建模为 void;
+ * history 请求为裸可选 taskId(省略即全量历史)。
+ */
+export interface ScheduleChannelSchemas {
+  list: {
+    request: never
+    response: ScheduleTask[]
+  }
+  add: {
+    request: ScheduleTaskPayload
+    response: ScheduleTask
+  }
+  update: {
+    request: ScheduleUpdatePayload
+    response: ScheduleTask | null
+  }
+  remove: {
+    request: string
+    response: void
+  }
+  setEnabled: {
+    request: { id: string; enabled: boolean }
+    response: void
+  }
+  history: {
+    request: string | undefined
+    response: ScheduleHistoryView[]
+  }
+}
+
+type ScheduleSchemaKeysMatchChannelKeys = [keyof ScheduleChannelSchemas] extends [ScheduleChannelKey]
+  ? ([ScheduleChannelKey] extends [keyof ScheduleChannelSchemas] ? true : false)
+  : false
+const scheduleSchemaKeysMatchChannelKeys: ScheduleSchemaKeysMatchChannelKeys = true
+void scheduleSchemaKeysMatchChannelKeys
+
+/** channel-webhook 域通道清单:IM 公网回调中继入口配置(密钥 secret 不出主进程) */
+export const channelWebhookChannels = {
+  get: 'channel-webhook:get',
+  saveSettings: 'channel-webhook:save-settings',
+  setChannel: 'channel-webhook:set-channel',
+  rotateKey: 'channel-webhook:rotate-key',
+  revokeKey: 'channel-webhook:revoke-key',
+  status: 'channel-webhook:status',
+} as const
+
+export type ChannelWebhookChannelKey = keyof typeof channelWebhookChannels
+
+/** get/status 共用的 {config,status} 组装(两通道返回同形) */
+export interface ChannelWebhookStateView {
+  config: IMWebhookIngressView
+  status: IMWebhookServerStatus
+}
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * 安全口径随 schema 固化:get/status/save-settings 只回 IMWebhookIngressView
+ * 脱敏视图(签名密钥只有 IMWebhookSigningKeyView 脱敏形状,secret 永不出主进程);
+ * 唯一例外是 rotate-key —— 新生成的 secret 需一次性展示给用户去配置厂商回调,
+ * 属产品显式动作,注释钉在 handler。channelKind 请求字段是 wire 上的字符串,
+ * 领域层 channelKind()/ALLOWED_CHANNEL_KINDS 校验失败关闭(非法值抛错,
+ * 不静默忽略);save-settings 请求复用 IMWebhookServerSettings 领域单一真源
+ * (与 handler 内联注记逐字段一致)。
+ */
+export interface ChannelWebhookChannelSchemas {
+  get: {
+    request: never
+    response: ChannelWebhookStateView
+  }
+  saveSettings: {
+    request: IMWebhookServerSettings
+    response: IMWebhookIngressView
+  }
+  setChannel: {
+    request: { channelKind: string; enabled: boolean }
+    response: void
+  }
+  rotateKey: {
+    request: { channelKind: string; overlapMs?: number }
+    response: RotatedIMWebhookKey
+  }
+  revokeKey: {
+    request: { channelKind: string; keyId: string }
+    response: { revoked: boolean }
+  }
+  status: {
+    request: never
+    response: ChannelWebhookStateView
+  }
+}
+
+type ChannelWebhookSchemaKeysMatchChannelKeys = [keyof ChannelWebhookChannelSchemas] extends [ChannelWebhookChannelKey]
+  ? ([ChannelWebhookChannelKey] extends [keyof ChannelWebhookChannelSchemas] ? true : false)
+  : false
+const channelWebhookSchemaKeysMatchChannelKeys: ChannelWebhookSchemaKeysMatchChannelKeys = true
+void channelWebhookSchemaKeysMatchChannelKeys
+
+/**
+ * model 域通道清单:模型评分与用量统计(只读统计 + 打分)。
+ * 与 models 域(模型配置管理,未迁移)的 wire 名只差一个 s 字符,职责完全不同,
+ * 千万别合并(见 ipc/model-usage.ts 文件头注释)。
+ */
+export const modelChannels = {
+  rate: 'model:rate',
+  listRatings: 'model:list-ratings',
+  getStats: 'model:get-stats',
+  usageRecord: 'model:usage-record',
+  usageTop: 'model:usage-top',
+  usageTotal: 'model:usage-total',
+} as const
+
+export type ModelChannelKey = keyof typeof modelChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * rate 请求按 ModelRatingManager.rate 实参建模(handler 的 any 注记是 IPC 层
+ * 放宽,mgr.rate 校验 score 1-5 与 modelId/provider 必填,失败抛错);
+ * usage-record 成功响应无 data 字段,按口径建模为 void;usage-total 响应与
+ * ModelUsageTracker.getTotal() 返回一致(领域层无具名类型,内联如实描述)。
+ */
+export interface ModelChannelSchemas {
+  rate: {
+    request: {
+      modelId: string
+      provider: string
+      userId: string
+      userName: string
+      score: number
+      review: string
+    }
+    response: ModelRating
+  }
+  listRatings: {
+    request: { modelId?: string }
+    response: ModelRating[]
+  }
+  getStats: {
+    request: never
+    response: ModelStats[]
+  }
+  usageRecord: {
+    request: { modelId: string; provider: string; tokens: number; cost: number }
+    response: void
+  }
+  usageTop: {
+    request: { n?: number; sortBy?: 'tokens' | 'cost' | 'calls' }
+    response: UsageTopRow[]
+  }
+  usageTotal: {
+    request: never
+    response: { totalTokens: number; totalCost: number; totalCalls: number; modelCount: number }
+  }
+}
+
+type ModelSchemaKeysMatchChannelKeys = [keyof ModelChannelSchemas] extends [ModelChannelKey]
+  ? ([ModelChannelKey] extends [keyof ModelChannelSchemas] ? true : false)
+  : false
+const modelSchemaKeysMatchChannelKeys: ModelSchemaKeysMatchChannelKeys = true
+void modelSchemaKeysMatchChannelKeys

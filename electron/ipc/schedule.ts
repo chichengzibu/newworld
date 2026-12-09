@@ -6,10 +6,13 @@
  * 禁用不等于删除 —— setEnabled(false) 保留任务定义与历史。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 scheduleChannels(inc-127),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { ScheduleTaskManager } from '../task/ScheduleTask'
+import { scheduleChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 /** 【inc-91】时区归一：非字符串/空串 → undefined（系统本地）；IANA 有效性由 ScheduleTime 校验。 */
@@ -23,7 +26,7 @@ export function registerScheduleIpc(ctx: IpcContext): void {
     // ============ 定时任务 Schedule ============
     // 注意: 前端 Schedule.vue 字段为 { cron, retryCount }, 后端 ScheduleTaskManager
     // 字段为 { scheduleValue, maxRetries }, 此处做适配层。
-    ipcMain.handle('schedule:list', () => {
+    ipcMain.handle(scheduleChannels.list, () => {
       try {
         const mgr = ScheduleTaskManager.getInstance();
         return { success: true, data: mgr.listTasks() };
@@ -33,7 +36,7 @@ export function registerScheduleIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('schedule:add', (_, payload: any) => {
+    ipcMain.handle(scheduleChannels.add, (_, payload: any) => {
       try {
         const mgr = ScheduleTaskManager.getInstance();
         const task = mgr.createTask({
@@ -53,7 +56,7 @@ export function registerScheduleIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('schedule:update', (_, payload: any) => {
+    ipcMain.handle(scheduleChannels.update, (_, payload: any) => {
       try {
         const mgr = ScheduleTaskManager.getInstance();
         const updated = mgr.updateTask(payload.id, {
@@ -73,7 +76,7 @@ export function registerScheduleIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('schedule:remove', (_, id: string) => {
+    ipcMain.handle(scheduleChannels.remove, (_, id: string) => {
       try {
         const mgr = ScheduleTaskManager.getInstance();
         return { success: mgr.deleteTask(id) };
@@ -83,7 +86,7 @@ export function registerScheduleIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('schedule:setEnabled', (_, { id, enabled }: { id: string; enabled: boolean }) => {
+    ipcMain.handle(scheduleChannels.setEnabled, (_, { id, enabled }: { id: string; enabled: boolean }) => {
       try {
         const mgr = ScheduleTaskManager.getInstance();
         const task = mgr.listTasks().find((t) => t.id === id);
@@ -96,7 +99,7 @@ export function registerScheduleIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('schedule:history', (_, taskId?: string) => {
+    ipcMain.handle(scheduleChannels.history, (_, taskId?: string) => {
       try {
         const mgr = ScheduleTaskManager.getInstance();
         const data = mgr.getHistory(taskId).map((h: any) => ({
