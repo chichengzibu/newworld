@@ -99,4 +99,67 @@ describe('私有技能仓库 registry 边界', () => {
       'https://skills.example.com',
     )).toMatchObject({ success: false, code: 'invalid_index' })
   })
+
+  /**
+   * 【inc-85】私有 registry 撤销 —— P0 生态质量门槛「任一上架技能具备
+   * 来源、签名、权限预览、卸载和撤销」的最后一块。
+   * 撤销是与索引同信任级的元数据信号(index.json 本身不签名), 客户端 fail-closed。
+   */
+  it('撤销条目透传 revoked 标志与原因; 畸形值按未撤销处理 (inc-85)', () => {
+    const revoked = normalizeRegistryIndex(
+      rawIndex({ revoked: true, revokedReason: '含高危内容', revokedAt: 1800000000000 }),
+      'https://skills.example.com',
+    )
+    expect(revoked.success).toBe(true)
+    if (!revoked.success) return
+    expect(revoked.index.skills[0].revoked).toBe(true)
+    expect(revoked.index.skills[0].revokedReason).toBe('含高危内容')
+    expect(revoked.index.skills[0].revokedAt).toBe(1800000000000)
+
+    // 畸形撤销值不拒整份索引, 按未撤销处理
+    const weird = normalizeRegistryIndex(rawIndex({ revoked: 'yes' }), 'https://skills.example.com')
+    expect(weird.success).toBe(true)
+    if (!weird.success) return
+    expect(weird.index.skills[0].revoked).toBeUndefined()
+
+    // 未撤销条目不带 revoked 键, 索引形态保持干净
+    const plain = normalizeRegistryIndex(rawIndex(), 'https://skills.example.com')
+    expect(plain.success).toBe(true)
+    if (!plain.success) return
+    expect('revoked' in plain.index.skills[0]).toBe(false)
+  })
+
+  it('安装已撤销条目 → fail-closed 拒绝并说清原因, 且发生在下载之前 (inc-85)', async () => {
+    process.env.NW_CLAWHUB_REGISTRY = 'https://skills.example.com/team'
+    const registry = ClawHubRegistry.getInstance() as any
+    const raw = JSON.stringify(rawIndex({ revoked: true, revokedReason: '作者误发布' }))
+    let zipRequested = false
+    const spy = vi.spyOn(registry, 'httpGet').mockImplementation(async (url: string) => {
+      if (String(url).endsWith('index.json')) return raw
+      zipRequested = true
+      return Buffer.from('should-not-get-here')
+    })
+    const r = await registry.install('pdf-tools')
+    expect(r.success).toBe(false)
+    expect(r.error).toContain('撤销')
+    expect(r.error).toContain('作者误发布')
+    // fail-closed 的关键: 拒绝发生在下载 zip 之前
+    expect(zipRequested).toBe(false)
+    spy.mockRestore()
+  })
+
+  it('安装未撤销条目仍走验签路径 —— 撤销检查不误伤正常流程 (inc-85)', async () => {
+    process.env.NW_CLAWHUB_REGISTRY = 'https://skills.example.com/team'
+    const registry = ClawHubRegistry.getInstance() as any
+    const spy = vi.spyOn(registry, 'httpGet').mockImplementation(async (url: string) => {
+      return String(url).endsWith('index.json')
+        ? JSON.stringify(rawIndex())
+        : Buffer.from('fake-zip-bytes')
+    })
+    const r = await registry.install('pdf-tools')
+    // 假签名必然验签失败 —— 说明流程走到了验签而不是被撤销检查提前拦下
+    expect(r.success).toBe(false)
+    expect(r.error).toContain('签名校验失败')
+    spy.mockRestore()
+  })
 })

@@ -15,6 +15,11 @@
  *     --registry ./registry-out \
  *     --key ./scripts/clawhub-dev-ed25519.key
  *
+ * 撤销(不打新包、不签名, 只改 index.json):
+ *   node scripts/build-registry.mjs --revoke my-skill --revoke-reason "原因" --registry ./registry-out
+ * 客户端对已撤销条目拒绝安装/更新(fail-closed); 把更新后的 index.json 托管到远端即生效。
+ * 注意: index.json 本身不带签名, 撤销是信任元数据信号而非密码学保证。
+ *
  * 产物:
  *   <registry>/<id>-<version>.zip   (技能包)
  *   <registry>/index.json           (技能清单, 含签名与 zipUrl)
@@ -62,6 +67,34 @@ const category = args.category || 'ai'
 const tags = (args.tags || '').split(',').map((t) => t.trim()).filter(Boolean)
 const version = args.version || '1.0.0'
 const registryRoot = path.resolve(args.registry || './registry-out')
+
+// 【inc-85】--revoke 模式: 把 index.json 里既有条目标记为撤销(不打新包、不签名)。
+// 客户端 ClawHubRegistry.install 对 revoked 条目 fail-closed 拒绝。
+if (args.revoke !== undefined) {
+  const revokeId = typeof args.revoke === 'string' ? args.revoke.trim() : ''
+  if (!revokeId) fail('--revoke 需要技能 id: --revoke <id>')
+  const revokeIndexPath = path.join(registryRoot, 'index.json')
+  if (!fs.existsSync(revokeIndexPath)) fail(`index.json 不存在: ${revokeIndexPath}`)
+  let revokeIndex
+  try {
+    revokeIndex = JSON.parse(fs.readFileSync(revokeIndexPath, 'utf-8'))
+  } catch {
+    fail(`index.json 损坏, 无法解析: ${revokeIndexPath}`)
+  }
+  if (!Array.isArray(revokeIndex.skills)) fail('index.json 缺少 skills 数组')
+  const target = revokeIndex.skills.find((s) => s && s.id === revokeId)
+  if (!target) fail(`index 中找不到技能: ${revokeId}`)
+  target.revoked = true
+  const revokeReason = typeof args['revoke-reason'] === 'string' ? args['revoke-reason'].trim() : ''
+  if (revokeReason) target.revokedReason = revokeReason
+  target.revokedAt = Date.now()
+  revokeIndex.updatedAt = Date.now()
+  fs.writeFileSync(revokeIndexPath, JSON.stringify(revokeIndex, null, 2))
+  console.log(`✅ 已标记撤销: ${revokeId}${revokeReason ? ` (${revokeReason})` : ''}`)
+  console.log('   客户端将拒绝对该条目的安装/更新; 把更新后的 index.json 托管到远端即生效')
+  process.exit(0)
+}
+
 // 私钥顺序: --key 参数 > NW_CLAWHUB_KEY 环境变量 > 旧位置(scripts/)。
 // 私钥已移出工作区到 C:\Users\Administrator\.newworld-secrets\,
 // 由用户级环境变量 NW_CLAWHUB_KEY 指向(见 setx,新 shell 生效)。

@@ -64,6 +64,19 @@ export interface ClawHubRegistryEntry {
   /** 对 zip 原始字节做 Ed25519 签名后的 hex 串 */
   signature: string
   changelog?: string
+  /**
+   * 【inc-85】已被作者/运营方撤销 —— 客户端拒绝安装/更新该条目(fail-closed)。
+   *
+   * 信任模型说明:index.json 本身不带签名(只有 zip 带),所以撤销是与索引
+   * 同信任级的可用性/信任元数据信号,不是密码学保证 —— 与索引已承载的
+   * 版本号/下载地址/签名值同一信任级;完全控制索引的托管方本就能忽略它,
+   * 这也是 registry 托管必须 HTTPS 且访问受控的原因。
+   */
+  revoked?: boolean
+  /** 撤销原因(UI 与拒绝提示展示) */
+  revokedReason?: string
+  /** 撤销时间(epoch ms,可选) */
+  revokedAt?: number
 }
 
 export interface ClawHubRegistryIndex {
@@ -217,6 +230,15 @@ export class ClawHubRegistry {
     if (!fetched.success) return { success: false, error: fetched.error }
     const entry = fetched.index.skills.find((s) => s.id === entryId)
     if (!entry) return { success: false, error: `registry 中找不到技能 ${entryId}` }
+
+    // 【inc-85】已撤销条目 fail-closed:下载与验签之前就拒绝,并把原因说清。
+    if (entry.revoked) {
+      this.log.warn(`[ClawHubRegistry] 技能已被撤销, 拒绝安装: ${entry.name}`)
+      return {
+        success: false,
+        error: `该技能已被作者撤销${entry.revokedReason ? `：${entry.revokedReason}` : ''}，拒绝安装`,
+      }
+    }
 
     try {
       this.log.info(`[ClawHubRegistry] 下载技能包: ${entry.zipUrl}`)
@@ -495,6 +517,12 @@ export function normalizeRegistryIndex(
     const tags = Array.isArray(item.tags)
       ? item.tags.map(t => String(t).trim()).filter(Boolean).slice(0, 100)
       : []
+    // 【inc-85】撤销标志:只认真正的 true(畸形值按未撤销处理,不因此拒整份索引);
+    // 原因/时间透传给 UI 与拒绝提示。未撤销的条目不带 revoked 键,保持索引形态干净。
+    const revoked = item.revoked === true
+    const revokedReason = optionalText(item.revokedReason)
+    const revokedAt =
+      typeof item.revokedAt === 'number' && Number.isFinite(item.revokedAt) ? item.revokedAt : undefined
     skills.push({
       id,
       name,
@@ -506,6 +534,9 @@ export function normalizeRegistryIndex(
       category: optionalText(item.category),
       tags,
       ...(optionalText(item.changelog) ? { changelog: optionalText(item.changelog) } : {}),
+      ...(revoked
+        ? { revoked: true, ...(revokedReason ? { revokedReason } : {}), ...(revokedAt !== undefined ? { revokedAt } : {}) }
+        : {}),
     })
   }
 
