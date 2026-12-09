@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -61,6 +61,17 @@ const domains = [
     expectedCount: 8,
     src: readFileSync(join(root, 'electron/ipc/gateway.ts'), 'utf8'),
   },
+  {
+    name: 'nova',
+    mapName: 'novaChannels',
+    channels: novaChannels,
+    expectedCount: 6,
+    src: readFileSync(join(root, 'electron/ipc/nova.ts'), 'utf8'),
+    // 不遵循 :on* 命名约定的事件通道显式排除:
+    // nova:boot-event 是 main→splash 的 boot 日志流推送(ipcRenderer.on 订阅),
+    // 不走 ipcMain.handle,不属 registry 的请求通道范围
+    eventChannels: ['nova:boot-event'],
+  },
 ]
 
 describe('IPC channel registry(多域三方一致性)', () => {
@@ -95,16 +106,23 @@ describe('IPC channel registry(多域三方一致性)', () => {
         // 只认「常量定义行」里的字面量,避免注释/文案误报;不依赖块内顺序。
         // `:on*` 是 main→renderer 事件通道(webContents.send / ipcRenderer.on,
         // 如 gateway:onStatusChange),不在 registry 的请求通道(ipcMain.handle)
-        // 范围内,按本仓库既有命名约定排除;事件通道是否入 registry 另行设计。
+        // 范围内,按本仓库既有命名约定排除;不遵循 :on* 约定的事件通道(如
+        // nova:boot-event)经域登记的 eventChannels 清单显式排除,且要求其确实
+        // 存在于 preload(防陈旧条目);事件通道是否入 registry 另行设计。
         const lineRe = new RegExp(`^\\s*[A-Z_]+:\\s*'(${domain.name}:[^']+)'`, 'gm')
+        const listedEvents = domain.eventChannels ?? []
         const preloadChannels = new Set<string>()
         const eventRe = new RegExp(`^${domain.name}:on`)
         let m: RegExpExecArray | null
         while ((m = lineRe.exec(preloadSrc)) !== null) {
           if (eventRe.test(m[1])) continue
+          if (listedEvents.includes(m[1])) continue
           preloadChannels.add(m[1])
         }
         expect(preloadChannels.size).toBeGreaterThan(0)
+        for (const ev of listedEvents) {
+          expect(preloadSrc, `preload 缺少事件通道 ${ev}`).toContain(`'${ev}'`)
+        }
 
         const registryChannels = new Set<string>(Object.values(domain.channels))
         expect(preloadChannels).toEqual(registryChannels)

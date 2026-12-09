@@ -9,7 +9,7 @@
  *
  * 【v1 边界(如实)】
  *   · 覆盖 insight 域(14)、learning 域(10,inc-121)、llm-config/routing/crash 域(3/3/4,
- *     inc-122)与 gateway 域(8,inc-123);其余域按此模式继续增量迁移。
+ *     inc-122)、gateway 域(8,inc-123)与 nova 域(6,inc-124);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -35,6 +35,7 @@ import type { RouteRule } from '../channel/ChannelTypes'
 import type { CrashReportData } from '../insight/CrashReport'
 import type { GatewayStatus } from '../openclaw/OpenClawGateway'
 import type { OpenClawAuditLogEntry } from '../types/openclaw'
+import type { SearchQuery, SearchResult } from '../core/search/types'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -403,3 +404,80 @@ type GatewaySchemaKeysMatchChannelKeys = [keyof GatewayChannelSchemas] extends [
   : false
 const gatewaySchemaKeysMatchChannelKeys: GatewaySchemaKeysMatchChannelKeys = true
 void gatewaySchemaKeysMatchChannelKeys
+
+
+// =====================================================================
+// nova 域(inc-124:启动握手 / 联网搜索 / 语音设置)
+// =====================================================================
+
+/** nova 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
+export const novaChannels = {
+  rendererReady: 'nova:renderer-ready',
+  search: 'nova:search',
+  searchGetSettings: 'nova:search:get-settings',
+  searchSetSettings: 'nova:search:set-settings',
+  voiceGetSettings: 'nova:voice:get-settings',
+  voiceSetSettings: 'nova:voice:set-settings',
+} as const
+
+export type NovaChannelKey = keyof typeof novaChannels
+
+/**
+ * 语音设置形状(字段级白名单,防 renderer 注入异常值)。
+ * 单一真源:nova.ts 的 handler 与本 schema 共同消费;
+ * 默认值兜底(enabled/autoRead=false,rate/pitch/volume=1.0)见 nova.ts
+ * 首次访问时的 seed 逻辑。
+ */
+export interface NovaVoiceSettings {
+  enabled: boolean
+  autoRead: boolean
+  rate: number
+  pitch: number
+  volume: number
+}
+
+/** 语音设置补丁(部分更新,handler 按字段级白名单合并) */
+export type NovaVoiceSettingsPatch = Partial<NovaVoiceSettings>
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * nova:boot-event 是 main→splash 的事件推送通道(ipcRenderer.on 订阅),
+ * 不走 ipcMain.handle,不在本表范围(守卫按显式排除清单放行,见
+ * ipc-channel-registry.test.ts 的 eventChannels)。
+ */
+export interface NovaChannelSchemas {
+  rendererReady: {
+    request: never
+    response: void
+  }
+  search: {
+    // wire 请求体 = SearchQuery 去掉 signal:AbortSignal 由 handler 内部
+    // 构造(AbortController + 超时),不经 IPC 传输
+    request: Omit<SearchQuery, 'signal'>
+    response: SearchResult[]
+  }
+  searchGetSettings: {
+    request: never
+    response: { enabled: boolean }
+  }
+  searchSetSettings: {
+    request: { enabled?: boolean }
+    response: { enabled: boolean }
+  }
+  voiceGetSettings: {
+    // ConfigStore.get 返回 any,但 handler 首次访问保证默认值 seed,
+    // 且 set-settings 只按五字段白名单合并,领域形状即 NovaVoiceSettings
+    request: never
+    response: NovaVoiceSettings
+  }
+  voiceSetSettings: {
+    request: NovaVoiceSettingsPatch
+    response: NovaVoiceSettings
+  }
+}
+
+type NovaSchemaKeysMatchChannelKeys = [keyof NovaChannelSchemas] extends [NovaChannelKey]
+  ? ([NovaChannelKey] extends [keyof NovaChannelSchemas] ? true : false)
+  : false
+const novaSchemaKeysMatchChannelKeys: NovaSchemaKeysMatchChannelKeys = true
+void novaSchemaKeysMatchChannelKeys

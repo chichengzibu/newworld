@@ -9,24 +9,19 @@
  * Bridge 未挂载时静默 no-op。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 novaChannels(inc-124),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { ConfigStore } from '../core/ConfigStore'
 import { getWebSearchSettings, setWebSearchEnabled } from '../llm/webSearchSettings'
+import { novaChannels } from './channelRegistry'
+import type { NovaVoiceSettingsPatch } from './channelRegistry'
 import type { IpcContext } from './types'
 
-/**
- * 语音设置补丁的形状（字段级白名单，防 renderer 注入异常值）。
- * 原本是 registerHandlers 内的局部 type，拆分后提到模块级。
- */
-type NovaVoiceSettingsPatch = Partial<{
-  enabled: boolean
-  autoRead: boolean
-  rate: number
-  pitch: number
-  volume: number
-}>
+// 语音设置补丁形状(NovaVoiceSettingsPatch)已上收到 ./channelRegistry 作单一真源
+// (inc-124),本文件经上方 import type 引用;字段级白名单口径见 registry 注释。
 
 /**
  * provider 单例只注册一次（进程级）。
@@ -48,7 +43,7 @@ export function registerNovaIpc(ctx: IpcContext): void {
     //   nova:boot-event 走 main→splash 推(SplashWindow.pushBootLog), 不经 ipcMain
     //   旧 nova:boot-skip 已随"跳过"入口一并移除
     //
-    ipcMain.handle('nova:renderer-ready', async () => {
+    ipcMain.handle(novaChannels.rendererReady, async () => {
       try {
         ctx.novaBoot?.markRendererReady();
         return { success: true };
@@ -62,7 +57,7 @@ export function registerNovaIpc(ctx: IpcContext): void {
     // 红线: 不进 commandDecide / 安全确认链(稿 F3 §2 结论); 端点域名硬编码在 provider 内。
     // core/search 保持动态 import(全图无静态引用,惰性加载真实生效);其余 webSearchSettings 已统一为静态 import。
     // 单例注册只发生一次(static 标志); 单测隔离由 vitest pool:forks 天然保证。
-    ipcMain.handle('nova:search', async (_: unknown, args: { query: string; count?: number; locale?: string }) => {
+    ipcMain.handle(novaChannels.search, async (_: unknown, args: { query: string; count?: number; locale?: string }) => {
       type NovaSearchModule = typeof import('../core/search');
       let mod: NovaSearchModule;
       try {
@@ -100,7 +95,7 @@ export function registerNovaIpc(ctx: IpcContext): void {
 
     // ========== v4.8 — 联网搜索开关(get/set) ==========
     // 静态 import webSearchSettings(纯 ConfigStore 读写,零 electron 依赖)。
-    ipcMain.handle('nova:search:get-settings', async () => {
+    ipcMain.handle(novaChannels.searchGetSettings, async () => {
       try {
         return { success: true, data: getWebSearchSettings() }
       } catch (error) {
@@ -108,7 +103,7 @@ export function registerNovaIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('nova:search:set-settings', async (_: unknown, patch: { enabled?: boolean }) => {
+    ipcMain.handle(novaChannels.searchSetSettings, async (_: unknown, patch: { enabled?: boolean }) => {
       try {
         if (typeof patch?.enabled === 'boolean') setWebSearchEnabled(patch.enabled)
         return { success: true, data: getWebSearchSettings() }
@@ -117,7 +112,7 @@ export function registerNovaIpc(ctx: IpcContext): void {
       }
     })
 
-      ipcMain.handle('nova:voice:get-settings', async () => {
+      ipcMain.handle(novaChannels.voiceGetSettings, async () => {
       try {
     if (!novaVoiceSeeded) {
       // 首次访问: 确保 ConfigStore 拿到默认值兜底
@@ -141,7 +136,7 @@ export function registerNovaIpc(ctx: IpcContext): void {
       }
       });
 
-      ipcMain.handle('nova:voice:set-settings', async (_: unknown, patch: NovaVoiceSettingsPatch) => {
+      ipcMain.handle(novaChannels.voiceSetSettings, async (_: unknown, patch: NovaVoiceSettingsPatch) => {
       try {
     if (!patch || typeof patch !== 'object') {
       return { success: false, error: 'patch 必填(可空对象), 非法入参' };
