@@ -476,6 +476,8 @@ export default {
     cronExpr: 'Cron Expression',
     executionTime: 'Run Time',
     executionTimePlaceholder: 'Select a run time',
+    timezone: 'Timezone',
+    timezoneLocal: 'System local (no conversion)',
     nextExecution: 'Next Run',
     weekdaySun: 'Sunday',
     weekdayMon: 'Monday',

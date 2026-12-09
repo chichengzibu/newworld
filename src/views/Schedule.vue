@@ -31,6 +31,7 @@
           <template #default="scope">
 <template v-if="scope?.row">
             <el-tag size="small">{{ getScheduleTypeLabel(scope.row?.scheduleType) }}</el-tag>
+            <el-tag v-if="scope.row?.timezone" size="small" type="info" class="timezone-tag">{{ scope.row.timezone }}</el-tag>
           </template>
 </template>
         </el-table-column>
@@ -129,6 +130,12 @@
         <el-form-item v-else :label="t('schedule.cronExpr')" prop="scheduleValue">
           <el-input v-model="form.scheduleValue" placeholder="0 9 * * 1-5" />
         </el-form-item>
+        <el-form-item v-if="form.scheduleType !== 'once'" :label="t('schedule.timezone')">
+          <el-select v-model="form.timezone">
+            <el-option :label="t('schedule.timezoneLocal')" value="" />
+            <el-option v-for="zone in timezoneOptions" :key="zone" :label="zone" :value="zone" />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="t('schedule.retryCount')">
           <el-input-number v-model="form.retryCount" :min="0" :max="10" />
         </el-form-item>
@@ -178,6 +185,8 @@ interface ScheduleTask {
   instruction: string;
   scheduleType: 'once' | 'daily' | 'weekly' | 'monthly' | 'cron';
   scheduleValue: string;
+  /** 【inc-91】IANA 时区；空串 = 系统本地。仅 daily/weekly/monthly/cron 生效。 */
+  timezone?: string;
   retryCount: number;
   enabled: boolean;
   createdAt: string;
@@ -206,6 +215,29 @@ const weekdayOptions = computed(() => [
   t('schedule.weekdaySat'),
 ]);
 
+// 【inc-91】常用 IANA 时区清单（覆盖各 DST 制度；服务端会校验 IANA 有效性，非法值失败关闭）。
+const timezoneOptions = [
+  'UTC',
+  'Asia/Shanghai',
+  'Asia/Tokyo',
+  'Asia/Seoul',
+  'Asia/Singapore',
+  'Asia/Kolkata',
+  'Asia/Dubai',
+  'Europe/London',
+  'Europe/Paris',
+  'Europe/Berlin',
+  'Europe/Moscow',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Sao_Paulo',
+  'Australia/Sydney',
+  'Australia/Perth',
+  'Pacific/Auckland',
+];
+
 const form = reactive<ScheduleTask>({
   id: '',
   name: '',
@@ -213,6 +245,7 @@ const form = reactive<ScheduleTask>({
   instruction: '',
   scheduleType: 'daily',
   scheduleValue: '09:00',
+  timezone: '',
   retryCount: 0,
   enabled: true,
   createdAt: ''
@@ -293,6 +326,7 @@ function openCreateDialog(): void {
     instruction: '',
     scheduleType: 'daily',
     scheduleValue: '09:00',
+    timezone: '',
     retryCount: 0,
     enabled: true,
     createdAt: ''
@@ -303,6 +337,7 @@ function openCreateDialog(): void {
 function openEditDialog(task: ScheduleTask): void {
   isEditing.value = true;
   Object.assign(form, { ...task });
+  form.timezone = task.timezone ?? '';
   const [first, second] = String(task.scheduleValue ?? '').split(',');
   if (task.scheduleType === 'weekly') {
     weeklyDay.value = Number(first) || 0;
@@ -328,7 +363,8 @@ async function handleSubmit(): Promise<void> {
     submitting.value = true;
     try {
       const api = (window as any).electronAPI?.schedule;
-      const payload = { ...form, scheduleValue };
+      // once 为绝对时间：时区字段不提交（后端对 once 同样忽略）。
+      const payload = { ...form, scheduleValue, timezone: form.scheduleType === 'once' ? '' : form.timezone };
       let result;
       if (isEditing.value) {
         result = await api?.update?.(payload);
@@ -416,6 +452,10 @@ onMounted(loadTasks);
 
 .muted {
   color: var(--el-text-color-secondary);
+}
+
+.timezone-tag {
+  margin-left: 4px;
 }
 
 .page-header {

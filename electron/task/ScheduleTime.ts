@@ -10,6 +10,13 @@ export type ScheduleType = 'once' | 'daily' | 'weekly' | 'monthly' | 'cron'
 export interface ScheduleDefinition {
   scheduleType: ScheduleType
   scheduleValue: string
+  /**
+   * 【inc-91】IANA 时区（如 Asia/Shanghai）；未提供/空串 = 系统本地时区。
+   * 仅对 daily/weekly/monthly/cron 生效；once 是绝对时间，不参与时区换算（即使携带也忽略）。
+   * DST 口径：墙钟时间不存在（春进）→ 自动跳到下一个有效时间；
+   * 墙钟时间出现两次（秋退）→ 取第一次。
+   */
+  timezone?: string
 }
 
 interface CronField {
@@ -116,16 +123,20 @@ function startOfMinute(date: Date): Date {
   return next
 }
 
-function matchesCronDay(cron: ParsedCron, date: Date): boolean {
-  if (!cron.month.values.has(date.getMonth() + 1)) return false
+function matchesCronDayParts(cron: ParsedCron, month: number, day: number, weekday: number): boolean {
+  if (!cron.month.values.has(month)) return false
 
-  const dayOfMonthMatch = cron.dayOfMonth.values.has(date.getDate())
-  const dayOfWeekMatch = cron.dayOfWeek.values.has(date.getDay())
+  const dayOfMonthMatch = cron.dayOfMonth.values.has(day)
+  const dayOfWeekMatch = cron.dayOfWeek.values.has(weekday)
   // Vixie cron: when both day fields are restricted, either one matching is enough.
   if (!cron.dayOfMonthWildcard && !cron.dayOfWeekWildcard) {
     return dayOfMonthMatch || dayOfWeekMatch
   }
   return dayOfMonthMatch && dayOfWeekMatch
+}
+
+function matchesCronDay(cron: ParsedCron, date: Date): boolean {
+  return matchesCronDayParts(cron, date.getMonth() + 1, date.getDate(), date.getDay())
 }
 
 function nextCronExecution(expression: string, after: Date): Date | null {
@@ -177,11 +188,192 @@ function parseMonthly(value: string): { day: number; hours: number; minutes: num
   return { day, hours, minutes }
 }
 
+// ==================== 【inc-91】IANA 时区支持 ====================
+
+const timeZoneFormatterCache = new Map<string, Intl.DateTimeFormat>()
+
+function timeZoneFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = timeZoneFormatterCache.get(timeZone)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+    timeZoneFormatterCache.set(timeZone, formatter)
+  }
+  return formatter
+}
+
+interface WallParts {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+}
+
+/** instant 在给定时区的墙钟分量（en-US + hourCycle h23 规避 24 点边界）。 */
+function wallPartsOf(instant: Date, timeZone: string): WallParts {
+  const parts = timeZoneFormatter(timeZone).formatToParts(instant)
+  const get = (type: string): number => Number(parts.find(part => part.type === type)?.value)
+  return {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    hour: get('hour'),
+    minute: get('minute'),
+  }
+}
+
+/** 时区在 instantMs 处的偏移：墙钟按 UTC 看待后减去 instant 本身（如 Asia/Shanghai = +8h）。 */
+function zoneOffsetMs(instantMs: number, timeZone: string): number {
+  const wall = wallPartsOf(new Date(instantMs), timeZone)
+  return Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute) - instantMs
+}
+
+/** IANA 时区有效性（以 Intl 支持为准）。 */
+export function isValidTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 墙钟分量 → 时刻：定点迭代消化 DST 偏移漂移，再往返校验。
+ * 墙钟时间出现两次（秋退）返回第一次；不存在（春进）返回 null（调用方跳过）。
+ */
+function wallToInstant(wall: WallParts, timeZone: string): Date | null {
+  const wallAsUtc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute)
+  let instant = wallAsUtc - zoneOffsetMs(wallAsUtc, timeZone)
+  for (let i = 0; i < 3; i++) {
+    const next = wallAsUtc - zoneOffsetMs(instant, timeZone)
+    if (next === instant) break
+    instant = next
+  }
+  const back = wallPartsOf(new Date(instant), timeZone)
+  if (
+    back.year !== wall.year || back.month !== wall.month || back.day !== wall.day ||
+    back.hour !== wall.hour || back.minute !== wall.minute
+  ) {
+    return null
+  }
+  return new Date(instant)
+}
+
+/** 从 after 在目标时区的墙钟日期起推进 dayOffset 天（墙钟分量的 UTC 算术等价墙历法推进）。 */
+function wallDayFrom(after: Date, timeZone: string, dayOffset: number): WallParts {
+  const base = wallPartsOf(after, timeZone)
+  const stepped = new Date(Date.UTC(base.year, base.month - 1, base.day + dayOffset))
+  return {
+    year: stepped.getUTCFullYear(),
+    month: stepped.getUTCMonth() + 1,
+    day: stepped.getUTCDate(),
+    hour: 0,
+    minute: 0,
+  }
+}
+
+function weekdayOfWallDay(parts: WallParts): number {
+  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay()
+}
+
+/**
+ * daily/weekly/monthly/cron 在目标时区的下一次执行：候选生成在墙钟空间完成，
+ * 最后一步才把墙钟时间换算为时刻（不存在的墙钟时间自然跳过）。严格晚于 after。
+ */
+function calculateNextRunInZone(definition: ScheduleDefinition, after: Date, timeZone: string): Date | null {
+  const afterMs = after.getTime()
+
+  switch (definition.scheduleType) {
+    case 'daily': {
+      const [hours, minutes] = parseTime(definition.scheduleValue)
+      // 从今天起依次尝试：今天的墙钟时间已过或不存在（极端 DST）时自动滚动到下一天。
+      for (let dayOffset = 0; dayOffset <= 3; dayOffset++) {
+        const wall = wallDayFrom(after, timeZone, dayOffset)
+        wall.hour = hours
+        wall.minute = minutes
+        const next = wallToInstant(wall, timeZone)
+        if (next && next.getTime() > afterMs) return next
+      }
+      return null
+    }
+
+    case 'weekly': {
+      const { day, hours, minutes } = parseWeekly(definition.scheduleValue)
+      // 最多尝试两周：命中星期的墙钟时间不存在（极端 DST）时跳到下一周。
+      for (let dayOffset = 0; dayOffset <= 13; dayOffset++) {
+        const wall = wallDayFrom(after, timeZone, dayOffset)
+        if (weekdayOfWallDay(wall) !== day) continue
+        wall.hour = hours
+        wall.minute = minutes
+        const next = wallToInstant(wall, timeZone)
+        if (next && next.getTime() > afterMs) return next
+      }
+      return null
+    }
+
+    case 'monthly': {
+      const { day, hours, minutes } = parseMonthly(definition.scheduleValue)
+      const base = wallPartsOf(after, timeZone)
+      for (let offset = 0; offset <= 24; offset++) {
+        const stepped = new Date(Date.UTC(base.year, base.month - 1 + offset, 1))
+        const year = stepped.getUTCFullYear()
+        const month = stepped.getUTCMonth() + 1
+        // 2 月 30 日等不存在日期会滚动到下一月，必须跳过而不是提前执行。
+        const probe = new Date(Date.UTC(year, month - 1, day))
+        if (probe.getUTCMonth() !== month - 1) continue
+        const next = wallToInstant({ year, month, day, hour: hours, minute: minutes }, timeZone)
+        if (next && next.getTime() > afterMs) return next
+      }
+      return null
+    }
+
+    case 'cron': {
+      const cron = parseCron(definition.scheduleValue)
+      const hoursList = [...cron.hour.values].sort((a, b) => a - b)
+      const minutesList = [...cron.minute.values].sort((a, b) => a - b)
+      for (let dayOffset = 0; dayOffset <= MAX_CRON_SEARCH_DAYS; dayOffset++) {
+        const wall = wallDayFrom(after, timeZone, dayOffset)
+        if (!matchesCronDayParts(cron, wall.month, wall.day, weekdayOfWallDay(wall))) continue
+        for (const hour of hoursList) {
+          for (const minute of minutesList) {
+            const next = wallToInstant({ ...wall, hour, minute }, timeZone)
+            if (next && next.getTime() > afterMs) return next
+          }
+        }
+      }
+      return null
+    }
+
+    default:
+      // once 不进入时区路径（绝对时间）；此分支不可达，保留以保证穷尽。
+      return null
+  }
+}
+
 /**
  * 返回严格晚于 after 的下一次执行时间。无效定义会抛错；没有下一次时返回 null。
+ * 【inc-91】携带 timezone 时先校验 IANA 有效性；daily/weekly/monthly/cron 按该时区墙钟计算，
+ * once 仍为绝对时间（文档化口径）。
  */
 export function calculateNextRun(definition: ScheduleDefinition, after: Date = new Date()): Date | null {
   const nowMs = after.getTime()
+
+  const timeZone = definition.timezone?.trim()
+  if (timeZone) {
+    if (!isValidTimeZone(timeZone)) throw new Error(`无效时区: ${definition.timezone}`)
+    if (definition.scheduleType !== 'once') {
+      return calculateNextRunInZone(definition, after, timeZone)
+    }
+  }
 
   switch (definition.scheduleType) {
     case 'once': {

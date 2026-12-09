@@ -489,6 +489,8 @@ export default {
     cronExpr: 'Cron表达式',
     executionTime: '执行时间',
     executionTimePlaceholder: '请选择执行时间',
+    timezone: '时区',
+    timezoneLocal: '系统本地（不换算）',
     nextExecution: '下次执行',
     weekdaySun: '周日',
     weekdayMon: '周一',

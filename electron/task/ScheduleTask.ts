@@ -22,6 +22,8 @@ export interface ScheduleTask {
   instruction: string;
   scheduleType: 'once' | 'daily' | 'weekly' | 'monthly' | 'cron';
   scheduleValue: string;
+  /** 【inc-91】IANA 时区；未提供/空 = 系统本地。仅 daily/weekly/monthly/cron 生效；once 为绝对时间不参与。 */
+  timezone?: string;
   enabled: boolean;
   maxRetries: number;
   createdAt: number;

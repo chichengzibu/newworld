@@ -12,6 +12,13 @@ import { ipcMain } from 'electron'
 import { ScheduleTaskManager } from '../task/ScheduleTask'
 import type { IpcContext } from './types'
 
+/** 【inc-91】时区归一：非字符串/空串 → undefined（系统本地）；IANA 有效性由 ScheduleTime 校验。 */
+function normalizeTimezone(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
 export function registerScheduleIpc(ctx: IpcContext): void {
     // ============ 定时任务 Schedule ============
     // 注意: 前端 Schedule.vue 字段为 { cron, retryCount }, 后端 ScheduleTaskManager
@@ -35,6 +42,7 @@ export function registerScheduleIpc(ctx: IpcContext): void {
           instruction: payload.instruction,
           scheduleType: payload.scheduleType,
           scheduleValue: payload.cron ?? payload.scheduleValue ?? '',
+          timezone: normalizeTimezone(payload.timezone),
           enabled: payload.enabled ?? true,
           maxRetries: payload.retryCount ?? 0
         });
@@ -54,6 +62,7 @@ export function registerScheduleIpc(ctx: IpcContext): void {
           instruction: payload.instruction,
           scheduleType: payload.scheduleType,
           scheduleValue: payload.cron ?? payload.scheduleValue ?? '',
+          timezone: normalizeTimezone(payload.timezone),
           enabled: payload.enabled ?? true,
           maxRetries: payload.retryCount ?? 0
         });
