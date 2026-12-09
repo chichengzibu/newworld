@@ -3,7 +3,7 @@
  */
 
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useModelsStore } from '@/stores/models';
 import {
   classifyMessageIntent,
@@ -61,6 +61,62 @@ const MAX_COOLDOWN_MS = 5 * 60 * 1000;
 const HISTORY_STORAGE_KEY = 'nw:model-routing-history-v1';
 const HISTORY_SCHEMA_VERSION = 1;
 const MAX_HISTORY_ENTRIES = 50;
+
+/* ===== 【inc-87】探索/利用 v1：探索模式状态（默认关、日预算、跨日清零） ===== */
+const EXPLORATION_STORAGE_KEY = 'nw:model-routing-exploration-v1';
+const EXPLORATION_SCHEMA_VERSION = 1;
+/** 每日探索预算上限（条消息）：探索是「偶尔试次优候选」，不是抽样滥用，取小固定值。 */
+const EXPLORATION_DAILY_BUDGET = 5;
+
+interface StoredExplorationState {
+  enabled: boolean;
+  /** 本地日期（YYYY-MM-DD）；跨日时 used 归零 */
+  date: string;
+  used: number;
+}
+
+interface StoredExplorationEnvelope {
+  schemaVersion: number;
+  enabled: boolean;
+  date: string;
+  used: number;
+}
+
+function localDateKey(now: number): string {
+  const d = new Date(now);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function loadExploration(now = Date.now()): StoredExplorationState {
+  const today = localDateKey(now);
+  try {
+    if (typeof localStorage === 'undefined') return { enabled: false, date: today, used: 0 };
+    const raw = localStorage.getItem(EXPLORATION_STORAGE_KEY);
+    if (!raw) return { enabled: false, date: today, used: 0 };
+    const parsed = JSON.parse(raw) as Partial<StoredExplorationEnvelope>;
+    if (parsed.schemaVersion !== EXPLORATION_SCHEMA_VERSION) return { enabled: false, date: today, used: 0 };
+    const enabled = parsed.enabled === true;
+    const used = parsed.date === today
+      && typeof parsed.used === 'number'
+      && Number.isFinite(parsed.used)
+      && parsed.used > 0
+      ? Math.min(Math.trunc(parsed.used), EXPLORATION_DAILY_BUDGET)
+      : 0;
+    return { enabled, date: today, used };
+  } catch {
+    return { enabled: false, date: today, used: 0 };
+  }
+}
+
+function persistExploration(state: StoredExplorationState): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const envelope: StoredExplorationEnvelope = { schemaVersion: EXPLORATION_SCHEMA_VERSION, ...state };
+    localStorage.setItem(EXPLORATION_STORAGE_KEY, JSON.stringify(envelope));
+  } catch {
+    // localStorage can be unavailable in embedded or restricted environments.
+  }
+}
 
 interface StoredRoutingFeedback extends ModelRoutingObservation {
   updatedAt: number;
@@ -213,10 +269,15 @@ export function routingCooldownMs(consecutiveFailures: number): number {
 
 export const useModelRouterStore = defineStore('modelRouter', () => {
   const isAutoMode = ref(loadAutoMode());
+  const explorationState = ref(loadExploration());
   const rules = ref<ModelRule[]>(DEFAULT_RULES);
   const lastDecision = ref<RoutingDecision | null>(null);
   const feedback = ref<StoredRoutingFeedback[]>(loadFeedback());
   const routingHistory = ref<RoutingHistoryEntry[]>(loadHistory());
+
+  /* ===== 【inc-87】探索模式对外状态（ChatInput 开关与 tooltip 消费） ===== */
+  const explorationEnabled = computed(() => explorationState.value.enabled);
+  const explorationUsedToday = computed(() => explorationState.value.used);
 
   const modelsStore = useModelsStore();
 
@@ -259,6 +320,12 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
     setAutoMode(!isAutoMode.value);
   }
 
+  /** 【inc-87】切换探索模式（默认关）。只在自动路由开启时有意义；开关状态持久化。 */
+  function toggleExploration(): void {
+    explorationState.value = { ...explorationState.value, enabled: !explorationState.value.enabled };
+    persistExploration(explorationState.value);
+  }
+
   function setAutoMode(enabled: boolean): void {
     isAutoMode.value = enabled;
     persistAutoMode(enabled);
@@ -296,6 +363,9 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
     feedback.value = feedback.value.filter(
       (entry) => now - entry.updatedAt <= STALE_FEEDBACK_MS,
     );
+    // 【inc-87】跨日滚动 + 探索策略：只有自动路由模式才注入策略；
+    // 探索预算按「路由到次优候选的消息数」计，决策尝试后立即 +1 并持久化。
+    explorationState.value = loadExploration(now);
     const decision = routeModel(modelsStore.enabledProviders, {
       content,
       attachments: normalizeAttachments(attachments),
@@ -303,7 +373,21 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
       exclude: options.exclude,
       pricing: pricing.value,
       now,
+      exploration: isAutoMode.value
+        ? {
+            enabled: explorationState.value.enabled,
+            budgetUsed: explorationState.value.used,
+            dailyBudget: EXPLORATION_DAILY_BUDGET,
+          }
+        : undefined,
     });
+    if (decision.exploration?.attempted) {
+      explorationState.value = {
+        ...explorationState.value,
+        used: Math.min(explorationState.value.used + 1, EXPLORATION_DAILY_BUDGET),
+      };
+      persistExploration(explorationState.value);
+    }
     lastDecision.value = decision;
     routingHistory.value = [
       ...routingHistory.value,
@@ -481,6 +565,10 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
     routingHistory,
     toggleAutoMode,
     setAutoMode,
+    explorationEnabled,
+    explorationUsedToday,
+    explorationDailyBudget: EXPLORATION_DAILY_BUDGET,
+    toggleExploration,
     updateRule,
     analyzeMessageComplexity,
     routeMessage,

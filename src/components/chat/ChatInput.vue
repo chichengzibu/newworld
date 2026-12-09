@@ -94,6 +94,20 @@
         <el-icon><MagicStick /></el-icon>
         {{ modelRouter.isAutoMode ? '自动' : '手动' }}
       </button>
+      <!-- 【inc-87】探索/利用 v1：opt-in 探索开关，只在自动路由模式显示；预算与轮换如实标注 -->
+      <button
+        v-if="modelRouter.isAutoMode"
+        class="routing-pill"
+        :class="{ 'is-on': modelRouter.explorationEnabled }"
+        :title="explorationTitle"
+        :aria-label="explorationTitle"
+        :aria-pressed="modelRouter.explorationEnabled"
+        data-testid="exploration-toggle"
+        @click="modelRouter.toggleExploration()"
+      >
+        <el-icon><Compass /></el-icon>
+        探索
+      </button>
       <span
         v-if="budgetPillVisible"
         class="budget-pill"
@@ -199,7 +213,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, onMounted } from 'vue';
-import { Promotion, VideoPause, Close, Plus, Search, MagicStick } from '@element-plus/icons-vue';
+import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Compass } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
 import FilePreview from './FilePreview.vue';
@@ -353,6 +367,14 @@ const routingTitle = computed(() => {
   }
   return modelRouter.lastDecision?.explanation
     ?? '自动路由已启用：图片要求视觉能力，代码优先工具能力，复杂任务优先上下文，简单任务优先成本，并避开近期失败端点';
+});
+
+/* ===== 【inc-87】探索/利用 v1：探索开关 tooltip（预算、已用与不探索边界如实说明） ===== */
+const explorationTitle = computed(() => {
+  if (modelRouter.explorationEnabled) {
+    return `探索模式已开启：偶尔（每天最多 ${modelRouter.explorationDailyBudget} 次）尝试次优候选，为路由积累真实证据，结果回流路由反馈。今日已用 ${modelRouter.explorationUsedToday}/${modelRouter.explorationDailyBudget}。点击关闭。`;
+  }
+  return `探索模式已关闭（默认）：自动路由始终选择当前最优候选。开启后偶尔（每天最多 ${modelRouter.explorationDailyBudget} 次）尝试次优候选以积累真实证据；故障转移与全部候选冷却时不探索。`;
 });
 
 /* ===== 成本预算 v1：状态常驻 pill（只提醒不阻断；上限在设置「成本预算」调整） ===== */

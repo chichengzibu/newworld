@@ -691,3 +691,170 @@ describe('model router store pricing cache', () => {
     expect(decision.selected?.modelId).toBe('model-a');
   });
 });
+
+describe('探索/利用 v1 (inc-87)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    delete (window as any).electronAPI;
+    setActivePinia(createPinia());
+  });
+
+  function triProviders(): ProviderConfig[] {
+    return [
+      makeProvider({
+        id: 'p-cheap',
+        name: 'Cheap',
+        models: [makeModel({ id: 'm-cheap', name: 'Cheap Model', inputCost: 1, contextWindow: 32_000 })],
+      }),
+      makeProvider({
+        id: 'p-mid',
+        name: 'Mid',
+        models: [makeModel({ id: 'm-mid', name: 'Mid Model', inputCost: 2, contextWindow: 32_000 })],
+      }),
+      makeProvider({
+        id: 'p-rich',
+        name: 'Rich',
+        models: [makeModel({ id: 'm-rich', name: 'Rich Model', inputCost: 3, contextWindow: 64_000 })],
+      }),
+    ];
+  }
+
+  it('未提供探索策略时永远利用 —— 现行为零回归', () => {
+    const decision = routeModel(triProviders(), { content: '你好' });
+    expect(decision.selected?.modelId).toBe('m-cheap');
+    expect(decision.exploration).toEqual({
+      attempted: false,
+      reason: 'disabled',
+      providerId: null,
+      modelId: null,
+    });
+  });
+
+  it('开启后确定性轮换尝试次优候选并如实标注解释', () => {
+    const policy = { enabled: true, budgetUsed: 0, dailyBudget: 5 };
+    const first = routeModel(triProviders(), { content: '你好', exploration: policy });
+    expect(first.selected?.modelId).toBe('m-mid');
+    expect(first.exploration).toMatchObject({ attempted: true, reason: null, modelId: 'm-mid' });
+    expect(first.explanation).toContain('探索运行');
+
+    const second = routeModel(triProviders(), { content: '你好', exploration: { ...policy, budgetUsed: 1 } });
+    expect(second.selected?.modelId).toBe('m-rich');
+
+    const wrapped = routeModel(triProviders(), { content: '你好', exploration: { ...policy, budgetUsed: 2 } });
+    expect(wrapped.selected?.modelId).toBe('m-mid');
+  });
+
+  it('预算耗尽回落利用并给出原因', () => {
+    const decision = routeModel(triProviders(), {
+      content: '你好',
+      exploration: { enabled: true, budgetUsed: 5, dailyBudget: 5 },
+    });
+    expect(decision.selected?.modelId).toBe('m-cheap');
+    expect(decision.exploration?.reason).toBe('budget-exhausted');
+  });
+
+  it('故障转移重试与全员冷却兜底不探索', () => {
+    const failover = routeModel(triProviders(), {
+      content: '你好',
+      exclude: [{ providerId: 'p-cheap', modelId: 'm-cheap' }],
+      exploration: { enabled: true, budgetUsed: 0, dailyBudget: 5 },
+    });
+    expect(failover.exploration?.reason).toBe('failover');
+    expect(failover.selected?.modelId).toBe('m-mid');
+
+    const now = Date.now();
+    const cooling = routeModel(triProviders(), {
+      content: '你好',
+      now,
+      observations: triProviders().flatMap((p) =>
+        p.models.map((m) => ({
+          providerId: p.id,
+          modelId: m.id,
+          cooldownUntil: now + 60_000,
+        })),
+      ),
+      exploration: { enabled: true, budgetUsed: 0, dailyBudget: 5 },
+    });
+    expect(cooling.exploration?.reason).toBe('health-fallback');
+    expect(cooling.selected).not.toBeNull();
+  });
+
+  it('候选不足两个不探索；冷却中的模型永远不会成为探索对象', () => {
+    const single = routeModel(triProviders().slice(0, 1), {
+      content: '你好',
+      exploration: { enabled: true, budgetUsed: 0, dailyBudget: 5 },
+    });
+    expect(single.exploration?.reason).toBe('no-alternative');
+
+    const now = Date.now();
+    const partial = routeModel(triProviders(), {
+      content: '你好',
+      now,
+      observations: [{ providerId: 'p-cheap', modelId: 'm-cheap', cooldownUntil: now + 60_000 }],
+      exploration: { enabled: true, budgetUsed: 0, dailyBudget: 5 },
+    });
+    expect(partial.excludedCoolingDown).toBe(1);
+    // 探索只在健康候选池内轮换: m-cheap 冷却中被排除, 次优是 m-rich
+    expect(partial.selected?.modelId).toBe('m-rich');
+  });
+
+  it('探索开关默认关且持久化; 自动模式下 routeMessage 消费预算并轮换', () => {
+    const models = useModelsStore();
+    models.providers = triProviders();
+    const router = useModelRouterStore();
+    expect(router.explorationEnabled).toBe(false);
+    expect(router.explorationDailyBudget).toBe(5);
+
+    router.toggleExploration();
+    expect(router.explorationEnabled).toBe(true);
+    expect(JSON.parse(localStorage.getItem('nw:model-routing-exploration-v1') ?? '{}')).toMatchObject({
+      schemaVersion: 1,
+      enabled: true,
+      used: 0,
+    });
+
+    router.setAutoMode(true);
+    const first = router.routeMessage('你好', []);
+    expect(first.selected?.modelId).toBe('m-mid');
+    expect(router.explorationUsedToday).toBe(1);
+
+    const second = router.routeMessage('你好', []);
+    expect(second.selected?.modelId).toBe('m-rich');
+    expect(router.explorationUsedToday).toBe(2);
+  });
+
+  it('手动模式与故障转移不消耗探索预算', () => {
+    const models = useModelsStore();
+    models.providers = triProviders();
+    const router = useModelRouterStore();
+    router.toggleExploration();
+
+    const manual = router.routeMessage('你好', []);
+    expect(manual.exploration?.reason).toBe('disabled');
+    expect(router.explorationUsedToday).toBe(0);
+
+    router.setAutoMode(true);
+    const failover = router.routeMessage('你好', [], {
+      exclude: [{ providerId: 'p-cheap', modelId: 'm-cheap' }],
+    });
+    expect(failover.exploration?.reason).toBe('failover');
+    expect(router.explorationUsedToday).toBe(0);
+  });
+
+  it('跨日探索计数归零', () => {
+    const yesterday = new Date(Date.now() - 86_400_000);
+    const key = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    localStorage.setItem(
+      'nw:model-routing-exploration-v1',
+      JSON.stringify({ schemaVersion: 1, enabled: true, date: key, used: 5 }),
+    );
+    const models = useModelsStore();
+    models.providers = triProviders();
+    const router = useModelRouterStore();
+    router.setAutoMode(true);
+
+    const decision = router.routeMessage('你好', []);
+    expect(decision.selected?.modelId).toBe('m-mid');
+    expect(router.explorationUsedToday).toBe(1);
+  });
+});

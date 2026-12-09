@@ -41,12 +41,38 @@ export interface RoutingDecision {
   healthApplied: boolean;
   /** 单条消息成本预估（v1 仅展示，不参与选型）；未提供定价表或未选中模型时为 null */
   estimate?: RoutingCostEstimate | null;
+  /** 【inc-87】探索/利用 v1 结果；无候选的早退路径不带此字段。 */
+  exploration?: RoutingExplorationOutcome;
 }
 
 /** 路由排除项：调用方显式指定本次路由不再考虑某个 provider/model。 */
 export interface RoutingExclusion {
   providerId: string;
   modelId: string;
+}
+
+/**
+ * 【inc-87】探索/利用 v1 —— 探索策略。
+ * 探索只在自动路由模式且用户显式开启（默认关）时发生；选择本身仍是
+ * 确定性规则路由，探索只是「按确定性轮换偶尔尝试次优候选」，为路由
+ * 积累真实证据。结果（成功/失败/延迟）经既有 recordOutcome 闭环回流，
+ * 不新增任何证据通道，也不构成自适应智能路由。
+ */
+export interface RoutingExplorationPolicy {
+  /** 用户已显式开启探索模式；false 时永远利用（exploit） */
+  enabled: boolean;
+  /** 今日已消耗的探索消息数 */
+  budgetUsed: number;
+  /** 每日探索预算上限（条消息） */
+  dailyBudget: number;
+}
+
+/** 探索结果：attempted=false 时 reason 给出拦截原因（测试与未来 UI 下钻用，不进正文避免噪音）。 */
+export interface RoutingExplorationOutcome {
+  attempted: boolean;
+  reason: 'disabled' | 'failover' | 'health-fallback' | 'no-alternative' | 'budget-exhausted' | null;
+  providerId: string | null;
+  modelId: string | null;
 }
 
 export interface ModelRoutingRequest {
@@ -58,6 +84,8 @@ export interface ModelRoutingRequest {
   /** 定价表（insight:getPricing）；提供时决策附带成本预估。 */
   pricing?: RoutingPricingEntry[];
   now?: number;
+  /** 【inc-87】探索策略；调用方（modelRouter store）只在自动路由模式下注入。未提供时永远利用（现行为，零回归）。 */
+  exploration?: RoutingExplorationPolicy;
 }
 
 /**
@@ -350,6 +378,30 @@ function explanationFor(
   return explanation;
 }
 
+/**
+ * 【inc-87】探索候选解析 —— 纯函数、确定性。
+ * 守卫顺序：用户未开启 → 故障转移重试（目标是恢复，不是试验）→ 全部候选
+ * 冷却（只选最早恢复者，没有探索空间）→ 候选不足两个 → 预算耗尽。
+ * 探索候选取自与利用相同的排序候选池尾部（冷却中的模型永远不会被选去
+ * 探索），按 budgetUsed 轮换，保证多次探索不会反复砸中同一个次优。
+ */
+function resolveExploration(
+  sorted: RoutingCandidate[],
+  policy: RoutingExplorationPolicy | undefined,
+  isFailover: boolean,
+  healthFallback: boolean,
+): { attempted: boolean; reason: RoutingExplorationOutcome['reason']; candidate: RoutingCandidate | null } {
+  if (!policy?.enabled) return { attempted: false, reason: 'disabled', candidate: null };
+  if (isFailover) return { attempted: false, reason: 'failover', candidate: null };
+  if (healthFallback) return { attempted: false, reason: 'health-fallback', candidate: null };
+  if (sorted.length < 2) return { attempted: false, reason: 'no-alternative', candidate: null };
+  const used = Number.isFinite(policy.budgetUsed) && policy.budgetUsed > 0 ? Math.trunc(policy.budgetUsed) : 0;
+  const budget = Number.isFinite(policy.dailyBudget) && policy.dailyBudget > 0 ? Math.trunc(policy.dailyBudget) : 0;
+  if (used >= budget) return { attempted: false, reason: 'budget-exhausted', candidate: null };
+  const alternatives = sorted.slice(1);
+  return { attempted: true, reason: null, candidate: alternatives[used % alternatives.length] };
+}
+
 export function routeModel(
   providers: ProviderConfig[],
   request: ModelRoutingRequest,
@@ -405,7 +457,7 @@ export function routeModel(
   const healthFallback = healthy.length === 0;
   const pool = healthFallback ? matched : healthy;
   const excludedCoolingDown = healthFallback ? 0 : matched.length - healthy.length;
-  const selected = [...pool].sort((a, b) => {
+  const sorted = [...pool].sort((a, b) => {
     if (healthFallback) {
       const aCooldown = finiteNumber(a.observation?.cooldownUntil ?? undefined) ?? 0;
       const bCooldown = finiteNumber(b.observation?.cooldownUntil ?? undefined) ?? 0;
@@ -413,7 +465,17 @@ export function routeModel(
       if (byRecovery !== 0) return byRecovery;
     }
     return compareCandidates(a, b, intent);
-  })[0];
+  });
+  // 【inc-87】探索/利用：故障转移重试（exclude 非空）与全员冷却兜底不探索。
+  const exploration = resolveExploration(
+    sorted,
+    request.exploration,
+    (request.exclude ?? []).length > 0,
+    healthFallback,
+  );
+  const selected = exploration.attempted && exploration.candidate
+    ? exploration.candidate
+    : sorted[0];
   const estimate = request.pricing && request.pricing.length > 0
     ? estimateRoutingCost({
         content: request.content,
@@ -429,6 +491,9 @@ export function routeModel(
     excludedCoolingDown,
     healthFallback,
   );
+  if (exploration.attempted && request.exploration) {
+    explanation += ` 探索运行：本次尝试次优候选，为路由积累真实证据（今日探索 ${request.exploration.budgetUsed + 1}/${request.exploration.dailyBudget}）。`;
+  }
   if (estimate) {
     explanation += ` ${formatRoutingCostEstimate(estimate)}`;
   }
@@ -454,6 +519,12 @@ export function routeModel(
     excludedByRequest,
     excludedCoolingDown,
     healthApplied: excludedCoolingDown > 0 || healthFallback,
+    exploration: {
+      attempted: exploration.attempted,
+      reason: exploration.reason,
+      providerId: exploration.candidate?.providerId ?? null,
+      modelId: exploration.candidate ? exploration.candidate.model.id : null,
+    },
     estimate,
   };
 }
