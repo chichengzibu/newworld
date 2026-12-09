@@ -182,15 +182,20 @@ export class FileParser {
   /**
    * 从剪贴板读取图片
    */
-  public readImageFromClipboard(): { success: boolean; base64?: string; error?: string } {
+  public async readImageFromClipboard(): Promise<{ success: boolean; base64?: string; error?: string }> {
     try {
-      const image = clipboard.readImage();
-      if (image.isEmpty()) {
+      const items = await clipboard.read();
+      const imageItem = items.find(item => item.types.some(type => type.startsWith('image/')))
+      if (!imageItem) {
         return { success: false, error: '剪贴板中没有图片' };
       }
 
-      const buffer = image.toPNG();
-      const base64 = buffer.toString('base64');
+      const imageType = imageItem.types.find(type => type.startsWith('image/'))!
+      const image = await imageItem.getType(imageType)
+      if (!(image instanceof Blob)) {
+        return { success: false, error: '剪贴板图片格式不可用' };
+      }
+      const base64 = Buffer.from(await image.arrayBuffer()).toString('base64');
       
       this.log.info('[FileParser] 从剪贴板读取图片成功');
       return { success: true, base64 };

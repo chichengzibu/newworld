@@ -70,6 +70,14 @@ export class BrowserSessionRouter {
 
   isOpen(): boolean { return this.kind === 'cdp' ? this.cdp.isOpen() : this.web.isOpen() }
 
+  open(): RoutedResult {
+    if (this.kind === 'cdp' && this.cdp.isOpen()) {
+      return { ok: true, action: 'open', message: '浏览器面板已打开' }
+    }
+    if (this.kind === 'cdp') this.kind = 'webcontents'
+    return this.web.open()
+  }
+
   setPanelBounds(rect: BrowserPanelRect): RoutedResult {
     return this.kind === 'cdp' ? this.cdp.setPanelBounds(rect) : this.web.setPanelBounds(rect)
   }

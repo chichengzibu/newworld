@@ -7,8 +7,7 @@
  * 3. 窗口关闭时最小化到托盘
  */
 
-import { Tray, Menu, nativeImage, app, BrowserWindow } from 'electron';
-import { join } from 'path';
+import { Tray, Menu, nativeImage, BrowserWindow } from 'electron';
 import { LogManager } from './LogManager';
 // 静态 import 替换原先 3 处 require('./WindowManager')(与 IpcServer.ts 同一约定):
 // 主进程产物若切到 ESM(Electron 28+ 支持,鸿蒙 34.6.x runtime 同样),裸 require 会 ReferenceError。
@@ -16,6 +15,7 @@ import { LogManager } from './LogManager';
 import { WindowManager } from './WindowManager';
 import { isOhos } from '../platform/detect';
 import { getHost } from '../platform/runtime';
+import { getBundledResourcePath } from './bundledResource';
 
 export class TrayManager {
   private static instance: TrayManager;
@@ -80,11 +80,7 @@ export class TrayManager {
    * 获取图标路径
    */
   private getIconPath(): string {
-    const isDev = !app.isPackaged;
-    if (isDev) {
-      return join(__dirname, '../../resources/icon.png');
-    }
-    return join(process.resourcesPath, 'icon.png');
+    return getBundledResourcePath('icon.png');
   }
 
   /**

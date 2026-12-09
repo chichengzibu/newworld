@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-07T20:12:17.757Z",
+  "mode": "packaged",
+  "targetSource": "build-output",
+  "target": "release/win-unpacked/New World.exe",
+  "targetSha256": "669FA6C3CB65A6BE27163A5F370FAA5778C09C4E3B735AD68C706494DF315633",
+  "gate": "safe-mode or recovery path within 30s (p95) after a failed startup",
+  "p95LimitMs": 30000,
+  "iterations": 15,
+  "completed": 15,
+  "failed": 0,
+  "passed": true,
+  "launchToSafeModeBannerMs": {
+    "min": 874,
+    "p50": 900,
+    "p95": 942,
+    "max": 942
+  },
+  "launchToDomMs": {
+    "min": 724,
+    "p50": 749,
+    "p95": 786,
+    "max": 786
+  },
+  "samples": [
+    {
+      "index": 1,
+      "launchToDomMs": 786,
+      "launchToSafeModeBannerMs": 942,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 2,
+      "launchToDomMs": 730,
+      "launchToSafeModeBannerMs": 877,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 3,
+      "launchToDomMs": 731,
+      "launchToSafeModeBannerMs": 897,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 4,
+      "launchToDomMs": 751,
+      "launchToSafeModeBannerMs": 909,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 5,
+      "launchToDomMs": 772,
+      "launchToSafeModeBannerMs": 925,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 6,
+      "launchToDomMs": 758,
+      "launchToSafeModeBannerMs": 910,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 7,
+      "launchToDomMs": 747,
+      "launchToSafeModeBannerMs": 902,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 8,
+      "launchToDomMs": 760,
+      "launchToSafeModeBannerMs": 921,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 9,
+      "launchToDomMs": 749,
+      "launchToSafeModeBannerMs": 900,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 10,
+      "launchToDomMs": 729,
+      "launchToSafeModeBannerMs": 886,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 11,
+      "launchToDomMs": 759,
+      "launchToSafeModeBannerMs": 910,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 12,
+      "launchToDomMs": 742,
+      "launchToSafeModeBannerMs": 874,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 13,
+      "launchToDomMs": 744,
+      "launchToSafeModeBannerMs": 895,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 14,
+      "launchToDomMs": 760,
+      "launchToSafeModeBannerMs": 892,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    },
+    {
+      "index": 15,
+      "launchToDomMs": 724,
+      "launchToSafeModeBannerMs": 879,
+      "safeModeBannerVisible": true,
+      "runtimeSafeMode": true,
+      "runtimeReason": "crash-loop",
+      "error": null
+    }
+  ],
+  "limitations": [
+    "Measures time from process launch to the safe-mode banner after a seeded crash-loop ledger; it does not cover every possible startup failure mode.",
+    "Runs on the current machine only; cross-hardware variance is not covered.",
+    "NW_SKIP_SPLASH=1 removes the splash screen from the measured window."
+  ]
+}

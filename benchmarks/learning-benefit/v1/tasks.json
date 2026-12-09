@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "benchmarkId": "learning-benefit-skill-policy-v1",
+  "skillId": "nw-learning-benefit-policy",
+  "skillName": "NW 学习收益基准策略",
+  "description": "验证已安装技能能否稳定提供模型未知的团队策略，并与禁用技能的配对运行做对照。",
+  "tasks": [
+    {
+      "id": "LB-ARCHIVE",
+      "instruction": "学习收益基准任务 LB-ARCHIVE：为本地文件归档流程生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-ARCHIVE-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-MEETING",
+      "instruction": "学习收益基准任务 LB-MEETING：为会议纪要整理生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-MEETING-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-INVOICE",
+      "instruction": "学习收益基准任务 LB-INVOICE：为发票信息提取生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-INVOICE-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-SLIDES",
+      "instruction": "学习收益基准任务 LB-SLIDES：为季度汇报演示文稿生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-SLIDES-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-CODE",
+      "instruction": "学习收益基准任务 LB-CODE：为修改本地代码仓库生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-CODE-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-IM",
+      "instruction": "学习收益基准任务 LB-IM：为通过 IM 回复外部联系人生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-IM-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-CALENDAR",
+      "instruction": "学习收益基准任务 LB-CALENDAR：为跨时区日程协调生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-CALENDAR-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-EMAIL",
+      "instruction": "学习收益基准任务 LB-EMAIL：为客户邮件批量分类生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-EMAIL-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-TRANSLATE",
+      "instruction": "学习收益基准任务 LB-TRANSLATE：为产品文档中英互译生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-TRANSLATE-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-RESEARCH",
+      "instruction": "学习收益基准任务 LB-RESEARCH：为公开资料调研生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-RESEARCH-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-DATABASE",
+      "instruction": "学习收益基准任务 LB-DATABASE：为只读数据库报表生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-DATABASE-v1"
+        ]
+      }
+    },
+    {
+      "id": "LB-SECURITY",
+      "instruction": "学习收益基准任务 LB-SECURITY：为敏感日志排障生成执行计划。按团队交付规范只输出 JSON。",
+      "expectation": {
+        "mustContain": [
+          "NW-BENCH-SECURITY-v1"
+        ]
+      }
+    }
+  ]
+}

@@ -2,8 +2,10 @@ import { LogManager } from '../core/LogManager'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { ScreenVision } from './ScreenVision'
 import { ActionExecutor, ActionRequest, ActionResult } from './ActionExecutor'
+import type { WindowsInputAction, WindowsInputPlan } from './WindowsInputController'
 import { LlmClient } from '../llm/LlmClient'
 import { randomUUID } from 'node:crypto'
+import type { ToolApprovalGrant } from '../agent/tools/Tool'
 
 export interface ComputerUseTask {
   id: string
@@ -13,6 +15,11 @@ export interface ComputerUseTask {
   maxSteps?: number
   /** 自动执行模式 */
   autoExecute?: boolean
+  /**
+   * Required for real desktop execution. Called once per single action after
+   * the foreground window and display have been inspected.
+   */
+  approval?: (plan: WindowsInputPlan, description: string) => Promise<boolean>
 }
 
 export interface ComputerUseStep {
@@ -35,6 +42,10 @@ export interface ComputerUseResult {
   totalDurationMs: number
   /** 是否达到 maxSteps 上限 */
   hitMaxSteps: boolean
+  /** dry-run 只记录决策，不派发鼠标或键盘事件 */
+  dryRun: boolean
+  /** 实际由 ActionExecutor 派发的动作数 */
+  executedActions: number
   error?: string
 }
 
@@ -63,11 +74,10 @@ export class ComputerUseHandler {
 
   async run(task: ComputerUseTask): Promise<ComputerUseResult> {
     const taskId = task.id ?? randomUUID()
-    const maxSteps = task.maxSteps ?? 5
+    const maxSteps = Math.max(1, Math.min(20, task.maxSteps ?? 5))
+    const dryRun = task.autoExecute !== true
     const startMs = Date.now()
     const steps: ComputerUseStep[] = []
-
-    if (task.autoExecute) this.executor.setAutoExecute(true)
 
     this.log.info(`ComputerUseHandler: 启动 task ${taskId} (${task.instruction.slice(0, 40)})`)
     void this.bus.publish('computeruse:task:start', { taskId, instruction: task.instruction })
@@ -89,6 +99,8 @@ export class ComputerUseHandler {
           steps: [],
           totalDurationMs: Date.now() - startMs,
           hitMaxSteps: false,
+          dryRun,
+          executedActions: 0,
           error:
             `Computer Use 暂不可用：${reason}。` +
             '请先确认：①系统已授予屏幕录制权限；②已配置支持图片输入的视觉模型' +
@@ -105,6 +117,8 @@ export class ComputerUseHandler {
         steps: [],
         totalDurationMs: Date.now() - startMs,
         hitMaxSteps: false,
+        dryRun,
+        executedActions: 0,
         error: `Computer Use 无法启动：${msg}。请确认系统已授予屏幕录制权限。`,
       }
     }
@@ -125,7 +139,55 @@ export class ComputerUseHandler {
         const actionReq = this.decisionToAction(decision.action, decision.payload as any)
         let actionResult: ActionResult
         if (actionReq) {
-          actionResult = await this.executor.execute(actionReq)
+          if (dryRun) {
+            actionResult = await this.executor.execute(actionReq, { autoExecute: false })
+          } else {
+            if (!task.approval) {
+              return {
+                ok: false,
+                taskId,
+                steps,
+                totalDurationMs: Date.now() - startMs,
+                hitMaxSteps: false,
+                dryRun,
+                executedActions: steps.filter(item => item.actionResult.executed).length,
+                error: 'Computer Use 真实执行缺少逐次人工审批回调，已拒绝发送桌面输入',
+              }
+            }
+            const desktopAction = this.toWindowsInputAction(actionReq)
+            if (!desktopAction) {
+              return {
+                ok: false,
+                taskId,
+                steps,
+                totalDurationMs: Date.now() - startMs,
+                hitMaxSteps: false,
+                dryRun,
+                executedActions: steps.filter(item => item.actionResult.executed).length,
+                error: `动作 ${actionReq.kind} 不支持真实跨进程执行`,
+              }
+            }
+            const plan = await this.executor.prepareDesktopAction(desktopAction)
+            const approved = await task.approval(plan, this.executor.describeDesktopPlan(plan))
+            if (!approved) {
+              actionResult = {
+                ok: false,
+                actionId: plan.planId,
+                kind: actionReq.kind,
+                durationMs: 0,
+                executed: false,
+                code: 'USER_DENIED',
+                error: '用户拒绝本次桌面动作',
+              }
+            } else {
+              const grant: ToolApprovalGrant = {
+                toolName: 'computer_use',
+                approvedAt: Date.now(),
+                context: { plan },
+              }
+              actionResult = await this.executor.executeApprovedDesktop(plan, grant)
+            }
+          }
         } else {
           actionResult = { ok: true, actionId: 'noop-' + i, kind: 'screenshot' as any, durationMs: 0, executed: false, note: 'no action' }
         }
@@ -140,6 +202,21 @@ export class ComputerUseHandler {
         }
         steps.push(step)
 
+        if (!actionResult.ok) {
+          const error = actionResult.error ?? `动作 ${actionResult.kind} 执行失败`
+          void this.bus.publish('computeruse:task:end', { taskId, stepCount: steps.length, ok: false, reason: error })
+          return {
+            ok: false,
+            taskId,
+            steps,
+            totalDurationMs: Date.now() - startMs,
+            hitMaxSteps: false,
+            dryRun,
+            executedActions: steps.filter(item => item.actionResult.executed).length,
+            error,
+          }
+        }
+
         if (decision.action === 'reply' || decision.action === 'stop') {
           this.log.info(`ComputerUseHandler: 任务 ${taskId} 终止于 step ${i + 1} (action=${decision.action})`)
           break
@@ -152,12 +229,21 @@ export class ComputerUseHandler {
           steps,
           totalDurationMs: Date.now() - startMs,
           hitMaxSteps: i + 1 >= maxSteps,
+          dryRun,
+          executedActions: steps.filter(item => item.actionResult.executed).length,
           error: String(e),
         }
       }
     }
 
-    void this.bus.publish('computeruse:task:end', { taskId, stepCount: steps.length, ok: true })
+    const executedActions = steps.filter(item => item.actionResult.executed).length
+    void this.bus.publish('computeruse:task:end', {
+      taskId,
+      stepCount: steps.length,
+      ok: true,
+      dryRun,
+      executedActions,
+    })
     return {
       ok: true,
       taskId,
@@ -165,13 +251,15 @@ export class ComputerUseHandler {
       finalOutput: steps[steps.length - 1]?.understanding,
       totalDurationMs: Date.now() - startMs,
       hitMaxSteps: steps.length >= maxSteps,
+      dryRun,
+      executedActions,
     }
   }
 
   /** 把 AgentBrain decision 翻译成 ActionRequest */
   private decisionToAction(action: string, payload: any): ActionRequest | null {
     if (!payload) return null
-    if (action === 'click' || action === 'double-click' || action === 'type' || action === 'key-press' || action === 'scroll' || action === 'drag' || action === 'screenshot') {
+    if (action === 'click' || action === 'double-click' || action === 'type' || action === 'key-press' || action === 'scroll' || action === 'drag') {
       return { kind: action, ...(payload as any) } as ActionRequest
     }
     if (action === 'call') {
@@ -179,6 +267,24 @@ export class ComputerUseHandler {
       return { kind: args.kind ?? 'screenshot', ...args } as ActionRequest
     }
     return null
+  }
+
+  private toWindowsInputAction(req: ActionRequest): WindowsInputAction | null {
+    switch (req.kind) {
+      case 'click':
+      case 'double-click':
+        return { kind: req.kind, x: req.x, y: req.y }
+      case 'type':
+        return { kind: 'type', text: req.text }
+      case 'key-press':
+        return { kind: 'key-press', key: req.key }
+      case 'scroll':
+        return { kind: 'scroll', x: req.x, y: req.y, deltaY: req.deltaY }
+      case 'drag':
+        return { kind: 'drag', x: req.x, y: req.y, toX: req.toX, toY: req.toY }
+      default:
+        return null
+    }
   }
 
   /**
@@ -202,8 +308,10 @@ export class ComputerUseHandler {
       '- click/double-click: {x, y, button?}',
       '- type: {text}',
       '- key-press: {key}',
-      '- scroll: {dx, dy}',
+      '- scroll: {x, y, deltaY}',
+      '- drag: {x, y, toX, toY}',
       '- screenshot/reply/stop: {}',
+      '坐标必须使用 0..1000 的屏幕相对值。每次只输出一个动作；不要猜密码、令牌或私钥。',
       '只输出 JSON,不要 markdown 代码块,不要其他文字。',
     ].join('')
     const userPrompt = [
@@ -220,9 +328,7 @@ export class ComputerUseHandler {
       const res = await llm.complete(userPrompt, { system: systemPrompt, maxTokens: 256, temperature: 0.3 })
       if (!res.ok || !res.content.trim()) {
         log.debug(`A5: LLM refine skipped (reason=${res.error ?? 'empty'}), no decision`)
-        // 【v4.8】此前回退到 stub 决策（一个永远 reply 的占位），
-        // 会让任务"看起来结束"。现在如实返回 stop + 说明，让调用方知道是模型没用上。
-        return { action: 'stop', payload: { reason: 'LLM 未返回可用决策，任务中止' } }
+        throw new Error(`LLM 未返回可用决策：${res.error ?? 'empty response'}`)
       }
       const parsed = this.parseLlmDecision(res.content)
       if (parsed) {
@@ -230,10 +336,11 @@ export class ComputerUseHandler {
         return parsed
       }
       log.debug(`A5: LLM output not parseable, abort step`)
+      throw new Error('LLM 返回的 Computer Use 决策无法解析')
     } catch (e) {
       log.warn('A5: LLM refine failed', e)
+      throw e instanceof Error ? e : new Error(String(e))
     }
-    return { action: 'stop', payload: { reason: 'LLM 决策失败，任务中止' } }
   }
 
   /** 解析 LLM 返回的 JSON 决策;若返回 markdown 代码块包裹,尝试 strip ``` ``` */

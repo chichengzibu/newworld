@@ -9,12 +9,18 @@
 
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import * as path from 'node:path';
 import { LogManager } from './LogManager';
 import { isOhos } from '../platform/detect';
+import { UpdateRecoveryManager } from './UpdateRecoveryManager';
 
 export class AutoUpdater {
   private log = LogManager.getInstance();
   private mainWindow: BrowserWindow | null = null;
+  private downloadedVersion: string | null = null;
+  private availableVersion: string | null = null;
+
+  constructor(private readonly recovery: UpdateRecoveryManager | null = UpdateRecoveryManager.getActive()) {}
 
   initialize(window: BrowserWindow): void {
     // 鸿蒙 PC 走应用商店更新,禁用 electron-updater(避免运行时报错)
@@ -26,10 +32,18 @@ export class AutoUpdater {
     this.mainWindow = window;
 
     autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true;
+    // Installation must pass through installUpdate(), which snapshots the
+    // current app first. electron-updater's quit hook would bypass that gate.
+    autoUpdater.autoInstallOnAppQuit = false;
+    this.configureE2EUpdateFeed();
 
     autoUpdater.on('update-available', (info) => {
       const version = (info as { version?: string }).version ?? 'unknown';
+      this.availableVersion = version;
+      if (this.isVersionSuppressed(version)) {
+        this.log.warn(`[AutoUpdater] update ${version} suppressed after rollback`);
+        return;
+      }
       this.log.info(`[AutoUpdater] update available: ${version}`);
       if (!window.isDestroyed()) {
         window.webContents.send('autoUpdater:onUpdateAvailable', {
@@ -42,11 +56,20 @@ export class AutoUpdater {
 
     autoUpdater.on('update-downloaded', (info) => {
       const version = (info as { version?: string }).version ?? 'unknown';
+      if (this.isVersionSuppressed(version)) {
+        this.downloadedVersion = null;
+        this.log.warn(`[AutoUpdater] downloaded update ${version} suppressed after rollback`);
+        return;
+      }
+      this.downloadedVersion = version;
       this.log.info(`[AutoUpdater] update downloaded: ${version}`);
       if (!window.isDestroyed()) {
         window.webContents.send('autoUpdater:onUpdateDownloaded', {
           version,
         });
+      }
+      if (process.env.NW_E2E === '1' && process.env.NW_SKIP_UPDATE_DIALOG === '1') {
+        return;
       }
       dialog
         .showMessageBox(window, {
@@ -57,10 +80,21 @@ export class AutoUpdater {
         })
         .then((result) => {
           if (result.response === 0) {
-            autoUpdater.quitAndInstall();
+            return this.installUpdate(version);
           }
+          return undefined;
         })
-        .catch((e) => this.log.error('[AutoUpdater] dialog error', e));
+        .catch((e) => {
+          this.log.error('[AutoUpdater] dialog or install error', e);
+          if (!window.isDestroyed()) {
+            void dialog.showMessageBox(window, {
+              type: 'error',
+              message: '无法安全安装更新',
+              detail: String(e),
+              buttons: ['知道了'],
+            });
+          }
+        });
     });
 
     autoUpdater.on('error', (err: Error) => {
@@ -101,9 +135,16 @@ export class AutoUpdater {
       try {
         const result = await autoUpdater.checkForUpdates();
         const updateInfo = (result && (result as any).updateInfo) || null;
+        const version = updateInfo?.version ?? null;
+        if (version && this.isVersionSuppressed(version)) {
+          return {
+            success: true,
+            data: { version: null, suppressedVersion: version },
+          };
+        }
         return {
           success: true,
-          data: { version: updateInfo?.version ?? null },
+          data: { version },
         };
       } catch (e) {
         this.log.error('[AutoUpdater] checkForUpdates failed', e);
@@ -113,7 +154,13 @@ export class AutoUpdater {
 
     ipcMain.handle('autoUpdater:download', async () => {
       try {
+        if (this.availableVersion && this.isVersionSuppressed(this.availableVersion)) {
+          throw new Error(`版本 ${this.availableVersion} 已因回滚被暂时抑制`)
+        }
         await autoUpdater.downloadUpdate();
+        if (this.availableVersion && this.downloadedVersion !== this.availableVersion) {
+          await this.waitForDownloaded(this.availableVersion);
+        }
         return { success: true };
       } catch (e) {
         this.log.error('[AutoUpdater] downloadUpdate failed', e);
@@ -121,12 +168,12 @@ export class AutoUpdater {
       }
     });
 
-    ipcMain.handle('autoUpdater:install', () => {
+    ipcMain.handle('autoUpdater:install', async () => {
       try {
-        autoUpdater.quitAndInstall();
+        await this.installUpdate(this.downloadedVersion ?? undefined);
         return { success: true };
       } catch (e) {
-        this.log.error('[AutoUpdater] quitAndInstall failed', e);
+        this.log.error('[AutoUpdater] safe install failed', e);
         return { success: false, error: String(e) };
       }
     });
@@ -134,5 +181,100 @@ export class AutoUpdater {
     ipcMain.handle('autoUpdater:getVersion', () => {
       return { success: true, data: app.getVersion() };
     });
+  }
+
+  /**
+   * Never hand control to NSIS until the old application can be started from a
+   * retained side-by-side snapshot. In packaged builds a missing version or
+   * recovery manager is a hard stop, not a silent unverified install.
+   */
+  private async installUpdate(version?: string): Promise<void> {
+    if (version && this.isVersionSuppressed(version)) {
+      throw new Error(`版本 ${version} 已因回滚被暂时抑制`)
+    }
+    if (app.isPackaged) {
+      if (!version || version === 'unknown') {
+        throw new Error('更新版本信息不可用，已取消安装')
+      }
+      if (!this.recovery) {
+        throw new Error('更新恢复管理器未初始化，已取消安装')
+      }
+      this.recovery.prepareUpdateSnapshot({
+        fromVersion: app.getVersion(),
+        toVersion: version,
+        installDir: path.dirname(process.execPath),
+        executableName: path.basename(process.execPath),
+      });
+    }
+    // The app has already asked the user to restart. Do not hand them a second
+    // NSIS wizard: install silently, then let the retained snapshot recovery
+    // guard the first launch of the new version.
+    autoUpdater.quitAndInstall(true, true);
+  }
+
+  private isVersionSuppressed(version: string): boolean {
+    try {
+      return this.recovery?.isVersionSuppressed(version) === true
+    } catch (error) {
+      this.log.warn('[AutoUpdater] failed to read update suppression state', error)
+      return false
+    }
+  }
+
+  private waitForDownloaded(expectedVersion: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const cleanup = (): void => {
+        clearTimeout(timer)
+        autoUpdater.removeListener('update-downloaded', onDownloaded)
+        autoUpdater.removeListener('error', onError)
+      }
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+      }
+      const onDownloaded = (info: { version?: string }): void => {
+        if (settled) return
+        const version = info.version ?? 'unknown'
+        if (version !== expectedVersion) {
+          finish()
+          reject(new Error(`下载版本不一致：期望 ${expectedVersion}，实际 ${version}`))
+          return
+        }
+        finish()
+        resolve(version)
+      }
+      const onError = (error: Error): void => {
+        if (settled) return
+        finish()
+        reject(error)
+      }
+      const timer = setTimeout(() => {
+        if (settled) return
+        finish()
+        reject(new Error('等待更新下载完成超时'))
+      }, 10 * 60_000)
+      timer.unref?.()
+      autoUpdater.on('update-downloaded', onDownloaded)
+      autoUpdater.on('error', onError)
+    })
+  }
+
+  /**
+   * The packaged app-update.yml points at GitHub. A local generic feed is
+   * available only to the E2E packaged-update drill so it can verify the real
+   * electron-updater -> NSIS path without publishing a release.
+   */
+  private configureE2EUpdateFeed(): void {
+    if (process.env.NW_E2E !== '1') return
+    const feedUrl = process.env.NW_UPDATE_FEED_URL?.trim()
+    if (!feedUrl) return
+    const parsed = new URL(feedUrl)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`unsupported E2E update feed protocol: ${parsed.protocol}`)
+    }
+    autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl })
+    this.log.info('[AutoUpdater] using E2E update feed', { feedUrl })
   }
 }

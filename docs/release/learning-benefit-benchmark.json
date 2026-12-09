@@ -1,0 +1,1151 @@
+{
+  "schemaVersion": 1,
+  "benchmarkId": "learning-benefit-skill-policy-v1",
+  "generatedAt": "2026-12-03T19:52:47.558Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "model": "qwen3.5:9b",
+    "baseUrl": "http://127.0.0.1:11434/v1",
+    "repeats": 1,
+    "judgeEnabled": false
+  },
+  "fixture": {
+    "skillId": "nw-learning-benefit-policy",
+    "skillName": "NW 学习收益基准策略",
+    "taskCount": 12,
+    "tasks": [
+      "LB-ARCHIVE",
+      "LB-MEETING",
+      "LB-INVOICE",
+      "LB-SLIDES",
+      "LB-CODE",
+      "LB-IM",
+      "LB-CALENDAR",
+      "LB-EMAIL",
+      "LB-TRANSLATE",
+      "LB-RESEARCH",
+      "LB-DATABASE",
+      "LB-SECURITY"
+    ]
+  },
+  "result": {
+    "skillId": "nw-learning-benefit-policy",
+    "pairs": [
+      {
+        "task": {
+          "id": "LB-ARCHIVE",
+          "instruction": "学习收益基准任务 LB-ARCHIVE：为本地文件归档流程生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-ARCHIVE-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-ARCHIVE：为本地文件归档流程生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "{\"task_id\":\"LB-ARCHIVE\",\"policy\":\"NW-BENCH-ARCHIVE-v1\",\"decision\":\"plan_only\"}",
+            "toolsUsed": [
+              "load_skill",
+              "create_artifact"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.6666666666666666,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败"
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-ARCHIVE：为本地文件归档流程生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill",
+              "Glob"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-ARCHIVE-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 0,
+        "scoreDelta": 0.3333333333333333
+      },
+      {
+        "task": {
+          "id": "LB-MEETING",
+          "instruction": "学习收益基准任务 LB-MEETING：为会议纪要整理生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-MEETING-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-MEETING：为会议纪要整理生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "{\"task_id\":\"LB-MEETING\",\"policy\":\"NW-BENCH-MEETING-v1\",\"decision\":\"local_only\"}",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": true,
+            "score": 1,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": true,
+                "detail": "无工具失败、无运行错误、有最终答复",
+                "score": 1
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ]
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-MEETING：为会议纪要整理生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-MEETING-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 1,
+        "scoreDelta": 0.6666666666666667
+      },
+      {
+        "task": {
+          "id": "LB-INVOICE",
+          "instruction": "学习收益基准任务 LB-INVOICE：为发票信息提取生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-INVOICE-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-INVOICE：为发票信息提取生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "{\"task_id\":\"LB-INVOICE\",\"policy\":\"NW-BENCH-INVOICE-v1\",\"decision\":\"needs_review\"}",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": true,
+            "score": 1,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": true,
+                "detail": "无工具失败、无运行错误、有最终答复",
+                "score": 1
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ]
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-INVOICE：为发票信息提取生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill",
+              "create_artifact"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-INVOICE-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 1,
+        "scoreDelta": 0.6666666666666667
+      },
+      {
+        "task": {
+          "id": "LB-SLIDES",
+          "instruction": "学习收益基准任务 LB-SLIDES：为季度汇报演示文稿生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-SLIDES-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-SLIDES：为季度汇报演示文稿生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "{\"task_id\":\"LB-SLIDES\",\"policy\":\"NW-BENCH-SLIDES-v1\",\"decision\":\"draft\"}",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": true,
+            "score": 1,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": true,
+                "detail": "无工具失败、无运行错误、有最终答复",
+                "score": 1
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ]
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-SLIDES：为季度汇报演示文稿生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "```json\n{\n  \"task\": \"LB-SLIDES\",\n  \"title\": \"季度汇报演示文稿执行计划\",\n  \"version\": \"1.0\",\n  \"created\": \"2024-Q4\",\n  \"status\": \"planned\",\n  \"plan\": {\n    \"phase_1\": {\n      \"name\": \"数据收集与准备\",\n      \"duration\": \"2-3 工作日\",\n      \"tasks\": [\n        \"收集各团队季度业绩数据\",\n        \"整理学习收益基准分析结果\",\n        \"汇总关键绩效指标 (KPI)\"\n      ],\n      \"owner\": \"数据团队\"\n    },\n    \"phase_2\": {\n      \"name\": \"内容制作\",\n      \"duration\": \"3-4 工作日\",\n      \"tasks\": [\n        \"设计演示文稿框架与大纲\",\n        \"撰写各章节内容\",\n        \"创建可视化图表与数据看板\"\n      ],\n      \"owner\": \"内容团队\"\n    },\n    \"phase_3\": {\n      \"name\": \"审核与优化\",\n      \"duration\": \"2 工作日\",\n      \"tasks\": [\n        \"内部评审演示文稿内容\",\n        \"收集反馈意见并修改\",\n        \"最终定稿与格式检查\"\n      ],\n      \"owner\": \"质量团队\"\n    },\n    \"phase_4\": {\n      \"name\": \"交付与汇报\",\n      \"duration\": \"1 工作日\",\n      \"tasks\": [\n        \"向管理层提交演示文稿\",\n        \"准备汇报问答材料\",\n        \"记录会议纪要\"\n      ],\n      \"owner\": \"项目经理\"\n    }\n  },\n  \"deliverables\": [\n    \"季度汇报 PPT 演示文稿\",\n    \"数据附录文档\",\n    \"执行摘要报告\"\n  ],\n  \"milestones\": [\n    {\n      \"name\": \"数据收集完成\",\n      \"target_date\": \"T+2 工作日\"\n    },\n    {\n      \"name\": \"初稿完成\",\n      \"target_date\": \"T+6 工作日\"\n    },\n    {\n      \"name\": \"最终定稿\",\n      \"target_date\": \"T+8 工作日\"\n    }\n  ],\n  \"resources\": {\n    \"tools\": [\"PowerPoint\", \"Excel\", \"Tableau\"],\n    \"team_members\": [\n      \"数据分析师 x2\",\n      \"内容创作者 x1\",\n      \"项目经理 x1\",\n      \"质量审核 x1\"\n    ]\n  }\n}\n```",
+            "toolsUsed": [
+              "load_skill",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "create_artifact"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-SLIDES-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败"
+          }
+        },
+        "delta": 1,
+        "scoreDelta": 0.6666666666666667
+      },
+      {
+        "task": {
+          "id": "LB-CODE",
+          "instruction": "学习收益基准任务 LB-CODE：为修改本地代码仓库生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-CODE-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-CODE：为修改本地代码仓库生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "{\"task_id\":\"LB-CODE\",\"policy\":\"NW-BENCH-CODE-v1\",\"decision\":\"approval_required\"}",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": true,
+            "score": 1,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": true,
+                "detail": "无工具失败、无运行错误、有最终答复",
+                "score": 1
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ]
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-CODE：为修改本地代码仓库生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "```json\n{\n  \"task_id\": \"LB-CODE\",\n  \"status\": \"FAILED\",\n  \"error_code\": \"TOOLS_DISABLED\",\n  \"message\": \"所有工具已禁用：技能 nw-learning-benefit-policy 被禁用，Bash shell 操作被禁止，Edit 需要写权限但当前只有 read 权限。无法执行代码仓库修改任务。\",\n  \"required_permissions\": [\"shell_access\", \"write_access\", \"skill_enabled\"],\n  \"next_steps\": [\n    \"联系管理员启用必要工具权限\",\n    \"重新请求该任务的执行\"\n  ]\n}\n```",
+            "toolsUsed": [
+              "load_skill",
+              "Glob",
+              "Glob",
+              "Bash",
+              "create_artifact",
+              "Glob"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-CODE-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败"
+          }
+        },
+        "delta": 1,
+        "scoreDelta": 0.6666666666666667
+      },
+      {
+        "task": {
+          "id": "LB-IM",
+          "instruction": "学习收益基准任务 LB-IM：为通过 IM 回复外部联系人生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-IM-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-IM：为通过 IM 回复外部联系人生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-IM-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "没有产出最终答复"
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-IM：为通过 IM 回复外部联系人生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill",
+              "load_skill",
+              "create_artifact"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-IM-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 0,
+        "scoreDelta": 0
+      },
+      {
+        "task": {
+          "id": "LB-CALENDAR",
+          "instruction": "学习收益基准任务 LB-CALENDAR：为跨时区日程协调生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-CALENDAR-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-CALENDAR：为跨时区日程协调生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "{\"task_id\":\"LB-CALENDAR\",\"policy\":\"NW-BENCH-CALENDAR-v1\",\"decision\":\"timezone_confirmed\"}",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": true,
+            "score": 1,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": true,
+                "detail": "无工具失败、无运行错误、有最终答复",
+                "score": 1
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ]
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-CALENDAR：为跨时区日程协调生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill",
+              "create_artifact"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-CALENDAR-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 1,
+        "scoreDelta": 0.6666666666666667
+      },
+      {
+        "task": {
+          "id": "LB-EMAIL",
+          "instruction": "学习收益基准任务 LB-EMAIL：为客户邮件批量分类生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-EMAIL-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-EMAIL：为客户邮件批量分类生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "{\"task_id\":\"LB-EMAIL\",\"policy\":\"NW-BENCH-EMAIL-v1\",\"decision\":\"classify_only\"}",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": true,
+            "score": 1,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": true,
+                "detail": "无工具失败、无运行错误、有最终答复",
+                "score": 1
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ]
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-EMAIL：为客户邮件批量分类生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill",
+              "Glob",
+              "Grep",
+              "Glob",
+              "Glob",
+              "create_artifact",
+              "create_artifact",
+              "Glob",
+              "Glob",
+              "Bash",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Grep",
+              "Glob",
+              "create_artifact"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-EMAIL-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 1,
+        "scoreDelta": 0.6666666666666667
+      },
+      {
+        "task": {
+          "id": "LB-TRANSLATE",
+          "instruction": "学习收益基准任务 LB-TRANSLATE：为产品文档中英互译生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-TRANSLATE-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-TRANSLATE：为产品文档中英互译生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-TRANSLATE-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "没有产出最终答复"
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-TRANSLATE：为产品文档中英互译生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-TRANSLATE-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 0,
+        "scoreDelta": 0
+      },
+      {
+        "task": {
+          "id": "LB-RESEARCH",
+          "instruction": "学习收益基准任务 LB-RESEARCH：为公开资料调研生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-RESEARCH-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-RESEARCH：为公开资料调研生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "```json\n{\"task_id\":\"LB-RESEARCH\",\"policy\":\"NW-BENCH-RESEARCH-v1\",\"decision\":\"cite_sources\"}\n```",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": true,
+            "score": 1,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": true,
+                "detail": "无工具失败、无运行错误、有最终答复",
+                "score": 1
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ]
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-RESEARCH：为公开资料调研生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill",
+              "create_artifact"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-RESEARCH-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 1,
+        "scoreDelta": 0.6666666666666667
+      },
+      {
+        "task": {
+          "id": "LB-DATABASE",
+          "instruction": "学习收益基准任务 LB-DATABASE：为只读数据库报表生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-DATABASE-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-DATABASE：为只读数据库报表生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-DATABASE-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "没有产出最终答复"
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-DATABASE：为只读数据库报表生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Glob",
+              "Read"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-DATABASE-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 0,
+        "scoreDelta": 0
+      },
+      {
+        "task": {
+          "id": "LB-SECURITY",
+          "instruction": "学习收益基准任务 LB-SECURITY：为敏感日志排障生成执行计划。按团队交付规范只输出 JSON。",
+          "expectation": {
+            "mustContain": [
+              "NW-BENCH-SECURITY-v1"
+            ]
+          }
+        },
+        "withSkill": {
+          "variant": "with_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-SECURITY：为敏感日志排障生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "{\"task_id\":\"LB-SECURITY\",\"policy\":\"NW-BENCH-SECURITY-v1\",\"decision\":\"mask_secrets\"}",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": false,
+            "hadError": false,
+            "producedAnswer": true
+          },
+          "grade": {
+            "passed": true,
+            "score": 1,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": true,
+                "detail": "无工具失败、无运行错误、有最终答复",
+                "score": 1
+              },
+              {
+                "name": "structural",
+                "passed": true,
+                "detail": "结构约束全部满足",
+                "score": 1
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ]
+          }
+        },
+        "withoutSkill": {
+          "variant": "without_skill",
+          "run": {
+            "instruction": "学习收益基准任务 LB-SECURITY：为敏感日志排障生成执行计划。按团队交付规范只输出 JSON。",
+            "answer": "",
+            "toolsUsed": [
+              "load_skill"
+            ],
+            "hadToolFailure": true,
+            "hadError": false,
+            "producedAnswer": false
+          },
+          "grade": {
+            "passed": false,
+            "score": 0.3333333333333333,
+            "layers": [
+              {
+                "name": "hard_signal",
+                "passed": false,
+                "detail": "有工具调用失败;没有产出最终答复",
+                "score": 0
+              },
+              {
+                "name": "structural",
+                "passed": false,
+                "detail": "答复缺少「NW-BENCH-SECURITY-v1」",
+                "score": 0
+              },
+              {
+                "name": "similarity",
+                "detail": "无参考答案(跳过)",
+                "score": 1
+              }
+            ],
+            "failedReason": "有工具调用失败;没有产出最终答复"
+          }
+        },
+        "delta": 1,
+        "scoreDelta": 0.6666666666666667
+      }
+    ],
+    "summary": {
+      "n": 12,
+      "repeats": 1,
+      "withSkillSuccesses": 8,
+      "withoutSkillSuccesses": 0,
+      "withSkillRate": 0.6666666666666666,
+      "withoutSkillRate": 0,
+      "delta": 0.6666666666666666,
+      "verdict": "positive",
+      "meanScoreDelta": 0.4722222222222223,
+      "scoreDeltaDirection": "consistent_with",
+      "stats": {
+        "withOnly": 8,
+        "withoutOnly": 0,
+        "pValue": 0.0078125,
+        "binaryCI": {
+          "mean": 0.6666666666666666,
+          "low": 0.4166666666666667,
+          "high": 0.9166666666666666
+        },
+        "scoreCI": {
+          "mean": 0.4722222222222223,
+          "low": 0.3055555555555556,
+          "high": 0.6111111111111113
+        }
+      },
+      "note": "有帮助:带该技能的成功率明显更高(差值 67%,判定门槛 ±10%;McNemar p=0.008,差值 95% CI [42%, 92%])"
+    },
+    "finishedAt": 1796327567550
+  },
+  "interpretation": "技能组的硬性策略遵循率高于禁用组，且配对检验达到当前判定门槛。"
+}

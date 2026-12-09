@@ -5,7 +5,7 @@
  * 1. 集成 @webcontainer/api(浏览器内零容器前端运行时)
  * 2. 暴露 boot / mount / spawn / onServerReady 接口,供上层(P7 WebContainer Mode)使用
  *
- * W11 阶段:stub 实现,所有方法 log.warn + 返回 stub 标记
+ * W11 阶段:stub 实现,所有方法 log.warn + 返回可识别的失败结果
  * 真实集成需要 BrowserWindow 加载 webcontainer api,W12+ 评估
  *
  * 引入 @webcontainer/api 只是为了让类型存在,代码能 import;
@@ -29,7 +29,7 @@ export interface SpawnResult {
   stdout: string
   stderr: string
   durationMs: number
-  /** W11 阶段均为 stub */
+  /** 当前实现未接入真实 WebContainer */
   stub: boolean
 }
 
@@ -60,23 +60,19 @@ export class WebContainerRunner {
   }
 
   async boot(): Promise<{ ok: boolean; stub: boolean }> {
-    if (this.booted) return { ok: true, stub: false }
+    this.booted = false
     this.log.warn('WebContainerRunner.boot: 主进程 stub,真实 boot 在 renderer 监听 webcontainer:ipc-request')
-    this.booted = true
-    void this.bus.publish('webcontainer:booted', { stub: true })
     void this.bus.publish('webcontainer:ipc-request', { action: 'boot', ts: Date.now() })
-    return { ok: true, stub: true }
+    return { ok: false, stub: true }
   }
 
   async mount(workspaceId: string): Promise<{ ok: boolean; fileCount: number; stub: boolean }> {
     const ws: Workspace | undefined = this.workspaceManager.getWorkspace(workspaceId)
     if (!ws) return { ok: false, fileCount: 0, stub: true }
-    this.mountedWorkspaceId = workspaceId
     const fileCount = await this.countFiles(ws.hostPath)
     this.log.info(`WebContainerRunner.mount: ${workspaceId} (${fileCount} files, stub)`)
-    void this.bus.publish('webcontainer:mounted', { workspaceId, fileCount })
     void this.bus.publish('webcontainer:ipc-request', { action: 'mount', workspaceId, ts: Date.now() })
-    return { ok: true, fileCount, stub: true }
+    return { ok: false, fileCount, stub: true }
   }
 
   async spawn(cmd: string, args: string[] = []): Promise<SpawnResult> {
@@ -87,10 +83,10 @@ export class WebContainerRunner {
     void this.bus.publish('webcontainer:spawn', { cmd, args })
     void this.bus.publish('webcontainer:ipc-request', { action: 'spawn', cmd, args, ts: Date.now() })
     return {
-      ok: true,
-      exitCode: 0,
+      ok: false,
+      exitCode: 1,
       stdout: '',
-      stderr: `W11 stub: ${cmd} ${args.join(' ')}`,
+      stderr: `WebContainer is not available; no command was executed (${cmd} ${args.join(' ')})`,
       durationMs: 0,
       stub: true,
     }
@@ -106,10 +102,16 @@ export class WebContainerRunner {
     }
   }
 
-  __emitServerReady(port: number): void {
+  __emitServerReady(port: number): { ok: boolean; error?: string } {
+    if (!this.booted || !this.mountedWorkspaceId) {
+      const error = 'WebContainer runtime is not booted and mounted; no server-ready URL was created'
+      this.log.warn(`WebContainerRunner.__emitServerReady: ${error}`)
+      return { ok: false, error }
+    }
     const event: ServerReadyEvent = { port, url: `http://localhost:${port}`, ts: Date.now() }
     for (const h of this.serverReadyHandlers) h(event)
     void this.bus.publish('webcontainer:server-ready', event)
+    return { ok: true }
   }
 
   isBooted(): boolean {

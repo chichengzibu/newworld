@@ -7,18 +7,21 @@
  * 也就是说模型执行 `yes > /dev/null` 或 `:(){ :|:& };:` 时，
  * 没有任何东西会拦住它把用户机器拖死。
  *
- * 【为什么不用 OS 原生 Job Object】
- * Windows Job Object 需要 node-ffi / native addon（引入编译依赖与跨平台风险），
- * Linux cgroup 要 root。对桌面应用，这两条路都不现实。
+ * 【与 AppContainer / Job Object 的分工】
+ * Windows 命令与 MCP stdio 已通过独立 helper 进入 AppContainer 和 Job
+ * Object：AppContainer 负责工作区文件 ACL 与默认断网，Job Object 负责
+ * 关闭句柄时终止整树，并施加聚合内存/活动进程硬上限。本模块继续做应用层
+ * 并发闸和周期采样，用于给出可读的超限原因、覆盖不带 Job 的平台，以及
+ * 在进程接近硬上限前主动终止并记录审计结果。
  *
  * 【本模块的做法：三层务实约束】
  *   ① **并发闸**：同时执行的命令数上限（默认 3）—— 挡住 fork 风暴式并发
  *   ② **资源轮询**：定期采样进程树的内存占用与子进程数，超限即杀整棵树
  *   ③ **时长上限**：所有命令都有硬超时（由 ProcessSandbox 已有的机制执行）
  *
- * 采样用系统命令（Windows `tasklist` / POSIX `ps`），失败时静默放行 ——
- * 限额是"尽力而为的护栏"，不是"安全边界"。这个定位必须诚实：
- * 真正的安全边界是网络白名单 + 路径白名单 + 审批闸门。
+ * 采样失败时静默放行，但 Windows 的 Job Object 仍在内核中生效。采样
+ * 不是文件系统或网络边界；这两类边界在 Windows 由 AppContainer 负责，
+ * 应用层路径策略、审批和审计继续做纵深防御。
  *
  * 【红线】
  *   · 采样失败绝不影响命令执行（只 warn）
@@ -49,6 +52,34 @@ export interface LimitVerdict {
 interface RunningEntry {
   pid: number
   startedAt: number
+}
+
+export interface WindowsProcessRecord {
+  pid: number
+  parentPid: number
+  workingSetBytes: number
+}
+
+/**
+ * Parse the line-oriented output produced by sampleWindows().
+ * Kept pure so the process-tree logic can be tested without spawning PowerShell.
+ */
+export function parseWindowsProcessSnapshot(
+  output: string,
+): Map<number, WindowsProcessRecord> | null {
+  const records = new Map<number, WindowsProcessRecord>()
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^(\d+),(\d+),(\d+)$/.exec(line.trim())
+    if (!match) continue
+    const pid = Number(match[1])
+    const parentPid = Number(match[2])
+    const workingSetBytes = Number(match[3])
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue
+    if (!Number.isSafeInteger(parentPid) || parentPid < 0) continue
+    if (!Number.isSafeInteger(workingSetBytes) || workingSetBytes < 0) continue
+    records.set(pid, { pid, parentPid, workingSetBytes })
+  }
+  return records.size > 0 ? records : null
 }
 
 /**
@@ -161,10 +192,9 @@ export class ProcessLimiter {
   /**
    * 采样进程树的内存与进程数。
    *
-   * Windows: `tasklist /FI "PID eq X"` 只给单进程；为拿到树，用 `wmic` 已废弃，
-   * 改用 PowerShell 的 Get-CimInstance 太重 —— 这里用 **tasklist 全量 + 自己算树**不可行
-   * （拿不到父子关系）。务实做法：用 `tasklist /FO CSV` 全量读一次，
-   * 通过进程名聚合估算（同名前缀视为同组）—— 精度有限但足以挡住失控进程。
+   * Windows: PowerShell Get-CimInstance 读取 Win32_Process 的
+   * ProcessId/ParentProcessId/WorkingSetSize，再自行 BFS 求和。
+   * 实测本机全量采样约 150ms，能正确覆盖子进程和孙进程。
    *
    * POSIX: `ps -o pid=,ppid=,rss=` 全量读，自己建树再求和（精度高）。
    */
@@ -209,32 +239,44 @@ export class ProcessLimiter {
   }
 
   private async sampleWindows(rootPid: number): Promise<{ memoryMB: number; count: number } | null> {
-    // tasklist CSV: "Image Name","PID","Session Name","Session#","Mem Usage"
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      'Get-CimInstance Win32_Process | ForEach-Object {',
+      '  "{0},{1},{2}" -f $_.ProcessId,$_.ParentProcessId,[int64]$_.WorkingSetSize',
+      '}',
+    ].join('\n')
     const out = await this.runCapture(
-      'tasklist',
-      ['/FO', 'CSV', '/NH'],
-      5000,
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      8000,
     )
     if (!out) return null
-    let count = 0
-    let totalKb = 0
-    let foundRoot = false
-    for (const line of out.split(/\r?\n/)) {
-      const cols = line.match(/"([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)"/)
-      if (!cols) continue
-      const pid = Number(cols[2])
-      const memRaw = cols[5] ?? ''
-      // "12,345 K"
-      const kb = Number(memRaw.replace(/[^\d]/g, ''))
-      if (pid === rootPid) foundRoot = true
-      // Windows 拿不到父子关系：退而求其次，只统计根进程本身 + 同 session 的近似
-      if (pid === rootPid) {
-        count = 1
-        totalKb = Number.isFinite(kb) ? kb : 0
-      }
+    const processes = parseWindowsProcessSnapshot(out)
+    if (!processes || !processes.has(rootPid)) return null
+
+    const children = new Map<number, number[]>()
+    for (const record of processes.values()) {
+      const siblings = children.get(record.parentPid) ?? []
+      siblings.push(record.pid)
+      children.set(record.parentPid, siblings)
     }
-    if (!foundRoot) return null
-    return { memoryMB: totalKb / 1024, count }
+
+    let count = 0
+    let totalBytes = 0
+    const stack = [rootPid]
+    const seen = new Set<number>()
+    while (stack.length > 0) {
+      const pid = stack.pop()!
+      if (seen.has(pid)) continue
+      seen.add(pid)
+      const record = processes.get(pid)
+      if (!record) continue
+      count += 1
+      totalBytes += record.workingSetBytes
+      for (const child of children.get(pid) ?? []) stack.push(child)
+    }
+    if (count === 0) return null
+    return { memoryMB: totalBytes / 1024 / 1024, count }
   }
 
   /** 跑一个短命采样命令并拿 stdout（失败返回 null，绝不抛） */

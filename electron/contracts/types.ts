@@ -129,7 +129,14 @@ export interface SubTask { instruction: string; parentTaskId?: string }
 export interface SubAgent { id: string; brain: AgentBrain }
 export interface RecallOptions { topK?: number; minScore?: number }
 export interface Memory { id: string; content: string; score?: number; createdAt: number }
-export interface CuratorReport { removed: number; promoted: number }
+export interface CuratorReport {
+  removed: number
+  promoted: number
+  /** 使用反馈修正上调条数（长期记忆闭环 v1，旧实现可省略） */
+  boosted?: number
+  /** 使用反馈修正冷却条数（长期记忆闭环 v1，旧实现可省略） */
+  cooled?: number
+}
 export interface EvolutionReport { newMemories: number; mutated: number }
 export interface SkillInput { [k: string]: unknown }
 export interface SkillContext { userId?: string; permissionToken?: string }

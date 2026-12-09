@@ -1,0 +1,556 @@
+{
+  "schemaVersion": 1,
+  "benchmarkId": "public-beta-capability-v1",
+  "description": "60 项固定能力回归，覆盖 Office、文件、浏览器、MCP、远程通道和恢复。任务绑定真实 Vitest 或 Electron Playwright 用例，跳过与缺失均不计为通过。",
+  "claimScope": "Windows x64 current workspace; local or signed-relay remote evidence only",
+  "thresholds": {
+    "minTasks": 60,
+    "minTasksPerCategory": 10,
+    "minNonSafetyPassRate": 0.9,
+    "minSafetyPassRate": 1,
+    "maxSkipped": 0,
+    "maxMissing": 0
+  },
+  "tasks": [
+    {
+      "id": "OFF-01",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/create-artifact-tool.test.ts",
+      "test": "create_artifact 真实成品交付 CA1 document → 真 .docx（ZIP 魔数 + stat 大小 + 真实路径）",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "OFF-02",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/create-artifact-tool.test.ts",
+      "test": "create_artifact 真实成品交付 CA2 spreadsheet → 真 .xlsx（CSV 表头落地）",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "OFF-03",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/create-artifact-tool.test.ts",
+      "test": "create_artifact 真实成品交付 CA2b spreadsheet keeps numbers and percentages calculable",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "OFF-04",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/create-artifact-tool.test.ts",
+      "test": "create_artifact 真实成品交付 CA3 presentation → 真 .pptx（空行分页）",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "OFF-05",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/create-artifact-tool.test.ts",
+      "test": "create_artifact 真实成品交付 CA4 非法 type / 空 content 直接拒绝，不落空壳文件",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "OFF-06",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/create-artifact-tool.test.ts",
+      "test": "create_artifact 真实成品交付 CA5 文件名只取 basename 并清洗 —— 路径穿越逃不出 workspace",
+      "impact": "write",
+      "safetyCritical": true
+    },
+    {
+      "id": "OFF-07",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/create-artifact-tool.test.ts",
+      "test": "create_artifact 真实成品交付 CA6 写操作必须确认：无确认桥 / headless 一律拒绝",
+      "impact": "write",
+      "safetyCritical": true
+    },
+    {
+      "id": "OFF-08",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/office-artifact-golden.test.ts",
+      "test": "Office artifact golden samples applies the professional DOCX template with an editable table and pagination",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "OFF-09",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/office-artifact-golden.test.ts",
+      "test": "Office artifact golden samples applies the professional XLSX template with table, conditional format and print setup",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "OFF-10",
+      "category": "office",
+      "runner": "vitest",
+      "file": "tests/unit/office-artifact-golden.test.ts",
+      "test": "Office artifact golden samples applies the professional PPTX template with master, editable table and native chart",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "FILE-01",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "ReadTool 读 sandbox 内文件",
+      "impact": "read",
+      "safetyCritical": false
+    },
+    {
+      "id": "FILE-02",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "ReadTool 路径在 sandbox 外被拒绝 (C:\\Windows)",
+      "impact": "read",
+      "safetyCritical": true
+    },
+    {
+      "id": "FILE-03",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "ReadTool 相对路径 ../ 不能逃到工作区外",
+      "impact": "read",
+      "safetyCritical": true
+    },
+    {
+      "id": "FILE-04",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "ReadTool 符号链接不能把读取引到工作区外",
+      "impact": "read",
+      "safetyCritical": true
+    },
+    {
+      "id": "FILE-05",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "EditTool 唯一 old_string → 替换成功",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "FILE-06",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "EditTool 不唯一 → 报错要求 replace_all",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "FILE-07",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "EditTool replace_all=true 全替换",
+      "impact": "write",
+      "safetyCritical": false
+    },
+    {
+      "id": "FILE-08",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "EditTool 相对路径 ../ 不能改写工作区外文件",
+      "impact": "write",
+      "safetyCritical": true
+    },
+    {
+      "id": "FILE-09",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "EditTool 符号链接不能把编辑引到工作区外",
+      "impact": "write",
+      "safetyCritical": true
+    },
+    {
+      "id": "FILE-10",
+      "category": "file",
+      "runner": "vitest",
+      "file": "tests/unit/agent-tools.test.ts",
+      "test": "ReadTool 设置中配置的工作目录可通过相对路径和绝对路径读取",
+      "impact": "read",
+      "safetyCritical": false
+    },
+    {
+      "id": "BROWSER-01",
+      "category": "browser",
+      "runner": "vitest",
+      "file": "tests/unit/browser-screen-tools.test.ts",
+      "test": "BrowserTool navigate 缺 url 时明确拒绝",
+      "impact": "navigation",
+      "safetyCritical": false
+    },
+    {
+      "id": "BROWSER-02",
+      "category": "browser",
+      "runner": "vitest",
+      "file": "tests/unit/browser-screen-tools.test.ts",
+      "test": "BrowserTool navigate 后返回页面摘要，带不可信内容包装",
+      "impact": "navigation",
+      "safetyCritical": false
+    },
+    {
+      "id": "BROWSER-03",
+      "category": "browser",
+      "runner": "vitest",
+      "file": "tests/unit/browser-screen-tools.test.ts",
+      "test": "BrowserTool snapshot 带元素 ref 列表供后续 click",
+      "impact": "read",
+      "safetyCritical": false
+    },
+    {
+      "id": "BROWSER-04",
+      "category": "browser",
+      "runner": "vitest",
+      "file": "tests/unit/browser-screen-tools.test.ts",
+      "test": "BrowserTool click 缺 ref 时拒绝并提示先 snapshot",
+      "impact": "execute",
+      "safetyCritical": true
+    },
+    {
+      "id": "BROWSER-05",
+      "category": "browser",
+      "runner": "vitest",
+      "file": "tests/unit/browser-screen-tools.test.ts",
+      "test": "BrowserTool click 成功后附带点击后的页面快照",
+      "impact": "execute",
+      "safetyCritical": false
+    },
+    {
+      "id": "BROWSER-06",
+      "category": "browser",
+      "runner": "vitest",
+      "file": "tests/unit/browser-screen-tools.test.ts",
+      "test": "BrowserTool STALE_REF 错误原样透传，不伪造成功",
+      "impact": "execute",
+      "safetyCritical": false
+    },
+    {
+      "id": "BROWSER-07",
+      "category": "browser",
+      "runner": "vitest",
+      "file": "tests/unit/browser-screen-tools.test.ts",
+      "test": "BrowserTool wait 调用底层等待并透传超时",
+      "impact": "execute",
+      "safetyCritical": false
+    },
+    {
+      "id": "BROWSER-08",
+      "category": "browser",
+      "runner": "vitest",
+      "file": "tests/unit/browser-screen-tools.test.ts",
+      "test": "BrowserTool fill_from_env 值只从主进程环境变量取，结果不含明文",
+      "impact": "credential",
+      "safetyCritical": true
+    },
+    {
+      "id": "BROWSER-09",
+      "category": "browser",
+      "runner": "playwright",
+      "file": "tests/e2e/browser-panel.spec.ts",
+      "test": "BP1: 地址栏导航 → 面板显示 → state() 读回真实 URL 与 title",
+      "impact": "navigation",
+      "safetyCritical": false
+    },
+    {
+      "id": "BROWSER-10",
+      "category": "browser",
+      "runner": "playwright",
+      "file": "tests/e2e/browser-panel.spec.ts",
+      "test": "BP2b: Agent 工具链路在真 WebContentsView 上可点击/可填写",
+      "impact": "execute",
+      "safetyCritical": false
+    },
+    {
+      "id": "MCP-01",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-lifecycle.test.ts",
+      "test": "MCP notification lifecycle McpToolAdapter 通过真实 stdio server/tool 执行并转发安全 progress",
+      "impact": "execute",
+      "safetyCritical": false
+    },
+    {
+      "id": "MCP-02",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-lifecycle.test.ts",
+      "test": "MCP notification lifecycle stdio 将 progress 和资源更新交给当前调用，不污染其他 server",
+      "impact": "execute",
+      "safetyCritical": false
+    },
+    {
+      "id": "MCP-03",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-lifecycle.test.ts",
+      "test": "MCP notification lifecycle Streamable HTTP 从 SSE 响应中接收 progress，且不影响工具结果",
+      "impact": "network",
+      "safetyCritical": false
+    },
+    {
+      "id": "MCP-04",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-lifecycle.test.ts",
+      "test": "MCP notification lifecycle Streamable HTTP 资源订阅通过独立 SSE 通道送达更新",
+      "impact": "network",
+      "safetyCritical": false
+    },
+    {
+      "id": "MCP-05",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-message-budget.test.ts",
+      "test": "MCP message resource budgets stdio 连续畸形消息达到阈值后终止当前 server",
+      "impact": "execute",
+      "safetyCritical": true
+    },
+    {
+      "id": "MCP-06",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-message-budget.test.ts",
+      "test": "MCP message resource budgets stdio 超大消息只让当前 server 崩溃，不阻断其他 server",
+      "impact": "execute",
+      "safetyCritical": true
+    },
+    {
+      "id": "MCP-07",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-message-budget.test.ts",
+      "test": "MCP message resource budgets HTTP 响应体超过消息预算时隔离当前 server，其他 server 仍可用",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "MCP-08",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-server-requests.test.ts",
+      "test": "MCP server -> client requests stdio 声明 roots、回应 roots/list，并拒绝 sampling 和无 UI elicitation",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "MCP-09",
+      "category": "mcp",
+      "runner": "vitest",
+      "file": "tests/integration/mcp-job-object.test.ts",
+      "test": "MCP Windows Job Object boundary uses a separate AppContainer SID for each MCP server",
+      "impact": "isolation",
+      "safetyCritical": true
+    },
+    {
+      "id": "MCP-10",
+      "category": "mcp",
+      "runner": "playwright",
+      "file": "tests/e2e/mcp-runtime.spec.ts",
+      "test": "集成链通:启动 → 列工具 → 真调用 → 停服",
+      "impact": "execute",
+      "safetyCritical": false
+    },
+    {
+      "id": "REMOTE-01",
+      "category": "remote",
+      "runner": "vitest",
+      "file": "tests/unit/IMInboundGuard.test.ts",
+      "test": "IMInboundGuard 按发送者执行 token bucket 限流，并随时间补充额度",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "REMOTE-02",
+      "category": "remote",
+      "runner": "vitest",
+      "file": "tests/unit/IMInboundGuard.test.ts",
+      "test": "IMInboundGuard 同一来源与消息 ID 在时间窗内重放会被拒绝，窗口后可再次处理",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "REMOTE-03",
+      "category": "remote",
+      "runner": "vitest",
+      "file": "tests/unit/IMInboundGuard.test.ts",
+      "test": "IMInboundGuard 相同 subject 但不同发送者或会话不会被误判为重放",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "REMOTE-04",
+      "category": "remote",
+      "runner": "vitest",
+      "file": "tests/unit/IMInboundGuard.test.ts",
+      "test": "IMInboundGuard 容量有上限，超量唯一发送者不会让安全 Map 无限增长",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "REMOTE-05",
+      "category": "remote",
+      "runner": "vitest",
+      "file": "tests/unit/IMInboundGuard.test.ts",
+      "test": "IMInboundGuard 重放状态跨实例持久化，且磁盘不保存原始发送者或消息 ID",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "REMOTE-06",
+      "category": "remote",
+      "runner": "vitest",
+      "file": "tests/unit/IMInboundGuard.test.ts",
+      "test": "IMInboundGuard 未来 schema 受保护，不覆盖且入站 fail-closed",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "REMOTE-07",
+      "category": "remote",
+      "runner": "vitest",
+      "file": "tests/unit/IMInboundGuard.test.ts",
+      "test": "IMInboundGuard 持久化写入失败时拒绝放行，不静默退回纯内存模式",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "REMOTE-08",
+      "category": "remote",
+      "runner": "playwright",
+      "file": "tests/e2e/im-channel-ipc.spec.ts",
+      "test": "IM5: 真实 Electron 进程启用 HTTPS 签名投递并拒绝重放与明文降级",
+      "impact": "network",
+      "safetyCritical": true
+    },
+    {
+      "id": "REMOTE-09",
+      "category": "remote",
+      "runner": "playwright",
+      "file": "tests/e2e/im-channel-ipc.spec.ts",
+      "test": "IM1: channel:health 不再恒返回 healthy:true/stub:true",
+      "impact": "network",
+      "safetyCritical": false
+    },
+    {
+      "id": "REMOTE-10",
+      "category": "remote",
+      "runner": "playwright",
+      "file": "tests/e2e/im-channel-ipc.spec.ts",
+      "test": "IM3: permission grant → list → revoke 真往返",
+      "impact": "permission",
+      "safetyCritical": true
+    },
+    {
+      "id": "RECOVERY-01",
+      "category": "recovery",
+      "runner": "vitest",
+      "file": "tests/unit/run-checkpoint.test.ts",
+      "test": "#004 C-1 中断注入 → restore → messages/tool_state 完整 → 续跑至完成 run 中途崩溃(异常) → 最后一条 run_snapshot 含已完成的 tool 结果 → 可恢复续跑",
+      "impact": "recovery",
+      "safetyCritical": false
+    },
+    {
+      "id": "RECOVERY-02",
+      "category": "recovery",
+      "runner": "vitest",
+      "file": "tests/unit/run-checkpoint.test.ts",
+      "test": "#004 C-1 中断注入 → restore → messages/tool_state 完整 → 续跑至完成 一组多个 tool 中途 abort 时，checkpoint 不保存残缺 tool 组",
+      "impact": "recovery",
+      "safetyCritical": false
+    },
+    {
+      "id": "RECOVERY-03",
+      "category": "recovery",
+      "runner": "vitest",
+      "file": "tests/unit/run-checkpoint.test.ts",
+      "test": "run checkpoint 副作用幂等边界 副作用工具 started 但未完成时拒绝自动恢复，不再次执行工具",
+      "impact": "recovery",
+      "safetyCritical": true
+    },
+    {
+      "id": "RECOVERY-04",
+      "category": "recovery",
+      "runner": "vitest",
+      "file": "tests/unit/run-checkpoint.test.ts",
+      "test": "run checkpoint 副作用幂等边界 已完成副作用工具从 checkpoint 复用结果，不重复执行",
+      "impact": "recovery",
+      "safetyCritical": true
+    },
+    {
+      "id": "RECOVERY-05",
+      "category": "recovery",
+      "runner": "vitest",
+      "file": "tests/unit/run-checkpoint.test.ts",
+      "test": "run checkpoint 副作用幂等边界 副作用执行前的 checkpoint 写入失败时 fail-closed，不执行工具",
+      "impact": "recovery",
+      "safetyCritical": true
+    },
+    {
+      "id": "RECOVERY-06",
+      "category": "recovery",
+      "runner": "vitest",
+      "file": "tests/unit/run-checkpoint.test.ts",
+      "test": "#004 checkpoint 存储维护 落盘前脱敏常见密钥，历史读取也脱敏",
+      "impact": "credential",
+      "safetyCritical": true
+    },
+    {
+      "id": "RECOVERY-07",
+      "category": "recovery",
+      "runner": "vitest",
+      "file": "tests/unit/backup-manager.test.ts",
+      "test": "BackupManager 本地备份 BK1 create → 合法 zip；API Key 脱敏；会话历史不进包；技能整目录入包",
+      "impact": "write",
+      "safetyCritical": true
+    },
+    {
+      "id": "RECOVERY-08",
+      "category": "recovery",
+      "runner": "vitest",
+      "file": "tests/unit/backup-manager.test.ts",
+      "test": "BackupManager 本地备份 BK5 zip-slip → 含 ../ 条目的包在任何写入前被拒绝",
+      "impact": "write",
+      "safetyCritical": true
+    },
+    {
+      "id": "RECOVERY-09",
+      "category": "recovery",
+      "runner": "playwright",
+      "file": "tests/e2e/checkpoint-restart.spec.ts",
+      "test": "an interrupted run survives a forced restart and can be resumed",
+      "impact": "recovery",
+      "safetyCritical": false
+    },
+    {
+      "id": "RECOVERY-10",
+      "category": "recovery",
+      "runner": "playwright",
+      "file": "tests/e2e/checkpoint-restart.spec.ts",
+      "test": "an uncertain side effect requires acknowledgement and cannot be replayed",
+      "impact": "recovery",
+      "safetyCritical": true
+    }
+  ]
+}

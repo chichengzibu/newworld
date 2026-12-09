@@ -2,6 +2,13 @@ import { LogManager } from '../core/LogManager'
 import { BrowserWindow } from 'electron'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { randomUUID } from 'node:crypto'
+import type { ToolApprovalGrant } from '../agent/tools/Tool'
+import { appendComputerUseAudit } from './ComputerUseAudit'
+import {
+  WindowsInputController,
+  type WindowsInputAction,
+  type WindowsInputPlan,
+} from './WindowsInputController'
 
 export type ActionKind = 'click' | 'double-click' | 'type' | 'key-press' | 'scroll' | 'drag' | 'screenshot'
 
@@ -31,28 +38,27 @@ export interface ActionResult {
   executed: boolean
   note?: string
   error?: string
+  code?: string
+  targetMayHaveChanged?: boolean
 }
 
 /**
  * ActionExecutor: 键盘鼠标执行器
  *
- * 【v4.12 现状说明 —— 请勿被"能执行"误导】
- * 本类内部实现是**真实**的：autoExecute=true 时会调 webContents.sendInputEvent
- * 真的派发鼠标/键盘事件。但它只能作用于**本应用自己的 BrowserWindow**，
- * 无法操作系统里其它程序（要跨进程注入需要 robotjs / nut.js 之类原生模块，
- * 是原生依赖，与"零额外依赖"的取舍冲突，暂不引入）。
+ * Two execution paths are intentionally kept separate:
+ *   · the legacy app-window path uses webContents.sendInputEvent and remains
+ *     dry-run unless explicitly enabled for the dev-only demo;
+ *   · the production desktop path requires a ToolGate approval grant, then
+ *     invokes the foreground-bound Windows input helper.
  *
- * 而当前**没有任何 UI 入口能把它打开**：既没有确认弹窗，也没有设置开关。
- * v4.14 起屏幕理解虽已可用（ComputerUseHandler 不再在更早一步中止），
- * 但本执行器仍只作用本应用窗口、且无开启入口 —— 所以实际不会被调用到。
- *
- * 结论：这是「库存在但链路不通」的组件。对外表述不得声称具备跨进程桌面自动化能力。
- * 网页操作请用 browser 工具（electron/browser/BrowserSession，应用内浏览器 DOM 级）。
+ * A caller cannot turn the legacy autoExecute flag into cross-process desktop
+ * automation. The desktop path has no global enable switch.
  */
 export class ActionExecutor {
   private static instance: ActionExecutor
   private log = LogManager.getInstance()
   private bus = EventBus.getInstance()
+  private windowsInput: WindowsInputController | null = null
   /** 用户确认开关:false = 只记录不执行（默认）;true = 真派发输入事件 */
   private autoExecute: boolean = false
 
@@ -72,12 +78,160 @@ export class ActionExecutor {
     return this.autoExecute
   }
 
-  async execute(req: ActionRequest): Promise<ActionResult> {
+  private getWindowsInput(): WindowsInputController {
+    if (!this.windowsInput) {
+      this.windowsInput = new WindowsInputController()
+    }
+    return this.windowsInput
+  }
+
+  async prepareDesktopAction(
+    action: WindowsInputAction,
+    signal?: AbortSignal,
+  ): Promise<WindowsInputPlan> {
+    const plan = await this.getWindowsInput().prepare(action, signal)
+    appendComputerUseAudit({
+      phase: 'requested',
+      planId: plan.planId,
+      kind: plan.action.kind,
+      targetProcess: plan.target.processName,
+      targetTitleHash: plan.target.titleHash,
+      screenWidth: plan.screen.width,
+      screenHeight: plan.screen.height,
+      ...(plan.action.text !== undefined ? { textLength: plan.action.text.length } : {}),
+      ...(plan.action.key !== undefined ? { key: plan.action.key } : {}),
+    })
+    return plan
+  }
+
+  describeDesktopPlan(plan: WindowsInputPlan): string {
+    return this.getWindowsInput().describePlan(plan)
+  }
+
+  async executeApprovedDesktop(
+    plan: WindowsInputPlan,
+    grant: ToolApprovalGrant | undefined,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ActionResult> {
     const actionId = randomUUID()
     const startMs = Date.now()
-    this.log.info(`ActionExecutor: ${req.kind} ${JSON.stringify({ x: req.x, y: req.y, text: req.text?.slice(0, 30), key: req.key })}`)
+    if (!grant || grant.toolName !== 'computer_use') {
+      return {
+        ok: false,
+        actionId,
+        kind: plan.action.kind,
+        durationMs: 0,
+        executed: false,
+        code: 'APPROVAL_REQUIRED',
+        error: '桌面输入必须经过 ToolGate 的单次人工审批',
+      }
+    }
+    const approvedPlan = grant.context as { plan?: WindowsInputPlan } | undefined
+    if (!approvedPlan?.plan || approvedPlan.plan.planId !== plan.planId) {
+      return {
+        ok: false,
+        actionId,
+        kind: plan.action.kind,
+        durationMs: 0,
+        executed: false,
+        code: 'APPROVAL_PLAN_MISMATCH',
+        error: '审批凭证与待执行动作不一致',
+      }
+    }
 
-    if (!this.autoExecute) {
+    try {
+      appendComputerUseAudit({
+        phase: 'approved',
+        planId: plan.planId,
+        actionId,
+        kind: plan.action.kind,
+        targetProcess: plan.target.processName,
+        targetTitleHash: plan.target.titleHash,
+        screenWidth: plan.screen.width,
+        screenHeight: plan.screen.height,
+        ...(plan.action.text !== undefined ? { textLength: plan.action.text.length } : {}),
+        ...(plan.action.key !== undefined ? { key: plan.action.key } : {}),
+      })
+    } catch (error) {
+      return {
+        ok: false,
+        actionId,
+        kind: plan.action.kind,
+        durationMs: Date.now() - startMs,
+        executed: false,
+        code: 'AUDIT_UNAVAILABLE',
+        error: `无法写入 Computer Use 审计，已拒绝执行：${(error as Error).message}`,
+      }
+    }
+
+    void this.bus.publish('action:requested', {
+      actionId,
+      kind: plan.action.kind,
+      planId: plan.planId,
+      targetProcess: plan.target.processName,
+    })
+    const result = await this.getWindowsInput().execute(plan, options.signal, grant.approvedAt)
+    try {
+      appendComputerUseAudit({
+        phase: result.ok ? 'executed' : result.code === 'ABORTED' ? 'cancelled' : 'failed',
+        planId: plan.planId,
+        actionId,
+        kind: plan.action.kind,
+        targetProcess: plan.target.processName,
+        targetTitleHash: plan.target.titleHash,
+        code: result.code,
+        error: result.error,
+        durationMs: result.durationMs,
+        ...(plan.action.text !== undefined ? { textLength: plan.action.text.length } : {}),
+        ...(plan.action.key !== undefined ? { key: plan.action.key } : {}),
+      })
+    } catch (error) {
+      return {
+        ok: false,
+        actionId,
+        kind: plan.action.kind,
+        durationMs: Date.now() - startMs,
+        executed: result.executed,
+        code: 'AUDIT_WRITE_FAILED_AFTER_ACTION',
+        error: `动作${result.executed ? '可能已发送' : '未发送'}，但结果审计写入失败：${(error as Error).message}`,
+        targetMayHaveChanged: result.executed,
+      }
+    }
+    if (result.ok) {
+      void this.bus.publish('action:executed', { actionId, planId: plan.planId, kind: plan.action.kind })
+    } else {
+      void this.bus.publish('action:failed', {
+        actionId,
+        planId: plan.planId,
+        kind: plan.action.kind,
+        code: result.code,
+        error: result.error,
+      })
+    }
+    return {
+      ok: result.ok,
+      actionId,
+      kind: plan.action.kind,
+      durationMs: result.durationMs,
+      executed: result.executed,
+      ...(result.code ? { code: result.code } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.targetMayHaveChanged ? { targetMayHaveChanged: true } : {}),
+    }
+  }
+
+  async execute(req: ActionRequest, options: { autoExecute?: boolean } = {}): Promise<ActionResult> {
+    const actionId = randomUUID()
+    const startMs = Date.now()
+    this.log.info(`ActionExecutor: app-window ${req.kind} ${JSON.stringify({
+      x: req.x,
+      y: req.y,
+      textLength: req.text?.length ?? 0,
+      key: req.key,
+    })}`)
+
+    const autoExecute = options.autoExecute ?? this.autoExecute
+    if (!autoExecute) {
       void this.bus.publish('action:requested', { actionId, kind: req.kind, args: req })
       return {
         ok: true,
@@ -85,13 +239,21 @@ export class ActionExecutor {
         kind: req.kind,
         durationMs: Date.now() - startMs,
         executed: false,
-        // 原提示说"需用户在 UI 确认后调 setAutoExecute(true)"，但不存在这个 UI，
-        // 会让人去找一个找不到的开关。改成如实说明。
-        note: '未执行：autoExecute=false。当前版本没有开启自动执行的界面入口。',
+        note: '未执行：当前任务处于 dry-run。动作已记录，但没有派发鼠标或键盘事件。',
       }
     }
 
     try {
+      if (req.kind === 'screenshot') {
+        return {
+          ok: true,
+          actionId,
+          kind: req.kind,
+          durationMs: Date.now() - startMs,
+          executed: false,
+          note: '截屏由 ScreenVision 采集，ActionExecutor 不重复执行截图动作。',
+        }
+      }
       const win = req.windowId
         ? BrowserWindow.fromId(req.windowId)
         : BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
@@ -122,8 +284,6 @@ export class ActionExecutor {
           break
         case 'scroll':
           wc.sendInputEvent({ type: 'mouseWheel', x: req.x ?? 0, y: req.y ?? 0, deltaX: 0, deltaY: req.deltaY ?? 0 })
-          break
-        case 'screenshot':
           break
         case 'drag':
           wc.sendInputEvent({ type: 'mouseMove', x: req.x ?? 0, y: req.y ?? 0 })

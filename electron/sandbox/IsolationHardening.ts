@@ -3,10 +3,12 @@
  * ═══════════════════════════════════════════════════════════════
  * 【先说清楚这个模块能做什么、不能做什么】
  *
- * 现有隔离是**应用层**的：
+ * 现有隔离是**应用层 + Windows 操作系统边界**：
  *   · WorkspacePolicy —— 判定"这个路径在不在允许范围"（lexical + realpath）
  *   · FORBIDDEN_PATH_PATTERNS —— .ssh/.aws/.env 等硬禁区
  *   · ProcessSandbox —— 杀进程树，防孤儿进程
+ *   · Windows AppContainer —— 命令和 MCP stdio 只获工作区 ACL，默认断网
+ *   · Windows Job Object —— 聚合内存、活动进程和整树生命周期硬约束
  *
  * 这些都对，但有一个共同弱点：**都是 Agent 进程自己执行的检查**。
  * 一旦命令绕过工具层（比如脚本内部直接读文件），应用层检查就看不到。
@@ -15,12 +17,13 @@
  *   · POSIX：给子进程设 ulimit（文件大小、进程数、CPU 时间），
  *     并对工作区外的敏感目录做只读/不可写约束（chmod 在用户目录上不可行，
  *     所以这里只做「敏感目录可读性检查 + 明确告警」，不假装能拦住）
- *   · Windows：用 icacls 给**工作区目录**加一条拒绝继承的规则，
- *     阻止子进程往工作区外写（需要配合工作区是新建目录的场景）
+ *   · Windows：Job Object 约束进程树生命周期、聚合内存和活动进程数；
+ *     用 icacls 收紧应用自建工作区目录的 ACL
  *
  * 【必须承认的边界 —— 不吹牛】
- * 这不是容器级隔离。真正的隔离需要：
- *   · Windows Job Object（需 N-API 原生模块）→ 与本项目"零原生依赖"冲突
+ * 当前不是容器级、多租户隔离：
+ *   · Windows AppContainer 已接入，但仍需清理 profile/ACL 残留并独立审计
+ *   · MXC 文件系统与网络隔离 → 尚未接入；只有环境探测
  *   · Docker / Podman → 用户已明确决策不做（桌面形态冲突，普通用户装 Docker 是硬门槛）
  *   · Linux namespace / cgroup → 需 root 或 user namespace，桌面应用不可行
  *
@@ -36,6 +39,12 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, accessSync, constants } from 'node:fs'
 import { LogManager } from '../core/LogManager'
+import { probeMxc } from './MxcProbe'
+import {
+  probeWindowsAppContainer,
+  probeWindowsJobObject,
+  resolveWindowsJobRunnerPath,
+} from './WindowsJobObject'
 
 export interface HardeningReport {
   platform: NodeJS.Platform
@@ -69,26 +78,59 @@ export class IsolationHardening {
     const unsupported: Array<{ item: string; reason: string }> = []
 
     if (platform === 'win32') {
-      // ① 进程树终止（已有，由 ProcessSandbox 提供）
-      applied.push('进程树终止（taskkill /T /F）')
+      // ① Job Object：不依赖 N-API，随包提供独立 helper
+      const jobRunner = resolveWindowsJobRunnerPath()
+      const jobProbe = jobRunner.available ? probeWindowsJobObject(jobRunner.path) : null
+      if (jobProbe?.ok) {
+        applied.push(
+          `Windows Job Object（${jobProbe.memoryMb}MB 聚合内存 / ${jobProbe.processes} 进程 / 关闭句柄终止整树）`,
+        )
+      } else {
+        unsupported.push({
+          item: 'Windows Job Object 进程约束',
+          reason: jobRunner.reason || 'Job Object helper 探测失败',
+        })
+      }
 
-      // ② Job Object 资源限额 —— 需要原生模块
-      unsupported.push({
-        item: 'Job Object 资源限额（内存/CPU/进程数）',
-        reason: '需要 N-API 原生模块，与本项目零原生依赖的构建约束冲突',
-      })
+      // ② 进程树强制终止仍保留，用于超时、用户中止和兼容兜底
+      applied.push('进程树强制终止（taskkill /T /F）')
 
-      // ③ 文件系统 ACL 隔离 —— 可用但仅在新建工作区时有效
+      // ③ AppContainer：工作区 ACL + 默认断网；授权网络需显式确认
+      const appContainer = jobRunner.available
+        ? probeWindowsAppContainer(jobRunner.path, process.cwd())
+        : null
+      if (appContainer?.ok) {
+        applied.push('Windows AppContainer 命令隔离（工作区 ACL，默认无网络能力）')
+      } else {
+        unsupported.push({
+          item: 'Windows AppContainer 文件系统/网络隔离',
+          reason: 'AppContainer helper 或 profile 探测失败，命令执行会 fail-closed',
+        })
+      }
+
+      // ④ 文件系统 ACL 隔离 —— 可用但仅在新建工作区时有效
       if (this.hasCommand('icacls')) {
         applied.push('工作区 ACL 收紧（icacls，仅新建工作区生效）')
       } else {
         unsupported.push({ item: '工作区 ACL 收紧', reason: 'icacls 不可用' })
       }
 
-      // ④ 容器隔离 —— 用户明确决策不做
+      // ⑤ 容器隔离 —— 用户明确决策不做
       unsupported.push({
         item: '容器级文件系统隔离（Docker/Podman）',
         reason: '用户决策不做：桌面形态冲突，普通用户安装 Docker 是硬门槛',
+      })
+
+      // ⑥ MXC（微软 Execution Containers）——
+      // 这是 Windows 上唯一「不用自己造轮子」的真隔离路径，Codex 已转投它。
+      // 之前这里只写死"不支持"，用户无从判断是推脱还是事实。
+      // 现在跑真实探测，把结论变成可验证的诊断（含具体版本要求）。
+      const mxc = probeMxc()
+      unsupported.push({
+        item: 'MXC 进程隔离',
+        reason: mxc.available
+          ? `系统 build ${mxc.build} 满足环境要求，但本产品尚未接入 MXC 调用`
+          : mxc.reason,
       })
     } else {
       applied.push('进程组终止（kill -pgid）')
@@ -103,12 +145,12 @@ export class IsolationHardening {
       })
     }
 
-    // ⑤ 敏感目录暴露检查（两平台通用）
+    // 敏感目录暴露检查（两平台通用）
     const exposed = this.findExposedSensitiveDirs()
     if (exposed.length > 0) {
       unsupported.push({
         item: '敏感目录可见',
-        reason: `以下目录对命令子进程可读（应用层已用 FORBIDDEN_PATH_PATTERNS 拦截，但 OS 层未阻断）：${exposed.join(', ')}`,
+        reason: `以下目录对应用主进程可读；Windows AppContainer 子进程不继承真实 profile，非 AppContainer 路径仍依赖策略拦截：${exposed.join(', ')}`,
       })
     } else {
       applied.push('敏感目录不可读（.ssh/.aws 等不存在或无权限）')

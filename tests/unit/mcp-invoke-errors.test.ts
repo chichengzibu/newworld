@@ -16,22 +16,22 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const invokeByName = vi.fn()
+const invoke = vi.fn()
 
 vi.mock('../../electron/mcp/McpManager', () => ({
   McpManager: {
-    getInstance: () => ({ invokeByName }),
+    getInstance: () => ({ invoke }),
   },
 }))
 
 describe('M4-P MCP 工具级错误(isError)的口径', () => {
   beforeEach(() => {
     vi.resetModules()
-    invokeByName.mockReset()
+    invoke.mockReset()
   })
 
   it('工具返回 isError:true → 适配层必须报失败(不能当成成功)', async () => {
-    invokeByName.mockResolvedValue({
+    invoke.mockResolvedValue({
       success: false,
       error: 'Tool error: path outside sandbox: D:\\secret.txt not under any of [C:\\app\\sandbox]',
     })
@@ -49,7 +49,7 @@ describe('M4-P MCP 工具级错误(isError)的口径', () => {
   })
 
   it('工具正常返回 → 适配层把 content 拼成给 LLM 看的文本', async () => {
-    invokeByName.mockResolvedValue({
+    invoke.mockResolvedValue({
       success: true,
       result: { content: [{ type: 'text', text: '文件内容' }] },
     })

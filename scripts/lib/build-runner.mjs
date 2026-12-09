@@ -189,3 +189,32 @@ export function findArtifact(dir) {
   walk(dir);
   return found;
 }
+
+/**
+ * electron-builder falls back to a temporary output directory when release/
+ * is locked. Update metadata must follow that directory, otherwise the package
+ * builds successfully but electron-updater has no manifest to read.
+ */
+export function buildUpdateMetadataArgs(outputDir, platform = process.platform) {
+  const normalized = String(platform).toLowerCase().replace(/^--/, '');
+  const platformName = normalized === 'win32' || normalized === 'win' || normalized === 'windows'
+    ? 'win'
+    : normalized === 'darwin' || normalized === 'mac' || normalized === 'macos'
+      ? 'mac'
+      : normalized === 'linux'
+        ? 'linux'
+        : '';
+  if (!platformName) throw new Error(`unsupported release platform: ${platform}`);
+  return [
+    ...(outputDir ? [`--dir=${outputDir}`] : []),
+    `--platform=${platformName}`,
+    '--expect-installer',
+  ];
+}
+
+export function writeBuildOutputRecord(logDir, record) {
+  fs.mkdirSync(logDir, { recursive: true });
+  const recordPath = path.join(logDir, 'build-output.json');
+  fs.writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`, 'utf-8');
+  return recordPath;
+}

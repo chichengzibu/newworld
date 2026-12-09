@@ -18,17 +18,81 @@ import * as path from 'node:path'
 import JSZip from 'jszip'
 import { getHost } from '../platform/runtime'
 import { LogManager } from './LogManager'
-import { ConfigStore } from './ConfigStore'
-import { PermissionConfig } from '../permissions/PermissionConfig'
-import { ChatConfig } from '../chat/ChatConfig'
+import { ConfigStore, CONFIG_SCHEMA_VERSION } from './ConfigStore'
+import { PermissionConfig, PERMISSION_SCHEMA_VERSION } from '../permissions/PermissionConfig'
+import { ChatConfig, CHAT_SCHEMA_VERSION } from '../chat/ChatConfig'
 import { LlmConfigStore, BACKUP_REDACTED_KEY } from '../llm/LlmConfigStore'
 import { SkillManager } from '../skill/SkillManager'
 import { SkillLoader } from '../skill/SkillLoader'
+import { writeFileAtomic } from './atomicWrite'
+import { SECURE_STORE_SCHEMA_VERSION } from './secureJsonStore'
+import { isPlainRecord } from './persistedJson'
+import { readZipDeclaredSizes } from './zipDirectory'
 
 const FORMAT = 'nw-local-backup'
-const VERSION = 1
+const VERSION = 2
+const MIN_SUPPORTED_VERSION = 1
 const SKILLS_PREFIX = 'skills/'
 const INCLUDES = ['config', 'permissions', 'chatSettings', 'llmConfig', 'skills'] as const
+const CURRENT_SCHEMA_VERSIONS = {
+  config: CONFIG_SCHEMA_VERSION,
+  permissions: PERMISSION_SCHEMA_VERSION,
+  chatSettings: CHAT_SCHEMA_VERSION,
+  llmConfig: SECURE_STORE_SCHEMA_VERSION,
+} as const
+const MIB = 1024 * 1024
+
+export const DEFAULT_BACKUP_LIMITS = {
+  maxArchiveBytes: 256 * MIB,
+  maxEntries: 10_000,
+  maxEntryBytes: 64 * MIB,
+  maxTotalUncompressedBytes: 512 * MIB,
+} as const
+
+export interface BackupEntryBudget {
+  name: string
+  dir: boolean
+  uncompressedSize: number | null
+}
+
+export function assertBackupArchiveBudget(
+  archiveBytes: number,
+  entries: BackupEntryBudget[],
+  limits: typeof DEFAULT_BACKUP_LIMITS = DEFAULT_BACKUP_LIMITS,
+): void {
+  if (!Number.isSafeInteger(archiveBytes) || archiveBytes < 0) {
+    throw new Error('备份文件大小非法')
+  }
+  if (archiveBytes > limits.maxArchiveBytes) {
+    throw new Error(`备份文件超过上限：${archiveBytes} bytes > ${limits.maxArchiveBytes} bytes`)
+  }
+  if (entries.length > limits.maxEntries) {
+    throw new Error(`备份条目过多：${entries.length} > ${limits.maxEntries}`)
+  }
+
+  let total = 0
+  for (const entry of entries) {
+    if (entry.dir) continue
+    if (
+      entry.uncompressedSize === null ||
+      !Number.isSafeInteger(entry.uncompressedSize) ||
+      entry.uncompressedSize < 0
+    ) {
+      throw new Error(`备份条目无法确认解压大小：${entry.name}`)
+    }
+    if (entry.uncompressedSize > limits.maxEntryBytes) {
+      throw new Error(
+        `备份条目超过上限：${entry.name} ${entry.uncompressedSize} bytes > ${limits.maxEntryBytes} bytes`,
+      )
+    }
+    total += entry.uncompressedSize
+    if (total > limits.maxTotalUncompressedBytes) {
+      throw new Error(
+        `备份解压总量超过上限：${total} bytes > ${limits.maxTotalUncompressedBytes} bytes`,
+      )
+    }
+  }
+}
 
 export interface BackupManifest {
   format: typeof FORMAT
@@ -38,6 +102,7 @@ export interface BackupManifest {
   includes: string[]
   apiKeysIncluded: boolean
   skillCount: number
+  schemaVersions?: Record<string, number>
 }
 
 export interface BackupCreateOptions {
@@ -52,6 +117,7 @@ export interface BackupInfo {
   size: number
   appVersion: string
   apiKeysIncluded: boolean
+  version: number
 }
 
 export interface BackupCreated {
@@ -72,6 +138,13 @@ export interface BackupRestoreResult {
 interface SkillFile {
   zipPath: string
   absPath: string
+}
+
+interface SkillRestoreEntry {
+  name: string
+  target: string
+  data: Buffer
+  previous: Buffer | null
 }
 
 export class BackupManager {
@@ -123,6 +196,86 @@ export class BackupManager {
     return { ...manifest, skillCount }
   }
 
+  private budgetEntries(zip: JSZip, sizes: Map<string, number | null>): BackupEntryBudget[] {
+    return Object.entries(zip.files).map(([name, entry]) => {
+      if (entry.dir) return { name, dir: true, uncompressedSize: 0 }
+      // 声明的未解压大小直接解析 ZIP 中央目录(zipDirectory),不再读取
+      // JSZip 私有 _data 字段;确认不了(缺条目 / null)即给 null,
+      // 由 assertBackupArchiveBudget 整包拒绝,而不是信任无界流。
+      return { name, dir: false, uncompressedSize: sizes.get(name) ?? null }
+    })
+  }
+
+  private normalizeManifest(raw: unknown): BackupManifest {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('备份 manifest 格式错误')
+    }
+    const manifest = raw as Partial<BackupManifest>
+    if (manifest.format !== FORMAT) {
+      throw new Error(`备份格式不兼容（format=${String(manifest.format)}）`)
+    }
+    if (
+      typeof manifest.version !== 'number' ||
+      !Number.isInteger(manifest.version) ||
+      manifest.version < MIN_SUPPORTED_VERSION ||
+      manifest.version > VERSION
+    ) {
+      throw new Error(`备份版本不兼容（version=${String(manifest.version)}）`)
+    }
+    if (typeof manifest.createdAt !== 'number' || !Number.isFinite(manifest.createdAt)) {
+      throw new Error('备份 manifest.createdAt 非法')
+    }
+    let schemaVersions: Record<string, number> | undefined
+    if (manifest.schemaVersions !== undefined) {
+      if (!isPlainRecord(manifest.schemaVersions)) {
+        throw new Error('备份 manifest.schemaVersions 必须是 JSON 对象')
+      }
+      schemaVersions = { ...manifest.schemaVersions } as Record<string, number>
+    }
+
+    return {
+      format: FORMAT,
+      version: manifest.version,
+      createdAt: manifest.createdAt,
+      appVersion: typeof manifest.appVersion === 'string' ? manifest.appVersion : 'unknown',
+      includes: Array.isArray(manifest.includes)
+        ? manifest.includes.filter((item): item is string => typeof item === 'string')
+        : [],
+      apiKeysIncluded: manifest.apiKeysIncluded === true,
+      skillCount: typeof manifest.skillCount === 'number' && manifest.skillCount >= 0
+        ? manifest.skillCount
+        : 0,
+      schemaVersions,
+    }
+  }
+
+  private assertSupportedManifestSchemas(manifest: BackupManifest): void {
+    const versions = manifest.schemaVersions
+    if (!versions) return
+    for (const [key, current] of Object.entries(CURRENT_SCHEMA_VERSIONS)) {
+      const source = versions[key]
+      if (source === undefined) continue
+      if (typeof source !== 'number' || !Number.isInteger(source) || source < 1) {
+        throw new Error(`备份中的 ${key} schemaVersion 非法：${String(source)}`)
+      }
+      if (source > current) {
+        throw new Error(`备份中的 ${key} schemaVersion=${source} 高于当前支持的 ${current}`)
+      }
+    }
+  }
+
+  private assertSupportedDocumentSchema(value: unknown, current: number, label: string): void {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return
+    const source = (value as Record<string, unknown>).schemaVersion
+    if (source === undefined) return
+    if (typeof source !== 'number' || !Number.isInteger(source) || source < 1) {
+      throw new Error(`备份中的 ${label} schemaVersion 非法：${String(source)}`)
+    }
+    if (source > current) {
+      throw new Error(`备份中的 ${label} schemaVersion=${source} 高于当前支持的 ${current}`)
+    }
+  }
+
   private async buildZip(options: BackupCreateOptions): Promise<{ buffer: Buffer; manifest: BackupManifest }> {
     const includeApiKeys = options.includeApiKeys === true
     const skillFiles = this.collectSkillFiles(SkillManager.getSkillsDir())
@@ -136,6 +289,7 @@ export class BackupManager {
       includes: [...INCLUDES],
       apiKeysIncluded: includeApiKeys,
       skillCount: skillIds.size,
+      schemaVersions: { ...CURRENT_SCHEMA_VERSIONS },
     }, skillIds.size)
 
     const llmConfigs = LlmConfigStore.getInstance().list().map(c => ({
@@ -172,7 +326,7 @@ export class BackupManager {
       filePath = path.join(dir, `nw-backup-${stamp}-${seq}.zip`)
       seq++
     }
-    fs.writeFileSync(filePath, buffer)
+    writeFileAtomic(filePath, buffer)
     this.log.info(`[BackupManager] 备份已创建 ${filePath} (${buffer.length} bytes, skills=${manifest.skillCount})`)
     return { filePath, size: buffer.length, manifest }
   }
@@ -182,7 +336,7 @@ export class BackupManager {
     if (typeof targetPath !== 'string' || !targetPath.trim()) throw new Error('导出路径不能为空')
     const created = await this.create(options)
     fs.mkdirSync(path.dirname(targetPath), { recursive: true })
-    fs.copyFileSync(created.filePath, targetPath)
+    writeFileAtomic(targetPath, fs.readFileSync(created.filePath))
     return { ...created, filePath: targetPath, size: fs.statSync(targetPath).size }
   }
 
@@ -200,11 +354,12 @@ export class BackupManager {
       includes: ['skills'],
       apiKeysIncluded: false,
       skillCount: skillIds.size,
+      schemaVersions: { skills: VERSION },
     } satisfies BackupManifest, null, 2))
     for (const f of skillFiles) zip.file(f.zipPath, fs.readFileSync(f.absPath))
     const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
     fs.mkdirSync(path.dirname(targetPath), { recursive: true })
-    fs.writeFileSync(targetPath, buffer)
+    writeFileAtomic(targetPath, buffer)
     return { filePath: targetPath, size: buffer.length, skillCount: skillIds.size }
   }
 
@@ -216,18 +371,23 @@ export class BackupManager {
     for (const fileName of fs.readdirSync(dir).filter(f => /^nw-backup-.*\.zip$/i.test(f))) {
       const filePath = path.join(dir, fileName)
       try {
-        const zip = await JSZip.loadAsync(fs.readFileSync(filePath))
+        const archiveBytes = fs.statSync(filePath).size
+        assertBackupArchiveBudget(archiveBytes, [])
+        const buf = fs.readFileSync(filePath)
+        const zip = await JSZip.loadAsync(buf)
+        assertBackupArchiveBudget(archiveBytes, this.budgetEntries(zip, readZipDeclaredSizes(buf)))
         const mf = zip.file('manifest.json')
         if (!mf) continue
-        const manifest = JSON.parse(await mf.async('string')) as BackupManifest
-        if (manifest.format !== FORMAT || manifest.version !== VERSION) continue
+        const manifest = JSON.parse(await mf.async('string'))
+        const normalized = this.normalizeManifest(manifest)
         out.push({
           fileName,
           filePath,
-          createdAt: manifest.createdAt,
+          createdAt: normalized.createdAt,
           size: fs.statSync(filePath).size,
-          appVersion: manifest.appVersion,
-          apiKeysIncluded: manifest.apiKeysIncluded === true,
+          appVersion: normalized.appVersion,
+          apiKeysIncluded: normalized.apiKeysIncluded === true,
+          version: normalized.version,
         })
       } catch {
         // 坏包不进列表；不删 —— 沙箱 safe-delete 限制，也避免用户数据丢失
@@ -239,8 +399,11 @@ export class BackupManager {
   /** 从备份恢复。任何校验失败都在写入之前抛出，绝不写半个状态。 */
   async restore(filePath: string): Promise<BackupRestoreResult> {
     if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('备份路径不能为空')
+    const archiveBytes = fs.statSync(filePath).size
+    assertBackupArchiveBudget(archiveBytes, [])
     const buf = fs.readFileSync(filePath)
     const zip = await JSZip.loadAsync(buf)
+    assertBackupArchiveBudget(archiveBytes, this.budgetEntries(zip, readZipDeclaredSizes(buf)))
 
     // ① 全量路径校验（zip-slip）必须先于任何写入。
     //    JSZip 会为 "skills/demo/x" 隐式生成目录条目 "skills/"，先去掉尾斜杠再判。
@@ -252,20 +415,23 @@ export class BackupManager {
     // ② manifest 校验
     const mf = zip.file('manifest.json')
     if (!mf) throw new Error('备份缺少 manifest.json，无法确认格式')
-    let manifest: BackupManifest
+    let rawManifest: unknown
     try {
-      manifest = JSON.parse(await mf.async('string')) as BackupManifest
+      rawManifest = JSON.parse(await mf.async('string'))
     } catch {
       throw new Error('备份 manifest.json 不是合法 JSON')
     }
-    if (manifest?.format !== FORMAT || manifest?.version !== VERSION) {
-      throw new Error(`备份格式不兼容（format=${String(manifest?.format)}, version=${String(manifest?.version)}）`)
-    }
+    const manifest = this.normalizeManifest(rawManifest)
+    this.assertSupportedManifestSchemas(manifest)
 
     const readJson = async (name: string): Promise<unknown> => {
       const f = zip.file(name)
       if (!f) return undefined
-      return JSON.parse(await f.async('string'))
+      try {
+        return JSON.parse(await f.async('string'))
+      } catch {
+        throw new Error(`备份 ${name} 不是合法 JSON`)
+      }
     }
 
     // ③ 先把待恢复内容全部解析出来，解析失败同样不写入
@@ -275,45 +441,136 @@ export class BackupManager {
     const llmData = await readJson('llm-config.json')
     const skillEntries = Object.keys(zip.files).filter(n => n.startsWith(SKILLS_PREFIX) && !zip.files[n].dir)
 
-    // ④ 保护性备份（不是可选项 —— 恢复覆盖前必须有退路）
-    const safety = await this.create({ includeApiKeys: false })
+    this.assertSupportedDocumentSchema(configData, CURRENT_SCHEMA_VERSIONS.config, 'config.json')
+    this.assertSupportedDocumentSchema(permissionsData, CURRENT_SCHEMA_VERSIONS.permissions, 'permissions.json')
+    this.assertSupportedDocumentSchema(chatData, CURRENT_SCHEMA_VERSIONS.chatSettings, 'chat-settings.json')
 
-    // ⑤ 逐项写回。每项都校验自己的结构，store 层会抛错则由上层捕获。
-    const restored: string[] = []
-    if (configData !== undefined) {
-      if (!configData || typeof configData !== 'object' || Array.isArray(configData)) {
-        throw new Error('备份 config.json 格式错误')
-      }
-      ConfigStore.getInstance().importAll(configData as Record<string, unknown>)
-      restored.push('config')
-    }
-    if (permissionsData !== undefined) {
-      PermissionConfig.getInstance().importSnapshot(permissionsData)
-      restored.push('permissions')
-    }
-    if (chatData !== undefined) {
-      ChatConfig.getInstance().importSnapshot(chatData)
-      restored.push('chatSettings')
-    }
-    let redactedKeys = 0
-    if (llmData !== undefined) {
-      const r = LlmConfigStore.getInstance().importAll(llmData, true)
-      redactedKeys = r.redacted
-      restored.push('llmConfig')
-    }
+    const configCandidate = configData === undefined
+      ? undefined
+      : ConfigStore.getInstance().normalizeSnapshot(configData)
+    const permissionsCandidate = permissionsData === undefined
+      ? undefined
+      : PermissionConfig.getInstance().normalizeSnapshot(permissionsData)
+    const chatCandidate = chatData === undefined
+      ? undefined
+      : ChatConfig.getInstance().normalizeSnapshot(chatData)
+    const llmCandidate = llmData === undefined
+      ? undefined
+      : LlmConfigStore.getInstance().normalizeImport(llmData)
 
-    // ⑥ 技能合并写入：备份里没有的技能不动
-    const skillsDir = SkillManager.getSkillsDir()
+    const skillsDir = path.resolve(SkillManager.getSkillsDir())
+    const skillRestoreEntries: SkillRestoreEntry[] = []
     for (const name of skillEntries) {
       const rel = name.slice(SKILLS_PREFIX.length)
       if (!this.isSafeEntry(rel)) throw new Error(`备份技能路径不安全，已拒绝：${name}`)
-      const target = path.join(skillsDir, rel)
-      fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.writeFileSync(target, await zip.files[name].async('nodebuffer'))
+      const target = path.resolve(skillsDir, rel)
+      const relativeTarget = path.relative(skillsDir, target)
+      if (
+        !relativeTarget ||
+        relativeTarget.startsWith('..') ||
+        path.isAbsolute(relativeTarget)
+      ) {
+        throw new Error(`备份技能路径越界，已拒绝：${name}`)
+      }
+      this.assertNoSymlinkParents(skillsDir, target)
+      skillRestoreEntries.push({
+        name,
+        target,
+        data: await zip.files[name].async('nodebuffer'),
+        previous: fs.existsSync(target) ? fs.readFileSync(target) : null,
+      })
     }
-    if (skillEntries.length > 0) {
-      SkillLoader.getInstance().reloadSkills()
-      restored.push('skills')
+
+    // ④ 保护性备份（不是可选项 —— 恢复覆盖前必须有退路）
+    const safety = await this.create({ includeApiKeys: false })
+
+    const before = {
+      config: ConfigStore.getInstance().getAll(),
+      permissions: PermissionConfig.getInstance().exportSnapshot(),
+      chat: ChatConfig.getInstance().exportSnapshot(),
+      llm: LlmConfigStore.getInstance().snapshot(),
+    }
+
+    // ⑤ 逐项写回；任何一项失败都回滚已经执行的内存与磁盘改动。
+    const restored: string[] = []
+    const touchedSkills: SkillRestoreEntry[] = []
+    const touchedStores: Array<'config' | 'permissions' | 'chatSettings' | 'llmConfig'> = []
+    let redactedKeys = 0
+    try {
+      if (configCandidate !== undefined) {
+        touchedStores.push('config')
+        ConfigStore.getInstance().importAll(configCandidate)
+        restored.push('config')
+      }
+      if (permissionsCandidate !== undefined) {
+        touchedStores.push('permissions')
+        PermissionConfig.getInstance().importSnapshot(permissionsCandidate)
+        restored.push('permissions')
+      }
+      if (chatCandidate !== undefined) {
+        touchedStores.push('chatSettings')
+        ChatConfig.getInstance().importSnapshot(chatCandidate)
+        restored.push('chatSettings')
+      }
+      if (llmCandidate !== undefined) {
+        touchedStores.push('llmConfig')
+        const r = LlmConfigStore.getInstance().importAll(llmCandidate, true)
+        redactedKeys = r.redacted
+        restored.push('llmConfig')
+      }
+
+      // ⑥ 技能合并写入：备份里没有的技能不动
+      for (const entry of skillRestoreEntries) {
+        touchedSkills.push(entry)
+        fs.mkdirSync(path.dirname(entry.target), { recursive: true })
+        writeFileAtomic(entry.target, entry.data)
+      }
+      if (skillRestoreEntries.length > 0) {
+        SkillLoader.getInstance().reloadSkills()
+        restored.push('skills')
+      }
+    } catch (error) {
+      const rollbackErrors: string[] = []
+      for (const entry of touchedSkills.reverse()) {
+        try {
+          if (entry.previous === null) {
+            fs.rmSync(entry.target, { force: true })
+            this.removeEmptyParents(path.dirname(entry.target), skillsDir)
+          } else {
+            writeFileAtomic(entry.target, entry.previous)
+          }
+        } catch (rollbackError) {
+          rollbackErrors.push(`${entry.name}: ${String(rollbackError)}`)
+        }
+      }
+
+      for (const storeName of touchedStores.reverse()) {
+        try {
+          if (storeName === 'config') ConfigStore.getInstance().importAll(before.config)
+          if (storeName === 'permissions') PermissionConfig.getInstance().importSnapshot(before.permissions)
+          if (storeName === 'chatSettings') ChatConfig.getInstance().importSnapshot(before.chat)
+          if (storeName === 'llmConfig') LlmConfigStore.getInstance().restoreSnapshot(before.llm)
+        } catch (rollbackError) {
+          rollbackErrors.push(`${storeName}: ${String(rollbackError)}`)
+        }
+      }
+
+      if (touchedSkills.length > 0) {
+        try {
+          SkillLoader.getInstance().reloadSkills()
+        } catch (reloadError) {
+          rollbackErrors.push(`skills reload: ${String(reloadError)}`)
+        }
+      }
+
+      const rollbackNote = rollbackErrors.length > 0
+        ? `；回滚异常：${rollbackErrors.join(' | ')}`
+        : '；已回滚本次改动'
+      throw new Error(
+        `备份恢复失败${rollbackNote}。保护性备份：${safety.filePath}。原因：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
     }
 
     this.log.info(`[BackupManager] 恢复完成：${restored.join(', ')}；保护性备份 ${safety.filePath}`)
@@ -323,6 +580,35 @@ export class BackupManager {
       restored,
       redactedKeys,
       skillCount: new Set(skillEntries.map(n => n.split('/')[1]).filter(Boolean)).size,
+    }
+  }
+
+  private removeEmptyParents(dir: string, root: string): void {
+    let current = path.resolve(dir)
+    while (current !== root && current.startsWith(`${root}${path.sep}`)) {
+      try {
+        if (fs.readdirSync(current).length > 0) return
+        fs.rmdirSync(current)
+        current = path.dirname(current)
+      } catch {
+        return
+      }
+    }
+  }
+
+  private assertNoSymlinkParents(root: string, target: string): void {
+    const parts = path.relative(root, target).split(path.sep).filter(Boolean)
+    let current = root
+    for (const part of parts) {
+      current = path.join(current, part)
+      try {
+        if (fs.lstatSync(current).isSymbolicLink()) {
+          throw new Error(`备份技能目标包含符号链接，已拒绝：${current}`)
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw error
+      }
     }
   }
 }

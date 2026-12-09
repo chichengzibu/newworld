@@ -38,6 +38,7 @@ import { ModelManager } from '../models/ModelManager'
 import { LlmConfigStore } from '../llm/LlmConfigStore'
 import { ChatConfig } from '../chat/ChatConfig'
 import type { LlmProvider } from '../llm/types'
+import { isUnboundedExecutionCommand, unboundedExecutionReason } from '../agent/tools/ExecutionBoundary'
 
 /** 沙箱档位（对齐 Codex 的 read-only / workspace-write / danger-full-access） */
 export type SandboxTier = 'read-only' | 'workspace' | 'full'
@@ -144,7 +145,7 @@ export class ApprovalGate {
       // 只读白名单：查询、查看、搜索
       const readOnlyCmds = new Set([
         'ls', 'dir', 'cat', 'type', 'head', 'tail', 'grep', 'find', 'rg',
-        'git', 'node', 'python', 'python3', 'echo', 'pwd', 'whoami',
+        'git', 'echo', 'pwd', 'whoami',
         'wc', 'sort', 'uniq', 'awk', 'sed', 'tree', 'file', 'stat',
       ])
       if (!readOnlyCmds.has(cmd)) {
@@ -185,6 +186,13 @@ export class ApprovalGate {
       if (re.test(full)) {
         return { kind: 'block', reason: `命中硬禁区：${re.source}` }
       }
+    }
+
+    // A model may understand the visible command but cannot prove that an
+    // interpreter will stay inside the workspace or off the network. When no
+    // OS namespace exists, this must remain a human decision every time.
+    if (isUnboundedExecutionCommand(command)) {
+      return { kind: 'need-human', reason: unboundedExecutionReason(command) }
     }
 
     // ② 模型判断

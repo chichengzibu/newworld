@@ -6,6 +6,7 @@ import { BrowserWindow, screen, app } from 'electron';
 import { join } from 'path';
 import { LogManager } from './LogManager';
 import { ConfigStore } from './ConfigStore';
+import { getBundledResourcePath } from './bundledResource';
 
 export class WindowManager {
   // NOVA #003-C · M2(第②笔): 主窗显示由 BootDirector 收口调度(设计稿 §5 / F5)。
@@ -149,7 +150,7 @@ export class WindowManager {
         sandbox: false,
         webSecurity: true
       },
-      icon: join(__dirname, '../resources/icon.ico')
+      icon: getBundledResourcePath('icon.ico')
     });
 
     // 【M4-N】初次缩放(窗口初宽可能已经小于设计宽度)

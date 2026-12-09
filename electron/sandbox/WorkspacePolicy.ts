@@ -166,6 +166,47 @@ export class WorkspacePolicy {
     return { inside: false, matchedRoot: null, resolved }
   }
 
+  /**
+   * Resolve an Agent file argument against the current workspace roots.
+   *
+   * Relative paths prefer an existing file inside any allowed root, then fall
+   * back to the first root for create/not-found behavior. Every selected path
+   * goes through checkPath(), including realpath resolution, so `..`, absolute
+   * paths and symlink escapes cannot bypass the boundary.
+   */
+  resolveAgentPath(input: string): string {
+    const raw = input.trim()
+    if (!raw) throw new Error('file_path 不能为空')
+    if (raw.includes('\0')) throw new Error('file_path 含 NUL 字符')
+
+    // On Windows, drive-relative paths such as `C:foo` depend on per-drive cwd
+    // and are too ambiguous to validate safely.
+    if (process.platform === 'win32' && /^[a-z]:/i.test(raw) && !path.isAbsolute(raw)) {
+      throw new Error(`file_path 不能使用盘符相对路径: ${raw}`)
+    }
+
+    if (path.isAbsolute(raw)) {
+      const verdict = this.checkPath(raw)
+      if (!verdict.inside) {
+        throw new Error(`file_path 必须在工作区内(sandbox/workspace 或设置中配置的工作目录): ${raw}`)
+      }
+      return verdict.resolved
+    }
+
+    const candidates = this.getRoots().map((root) => path.resolve(root, raw))
+    const existingCandidates = candidates.filter((candidate) => fs.existsSync(candidate))
+    const existing = existingCandidates.find((candidate) => this.checkPath(candidate).inside)
+    if (existing) return existing
+    if (existingCandidates.length > 0) {
+      throw new Error(`file_path 越出工作区: ${raw}`)
+    }
+
+    const lexical = candidates.find((candidate) => this.checkPath(candidate).inside)
+    if (lexical) return lexical
+
+    throw new Error(`file_path 越出工作区: ${raw}`)
+  }
+
   isInside(input: string): boolean {
     return this.checkPath(input).inside
   }
