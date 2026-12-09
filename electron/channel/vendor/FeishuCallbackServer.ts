@@ -1,0 +1,501 @@
+/**
+ * New World - Channel / vendor / FeishuCallbackServer (inc-28)
+ *
+ * 飞书事件订阅回调端点:URL 验证(POST 挑战)+ 事件接收(POST 事件)。
+ * crypto 内核为 FeishuCallbackCrypto(官方文档示例 KAT 逐字节验证)。
+ *
+ * 协议(官方文档《步骤三:接收事件》《将事件发送至开发者服务器》):
+ *   POST body={"encrypt":"<base64>"}(配置 Encrypt Key 时,带签名请求头)
+ *     → X-Lark-Signature 验签(sha256(timestamp+nonce+encryptKey+原始 body),
+ *       请求头 X-Lark-Request-Timestamp / X-Lark-Request-Nonce)
+ *     → AES-256-CBC 解密 → URL 验证则 1 秒内明文 {"challenge"} 应答(两种模式均明文);
+ *       事件则幂等去重 → 文本消息映射 → 注入标准入站管线 → 200 应答。
+ *   POST 明文 body(明文模式,未配置 Encrypt Key):
+ *     {"challenge","token","type":"url_verification"} → token 校验 → 明文 challenge 应答;
+ *     事件体(v1.0 顶层 token / v2.0 header.token)→ token 校验 → 注入 → 200 应答。
+ *
+ * 校验矩阵(失败关闭):
+ *   · 配置 encryptKey → 加密体必须验签通过;明文体拒绝(ENCRYPT_KEY 缺失时反之);
+ *   · 配置 verificationToken → 明文体 token 必须一致;加密模式解密后 payload 的 token
+ *     在配置时同样校验(未配置时签名已保证来源,跳过);
+ *   · 两者均未配置 → 端点不启动(resolveFeishuCallbackConfig 返回 undefined)。
+ *
+ * 管线:pushMessage 由 bootstrap 接到已注册 FeishuChannel 的 __pushIncoming,
+ * 之后经 ChannelRouter → IMMessageRouter(IMInboundGuard 限流/重放 +
+ * IMPermissionManager 默认拒绝 + IMSecurityManager)→ im:channel:incoming → InboundBridge。
+ * 与企业微信回调端点同一注入点、同一安全管线。
+ *
+ * 边界(诚实声明):
+ *   - v1 只映射 im.message.receive_v1 文本消息;其它消息类型与其它事件 200 应答不注入。
+ *   - 幂等去重为内存 10 分钟窗口(uuid / header.event_id);跨重启重复由下游
+ *     IMInboundGuard 重放窗口兜底。无事件 id 的推送不去重(照常处理)。
+ *   - 飞书没有加密被动回复:事件在 3 秒内应答 200,LLM 回复走异步主动出站路径。
+ *   - 无独立 HTTP 层限流:验签/token 失败关闭 + 有界 body +
+ *     下游 IMInboundGuard 令牌桶 / 重放去重兜底。
+ *   - 纯 HTTP 监听;生产暴露应经反向代理 / 隧道做 TLS(默认回环)。
+ */
+
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http'
+import { LogManager } from '../../core/LogManager'
+import {
+  BoundedHttpBodyError,
+  readBoundedRawBody,
+} from '../../core/BoundedHttpBody'
+import type { ChannelMessage } from '../../contracts/types'
+import { IMConfigStore, type IMConfig } from '../IMConfigStore'
+import { normalizeCallbackPort } from './CallbackPort'
+import {
+  decryptFeishuEvent,
+  verifyFeishuSignature,
+  type FeishuDecryptFailureReason,
+} from './FeishuCallbackCrypto'
+
+export const FEISHU_CALLBACK_PATH = '/feishu/callback'
+
+const DEFAULT_MAX_BODY_BYTES = 256 * 1024
+const MAX_TEXT_LENGTH = 64 * 1024
+const EVENT_DEDUP_TTL_MS = 10 * 60 * 1000
+
+export interface FeishuCallbackConfig {
+  /** 飞书开放平台「事件与回调 > 加密策略」Encrypt Key(可选;明文模式仅需 Verification Token) */
+  encryptKey?: string
+  /** 飞书开放平台「事件与回调」Verification Token(未配置 Encrypt Key 时必填) */
+  verificationToken?: string
+}
+
+export interface FeishuCallbackServerOptions {
+  /** 配置源;默认读 IMConfigStore('im-feishu'),未启用或凭证不全返回 undefined */
+  getConfig?: () => FeishuCallbackConfig | undefined
+  /** 入站注入点;一般为已注册 FeishuChannel 的 __pushIncoming */
+  pushMessage?: (message: ChannelMessage) => void | Promise<void>
+  host?: string
+  port?: number
+  maxBodyBytes?: number
+}
+
+export interface FeishuCallbackServerStatus {
+  running: boolean
+  host: string
+  port: number
+  /** 端口来源 —— configured = 固定监听,ephemeral = 每次启动由 OS 自动分配(inc-26 同口径) */
+  portSource: 'configured' | 'ephemeral'
+  path: string
+  accepted: number
+  rejected: number
+  lastError?: string
+  lastAcceptedAt?: number
+}
+
+/**
+ * 从 IMConfig 提取回调端点所需的最小配置集;
+ * enabled 且 Verification Token / Encrypt Key 至少其一非空时返回,否则 undefined(失败关闭)。
+ * callbackToken 复用为飞书 Verification Token(配置按 channelKind 隔离,与企微互不影响)。
+ */
+export function resolveFeishuCallbackConfig(
+  config: IMConfig | undefined,
+): FeishuCallbackConfig | undefined {
+  if (!config?.enabled) return undefined
+  const verificationToken = (config.callbackToken ?? '').trim()
+  const encryptKey = (config.callbackEncryptKey ?? '').trim()
+  if (!verificationToken && !encryptKey) return undefined
+  const resolved: FeishuCallbackConfig = {}
+  if (verificationToken) resolved.verificationToken = verificationToken
+  if (encryptKey) resolved.encryptKey = encryptKey
+  return resolved
+}
+
+function defaultGetConfig(): FeishuCallbackConfig | undefined {
+  return resolveFeishuCallbackConfig(
+    IMConfigStore.getInstance().get('im-feishu'),
+  )
+}
+type FeishuPayload = Record<string, unknown>
+
+function asPlainRecord(value: unknown): FeishuPayload | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as FeishuPayload)
+    : undefined
+}
+
+function headerString(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0] ?? ''
+  return value ?? ''
+}
+
+/** v2.0 header.event_id 优先,其次 v1.0 uuid;均无返回 undefined(不去重)。 */
+function extractEventId(payload: FeishuPayload): string | undefined {
+  const headerEventId = asPlainRecord(payload.header)?.event_id
+  if (typeof headerEventId === 'string' && headerEventId.length > 0) return headerEventId
+  const uuid = payload.uuid
+  if (typeof uuid === 'string' && uuid.length > 0) return uuid
+  return undefined
+}
+
+/** v1.0 顶层 token / v2.0 header.token;均无返回 undefined。 */
+function extractToken(payload: FeishuPayload): string | undefined {
+  const token = payload.token
+  if (typeof token === 'string') return token
+  const headerToken = asPlainRecord(payload.header)?.token
+  if (typeof headerToken === 'string') return headerToken
+  return undefined
+}
+
+type FeishuEventParseResult =
+  | { kind: 'text'; message: ChannelMessage }
+  | { kind: 'ignored' }
+  | { kind: 'malformed' }
+
+/**
+ * 事件 payload → ChannelMessage(v1 只映射文本消息)。
+ * to = 发送者 open_id:飞书发送接口用 receive_id_type=open_id,
+ * InboundBridge 按 message.to 回复,两者必须一致(与企微端点同一约定)。
+ */
+function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult {
+  const event = asPlainRecord(payload.event)
+  if (!event) return { kind: 'ignored' }
+  const message = asPlainRecord(event.message)
+  if (!message) return { kind: 'ignored' }
+  if (message.message_type !== 'text') return { kind: 'ignored' }
+  const content = message.content
+  if (typeof content !== 'string' || content.length === 0 || content.length > MAX_TEXT_LENGTH) {
+    return { kind: 'malformed' }
+  }
+  let text: unknown
+  try {
+    text = asPlainRecord(JSON.parse(content))?.text
+  } catch {
+    return { kind: 'malformed' }
+  }
+  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT_LENGTH) {
+    return { kind: 'malformed' }
+  }
+  const senderId = asPlainRecord(asPlainRecord(event.sender)?.sender_id)
+  const openId = senderId?.open_id
+  if (typeof openId !== 'string' || openId.length === 0) return { kind: 'malformed' }
+  return { kind: 'text', message: { to: openId, from: openId, text } }
+}
+
+function decryptFailureStatus(reason: FeishuDecryptFailureReason): number {
+  // invalid-key = 服务端密钥配置异常(500);其余为请求体问题(400)。
+  if (reason === 'invalid-key') return 500
+  return 400
+}
+export class FeishuCallbackServer {
+  private readonly getConfig: NonNullable<FeishuCallbackServerOptions['getConfig']>
+  private readonly pushMessage?: FeishuCallbackServerOptions['pushMessage']
+  private readonly host: string
+  private readonly port: number
+  private readonly maxBodyBytes: number
+  private readonly log = LogManager.getInstance()
+  private server: Server | null = null
+  private accepted = 0
+  private rejected = 0
+  private lastError: string | undefined
+  private lastAcceptedAt: number | undefined
+  /** 事件幂等去重:事件 id → 过期时间戳(内存 10 分钟窗口)。 */
+  private readonly seenEventIds = new Map<string, number>()
+
+  constructor(options: FeishuCallbackServerOptions = {}) {
+    this.getConfig = options.getConfig ?? defaultGetConfig
+    this.pushMessage = options.pushMessage
+    this.host = options.host ?? '127.0.0.1'
+    this.port = normalizeCallbackPort(options.port)
+    this.maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES
+  }
+
+  async start(): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (this.server) return { ok: true }
+    const server = createServer((req, res) => {
+      void this.handleRequest(req, res)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (error: Error): void => reject(error)
+        server.once('error', onError)
+        server.listen(this.port, this.host, () => {
+          server.off('error', onError)
+          resolve()
+        })
+      })
+    } catch (error) {
+      server.close()
+      this.log.warn('[FeishuCallbackServer] start failed', error)
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+    this.server = server
+    this.log.info(
+      `[FeishuCallbackServer] listening on http://${this.host}:${this.boundPort()}${FEISHU_CALLBACK_PATH}`,
+    )
+    return { ok: true }
+  }
+
+  async stop(): Promise<void> {
+    const server = this.server
+    this.server = null
+    if (!server) return
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve())
+      // Node >= 18.2:强制断开 keep-alive 连接,避免 stop 挂在空闲连接上。
+      server.closeAllConnections()
+    })
+  }
+
+  isRunning(): boolean {
+    return this.server !== null
+  }
+
+  getStatus(): FeishuCallbackServerStatus {
+    return {
+      running: this.isRunning(),
+      host: this.host,
+      port: this.boundPort(),
+      portSource: this.port === 0 ? 'ephemeral' : 'configured',
+      path: FEISHU_CALLBACK_PATH,
+      accepted: this.accepted,
+      rejected: this.rejected,
+      ...(this.lastError !== undefined ? { lastError: this.lastError } : {}),
+      ...(this.lastAcceptedAt !== undefined
+        ? { lastAcceptedAt: this.lastAcceptedAt }
+        : {}),
+    }
+  }
+
+  private boundPort(): number {
+    const address = this.server?.address()
+    if (address && typeof address === 'object') return address.port
+    return this.port
+  }
+
+  private async handleRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      if (url.pathname !== FEISHU_CALLBACK_PATH) {
+        this.reject(res, 404, 'NOT_FOUND')
+        return
+      }
+      const config = this.getConfig()
+      if (!config) {
+        this.reject(res, 403, 'CALLBACK_DISABLED')
+        return
+      }
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST')
+        this.reject(res, 405, 'METHOD_NOT_ALLOWED')
+        return
+      }
+      let rawBody: Buffer
+      try {
+        rawBody = await readBoundedRawBody(req, this.maxBodyBytes)
+      } catch (error) {
+        if (error instanceof BoundedHttpBodyError) {
+          if (error.statusCode === 413) res.setHeader('Connection', 'close')
+          this.reject(res, error.statusCode, error.errorCode)
+          return
+        }
+        this.log.warn('[FeishuCallbackServer] body read failed', error)
+        this.reject(res, 400, 'REQUEST_BODY_ERROR')
+        return
+      }
+      const rawText = rawBody.toString('utf8')
+      let body: FeishuPayload | undefined
+      try {
+        body = asPlainRecord(JSON.parse(rawText))
+      } catch {
+        body = undefined
+      }
+      if (!body) {
+        this.reject(res, 400, 'INVALID_BODY')
+        return
+      }
+      const encryptField = body.encrypt
+      if (typeof encryptField === 'string' && encryptField.length > 0) {
+        await this.handleEncryptedPush(req, res, config, rawText, encryptField)
+        return
+      }
+      await this.handlePlainPush(res, config, body)
+    } catch (error) {
+      this.log.warn('[FeishuCallbackServer] unhandled request failure', error)
+      this.reject(res, 500, 'INTERNAL_ERROR')
+    }
+  }
+  /** 加密推送:验签(作用于原始 body)→ 解密 → 路由。任一失败即拒绝,不抛异常。 */
+  private async handleEncryptedPush(
+    req: IncomingMessage,
+    res: ServerResponse,
+    config: FeishuCallbackConfig,
+    rawText: string,
+    encrypt: string,
+  ): Promise<void> {
+    if (!config.encryptKey) {
+      this.reject(res, 403, 'ENCRYPT_KEY_NOT_CONFIGURED')
+      return
+    }
+    const timestamp = headerString(req.headers['x-lark-request-timestamp'])
+    const nonce = headerString(req.headers['x-lark-request-nonce'])
+    const signature = headerString(req.headers['x-lark-signature'])
+    if (!timestamp || !nonce || !signature) {
+      this.reject(res, 401, 'MISSING_SIGNATURE_HEADERS')
+      return
+    }
+    if (
+      !verifyFeishuSignature({
+        timestamp,
+        nonce,
+        encryptKey: config.encryptKey,
+        rawBody: rawText,
+        signature,
+      })
+    ) {
+      this.reject(res, 401, 'INVALID_SIGNATURE')
+      return
+    }
+    const result = decryptFeishuEvent({ encryptKey: config.encryptKey, encrypt })
+    if (!result.ok) {
+      this.reject(
+        res,
+        decryptFailureStatus(result.reason),
+        `DECRYPT_${result.reason.replace(/-/g, '_').toUpperCase()}`,
+      )
+      return
+    }
+    let payload: FeishuPayload | undefined
+    try {
+      payload = asPlainRecord(JSON.parse(result.plaintext))
+    } catch {
+      payload = undefined
+    }
+    if (!payload) {
+      this.reject(res, 400, 'INVALID_PLAINTEXT')
+      return
+    }
+    await this.routePayload(res, config, payload)
+  }
+
+  /** 明文推送:必须配置 Verification Token;token 值在 routePayload 内统一校验。 */
+  private async handlePlainPush(
+    res: ServerResponse,
+    config: FeishuCallbackConfig,
+    body: FeishuPayload,
+  ): Promise<void> {
+    if (!config.verificationToken) {
+      this.reject(res, 403, 'VERIFICATION_TOKEN_NOT_CONFIGURED')
+      return
+    }
+    await this.routePayload(res, config, body)
+  }
+
+  /**
+   * URL 验证与事件的统一路由(加密解密后 / 明文原始 payload 均走此)。
+   * token 校验:verificationToken 配置时必须一致(明文路径在 handlePlainPush 已保证配置存在);
+   * 加密模式未配置 token 时跳过(签名已保证来源)。
+   */
+  private async routePayload(
+    res: ServerResponse,
+    config: FeishuCallbackConfig,
+    payload: FeishuPayload,
+  ): Promise<void> {
+    if (payload.type === 'url_verification') {
+      const challenge = payload.challenge
+      if (
+        typeof challenge !== 'string' ||
+        challenge.length === 0 ||
+        challenge.length > MAX_TEXT_LENGTH
+      ) {
+        this.reject(res, 400, 'INVALID_CHALLENGE')
+        return
+      }
+      if (config.verificationToken && extractToken(payload) !== config.verificationToken) {
+        this.reject(res, 403, 'TOKEN_MISMATCH')
+        return
+      }
+      // 官方要求 1 秒内应答;两种模式响应均为明文 {"challenge"}(飞书无加密被动回复)。
+      this.accept()
+      this.sendJson(res, 200, { challenge })
+      return
+    }
+    if (config.verificationToken && extractToken(payload) !== config.verificationToken) {
+      this.reject(res, 403, 'TOKEN_MISMATCH')
+      return
+    }
+    const parsed = parseFeishuEventPayload(payload)
+    if (parsed.kind === 'malformed') {
+      this.reject(res, 400, 'INVALID_EVENT')
+      return
+    }
+    if (parsed.kind === 'ignored') {
+      // 其它事件 / 非文本消息:200 应答止住飞书重试,但不注入(v1 只映射文本)。
+      this.accept()
+      this.sendJson(res, 200, {})
+      return
+    }
+    if (!this.pushMessage) {
+      this.reject(res, 503, 'DELIVERY_UNAVAILABLE')
+      return
+    }
+    const eventId = extractEventId(payload)
+    if (this.isDuplicateEvent(eventId)) {
+      // 飞书超时重试(15s/5min/1h/6h,最多 4 次):重复事件应答止重试,不重复注入。
+      this.accept()
+      this.sendJson(res, 200, {})
+      return
+    }
+    try {
+      await this.pushMessage(parsed.message)
+    } catch (error) {
+      this.log.warn('[FeishuCallbackServer] push failed', error)
+      this.reject(res, 500, 'DELIVERY_FAILED')
+      return
+    }
+    // 注入成功后才记 id:首投失败(500)的重试不会被误判为重复而吞掉。
+    this.rememberEventId(eventId)
+    this.accept()
+    this.sendJson(res, 200, {})
+  }
+
+  /**
+   * 事件幂等去重(只查不记):命中返回 true。惰性清理过期项;无事件 id 不去重。
+   * 记录在注入成功后(rememberEventId)—— 首投失败的重试不会被误判为重复而吞掉。
+   */
+  private isDuplicateEvent(eventId: string | undefined): boolean {
+    if (!eventId) return false
+    const now = Date.now()
+    for (const [key, expiresAt] of this.seenEventIds) {
+      if (expiresAt <= now) this.seenEventIds.delete(key)
+    }
+    return this.seenEventIds.has(eventId)
+  }
+
+  /** 注入成功后记录事件 id(10 分钟过期窗口)。 */
+  private rememberEventId(eventId: string | undefined): void {
+    if (!eventId) return
+    this.seenEventIds.set(eventId, Date.now() + EVENT_DEDUP_TTL_MS)
+  }
+
+  private reject(res: ServerResponse, status: number, code: string): void {
+    this.rejected += 1
+    this.lastError = code
+    this.sendJson(res, status, { error: code })
+  }
+
+  private accept(): void {
+    this.accepted += 1
+    this.lastAcceptedAt = Date.now()
+    this.lastError = undefined
+  }
+
+  private sendJson(res: ServerResponse, status: number, body: unknown): void {
+    if (res.headersSent || res.writableEnded || res.destroyed) return
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+    res.end(JSON.stringify(body))
+  }
+}

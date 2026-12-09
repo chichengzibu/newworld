@@ -6,6 +6,8 @@
  * 发消息: https://api.sgroup.qq.com/v2/users/{openid}/messages
  * 配置: IMConfigStore['im-qq'].appId / appSecret
  * 注:msg.to 为目标用户 openid;个人 QQ 无官方 API,本通道面向官方机器人。
+ * inc-36:msg.to 以 'group:' 前缀标识群聊目标(见 QQGatewayReceiver 入站映射),
+ * 走 /v2/groups/{group_openid}/messages;无前缀走单聊 /v2/users/{openid}/messages。
  */
 
 import { LogManager } from '../core/LogManager'
@@ -18,6 +20,9 @@ import type {
   Disposable,
   ChannelHealth,
 } from '../contracts/types'
+
+/** 群聊目标前缀 —— send 依此把回复路由到群聊端点（无前缀 = 单聊，语义不变） */
+export const QQ_GROUP_TARGET_PREFIX = 'group:'
 
 export class QQChannel implements Channel {
   public readonly id: string
@@ -37,7 +42,13 @@ export class QQChannel implements Channel {
     if (!config?.enabled) throw new Error('QQChannel: 通道未启用或未配置')
     const token = await this.getAccessToken()
     if (!token) throw new Error('QQChannel: access_token 获取失败')
-    const res = await fetch(`https://api.sgroup.qq.com/v2/users/${msg.to}/messages`, {
+    // inc-36:群聊目标以 'group:' 前缀标识，群发与单发是两个不同的 openapi 端点
+    const isGroup = msg.to.startsWith(QQ_GROUP_TARGET_PREFIX)
+    const target = isGroup ? msg.to.slice(QQ_GROUP_TARGET_PREFIX.length) : msg.to
+    const url = isGroup
+      ? `https://api.sgroup.qq.com/v2/groups/${target}/messages`
+      : `https://api.sgroup.qq.com/v2/users/${target}/messages`
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
