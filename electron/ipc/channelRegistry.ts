@@ -24,6 +24,7 @@ import type { MetricsExportFile } from '../insight/MetricsExport'
 import type { RunAnomaliesResult, RunTrendsResult } from '../insight/RunTrends'
 import type { RunBreakdownResult } from '../insight/RunBreakdown'
 import type { BudgetForecastResult } from '../insight/BudgetForecast'
+import type { RoutingEvidenceResult } from '../insight/RoutingEvidence'
 import type { TrendAlertsView, TrendAlertThresholds } from '../insight/TrendAlerts'
 import type { UserProfileStats } from '../hermes/UserProfile'
 
@@ -37,6 +38,7 @@ export const insightChannels = {
   agentRunsAnomalies: 'insight:agent-runs:anomalies',
   agentRunsBreakdown: 'insight:agent-runs:breakdown',
   budgetForecast: 'insight:agent-runs:budget-forecast',
+  routingEvidence: 'insight:agent-runs:routing-evidence',
   export: 'insight:export',
   attribution: 'insight:agent-runs:attribution',
   userProfile: 'insight:agent-runs:user-profile',
@@ -91,6 +93,10 @@ export interface InsightChannelSchemas {
   budgetForecast: {
     request: { days?: number }
     response: BudgetForecastResult
+  }
+  routingEvidence: {
+    request: { days?: number }
+    response: RoutingEvidenceResult
   }
   export: {
     request: { format?: 'json' | 'csv'; days?: number }

@@ -370,6 +370,7 @@ export const IpcChannels = {
   INSIGHT_AGENT_RUNS_ANOMALIES: 'insight:agent-runs:anomalies',
   INSIGHT_AGENT_RUNS_BREAKDOWN: 'insight:agent-runs:breakdown',
   INSIGHT_AGENT_RUNS_BUDGET_FORECAST: 'insight:agent-runs:budget-forecast',
+  INSIGHT_AGENT_RUNS_ROUTING_EVIDENCE: 'insight:agent-runs:routing-evidence',
   INSIGHT_EXPORT: 'insight:export',
   INSIGHT_AGENT_RUNS_ATTRIBUTION: 'insight:agent-runs:attribution',
   INSIGHT_AGENT_RUNS_USER_PROFILE: 'insight:agent-runs:user-profile',

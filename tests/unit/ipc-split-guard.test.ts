@@ -228,16 +228,16 @@ describe('IpcServer 拆分完整性', () => {
       expect(all.has(c), `${c} 不该再留在 IpcServer`).toBe(false)
     }
 
-    // insight 域 13 个（P1-9 观测看板追加 trends / anomalies / export；P1 失败归因追加 attribution；
+    // insight 域 14 个（P1-9 观测看板追加 trends / anomalies / export；P1 失败归因追加 attribution；
     // P1-9 趋势告警追加 alerts:view / alerts:config；P1-9 多维下钻追加 agent-runs:breakdown；
-    // P1-6 预算预测追加 agent-runs:budget-forecast）
+    // P1-6 预算预测追加 agent-runs:budget-forecast；inc-88 路由证据追加 agent-runs:routing-evidence）
     const insightCh = channelsIn(readFileSync(join(ipcDir, 'insight.ts'), 'utf8'))
-    expect(insightCh.length, 'insight 域应有 13 个 channel').toBe(13)
+    expect(insightCh.length, 'insight 域应有 14 个 channel').toBe(14)
     for (const c of [
       'insight:setPricing', 'insight:getPricing', 'insight:cost:today', 'insight:agent-runs',
       'insight:agent-runs:trends', 'insight:agent-runs:breakdown', 'insight:agent-runs:anomalies', 'insight:export',
       'insight:agent-runs:attribution', 'insight:alerts:view', 'insight:alerts:config',
-      'insight:agent-runs:budget-forecast',
+      'insight:agent-runs:budget-forecast', 'insight:agent-runs:routing-evidence',
     ]) {
       expect(insightCh, `insight 域缺少 ${c}`).toContain(c)
     }
@@ -279,7 +279,7 @@ describe('IpcServer 拆分完整性', () => {
    * 这四个域原来都散落在非相邻位置（insight 2 处、nova 3 处、channel 2 处），
    * 批量搬迁最容易漏。
    */
-  it('第三轮四域 channel 数守恒（sandbox4 / insight13 / nova6 / channel7+5）', () => {
+  it('第三轮四域 channel 数守恒（sandbox4 / insight14 / nova6 / channel7+5）', () => {
     const expectCount: Record<string, number> = {
       // channel.ts 在第七轮把 permission:*（IM 用户授权，5 个）并了进来，
       // 所以是 7 + 5 = 12。不是回归，是有意的归档。
@@ -287,7 +287,8 @@ describe('IpcServer 拆分完整性', () => {
       // 用户画像 v2 可见性追加 agent-runs:user-profile 后是 10 + 1 = 11，
       // P1-9 多维下钻追加 agent-runs:breakdown 后是 11 + 1 = 12。
       // P1-6 预算预测追加 agent-runs:budget-forecast 后是 12 + 1 = 13。
-      'sandbox.ts': 4, 'insight.ts': 13, 'nova.ts': 6, 'channel.ts': 12,
+      // inc-88 路由证据追加 agent-runs:routing-evidence 后是 13 + 1 = 14。
+      'sandbox.ts': 4, 'insight.ts': 14, 'nova.ts': 6, 'channel.ts': 12,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const src = readFileSync(join(ipcDir, file), 'utf8')

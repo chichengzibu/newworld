@@ -182,6 +182,7 @@ export class AgentDispatchCoordinator {
         conversationId,
         messageId: placeholderId,
         provider: mp?.type,
+        providerId,
         model: modelId,
       });
     } catch (e) {

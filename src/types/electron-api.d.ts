@@ -582,6 +582,38 @@ export interface BudgetForecastResultView {
   limitations: string[]
 }
 
+/** 【inc-88】路由证据条目(与 insight/RoutingEvidence 的 RoutingEvidenceEntry 同构) */
+export interface RoutingEvidenceEntryView {
+  /** Provider config id (same key space as routing candidates; not provider type) */
+  providerId: string
+  samples: number
+  successes: number
+  failures: number
+  /** successes / samples, rounded to 4 decimals */
+  successRate: number
+  /** Avg per-run duration (ms, includes tool execution and approvals); null when no valid durations */
+  avgDurationMs: number | null
+  /** Runs with known pricing among samples */
+  pricedRuns: number
+  /** Avg cost per run (USD); null when no priced samples */
+  avgCostUsd: number | null
+  confidence: 'low' | 'medium' | 'high'
+}
+
+/** 【inc-88】路由证据结果(与 insight/RoutingEvidence 的 RoutingEvidenceResult 同构) */
+export interface RoutingEvidenceResultView {
+  days: number
+  windowStart: number
+  windowEnd: number
+  /** Sample threshold; providers below this threshold produce no entries */
+  minSamples: number
+  entries: RoutingEvidenceEntryView[]
+  attributedRuns: number
+  excludedRuns: number
+  unattributedRuns: number
+  limitations: string[]
+}
+
 export interface MetricsExportResult {
   format: 'json' | 'csv'
   filename: string
@@ -866,6 +898,8 @@ export interface NWElectronAPI {
     agentRunsBreakdown: (payload?: { dimension?: string; days?: number; top?: number }) => Promise<IpcResponse<RunBreakdownResultView>>
     /** 【P1-6】Budget forecast: per-model cost/token evidence aggregated from ledger samples (display only, not used for selection) */
     agentRunsBudgetForecast: (payload?: { days?: number }) => Promise<IpcResponse<BudgetForecastResultView>>
+    /** 【inc-88】路由证据:按 provider 配置 id 聚合账本终态 run 证据(v1 仅数据层,不参与选型) */
+    agentRunsRoutingEvidence: (payload?: { days?: number }) => Promise<IpcResponse<RoutingEvidenceResultView>>
     /** 【P1-9】指标导出：JSON 快照或 CSV 明细 */
     exportMetrics: (payload?: { format?: 'json' | 'csv'; days?: number }) => Promise<IpcResponse<MetricsExportResult>>
     /** 【P1】失败归因：失败 run 的规则化主归因类别（相关性证据） */

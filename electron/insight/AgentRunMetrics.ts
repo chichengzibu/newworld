@@ -30,6 +30,7 @@ import { buildMetricsExport, EXPORT_TREND_DAYS, type MetricsExportFile } from '.
 import { attributeFailures, type FailureAttributionResult } from './FailureAttribution'
 import { buildRunBreakdown, type RunBreakdownResult } from './RunBreakdown'
 import { buildBudgetForecast, type BudgetForecastResult } from './BudgetForecast'
+import { buildRoutingEvidence, type RoutingEvidenceResult } from './RoutingEvidence'
 import { categoryOf } from './toolCategories'
 
 const SCHEMA_VERSION = 1
@@ -62,6 +63,8 @@ export interface AgentRunRecord {
   conversationId: string
   messageId?: string
   provider?: string
+  /** provider 配置 id(与模型路由候选同键空间,非 provider 类型;inc-88 起记录) */
+  providerId?: string
   model?: string
   startedAt: number
   endedAt?: number
@@ -90,6 +93,7 @@ export interface AgentRunStartInput {
   conversationId: string
   messageId?: string
   provider?: string
+  providerId?: string
   model?: string
 }
 
@@ -108,6 +112,7 @@ export interface AgentRunCompletion {
   status: Exclude<AgentRunStatus, 'unknown'>
   endedAt?: number
   provider?: string
+  providerId?: string
   model?: string
   iterations?: number
   toolCalls?: AgentRunToolCallResult[]
@@ -329,6 +334,7 @@ function normalizeStoredRecord(value: unknown): AgentRunRecord | null {
     conversationId,
     ...(cleanLabel(value.messageId, 160) ? { messageId: cleanLabel(value.messageId, 160) } : {}),
     ...(cleanLabel(value.provider, 120) ? { provider: cleanLabel(value.provider, 120) } : {}),
+    ...(cleanLabel(value.providerId, 160) ? { providerId: cleanLabel(value.providerId, 160) } : {}),
     ...(cleanLabel(value.model, 160) ? { model: cleanLabel(value.model, 160) } : {}),
     startedAt,
     ...(endedAt !== undefined && endedAt > 0 ? { endedAt } : {}),
@@ -384,6 +390,7 @@ export class AgentRunMetrics {
       conversationId: cleanLabel(input.conversationId, 160),
       ...(cleanLabel(input.messageId, 160) ? { messageId: cleanLabel(input.messageId, 160) } : {}),
       ...(cleanLabel(input.provider, 120) ? { provider: cleanLabel(input.provider, 120) } : {}),
+      ...(cleanLabel(input.providerId, 160) ? { providerId: cleanLabel(input.providerId, 160) } : {}),
       ...(cleanLabel(input.model, 160) ? { model: cleanLabel(input.model, 160) } : {}),
       startedAt,
       status: 'unknown',
@@ -429,6 +436,7 @@ export class AgentRunMetrics {
     record.durationMs = endedAt - record.startedAt
     record.status = completion.status
     if (cleanLabel(completion.provider, 120)) record.provider = cleanLabel(completion.provider, 120)
+    if (cleanLabel(completion.providerId, 160)) record.providerId = cleanLabel(completion.providerId, 160)
     if (cleanLabel(completion.model, 160)) record.model = cleanLabel(completion.model, 160)
     record.iterations = clampCount(completion.iterations)
     record.toolCallCount = toolAggregate.callCount
@@ -498,6 +506,11 @@ export class AgentRunMetrics {
   /** P1-6 预算预测：按模型聚合账本样本的每 run 成本/token 证据（纯函数实现见 BudgetForecast；仅展示，不参与选型）。 */
   public getBudgetForecast(options: { days?: unknown; now?: unknown } = {}): BudgetForecastResult {
     return buildBudgetForecast(this.runs, options)
+  }
+
+  /** inc-88 路由证据：按 provider 配置 id 聚合账本终态 run 的成功率/时长/成本证据（纯函数实现见 RoutingEvidence；v1 仅数据层，不参与选型）。 */
+  public getRoutingEvidence(options: { days?: unknown; now?: unknown } = {}): RoutingEvidenceResult {
+    return buildRoutingEvidence(this.runs, options)
   }
 
   private summarize(runs: AgentRunRecord[]): AgentRunMetricsSummary {

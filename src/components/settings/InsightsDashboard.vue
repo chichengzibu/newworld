@@ -17,6 +17,7 @@ import type {
   FailureAttributionResult,
   RunBreakdownResultView,
   RunTrendsResult,
+  RoutingEvidenceResultView,
   TrendAlertThresholdsView,
   TrendAlertsView,
   UserProfileStatsView,
@@ -117,6 +118,11 @@ const breakdownDimension = ref<string>('model')
 const forecast = ref<BudgetForecastResultView | null>(null)
 const loadingForecast = ref(true)
 const forecastFailed = ref(false)
+
+/** 【inc-88 路由证据】按 provider 配置 id 的终态 run 证据聚合;失败/样本不足时如实标注 */
+const evidence = ref<RoutingEvidenceResultView | null>(null)
+const loadingEvidence = ref(true)
+const evidenceFailed = ref(false)
 
 // 视图变化(加载/配置保存/开关切换)时同步编辑草稿
 watch(alerts, (view) => {
@@ -348,6 +354,28 @@ async function refreshForecast(): Promise<void> {
   }
 }
 
+/** 【inc-88 路由证据】拉取按 provider 的终态 run 证据;窗口与趋势一致(14 天) */
+async function refreshEvidence(): Promise<void> {
+  loadingEvidence.value = true
+  try {
+    const result = await window.electronAPI?.insight?.agentRunsRoutingEvidence?.({ days: 14 })
+    if (result?.success) {
+      evidence.value = result.data ?? null
+      evidenceFailed.value = false
+    } else {
+      evidence.value = null
+      evidenceFailed.value = true
+      if (result) console.warn('[Insights] 路由证据加载失败:', result.error)
+    }
+  } catch (error) {
+    evidence.value = null
+    evidenceFailed.value = true
+    console.warn('[Insights] 路由证据加载异常:', error)
+  } finally {
+    loadingEvidence.value = false
+  }
+}
+
 async function refreshAttribution(): Promise<void> {
   loadingAttribution.value = true
   try {
@@ -514,6 +542,7 @@ function refreshAll(): void {
   void refreshTrends()
   void refreshBreakdown()
   void refreshForecast()
+  void refreshEvidence()
   void refreshAnomalies()
   void refreshAttribution()
   void refreshAlerts()
@@ -757,6 +786,48 @@ onMounted(refreshAll)
           样本口径：定价已知 {{ forecast.pricedRuns }} 次（另有未定价 {{ forecast.unpricedRuns }} 次、无模型归属 {{ forecast.unattributedRuns }} 次）。
         </p>
         <p v-for="note in forecast.limitations" :key="note" class="insights-note insights-note--dim">
+          {{ note }}
+        </p>
+      </template>
+    </div>
+
+    <div class="insights-section">
+      <div class="insights-section__header">
+        <span>路由证据</span>
+      </div>
+      <div v-if="loadingEvidence" class="insights-empty">加载中…</div>
+      <div v-else-if="evidenceFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div v-else-if="!evidence || evidence.entries.length === 0" class="insights-empty">
+        最近 {{ evidence?.days ?? 14 }} 天暂无带 provider 归属的终态 run，无法给出证据（旧账本 run 未记录 provider 配置 id）
+      </div>
+      <template v-else>
+        <div class="insights-breakdown">
+          <div class="insights-breakdown__row insights-breakdown__row--head insights-breakdown__row--evidence">
+            <span class="insights-breakdown__key">Provider</span>
+            <span>样本</span>
+            <span>成功/失败</span>
+            <span>成功率</span>
+            <span>平均耗时</span>
+            <span>平均成本</span>
+            <span>置信度</span>
+          </div>
+          <div v-for="entry in evidence.entries" :key="entry.providerId" class="insights-breakdown__row insights-breakdown__row--evidence">
+            <span class="insights-breakdown__key" :title="entry.providerId">{{ entry.providerId }}</span>
+            <span>{{ entry.samples }}</span>
+            <span>{{ entry.successes }}/{{ entry.failures }}</span>
+            <span>{{ fmtPct(entry.successRate) }}</span>
+            <span>{{ entry.avgDurationMs === null ? '—' : fmtMs(entry.avgDurationMs) }}</span>
+            <span>{{ entry.avgCostUsd === null ? '—' : fmtMoney(entry.avgCostUsd) }}</span>
+            <span>{{ confidenceLabel(entry.confidence) }}</span>
+          </div>
+        </div>
+        <p v-if="evidence.excludedRuns > 0" class="insights-note insights-note--dim">
+          有 {{ evidence.excludedRuns }} 次来自样本不足（低于 {{ evidence.minSamples }} 次）的 provider 运行，未产出证据条目。
+        </p>
+        <p class="insights-note insights-note--dim">
+          样本口径：终态带 provider 归属 {{ evidence.attributedRuns }} 次（另有 {{ evidence.unattributedRuns }} 次无 provider 归属，多为旧账本 run）。
+        </p>
+        <p v-for="note in evidence.limitations" :key="note" class="insights-note insights-note--dim">
           {{ note }}
         </p>
       </template>
@@ -1440,6 +1511,11 @@ onMounted(refreshAll)
 /* 【P1-6 预算预测】6 列网格:模型/样本/平均成本/p95 成本/平均 token/置信度 */
 .insights-breakdown__row--forecast {
   grid-template-columns: minmax(0, 1.6fr) repeat(5, minmax(0, 1fr));
+}
+
+/* 【inc-88 路由证据】7 列网格:provider/样本/成功失败/成功率/平均耗时/平均成本/置信度 */
+.insights-breakdown__row--evidence {
+  grid-template-columns: minmax(0, 1.6fr) repeat(6, minmax(0, 1fr));
 }
 
 .insights-breakdown__key {

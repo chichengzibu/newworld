@@ -158,6 +158,21 @@ export function registerInsightIpc(ctx: IpcContext): void {
     });
 
     /**
+     * 【inc-88 路由证据 v1】按 provider 配置 id 聚合账本终态 run 的成功率/时长/成本证据：
+     * 与趋势/预算预测同窗口口径；样本低于门槛的 provider 不产出条目，排除计数如实上报；
+     * v1 仅数据层证据，不参与模型选型。
+     */
+    ipcMain.handle(insightChannels.routingEvidence, async (_, payload?: { days?: number }) => {
+      try {
+        const { AgentRunMetrics } = await import('../insight/AgentRunMetrics');
+        return { success: true, data: AgentRunMetrics.getInstance().getRoutingEvidence(payload ?? {}) };
+      } catch (error) {
+        ctx.log.error('insight:agent-runs:routing-evidence 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    /**
      * 【P1-9 观测看板】异常下钻：failed / cancelled / incomplete / unpriced / all，
      * 有界列表（最新在前）；total 为不受 limit 截断的命中总数。
      */

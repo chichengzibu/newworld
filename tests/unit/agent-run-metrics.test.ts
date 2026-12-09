@@ -256,4 +256,80 @@ describe('AgentRunMetrics', () => {
     expect(metrics.getPersistenceHealth()?.status).toBe('protected')
     expect(fs.readFileSync(storePath)).toEqual(before)
   })
+
+  it('记录 provider 配置 id（inc-88）:启动写入、完成可覆盖、无配置 id 时不带该字段', () => {
+    const metrics = AgentRunMetrics.getInstance()
+    const a = metrics.start({
+      runId: 'run-pid-a',
+      source: 'ui',
+      conversationId: 'conv-1',
+      provider: 'openai',
+      providerId: 'p-config-1',
+      model: 'gpt-4o-mini',
+    })
+    metrics.finish(a, { status: 'success', endedAt: a.startedAt + 100 })
+
+    const b = metrics.start({
+      runId: 'run-pid-b',
+      source: 'ui',
+      conversationId: 'conv-1',
+      provider: 'openai',
+      providerId: 'p-config-1',
+      model: 'gpt-4o-mini',
+    })
+    metrics.finish(b, { status: 'failed', endedAt: b.startedAt + 100, providerId: 'p-config-2' })
+
+    const c = metrics.start({
+      runId: 'run-pid-c',
+      source: 'ui',
+      conversationId: 'conv-2',
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+    })
+    metrics.finish(c, { status: 'success', endedAt: c.startedAt + 100 })
+
+    const recent = metrics.getReport().recent
+    expect(recent.find((run) => run.runId === 'run-pid-a')?.providerId).toBe('p-config-1')
+    expect(recent.find((run) => run.runId === 'run-pid-b')?.providerId).toBe('p-config-2')
+    expect('providerId' in (recent.find((run) => run.runId === 'run-pid-c') ?? {})).toBe(false)
+  })
+
+  it('getRoutingEvidence 委托纯函数:按 providerId 聚合,无配置 id 的 run 如实计为无归属', () => {
+    const metrics = AgentRunMetrics.getInstance()
+    for (let i = 0; i < 5; i += 1) {
+      const handle = metrics.start({
+        runId: `run-ev-${i}`,
+        source: 'ui',
+        conversationId: 'conv-1',
+        provider: 'openai',
+        providerId: 'p-config-1',
+        model: 'gpt-4o-mini',
+      })
+      metrics.finish(handle, {
+        status: i < 4 ? 'success' : 'failed',
+        endedAt: handle.startedAt + 1000,
+      })
+    }
+    const orphan = metrics.start({
+      runId: 'run-ev-orphan',
+      source: 'ui',
+      conversationId: 'conv-2',
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+    })
+    metrics.finish(orphan, { status: 'success', endedAt: orphan.startedAt + 1000 })
+
+    const result = metrics.getRoutingEvidence()
+    expect(result.entries).toHaveLength(1)
+    expect(result.entries[0]).toMatchObject({
+      providerId: 'p-config-1',
+      samples: 5,
+      successes: 4,
+      failures: 1,
+      successRate: 0.8,
+      avgDurationMs: 1000,
+    })
+    expect(result.attributedRuns).toBe(5)
+    expect(result.unattributedRuns).toBe(1)
+  })
 })

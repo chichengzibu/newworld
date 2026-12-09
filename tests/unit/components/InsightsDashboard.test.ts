@@ -191,6 +191,24 @@ function makeProfileView(statsOverrides: Record<string, unknown> = {}) {
   }
 }
 
+function makeEvidenceView(overrides: Record<string, unknown> = {}) {
+  return {
+    days: 14,
+    windowStart: 0,
+    windowEnd: 0,
+    minSamples: 5,
+    entries: [
+      { providerId: 'p-deepseek', samples: 8, successes: 7, failures: 1, successRate: 0.875, avgDurationMs: 42000, pricedRuns: 8, avgCostUsd: 0.02, confidence: 'low' },
+      { providerId: 'p-ollama', samples: 5, successes: 4, failures: 1, successRate: 0.8, avgDurationMs: null, pricedRuns: 0, avgCostUsd: null, confidence: 'low' },
+    ],
+    attributedRuns: 13,
+    excludedRuns: 2,
+    unattributedRuns: 3,
+    limitations: ['证据样本仅覆盖窗口内带 providerId 归属的终态 run;cancelled/unknown 与无 providerId 的旧账本 run 不计入'],
+    ...overrides,
+  }
+}
+
 function installApi(insightOverrides: Record<string, unknown> = {}) {
   const insight = {
     agentRunsTrends: vi.fn().mockResolvedValue({ success: true, data: makeTrends() }),
@@ -578,6 +596,34 @@ describe('InsightsDashboard', () => {
     const profileSection = wrapper.findAll('.insights-section').find((s) => s.text().includes('用户画像'))
     expect(profileSection).toBeTruthy()
     expect(profileSection!.text()).toContain('加载失败')
+    expect(wrapper.text()).toContain('2026-12-08')
+  })
+
+  it('渲染路由证据区:成功率、耗时与成本口径如实', async () => {
+    const insight = installApi({
+      agentRunsRoutingEvidence: vi.fn().mockResolvedValue({ success: true, data: makeEvidenceView() }),
+    })
+    const wrapper = await mountDashboard()
+    expect(insight.agentRunsRoutingEvidence).toHaveBeenCalledWith({ days: 14 })
+    const section = wrapper.findAll('.insights-section').find((s) => s.text().includes('路由证据'))
+    expect(section).toBeTruthy()
+    expect(section!.text()).toContain('p-deepseek')
+    expect(section!.text()).toContain('87.5%')
+    expect(section!.text()).toContain('42.0s')
+    expect(section!.text()).toContain('$0.0200')
+    expect(section!.text()).toContain('7/1')
+    expect(section!.text()).toContain('终态带 provider 归属 13 次')
+    expect(section!.text()).toContain('不计入')
+  })
+
+  it('路由证据加载失败只影响该区块', async () => {
+    installApi({
+      agentRunsRoutingEvidence: vi.fn().mockResolvedValue({ success: false, error: 'boom' }),
+    })
+    const wrapper = await mountDashboard()
+    const section = wrapper.findAll('.insights-section').find((s) => s.text().includes('路由证据'))
+    expect(section).toBeTruthy()
+    expect(section!.text()).toContain('加载失败')
     expect(wrapper.text()).toContain('2026-12-08')
   })
 })

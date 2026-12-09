@@ -16,10 +16,10 @@ const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf
 const insightSrc = readFileSync(join(root, 'electron/ipc/insight.ts'), 'utf8')
 
 describe('IPC channel registry(insight 域 v1)', () => {
-  it('通道值唯一、共 13 个且都在 insight: 前缀下', () => {
+  it('通道值唯一、共 14 个且都在 insight: 前缀下', () => {
     const values = Object.values(insightChannels)
     expect(new Set(values).size).toBe(values.length)
-    expect(values).toHaveLength(13)
+    expect(values).toHaveLength(14)
     expect(values.every((channel) => channel.startsWith('insight:'))).toBe(true)
   })
 

@@ -58,6 +58,10 @@ export const insight = {
     agentRunsBudgetForecast: (payload?: { days?: number }): Promise<IpcResponse<any>> =>
       ipcRenderer.invoke(IpcChannels.INSIGHT_AGENT_RUNS_BUDGET_FORECAST, payload ?? {}),
 
+    /** 【inc-88】路由证据：按 provider 配置 id 聚合账本终态 run 的成功率/时长/成本证据（v1 仅数据层，不参与选型） */
+    agentRunsRoutingEvidence: (payload?: { days?: number }): Promise<IpcResponse<any>> =>
+      ipcRenderer.invoke(IpcChannels.INSIGHT_AGENT_RUNS_ROUTING_EVIDENCE, payload ?? {}),
+
     /** 【P1-9】指标导出：JSON 快照或 CSV 明细，渲染层触发下载 */
     exportMetrics: (payload?: { format?: 'json' | 'csv'; days?: number }): Promise<IpcResponse<any>> =>
       ipcRenderer.invoke(IpcChannels.INSIGHT_EXPORT, payload ?? {}),
