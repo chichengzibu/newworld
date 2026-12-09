@@ -71,6 +71,14 @@
               <el-tag size="small" type="info">{{ r.category }}</el-tag>
             </div>
             <p class="registry-desc">{{ r.description }}</p>
+            <!-- inc-82: 来源与签名可见 —— 作者 + 签名包徽标;
+                 title 由原生 span 承载(与 SkillCard 徽标同一修正:el-tag 不透传 attr)。 -->
+            <div class="registry-author">
+              <span v-if="r.author">{{ '作者' }}: {{ r.author }}</span>
+              <span class="registry-sig" :title="'每个 zip 由作者 Ed25519 私钥签名;应用安装前强制验签,验签失败拒绝安装。'">
+                <el-tag size="small" type="success" effect="plain">{{ '签名包' }}</el-tag>
+              </span>
+            </div>
             <div class="registry-tags">
               <el-tag v-for="t in r.tags" :key="t" size="small" effect="plain">{{ t }}</el-tag>
             </div>
@@ -237,6 +245,18 @@ async function installFromRegistry(entry: any): Promise<void> {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+.registry-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-tertiary);
+  margin: 0 0 8px;
+}
+.registry-sig {
+  display: inline-flex;
+  flex-shrink: 0;
 }
 .registry-tags {
   display: flex;

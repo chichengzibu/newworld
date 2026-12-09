@@ -57,6 +57,20 @@ export interface SkillQuality {
   checkedAt: number
 }
 
+/** 【inc-82】安全扫描单项发现(SkillSecurityScan 启发式规则集) */
+export interface SkillSecurityFinding {
+  code: string
+  severity: 'danger' | 'warn'
+  message: string
+}
+
+/** 【inc-82】技能安全扫描结果;旧数据可能缺失 */
+export interface SkillSecurityScan {
+  findings: SkillSecurityFinding[]
+  hasDanger: boolean
+  hasWarn: boolean
+}
+
 export interface SkillSummary {
   id: string
   name: string
@@ -68,6 +82,10 @@ export interface SkillSummary {
   fileSize?: number
   /** 【inc-79】结构健康检查(SkillDraftValidator 已安装技能宽松口径);旧数据可能缺失 */
   quality?: SkillQuality
+  /** 【inc-82】安全扫描启发式结果(SkillSecurityScan);旧数据可能缺失 */
+  security?: SkillSecurityScan
+  /** 【inc-82】frontmatter allowed-tools 工具限制声明;undefined = 未声明 */
+  allowedTools?: string[]
 }
 
 export interface SkillHistoryEntry {

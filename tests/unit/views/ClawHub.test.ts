@@ -22,8 +22,8 @@ vi.mock('element-plus', () => ({ ElMessage: ElMessageMock }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: ElMessageMock }))
 
 const mockRegistry = [
-  { id: 'r1', name: '内部 PDF 工具', description: '公司专用的 PDF 处理', category: 'internal', tags: ['pdf'], version: '1.2.0', installedVersion: '1.0.0', hasUpdate: true },
-  { id: 'r2', name: '内部部署助手', description: '部署流水线相关', category: 'devops', tags: ['deploy'], version: '0.9.0', installedVersion: undefined, hasUpdate: false },
+  { id: 'r1', name: '内部 PDF 工具', description: '公司专用的 PDF 处理', category: 'internal', tags: ['pdf'], version: '1.2.0', author: '爱丽丝', installedVersion: '1.0.0', hasUpdate: true },
+  { id: 'r2', name: '内部部署助手', description: '部署流水线相关', category: 'devops', tags: ['deploy'], version: '0.9.0', author: '鲍勃', installedVersion: undefined, hasUpdate: false },
 ]
 
 ;(window as any).electronAPI = {
@@ -128,5 +128,20 @@ describe('M4-X 私有技能仓库页面', () => {
     const tip = String(hint.attributes('title') ?? '')
     expect(tip).toContain('NW_CLAWHUB_REGISTRY')
     expect(tip).toContain('NW_CLAWHUB_PUBKEY')
+  })
+
+  it('卡片显示来源与签名包徽标(inc-82)', async () => {
+    const w = await mountView()
+    const btn = w.findAll('button').find((b: any) => b.text().includes('连接仓库'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('爱丽丝')
+    expect(w.text()).toContain('签名包')
+    const sig = w.find('.registry-sig')
+    expect(sig.exists()).toBe(true)
+    const title = sig.attributes('title') ?? ''
+    expect(title).toContain('Ed25519')
+    expect(title).toContain('验签')
   })
 })

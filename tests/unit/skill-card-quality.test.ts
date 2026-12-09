@@ -34,9 +34,9 @@ const baseSkill = {
   successRate: null,
 }
 
-function mountCard(quality?: unknown) {
+function mountCard(quality?: unknown, extra?: Record<string, unknown>) {
   return mount(SkillCard, {
-    props: { skill: { ...baseSkill, quality } },
+    props: { skill: { ...baseSkill, quality, ...extra } },
     global: {
       stubs: {
         'el-icon': { template: '<i><slot /></i>' },
@@ -91,5 +91,55 @@ describe('SkillCard 结构健康检查徽标 (inc-79)', () => {
     const title = tag.attributes('title') ?? ''
     expect(title).toContain('技能文档为空')
     expect(title).toContain('缺少触发信号')
+  })
+})
+
+describe('SkillCard 安全扫描与权限预览 (inc-82)', () => {
+  it('renders no security or permission badges when data is absent', () => {
+    const wrapper = mountCard(undefined)
+    expect(wrapper.text()).not.toContain('安全')
+    expect(wrapper.text()).not.toContain('工具受限')
+  })
+
+  it('warn-only findings → 「安全提示」warning badge, title lists all findings', () => {
+    const wrapper = mountCard(undefined, {
+      security: {
+        findings: [
+          { code: 'encoded-exec', severity: 'warn', message: '检测到编码/混淆执行模式' },
+          { code: 'diskless-downloader', severity: 'warn', message: '检测到系统自带下载原语' },
+        ],
+        hasDanger: false,
+        hasWarn: true,
+      },
+    })
+    const tag = wrapper.find('.quality-tag')
+    expect(tag.exists()).toBe(true)
+    expect(tag.text()).toContain('安全提示')
+    const title = tag.attributes('title') ?? ''
+    expect(title).toContain('检测到编码/混淆执行模式')
+    expect(title).toContain('检测到系统自带下载原语')
+  })
+
+  it('danger findings → 「安全风险」danger badge', () => {
+    const wrapper = mountCard(undefined, {
+      security: {
+        findings: [{ code: 'shell-pipe-exec', severity: 'danger', message: '检测到网络脚本管道执行' }],
+        hasDanger: true,
+        hasWarn: false,
+      },
+    })
+    const tag = wrapper.find('.quality-tag')
+    expect(tag.text()).toContain('安全风险')
+    expect(tag.attributes('title') ?? '').toContain('检测到网络脚本管道执行')
+  })
+
+  it('allowed-tools declaration → 「工具受限」badge, title lists tool names', () => {
+    const wrapper = mountCard(undefined, { allowedTools: ['Read', 'Bash'] })
+    const tag = wrapper.find('.quality-tag')
+    expect(tag.exists()).toBe(true)
+    expect(tag.text()).toContain('工具受限')
+    const title = tag.attributes('title') ?? ''
+    expect(title).toContain('Read')
+    expect(title).toContain('Bash')
   })
 })

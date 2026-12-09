@@ -17,6 +17,7 @@ import { ConfigStore } from '../core/ConfigStore';
 import { ModelManager } from '../models/ModelManager';
 import { SkillManager } from './SkillManager';
 import { validateInstalledSkill, type DraftValidationResult } from './SkillDraftValidator';
+import { scanSkillSecurity, type SecurityScanResult } from './SkillSecurityScan';
 import { StartupRecoveryLedger } from '../core/StartupRecovery';
 import {
   extractArchiveEntry,
@@ -38,6 +39,8 @@ export interface SkillDefinition {
   triggerKeywords: string[];
   operationSteps: string[];
   fullInstructions: string;
+  /** 【inc-82】frontmatter allowed-tools 工具限制声明;undefined = 未声明 */
+  allowedTools?: string[];
 }
 
 /**
@@ -83,6 +86,13 @@ export interface SkillState {
    * skills:list 透传后由技能卡渲染「结构缺陷 / 结构提示」徽标。
    */
   quality?: DraftValidationResult;
+  /**
+   * 【inc-82】安全扫描 —— SkillSecurityScan 启发式规则集结果。
+   * loadSkill 处计算,覆盖全部导入路径;技能卡渲染「安全风险/安全提示」徽标。
+   */
+  security?: SecurityScanResult;
+  /** 【inc-82】frontmatter allowed-tools 工具限制声明(权限预览);undefined = 未声明 */
+  allowedTools?: string[];
 }
 
 /**
@@ -300,12 +310,12 @@ export class SkillLoader {
   /**
    * 预览一个目录里有什么技能(不加载)—— 给"添加目录"界面用。
    */
-  public previewDirectory(dir: string): { exists: boolean; path: string; skills: Array<{ id: string; name?: string; description?: string; quality?: DraftValidationResult }> } {
+  public previewDirectory(dir: string): { exists: boolean; path: string; skills: Array<{ id: string; name?: string; description?: string; quality?: DraftValidationResult; security?: SecurityScanResult; allowedTools?: string[] }> } {
     const resolved = path.resolve(dir.trim())
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
       return { exists: false, path: resolved, skills: [] }
     }
-    const skills: Array<{ id: string; name?: string; description?: string; quality?: DraftValidationResult }> = []
+    const skills: Array<{ id: string; name?: string; description?: string; quality?: DraftValidationResult; security?: SecurityScanResult; allowedTools?: string[] }> = []
     try {
       for (const dirent of fs.readdirSync(resolved, { withFileTypes: true })) {
         if (!dirent.isDirectory()) continue
@@ -317,7 +327,7 @@ export class SkillLoader {
           const parsed = this.parseSkillMd(dirent.name, raw)
           if (parsed) {
             // 【inc-81】目录预览同样附带结构健康检查 —— 用户确认添加前就能看到质量信号
-            skills.push({ id: dirent.name, name: parsed.name, description: parsed.description, quality: validateInstalledSkill(raw) })
+            skills.push({ id: dirent.name, name: parsed.name, description: parsed.description, quality: validateInstalledSkill(raw), security: scanSkillSecurity(raw), ...(parsed.allowedTools ? { allowedTools: parsed.allowedTools } : {}) })
           }
           break
         }
@@ -376,6 +386,8 @@ export class SkillLoader {
       const skill = this.parseSkillMd(skillDir, content);
       // 【inc-79】结构健康检查:fail-soft —— 验证结果只附着到技能条目,不影响加载与触发
       const quality = validateInstalledSkill(content);
+      // 【inc-82】安全扫描:同 fail-soft —— 结果只附着到条目,徽标由 UI 层渲染
+      const security = scanSkillSecurity(content);
 
       if (skill) {
         /**
@@ -412,6 +424,8 @@ export class SkillLoader {
           // 【M3-D】记来源目录 —— 删除技能时要知道删哪个,界面也要显示来源
           sourceDir: baseDir ?? this.skillsDir,
           quality,
+          security,
+          ...(skill.allowedTools ? { allowedTools: skill.allowedTools } : {}),
         });
 
         this.log.info('[SkillLoader] 加载技能成功', { id: skill.id, name: skill.name, fileSize });
@@ -433,6 +447,7 @@ export class SkillLoader {
       let name = skillId;
       let description = '';
       let whenToUse = '';
+      let allowedTools: string[] | undefined;
       const triggerKeywords: string[] = [];
       const operationSteps: string[] = [];
 
@@ -441,6 +456,8 @@ export class SkillLoader {
         description = fm.description || '';
         // 【M4-A】frontmatter 的 when_to_use 是权威触发信号
         whenToUse = fm.whenToUse || '';
+        // 【inc-82】allowed-tools 此前解析后被丢弃(死解析),现在随 SkillDefinition 保留,供权限预览
+        allowedTools = fm.allowedTools;
         body = fm.body;
       }
 
@@ -518,7 +535,8 @@ export class SkillLoader {
         whenToUse: whenToUse.trim(),
         triggerKeywords,
         operationSteps,
-        fullInstructions
+        fullInstructions,
+        ...(allowedTools && allowedTools.length > 0 ? { allowedTools } : {}),
       };
     } catch (error) {
       this.log.error('[SkillLoader] 解析 skill.md 失败', { skillId, error });

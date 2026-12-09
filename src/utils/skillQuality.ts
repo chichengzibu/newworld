@@ -28,3 +28,23 @@ export function describeSkillQualityIssues(quality: SkillQualityLike | undefined
     .filter(i => Boolean(i) && (i.message || i.code))
   return issues.map(i => i.message || i.code || '').join('；')
 }
+
+export interface SecurityFindingLike {
+  code?: string
+  message?: string
+}
+
+export interface SecurityScanLike {
+  findings?: SecurityFindingLike[]
+}
+
+/**
+ * inc-82: 把安全扫描发现拼成一行(全角分号分隔);
+ * 没有发现时返回空串 —— 调用方以「空串 = 不渲染/不提示」为准。
+ * 单项缺 message 时回落 code;message 与 code 都缺的项跳过(防御 IPC 旧数据)。
+ */
+export function describeSecurityIssues(scan: SecurityScanLike | undefined | null): string {
+  if (!scan) return ''
+  const findings = (scan.findings ?? []).filter(f => Boolean(f) && (f.message || f.code))
+  return findings.map(f => f.message || f.code || '').join('；')
+}

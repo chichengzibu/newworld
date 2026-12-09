@@ -17,6 +17,18 @@
               {{ hasQualityErrors ? '结构缺陷' : '结构提示' }}
             </el-tag>
           </span>
+          <!-- inc-82: 安全扫描徽标 —— danger = 安全风险,warn-only = 安全提示;
+               title 由原生 span 承载(inc-81 同一修正:el-tag 不透传 attr)。 -->
+          <span v-if="securityFindings.length > 0" class="quality-tag" :title="securityIssueText">
+            <el-tag size="small" :type="hasSecurityDanger ? 'danger' : 'warning'">
+              <el-icon><Warning /></el-icon>
+              {{ hasSecurityDanger ? '安全风险' : '安全提示' }}
+            </el-tag>
+          </span>
+          <!-- inc-82: 权限预览 —— 技能声明了 allowed-tools 时显示「工具受限」徽标,title 列出工具名 -->
+          <span v-if="allowedToolsText" class="quality-tag" :title="allowedToolsText">
+            <el-tag size="small" effect="plain">{{ '工具受限' }}</el-tag>
+          </span>
         </div>
         <div class="skill-actions">
           <el-button
@@ -94,6 +106,14 @@ interface SkillProps {
       errors: Array<{ code: string; message: string }>;
       warnings: Array<{ code: string; message: string }>;
     };
+    /** 【inc-82】安全扫描(SkillSecurityScan 启发式规则集);undefined = 无数据不渲染徽标 */
+    security?: {
+      findings: Array<{ code: string; severity: 'danger' | 'warn'; message: string }>;
+      hasDanger: boolean;
+      hasWarn: boolean;
+    };
+    /** 【inc-82】frontmatter allowed-tools 工具限制声明;undefined/空 = 未声明,不渲染 */
+    allowedTools?: string[];
   };
 }
 
@@ -133,6 +153,17 @@ const qualityIssues = computed(() => {
 const hasQualityErrors = computed(() => Boolean(props.skill.quality && !props.skill.quality.valid));
 
 const qualityIssueText = computed(() => qualityIssues.value.map(i => i.message).join('；'));
+
+// inc-82: 安全扫描徽标数据 —— danger = 安全风险(红),仅 warn = 安全提示(黄)
+const securityFindings = computed(() => props.skill.security?.findings ?? []);
+const hasSecurityDanger = computed(() => securityFindings.value.some(f => f.severity === 'danger'));
+const securityIssueText = computed(() => securityFindings.value.map(f => f.message || f.code).join('；'));
+
+// inc-82: 权限预览 —— allowed-tools 声明进 title,不占额外布局
+const allowedToolsText = computed(() => {
+  const tools = props.skill.allowedTools;
+  return tools && tools.length > 0 ? '本技能声明了工具限制(allowed-tools): ' + tools.join('、') : '';
+});
 
 const handleToggle = (value: boolean) => {
   isEnabled.value = value;

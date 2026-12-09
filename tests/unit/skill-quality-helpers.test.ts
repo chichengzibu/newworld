@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { describeSkillQualityIssues } from '../../src/utils/skillQuality'
+import { describeSkillQualityIssues, describeSecurityIssues } from '../../src/utils/skillQuality'
 
 describe('describeSkillQualityIssues (inc-81 共享格式化)', () => {
   it('quality 缺失时返回空串', () => {
@@ -25,5 +25,30 @@ describe('describeSkillQualityIssues (inc-81 共享格式化)', () => {
       warnings: [{ code: 'no-name' }, { code: '' }, undefined as unknown as { code?: string }],
     })
     expect(text).toBe('no-name')
+  })
+})
+
+describe('describeSecurityIssues (inc-82 共享格式化)', () => {
+  it('scan 缺失或无发现时返回空串', () => {
+    expect(describeSecurityIssues(undefined)).toBe('')
+    expect(describeSecurityIssues(null)).toBe('')
+    expect(describeSecurityIssues({ findings: [] })).toBe('')
+  })
+
+  it('findings 的 message 全角分号拼接', () => {
+    const text = describeSecurityIssues({
+      findings: [
+        { code: 'shell-pipe-exec', message: '检测到网络脚本管道执行' },
+        { code: 'encoded-exec', message: '检测到编码执行' },
+      ],
+    })
+    expect(text).toBe('检测到网络脚本管道执行；检测到编码执行')
+  })
+
+  it('缺 message 回落 code,两者都缺的项跳过', () => {
+    const text = describeSecurityIssues({
+      findings: [{ code: 'credential-access' }, { code: '' }, undefined as unknown as { code?: string }],
+    })
+    expect(text).toBe('credential-access')
   })
 })
