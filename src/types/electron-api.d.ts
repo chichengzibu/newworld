@@ -583,6 +583,7 @@ export type TrendAlertRuleId =
   | 'p95-slow'
   | 'error-spike'
   | 'cost-burn'
+  | 'forecast-cost-high'
 
 export type TrendAlertSeverity = 'critical' | 'warning'
 
@@ -609,6 +610,7 @@ export interface TrendAlertThresholdsView {
   p95: { minSamples: number; thresholdMs: number }
   spike: { minSamplesPerWindow: number; spikePercentPoints: number }
   cost: { minKnownRuns: number; thresholdUsd: number }
+  forecast: { minSamples: number; thresholdUsd: number }
 }
 
 export interface TrendAlertsView {

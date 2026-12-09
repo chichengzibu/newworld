@@ -53,7 +53,7 @@ const LIST_RUNS_LIMIT = 500
 const DEFAULT_INTERVAL_MS = 60_000
 
 const VIEW_LIMITATIONS: readonly string[] = [
-  '本地规则告警:评估窗口固定(24h/突增 12h),阈值可自定义(见视图 thresholds)',
+  '本地规则告警:评估窗口固定(24h/突增 12h/单次成本预测 14 天),阈值可自定义(见视图 thresholds)',
   '只覆盖账本可观测的信号:窗口外或样本不足的劣化不会触发(见抑制清单)',
   '没有告警不等于没有问题:本模块不能替代完整可观测平台',
 ]
@@ -227,6 +227,7 @@ export class TrendAlertMonitor {
         p95: { ...th.p95 },
         spike: { ...th.spike },
         cost: { ...th.cost },
+        forecast: { ...th.forecast },
       },
     }
   }

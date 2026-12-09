@@ -99,6 +99,7 @@ function makeAlertsView(overrides: Record<string, unknown> = {}) {
       { id: 'p95-slow', title: 'p95 时长超标', description: '最近 24h 成功 run 的 p95 时长超过阈值', severity: 'warning', enabled: true, lastFiredAt: null },
       { id: 'error-spike', title: '失败率突增', description: '最近 12h 失败率比前 12h 明显上升', severity: 'warning', enabled: false, lastFiredAt: null },
       { id: 'cost-burn', title: '成本烧穿', description: '最近 24h 已知成本累计超过阈值', severity: 'warning', enabled: true, lastFiredAt: null },
+      { id: 'forecast-cost-high', title: '单次成本过高', description: '模型按 run 平均成本超过阈值(14 天预测窗口口径,需达到最小样本数)', severity: 'warning', enabled: true, lastFiredAt: null },
     ],
     recentAlerts: [
       {
@@ -123,9 +124,10 @@ function makeAlertsView(overrides: Record<string, unknown> = {}) {
       p95: { minSamples: 5, thresholdMs: 300000 },
       spike: { minSamplesPerWindow: 8, spikePercentPoints: 25 },
       cost: { minKnownRuns: 3, thresholdUsd: 10 },
+      forecast: { minSamples: 10, thresholdUsd: 0.5 },
     },
     limitations: [
-      '本地规则告警:评估窗口固定(24h/突增 12h),阈值可自定义(见视图 thresholds)',
+      '本地规则告警:评估窗口固定(24h/突增 12h/单次成本预测 14 天),阈值可自定义(见视图 thresholds)',
       '只覆盖账本可观测的信号:窗口外或样本不足的劣化不会触发(见抑制清单)',
       '没有告警不等于没有问题:本模块不能替代完整可观测平台',
     ],
@@ -374,11 +376,13 @@ describe('InsightsDashboard', () => {
     expect(block.text()).toContain('保存阈值')
     expect(block.text()).toContain('评估窗口固定')
     const inputs = wrapper.findAll('.insights-alerts__threshold-grid input')
-    expect(inputs).toHaveLength(9)
-    // 回显默认阈值:p95 300000ms 显示为 300 秒,成本 10 美元
+    expect(inputs).toHaveLength(11)
+    // 回显默认阈值:p95 300000ms 显示为 300 秒,成本 10 美元,单次成本 10 样本/0.5 美元
     expect((inputs[0].element as HTMLInputElement).value).toBe('3')
     expect((inputs[4].element as HTMLInputElement).value).toBe('300')
     expect((inputs[8].element as HTMLInputElement).value).toBe('10')
+    expect((inputs[9].element as HTMLInputElement).value).toBe('10')
+    expect((inputs[10].element as HTMLInputElement).value).toBe('0.5')
   })
 
   it('编辑阈值后保存走 alertsConfig 全量提交(p95 秒换毫秒)', async () => {
@@ -395,6 +399,7 @@ describe('InsightsDashboard', () => {
         p95: { minSamples: 5, thresholdMs: 45000 },
         spike: { minSamplesPerWindow: 8, spikePercentPoints: 25 },
         cost: { minKnownRuns: 3, thresholdUsd: 10 },
+        forecast: { minSamples: 10, thresholdUsd: 0.5 },
       },
     })
   })
@@ -420,7 +425,7 @@ describe('InsightsDashboard', () => {
     })
     const wrapper = await mountDashboard()
     const ruleRows = wrapper.findAll('.insights-alerts__rule')
-    expect(ruleRows).toHaveLength(5)
+    expect(ruleRows).toHaveLength(6)
     await ruleRows[2].find('.el-switch-stub').trigger('click')
     await flushPromises()
     expect(insight.alertsConfig).toHaveBeenCalledWith({ ruleId: 'p95-slow', enabled: false })

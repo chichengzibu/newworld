@@ -5,7 +5,7 @@
  * DEFAULT_SAMPLE_GATE 对齐、p95 最近秩与下钻同算法、排序确定性、days 钳制。
  */
 import { describe, expect, it } from 'vitest'
-import { buildBudgetForecast, MIN_FORECAST_SAMPLES } from '../../electron/insight/BudgetForecast'
+import { buildBudgetForecast, forecastRunIdsForKeys, MIN_FORECAST_SAMPLES } from '../../electron/insight/BudgetForecast'
 import { trendWindowStart } from '../../electron/insight/RunTrends'
 import type { AgentRunRecord } from '../../electron/insight/AgentRunMetrics'
 
@@ -160,5 +160,36 @@ describe('buildBudgetForecast', () => {
     ]
     const keys = buildBudgetForecast(runs, { now: NOW }).entries.map((entry) => entry.key)
     expect(keys).toEqual(['ollama/aa-model', 'ollama/bb-model', 'ollama/zz-model'])
+  })
+})
+
+describe('forecastRunIdsForKeys', () => {
+  it('返回匹配键的已定价终态 runId,最新在前、有界 20 条', () => {
+    const runs = Array.from({ length: 25 }, (_, i) =>
+      pricedRun(NOW - (i + 1) * 60_000, { runId: `r-${i}` }),
+    )
+    const ids = forecastRunIdsForKeys(runs, ['ollama/qwen3.5:9b'], { now: NOW })
+    expect(ids).toHaveLength(20)
+    expect(ids[0]).toBe('r-0') // i=0 距今最近,最新在前
+    expect(ids[19]).toBe('r-19')
+    expect(ids).not.toContain('r-24') // 最旧的 5 条被有界裁掉
+  })
+
+  it('排除未定价、cancelled、窗口外、无归属与不匹配键的 run', () => {
+    const runs = [
+      pricedRun(NOW - 1000, { runId: 'ok-1' }),
+      pricedRun(NOW - 2000, { runId: 'other-key', model: 'other-model' }), // ollama/other-model 不匹配
+      pricedRun(NOW - 3000, { runId: 'unpriced', costStatus: 'unpriced' }),
+      pricedRun(NOW - 4000, { runId: 'cancelled', status: 'cancelled' }),
+      pricedRun(NOW - 20 * 24 * 3600_000, { runId: 'out-of-window' }), // 超 14 天窗口
+      makeRun({ startedAt: NOW - 5000, runId: 'no-model' }), // 无模型归属
+    ]
+    expect(forecastRunIdsForKeys(runs, ['ollama/qwen3.5:9b'], { now: NOW })).toEqual(['ok-1'])
+  })
+
+  it('无 provider 的裸模型键同口径匹配;空键集合返回空', () => {
+    const runs = [pricedRun(NOW - 1000, { runId: 'bare', provider: '' })]
+    expect(forecastRunIdsForKeys(runs, ['qwen3.5:9b'], { now: NOW })).toEqual(['bare'])
+    expect(forecastRunIdsForKeys(runs, [], { now: NOW })).toEqual([])
   })
 })

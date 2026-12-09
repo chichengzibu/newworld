@@ -177,3 +177,29 @@ export function buildBudgetForecast(
     limitations: FORECAST_LIMITATIONS,
   }
 }
+
+/**
+ * 取窗口内、指定模型键的已定价终态 runId(最新在前,有界 20 条)。
+ * 与 buildBudgetForecast 的样本资格同口径(窗口/终态/模型归属/定价已知),
+ * 供告警事件携带可下钻的 runId;键集合应来自预测条目(已过样本门槛)。
+ */
+export function forecastRunIdsForKeys(
+  runs: readonly AgentRunRecord[],
+  keys: readonly string[],
+  options: { days?: unknown; now?: unknown } = {},
+): string[] {
+  if (keys.length === 0) return []
+  const wanted = new Set(keys)
+  const days = clampDays(options.days)
+  const now = positiveTime(options.now, Date.now())
+  const windowStart = trendWindowStart(now, days)
+  const matched = runs.filter((run) => {
+    if (run.startedAt < windowStart || run.startedAt > now) return false
+    if (run.status !== 'success' && run.status !== 'failed') return false
+    if (run.costStatus !== 'known') return false
+    const key = modelKeyOf(run)
+    return key !== null && wanted.has(key)
+  })
+  matched.sort((a, b) => b.startedAt - a.startedAt)
+  return matched.slice(0, 20).map((run) => run.runId)
+}

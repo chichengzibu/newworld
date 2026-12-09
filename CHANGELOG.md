@@ -462,6 +462,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:新增 budget-forecast 8 例(空账本/样本资格/模型键口径/窗口与 days 钳制/门槛排除/置信度分档/avg-p95-token 计算/排序确定性),IPC 契约守卫 5 例通过;ESLint / 主进程 tsc / vue-tsc 全绿;全量 398 文件 4710 passed / 0 failed / 31 skipped(约 416 秒),构建通过;通道数守卫同步 12→13;冒烟 32/0(298 IPC handler,+1 budget-forecast 通道)。
 
+- **单次成本告警(inc-73)**:P1-6「预算预测告警联动」落地 —— 趋势告警新增第六条规则 `forecast-cost-high`(单次成本过高):与预算预测同口径(14 天预测窗口/样本资格/模型键),模型样本达到规则最小样本数(默认 ≥10)且平均每次 run 成本超过阈值(默认 $0.5)时触发 warning;多模型超标合并为一条告警并列出前三,事件携带超标模型最新 20 条可下钻 runId(新增 `forecastRunIdsForKeys` 与预测样本资格同口径);样本不足/无条目/未超阈如实抑制带计数;阈值随 v2 归一化夹取(minSamples ∈ [1,1000]、thresholdUsd ∈ [$0.01,$100000])。监控视图 thresholds 与 limitations 文案同步;看板阈值区新增两字段(共 11 个),规则列表数据驱动自动纳入。与 cost-burn(24h 累计事后告警)互补为「结构性单次成本」的先行信号,仍不参与模型选型。
+
+- 验证:新增 trend-alert 7 例(触发/条目达标低于规则门槛/无条目/未超阈/多模型合并与 runId 有界/自定义阈值/阈值归一化)与 forecastRunIdsForKeys 3 例(排序与 20 条上界/资格过滤/裸模型键与空集合);monitor 视图形状 6 规则、看板组件测试同步(11 个阈值输入/全量 payload/6 规则行);ESLint / 主进程 tsc / vue-tsc 全绿;全量 398 文件 4720 passed / 0 failed / 31 skipped(约 423 秒),构建通过;冒烟 32/0(298 IPC handler,本增量无新增通道)。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。

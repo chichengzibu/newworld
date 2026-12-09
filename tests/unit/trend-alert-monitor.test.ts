@@ -206,10 +206,10 @@ describe('TrendAlertMonitor', () => {
     expect(view.recentAlerts).toHaveLength(0)
   })
 
-  it('视图形状:5 条规则、限制说明与冷却分钟', async () => {
+  it('视图形状:6 条规则、限制说明与冷却分钟', async () => {
     const h = createHarness('shape')
     const view = await h.monitor.evaluateNow()
-    expect(view.rules).toHaveLength(5)
+    expect(view.rules).toHaveLength(6)
     expect(
       view.rules.every((rule) => rule.id && rule.title && rule.description && rule.severity),
     ).toBe(true)

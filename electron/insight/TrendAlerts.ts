@@ -8,12 +8,13 @@
  * 【设计边界】
  * - 纯函数核心:输入是账本记录(最新在前)+ 时间 + 设置,输出是触发的
  *   告警与「为什么没触发」的如实清单;不做 I/O、不碰 Electron API。
- * - 五条内置规则(连续失败 / 成功率过低 / p95 超标 / 失败率突增 / 成本
- *   烧穿),评估窗口为固定默认;阈值 v2 起支持自定义(归一化校验 + UI 编辑)。
+ * - 六条内置规则(连续失败 / 成功率过低 / p95 超标 / 失败率突增 / 成本
+ *   烧穿 / 单次成本过高),评估窗口为固定默认;阈值 v2 起支持自定义(归一化校验 + UI 编辑)。
  * - 样本门槛与看板同口径:比率类规则只统计终态样本(success/failed/
  *   cancelled),样本不足如实抑制并给出计数,不拿小样本冒充趋势。
- * - 新鲜度:所有窗口基于最近 24h(突增规则用两个 12h 窗口);太老的
- *   历史劣化不告警——那是看板趋势图的职责,不是告警的。
+ * - 新鲜度:窗口基于最近 24h(突增规则用两个 12h 窗口;单次成本过高
+ *   规则用 14 天预测窗口,与预算预测同口径);太老的历史劣化不告警——
+ *   那是看板趋势图的职责,不是告警的。
  * - 冷却:同一规则触发后默认 60 分钟内不再重复触发(持久化 lastFiredAt),
  *   避免每次评估都刷屏。
  *
@@ -22,6 +23,7 @@
  * 问题」,抑制清单会如实列出每条规则未触发的原因。
  */
 import type { AgentRunRecord } from './AgentRunMetrics'
+import { buildBudgetForecast, forecastRunIdsForKeys } from './BudgetForecast'
 
 export type TrendAlertRuleId =
   | 'consecutive-failures'
@@ -29,6 +31,7 @@ export type TrendAlertRuleId =
   | 'p95-slow'
   | 'error-spike'
   | 'cost-burn'
+  | 'forecast-cost-high'
 
 export type TrendAlertSeverity = 'critical' | 'warning'
 
@@ -70,6 +73,12 @@ export const TREND_ALERT_RULES: readonly TrendAlertRuleDef[] = [
     severity: 'warning',
     description: '最近 24h 已知成本累计超过阈值(未定价 run 不计入但如实注明)',
   },
+  {
+    id: 'forecast-cost-high',
+    title: '单次成本过高',
+    severity: 'warning',
+    description: '模型按 run 平均成本超过阈值(14 天预测窗口口径,需达到最小样本数)',
+  },
 ]
 
 export const TREND_ALERT_IDS: readonly TrendAlertRuleId[] = TREND_ALERT_RULES.map(rule => rule.id)
@@ -85,6 +94,7 @@ export const TREND_ALERT_DEFAULTS = {
   p95: { minSamples: 5, thresholdMs: 5 * 60 * 1000 },
   spike: { windowMs: 12 * 60 * 60 * 1000, minSamplesPerWindow: 8, spikePercentPoints: 25 },
   cost: { minKnownRuns: 3, thresholdUsd: 10 },
+  forecast: { minSamples: 10, thresholdUsd: 0.5 },
 } as const
 
 /**
@@ -103,6 +113,8 @@ export interface TrendAlertThresholds {
   spike: { minSamplesPerWindow: number; spikePercentPoints: number }
   /** 成本烧穿:最小已知成本 run 数 + 累计成本超过该美元数触发 */
   cost: { minKnownRuns: number; thresholdUsd: number }
+  /** 单次成本过高:模型最小样本数 + 每 run 平均成本超过该美元数触发 */
+  forecast: { minSamples: number; thresholdUsd: number }
 }
 
 export interface TrendAlertEvent {
@@ -199,6 +211,7 @@ function defaultSettings(): TrendAlertRuleSettings {
       'p95-slow': true,
       'error-spike': true,
       'cost-burn': true,
+      'forecast-cost-high': true,
     },
     notificationsEnabled: true,
     cooldownMs: TREND_ALERT_DEFAULTS.cooldownMs,
@@ -226,6 +239,10 @@ export function defaultThresholds(): TrendAlertThresholds {
     cost: {
       minKnownRuns: TREND_ALERT_DEFAULTS.cost.minKnownRuns,
       thresholdUsd: TREND_ALERT_DEFAULTS.cost.thresholdUsd,
+    },
+    forecast: {
+      minSamples: TREND_ALERT_DEFAULTS.forecast.minSamples,
+      thresholdUsd: TREND_ALERT_DEFAULTS.forecast.thresholdUsd,
     },
   }
 }
@@ -279,6 +296,12 @@ export function normalizeThresholds(value: unknown): TrendAlertThresholds {
   )
   base.cost.thresholdUsd = clampThreshold(
     pick('cost', 'thresholdUsd'), base.cost.thresholdUsd, 0.01, 100000,
+  )
+  base.forecast.minSamples = clampThreshold(
+    pick('forecast', 'minSamples'), base.forecast.minSamples, 1, 1000, true,
+  )
+  base.forecast.thresholdUsd = clampThreshold(
+    pick('forecast', 'thresholdUsd'), base.forecast.thresholdUsd, 0.01, 100000,
   )
   return base
 }
@@ -521,35 +544,79 @@ export function evaluateTrendAlerts(
       continue
     }
 
-    // cost-burn
-    const { minKnownRuns, thresholdUsd } = thresholds.cost
-    const known = inWindow.filter(run => run.costStatus === 'known' && run.costUsd > 0)
-    const unpriced = inWindow.filter(run => run.costStatus === 'unpriced').length
-    if (known.length < minKnownRuns) {
-      suppressed.push({
-        ruleId: def.id,
-        reason: `已知成本样本 ${known.length}/${minKnownRuns},不足最小样本数`,
-      })
+    if (def.id === 'cost-burn') {
+      const { minKnownRuns, thresholdUsd } = thresholds.cost
+      const known = inWindow.filter(run => run.costStatus === 'known' && run.costUsd > 0)
+      const unpriced = inWindow.filter(run => run.costStatus === 'unpriced').length
+      if (known.length < minKnownRuns) {
+        suppressed.push({
+          ruleId: def.id,
+          reason: `已知成本样本 ${known.length}/${minKnownRuns},不足最小样本数`,
+        })
+        continue
+      }
+      const total = known.reduce((sum, run) => sum + run.costUsd, 0)
+      if (total >= thresholdUsd) {
+        const costly = [...known]
+          .sort((a, b) => b.costUsd - a.costUsd)
+          .slice(0, 20)
+          .map(run => run.runId)
+        const unpricedNote = unpriced > 0 ? `;另有 ${unpriced} 个未定价 run 未计入` : ''
+        fired.push(makeEvent(
+          def.id,
+          `最近 24h 已知成本累计 $${total.toFixed(4)},超过阈值 $${thresholdUsd}(样本 ${known.length})${unpricedNote}`,
+          costly,
+          { totalCostUsd: Math.round(total * 10000) / 10000, thresholdUsd, knownRuns: known.length, unpricedRuns: unpriced },
+        ))
+      } else {
+        suppressed.push({
+          ruleId: def.id,
+          reason: `已知成本 $${total.toFixed(4)},不超过阈值 $${thresholdUsd}`,
+        })
+      }
       continue
     }
-    const total = known.reduce((sum, run) => sum + run.costUsd, 0)
-    if (total >= thresholdUsd) {
-      const costly = [...known]
-        .sort((a, b) => b.costUsd - a.costUsd)
-        .slice(0, 20)
-        .map(run => run.runId)
-      const unpricedNote = unpriced > 0 ? `;另有 ${unpriced} 个未定价 run 未计入` : ''
+
+    // forecast-cost-high:与预算预测同口径(14 天窗口/样本资格/模型键),
+    // 盯「结构性单次成本」——平均每次 run 就超阈值的模型,提前于累计烧穿给出信号。
+    {
+      const { minSamples, thresholdUsd: forecastThresholdUsd } = thresholds.forecast
+      const forecast = buildBudgetForecast(runs, { now })
+      const eligible = forecast.entries.filter(entry => entry.samples >= minSamples)
+      if (eligible.length === 0) {
+        suppressed.push({
+          ruleId: def.id,
+          reason: `近 ${forecast.days} 天预测样本 ≥ ${minSamples} 的模型为 0(达标模型条目 ${forecast.entries.length} 个)`,
+        })
+        continue
+      }
+      const violations = eligible.filter(entry => entry.avgCostUsd > forecastThresholdUsd)
+      if (violations.length === 0) {
+        const top = eligible.reduce((best, entry) => (entry.avgCostUsd > best.avgCostUsd ? entry : best), eligible[0])
+        suppressed.push({
+          ruleId: def.id,
+          reason: `最高模型平均每次 run $${top.avgCostUsd.toFixed(4)},不超过阈值 $${forecastThresholdUsd}`,
+        })
+        continue
+      }
+      const worst = [...violations].sort((a, b) => b.avgCostUsd - a.avgCostUsd)
+      const listed = worst.slice(0, 3)
+      const modelText = listed
+        .map(entry => `${entry.key} $${entry.avgCostUsd.toFixed(4)}(${entry.samples} 样本)`)
+        .join('、')
+      const message = violations.length > 1
+        ? `近 ${forecast.days} 天 ${violations.length} 个模型平均每次 run 成本超过阈值 $${forecastThresholdUsd}: ${modelText}${violations.length > listed.length ? ' 等' : ''}`
+        : `近 ${forecast.days} 天 ${listed[0].key} 平均每次 run $${listed[0].avgCostUsd.toFixed(4)}(${listed[0].samples} 样本),超过阈值 $${forecastThresholdUsd}`
       fired.push(makeEvent(
         def.id,
-        `最近 24h 已知成本累计 $${total.toFixed(4)},超过阈值 $${thresholdUsd}(样本 ${known.length})${unpricedNote}`,
-        costly,
-        { totalCostUsd: Math.round(total * 10000) / 10000, thresholdUsd, knownRuns: known.length, unpricedRuns: unpriced },
+        message,
+        forecastRunIdsForKeys(runs, violations.map(entry => entry.key), { now }),
+        {
+          violatingModels: violations.length,
+          maxAvgCostUsd: Math.round(worst[0].avgCostUsd * 10000) / 10000,
+          thresholdUsd: forecastThresholdUsd,
+        },
       ))
-    } else {
-      suppressed.push({
-        ruleId: def.id,
-        reason: `已知成本 $${total.toFixed(4)},不超过阈值 $${thresholdUsd}`,
-      })
     }
   }
 

@@ -1,6 +1,6 @@
 /**
  * P1-9 观测趋势告警纯函数测试。
- * 盯的是诚实口径:五条规则各自的触发/抑制、样本门槛、冷却、禁用规则
+ * 盯的是诚实口径:六条规则各自的触发/抑制、样本门槛、冷却、禁用规则
  * 零条目、24h 新鲜度窗口、runId 有界与事件形状,以及设置的 fail-closed
  * 归一化。
  */
@@ -391,6 +391,7 @@ describe('normalizeTrendAlertSettings', () => {
       'p95-slow': true,
       'error-spike': true,
       'cost-burn': true,
+      'forecast-cost-high': true,
     })
     expect(settings.lastFiredAt).toEqual({})
   })
@@ -515,5 +516,99 @@ describe('自定义阈值 v2', () => {
     const { fired, suppressed } = evaluate([...current, ...previous], settings)
     expect(fired).toHaveLength(0)
     expect(suppressed[0].reason).toContain('未达突增阈值 60pp')
+  })
+})
+
+describe('evaluateTrendAlerts:单次成本过高', () => {
+  /** 窗口内同一模型的已定价 success run 批次(与预算预测样本资格同口径) */
+  function pricedRuns(model: string, count: number, costUsd: number): AgentRunRecord[] {
+    return Array.from({ length: count }, (_, i) =>
+      makeRun({
+        startedAt: NOW - 24 * HOUR - i * 60_000,
+        provider: 'openai',
+        model,
+        status: 'success',
+        costStatus: 'known',
+        costUsd,
+        totalTokens: 1000,
+      }),
+    )
+  }
+
+  it('样本达标且平均成本超阈值时触发,消息带真实数字', () => {
+    const runs = pricedRuns('gpt-heavy', 12, 0.6)
+    const { fired, suppressed } = evaluate(runs, only('forecast-cost-high'))
+    expect(fired).toHaveLength(1)
+    expect(fired[0].ruleId).toBe('forecast-cost-high')
+    expect(fired[0].severity).toBe('warning')
+    expect(fired[0].message).toContain('gpt-heavy')
+    expect(fired[0].message).toContain('$0.6000')
+    expect(fired[0].message).toContain('超过阈值 $0.5')
+    expect(fired[0].snapshot.violatingModels).toBe(1)
+    expect(fired[0].runIds).toHaveLength(12)
+    expect(suppressed).toHaveLength(0)
+  })
+
+  it('条目达标但低于规则最小样本数时如实抑制', () => {
+    // 5 个样本恰好达到预算预测条目门槛(MIN_FORECAST_SAMPLES),但低于规则默认 minSamples=10
+    const runs = pricedRuns('gpt-mid', 5, 2)
+    const { fired, suppressed } = evaluate(runs, only('forecast-cost-high'))
+    expect(fired).toHaveLength(0)
+    expect(suppressed).toHaveLength(1)
+    expect(suppressed[0].reason).toContain('预测样本 ≥ 10 的模型为 0')
+    expect(suppressed[0].reason).toContain('达标模型条目 1 个')
+  })
+
+  it('没有任何达标模型条目时抑制(无归属与未定价都不算样本)', () => {
+    const runs = [
+      makeRun({ startedAt: NOW - HOUR }),
+      makeRun({ startedAt: NOW - 2 * HOUR, provider: 'openai', model: 'gpt-unpriced', costStatus: 'unpriced', costUsd: 0, totalTokens: 500 }),
+    ]
+    const { fired, suppressed } = evaluate(runs, only('forecast-cost-high'))
+    expect(fired).toHaveLength(0)
+    expect(suppressed).toHaveLength(1)
+    expect(suppressed[0].reason).toContain('达标模型条目 0 个')
+  })
+
+  it('平均成本不超阈值时抑制并给出最高值', () => {
+    const runs = pricedRuns('gpt-cheap', 15, 0.1)
+    const { fired, suppressed } = evaluate(runs, only('forecast-cost-high'))
+    expect(fired).toHaveLength(0)
+    expect(suppressed[0].reason).toContain('最高模型平均每次 run $0.1000')
+    expect(suppressed[0].reason).toContain('不超过阈值 $0.5')
+  })
+
+  it('多模型超标时合并为一条告警并列出前三,runIds 有界', () => {
+    const runs = [
+      ...pricedRuns('model-a', 12, 0.6),
+      ...pricedRuns('model-b', 10, 0.8),
+      ...pricedRuns('model-c', 10, 0.9),
+    ]
+    const { fired } = evaluate(runs, only('forecast-cost-high'))
+    expect(fired).toHaveLength(1)
+    expect(fired[0].message).toContain('3 个模型')
+    expect(fired[0].message).toContain('model-c')
+    expect(fired[0].message).toContain('model-b')
+    expect(fired[0].message).toContain('model-a')
+    expect(fired[0].snapshot.violatingModels).toBe(3)
+    expect(fired[0].snapshot.maxAvgCostUsd).toBe(0.9)
+    // 32 个超标样本只带最新 20 个 runId
+    expect(fired[0].runIds).toHaveLength(20)
+  })
+
+  it('自定义阈值改变结果:门槛降到 5 样本/0.2 美元后小样本触发', () => {
+    const settings = only('forecast-cost-high')
+    settings.thresholds = normalizeThresholds({ forecast: { minSamples: 5, thresholdUsd: 0.2 } })
+    const runs = pricedRuns('gpt-light', 6, 0.3)
+    expect(evaluate(runs, settings).fired).toHaveLength(1)
+    // 对照:默认阈值 10 样本/0.5 美元不触发
+    expect(evaluate(runs, only('forecast-cost-high')).fired).toHaveLength(0)
+  })
+
+  it('阈值归一化:forecast 组越界夹取、非法回落默认', () => {
+    const t = normalizeThresholds({ forecast: { minSamples: 0, thresholdUsd: 'abc' } })
+    expect(t.forecast.minSamples).toBe(1)
+    expect(t.forecast.thresholdUsd).toBe(TREND_ALERT_DEFAULTS.forecast.thresholdUsd)
+    expect(defaultThresholds().forecast).toEqual({ minSamples: 10, thresholdUsd: 0.5 })
   })
 })

@@ -68,6 +68,8 @@ interface ThresholdForm {
   spikePercentPoints: number
   costMinKnownRuns: number
   costThresholdUsd: number
+  forecastMinSamples: number
+  forecastThresholdUsd: number
 }
 
 /** 视图阈值 → 编辑草稿(p95 毫秒换秒) */
@@ -82,6 +84,8 @@ function toThresholdForm(t: TrendAlertThresholdsView): ThresholdForm {
     spikePercentPoints: t.spike.spikePercentPoints,
     costMinKnownRuns: t.cost.minKnownRuns,
     costThresholdUsd: t.cost.thresholdUsd,
+    forecastMinSamples: t.forecast.minSamples,
+    forecastThresholdUsd: t.forecast.thresholdUsd,
   }
 }
 
@@ -457,6 +461,7 @@ function saveThresholds(): void {
         spikePercentPoints: f.spikePercentPoints,
       },
       cost: { minKnownRuns: f.costMinKnownRuns, thresholdUsd: f.costThresholdUsd },
+      forecast: { minSamples: f.forecastMinSamples, thresholdUsd: f.forecastThresholdUsd },
     },
   })
 }
@@ -944,8 +949,16 @@ onMounted(refreshAll)
               <span>成本阈值（$）</span>
               <el-input-number v-model="thresholdForm.costThresholdUsd" :min="0.01" :max="100000" :step="1" :precision="2" size="small" controls-position="right" />
             </label>
+            <label class="insights-alerts__threshold-field">
+              <span>单次成本 · 最小样本</span>
+              <el-input-number v-model="thresholdForm.forecastMinSamples" :min="1" :max="1000" :step="1" size="small" controls-position="right" />
+            </label>
+            <label class="insights-alerts__threshold-field">
+              <span>单次成本阈值（$）</span>
+              <el-input-number v-model="thresholdForm.forecastThresholdUsd" :min="0.01" :max="100000" :step="0.1" :precision="2" size="small" controls-position="right" />
+            </label>
           </div>
-          <p class="insights-note insights-note--dim">评估窗口固定（24h，突增规则双 12h 窗）；阈值越界会被夹回安全区间。</p>
+          <p class="insights-note insights-note--dim">评估窗口固定（24h，突增规则双 12h 窗，单次成本规则 14 天预测窗）；阈值越界会被夹回安全区间。</p>
         </div>
         <div v-if="alerts.suppressed.length > 0" class="insights-alerts__suppressed">
           <p
