@@ -7,11 +7,22 @@
     <div class="skill-content">
       <div class="skill-header">
         <h3 class="skill-name">{{ skill.name }}</h3>
-        <el-switch
-          v-model="isEnabled"
-          size="small"
-          @change="handleToggle"
-        />
+        <div class="skill-actions">
+          <el-button
+            size="small"
+            text
+            title="查看修订历史并追加修订"
+            @click="handleManage"
+          >
+            <el-icon><Clock /></el-icon>
+            版本
+          </el-button>
+          <el-switch
+            v-model="isEnabled"
+            size="small"
+            @change="handleToggle"
+          />
+        </div>
       </div>
       
       <p class="skill-description">{{ skill.description }}</p>
@@ -52,7 +63,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { View, CircleCheck, Document, Box } from '@element-plus/icons-vue';
+import { View, CircleCheck, Document, Box, Clock } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 
 interface SkillProps {
@@ -76,7 +87,7 @@ const formatFileSize = (bytes: number): string => {
 };
 
 const props = defineProps<SkillProps>();
-const emit = defineEmits(['toggle']);
+const emit = defineEmits(['toggle', 'manage']);
 
 const isEnabled = ref(props.skill.enabled);
 
@@ -99,6 +110,10 @@ const handleToggle = (value: boolean) => {
   isEnabled.value = value;
   emit('toggle', props.skill.id, value);
   ElMessage.success(value ? '技能已启用' : '技能已禁用');
+};
+
+const handleManage = () => {
+  emit('manage', props.skill.id);
 };
 </script>
 
@@ -150,6 +165,14 @@ const handleToggle = (value: boolean) => {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
+  gap: 12px;
+}
+
+.skill-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .skill-name {

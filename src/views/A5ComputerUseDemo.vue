@@ -31,6 +31,8 @@
       <h3>执行结果</h3>
       <p v-if="lastResult.ok">
         <strong>步数:</strong> {{ lastResult.result?.steps?.length }}<br>
+        <strong>执行模式:</strong> {{ lastResult.result?.dryRun ? 'dry-run（只记录）' : '真实执行' }}<br>
+        <strong>实际动作数:</strong> {{ lastResult.result?.executedActions }}<br>
         <strong>是否到 maxSteps 上限:</strong> {{ lastResult.result?.hitMaxSteps ? '是' : '否' }}<br>
         <strong>总时长:</strong> {{ lastResult.result?.totalDurationMs }}ms
       </p>
@@ -63,7 +65,7 @@ const maxSteps = ref(5)
 const autoExecute = ref(false)
 const isRunning = ref(false)
 const lastFrame = ref<{ dataUrl: string; width: number; height: number; byteSize: number } | null>(null)
-const lastResult = ref<{ ok: boolean; result?: { steps: Array<{ stepIndex: number; understanding: string; decision: { action: string; payload: unknown }; actionResult: { ok: boolean; executed: boolean; durationMs: number; note?: string; error?: string } }>; hitMaxSteps: boolean; totalDurationMs: number }; error?: string } | null>(null)
+const lastResult = ref<{ ok: boolean; result?: { steps: Array<{ stepIndex: number; understanding: string; decision: { action: string; payload: unknown }; actionResult: { ok: boolean; executed: boolean; durationMs: number; note?: string; error?: string } }>; hitMaxSteps: boolean; totalDurationMs: number; dryRun: boolean; executedActions: number }; error?: string } | null>(null)
 const steps = ref<Array<{ stepIndex: number; understanding: string; decision: { action: string; payload: unknown }; actionResult: { ok: boolean; executed: boolean; durationMs: number; note?: string; error?: string } }>>([])
 
 const canRun = computed(() => instruction.value.trim().length > 0)
@@ -71,7 +73,7 @@ const canRun = computed(() => instruction.value.trim().length > 0)
 async function runDemo() {
   isRunning.value = true
   try {
-    const result = await (window as unknown as { electronAPI: { demo: { runA5: (args: { instruction: string; maxSteps?: number; autoExecute?: boolean }) => Promise<{ success: boolean; data?: { ok: boolean; result?: { steps: Array<{ stepIndex: number; understanding: string; decision: { action: string; payload: unknown }; actionResult: { ok: boolean; executed: boolean; durationMs: number; note?: string; error?: string } }>; hitMaxSteps: boolean; totalDurationMs: number }; error?: string }; error?: string }> } } }).electronAPI.demo.runA5({ instruction: instruction.value, maxSteps: maxSteps.value, autoExecute: autoExecute.value })
+    const result = await (window as unknown as { electronAPI: { demo: { runA5: (args: { instruction: string; maxSteps?: number; autoExecute?: boolean }) => Promise<{ success: boolean; data?: { ok: boolean; result?: { steps: Array<{ stepIndex: number; understanding: string; decision: { action: string; payload: unknown }; actionResult: { ok: boolean; executed: boolean; durationMs: number; note?: string; error?: string } }>; hitMaxSteps: boolean; totalDurationMs: number; dryRun: boolean; executedActions: number }; error?: string }; error?: string }> } } }).electronAPI.demo.runA5({ instruction: instruction.value, maxSteps: maxSteps.value, autoExecute: autoExecute.value })
     if (result.success && result.data) {
       lastResult.value = result.data
     } else {

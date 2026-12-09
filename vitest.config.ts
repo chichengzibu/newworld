@@ -1,8 +1,49 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { precompileI18nPlugin, vueI18nRuntimeAlias } from './build/precompile-i18n'
 import { readAppVersion } from './build/app-version'
+
+const appContainerCacheRoot = fs.mkdtempSync(
+  path.join(os.tmpdir(), 'nw-vitest-appcontainer-cache-'),
+)
+process.env.NW_APPCONTAINER_CACHE ??= path.join(
+  appContainerCacheRoot,
+  'appcontainer-grants-v1.txt',
+)
+process.once('exit', () => {
+  // 【inc-24】隔离缓存消失前，把它的授权记录交给 runner 的孤儿回收器。
+  // 回收器是 cache-scoped 的（只删除 SID 记录在它能看到的那份缓存里的
+  // 死主 profile），所以只会清理本次测试运行创建的容器，绝不动默认缓存
+  // 里真实应用的残留。必须同步执行：'exit' 回调里没有任何异步能存活。
+  if (process.platform === 'win32') {
+    try {
+      const cachePath = process.env.NW_APPCONTAINER_CACHE
+      if (cachePath && fs.existsSync(cachePath)) {
+        const runner = fileURLToPath(new URL('./resources/win-job-runner.exe', import.meta.url))
+        if (fs.existsSync(runner)) {
+          execFileSync(runner, ['--cleanup-orphan-app-containers'], {
+            stdio: 'ignore',
+            timeout: 60_000,
+            windowsHide: true,
+            env: process.env,
+          })
+        }
+      }
+    } catch {
+      // Best effort: cache-scoped 回收器不运行时不会制造不可映射的 ACE。
+    }
+  }
+  try {
+    fs.rmSync(appContainerCacheRoot, { recursive: true, force: true })
+  } catch {
+    // Best effort: the OS temp cleaner will handle a stuck file.
+  }
+})
 
 // 本机环境下 vitest 入口与 runner 的 @vitest/runner 实例会分裂，导致
 // `import { describe } from 'vitest'` 注册不到 suite（裸 smoke 用例也复现）。
@@ -42,6 +83,14 @@ export default defineConfig({
     // 每个测试文件独立 mock 模块(避免共享 userData 路径污染)
     pool: 'forks',
     isolate: true,
+    // Windows AppContainer tests share a cross-process grant cache. Running
+    // several forks at once makes the queue exceed the 15s test timeout, so the
+    // default acceptance run stays single-worker on Windows. CI can still
+    // override NW_TEST_MAX_WORKERS where the heavy isolation tests are skipped.
+    maxWorkers: Number(
+      process.env.NW_TEST_MAX_WORKERS || (process.platform === 'win32' ? 1 : 6),
+    ),
+    minWorkers: 1,
     include: [
       'tests/unit/**/*.test.ts',
       'tests/integration/**/*.test.ts'

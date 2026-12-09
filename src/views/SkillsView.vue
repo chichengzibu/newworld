@@ -72,6 +72,7 @@
           :key="skill.id"
           :skill="skill"
           @toggle="handleToggleSkill"
+          @manage="openSkillEvolution"
         />
       </div>
       
@@ -690,21 +691,27 @@
         <el-button @click="showMergeDialog = false">关闭</el-button>
       </template>
     </el-dialog>
+
+    <SkillEvolutionDialog
+      v-model="showSkillEvolution"
+      :skill="evolutionSkill"
+      @changed="loadSkills"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { Upload, Download, MagicStick, Box, SuccessFilled, Plus, Refresh, Search } from '@element-plus/icons-vue';
-import { useRouter } from 'vue-router';
 import { ElMessage } from "element-plus/es/components/message/index"
 // #007 H1: 提案超时阈值 (30 分钟, 订单既定)
 const PROPOSAL_TIMEOUT_MS = 30 * 60 * 1000
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
-const router = useRouter();
 
 import SkillCard from '@/components/skills/SkillCard.vue';
 import SkillImportDialog from '@/components/skills/SkillImportDialog.vue';
+import SkillEvolutionDialog from '@/components/skills/SkillEvolutionDialog.vue';
+import { useSkillHub } from '@/composables/useSkillHub';
 
 interface Skill {
   id: string;
@@ -747,6 +754,8 @@ const showMergeDialog = ref(false);
 const mergeCandidates = ref<any[]>([]);
 const loadingDeduplicate = ref(false);
 const mergingIndex = ref<number | null>(null);
+const showSkillEvolution = ref(false);
+const evolutionSkill = ref<Skill | null>(null);
 
 const enabledCount = computed(() => {
   return skills.value.filter(s => s.enabled).length;
@@ -977,206 +986,15 @@ const runTrial = async (): Promise<void> => {
   }
 };
 
-// ══════════ 【M4-X】开源技能库 ══════════
-// 技能包从公开 GitHub 仓库下载(含 scripts/ 可执行脚本)——用户 2026-11-19 明确授权。
-// 执行仍走既有的 Bash 白名单 + 用户确认门,这里只是把包放进技能目录。
-const hubQuery = ref('');
-const hubItems = ref<any[]>([]);
-const hubIndex = ref<any>(null);
-const hubRefreshing = ref(false);
-const hubInstalling = ref('');
-const hubSearched = ref(false);
-const hubInstallError = ref('');
-let hubSearchTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** 【P1 生态入口】即时搜索(300ms 防抖) —— 此前只有回车/清除才触发, 用户不知道要按回车 */
-const onHubQueryInput = (): void => {
-  if (hubSearchTimer) clearTimeout(hubSearchTimer);
-  hubSearchTimer = setTimeout(() => { void searchHub(); }, 300);
-};
-
-/** 评分只在索引真实提供时返回数字; 两个内置源都没有评分 → null → UI 显示"暂无评分" */
-const hubRating = (item: any): number | null => {
-  const v = item?.rating ?? item?.stars;
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
-};
-
-/** 已安装判定: 已装技能的 id 可能是 slug 或 name(见 SkillHub.installedSkillKeys) */
-const isHubInstalled = (item: any): boolean => {
-  if (!item?.id) return false;
-  const slug = String(item.slug ?? '').toLowerCase();
-  const name = String(item.name ?? '').toLowerCase();
-  return skills.value.some(s => {
-    const id = String(s.id ?? '').toLowerCase();
-    const n = String(s.name ?? '').toLowerCase();
-    return id === slug || id === name || id === String(item.id).toLowerCase() || n === name;
-  });
-};
-
-/** 搜索开源技能库（索引是本地缓存的 → 断网也能搜） */
-const searchHub = async (): Promise<void> => {
-  hubSearched.value = true;
-  const q = hubQuery.value.trim();
-  hubInstallError.value = '';
-  try {
-    // 搜索要能看到"已安装"态(推荐则保持只推未装的) —— 让用户搜到时知道不用重复下
-    const res = await (window as any).electronAPI?.skills?.hubSearch?.({ q, limit: q ? 30 : 0, excludeInstalled: false });
-    if (res?.success) hubItems.value = res.data ?? [];
-  } catch (e) {
-    console.error('searchHub failed', e);
-  }
-};
-
-/** 无关键词时显示推荐（已装的不会重复推荐） */
-const loadHubRecommend = async (): Promise<void> => {
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubRecommend?.({ limit: 12 });
-    if (res?.success) {
-      hubItems.value = res.data?.items ?? [];
-      hubIndex.value = res.data?.index ?? null;
-      hubSearched.value = false;
-    }
-  } catch (e) {
-    console.error('loadHubRecommend failed', e);
-  }
-};
-
-/** 联网刷新索引 */
-const refreshHubIndex = async (): Promise<void> => {
-  hubRefreshing.value = true;
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubRefresh?.();
-    if (res?.success) {
-      hubIndex.value = res.data;
-      ElMessage.success(`索引已更新：${res.data?.count ?? 0} 条`);
-      await loadHubRecommend();
-    } else {
-      ElMessage.error(res?.error || '索引刷新失败（离线时不影响手动添加）');
-    }
-  } catch (e) {
-    console.error('refreshHubIndex failed', e);
-    ElMessage.error('索引刷新失败（离线时不影响手动添加）');
-  } finally {
-    hubRefreshing.value = false;
-  }
-};
-
-/** 下载并安装一个技能 */
-const installHubSkill = async (id: string): Promise<void> => {
-  // 【M4-AC】装之前先看一眼包里会进来什么。
-  // 用户授权了「装完整包（含 scripts）」，但授权不等于闭眼装 ——
-  // 列出可执行脚本几乎零成本，却能让人对"agent 接下来可能跑什么"有数。
-  let preview: any = null;
-  try {
-    preview = await (window as any).electronAPI?.skills?.hubPreview?.(id);
-  } catch {
-    preview = null;
-  }
-  try {
-    if (!preview?.success) {
-      await ElMessageBox.confirm(
-        '无法列出包内文件（可能是网络问题）。仍要安装吗？',
-        '安装前预览失败',
-        { type: 'warning', confirmButtonText: '仍然安装', cancelButtonText: '取消' },
-      );
-    } else {
-      const execs: string[] = preview.data?.executables ?? [];
-      if (execs.length > 0) {
-        const listText = execs.slice(0, 10).map(f => `· ${f}`).join('、')
-        const tail = execs.length > 10 ? `，等共 ${execs.length} 个` : ''
-        await ElMessageBox.confirm(
-          `这个技能包含 ${execs.length} 个可执行脚本：${listText}${tail}。` +
-            '它们只会在 agent 通过 Bash 调用时运行，且仍需通过白名单与确认。仍要安装吗？',
-          '安装前确认',
-          { type: 'warning', confirmButtonText: '仍然安装', cancelButtonText: '取消' },
-        );
-      }
-    }
-  } catch {
-    return; // 用户取消
-  }
-
-  hubInstalling.value = id;
-  hubInstallError.value = '';
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubInstall?.(id);
-    if (res?.success) {
-      ElMessage.success('已安装');
-      if (Array.isArray(res.data?.skills)) skills.value = res.data.skills;
-      else await loadSkills();
-      await loadHubRecommend();
-    } else {
-      hubInstallError.value = id;
-      ElMessage.error(res?.error || '安装失败');
-    }
-  } catch (e) {
-    console.error('installHubSkill failed', e);
-    hubInstallError.value = id;
-    ElMessage.error('安装失败');
-  } finally {
-    hubInstalling.value = '';
-  }
-};
-
-// ══════════ 【M4-AD】技能库来源管理 ══════════
-const sourcesDialog = ref(false);
-const sourceSaving = ref(false);
-const hubSources = ref<{ builtin: any[]; custom: any[] }>({ builtin: [], custom: [] });
-const sourceForm = reactive({ name: '', repo: '', branch: 'main', indexUrl: '', kind: 'shelf-index' });
-
-const allSources = computed(() =>
-  [...hubSources.value.builtin.map(x => ({ ...x, builtin: true })), ...hubSources.value.custom.map(x => ({ ...x, builtin: false }))],
-);
-
-const loadHubSources = async (): Promise<void> => {
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubSourcesList?.();
-    if (res?.success) hubSources.value = res.data ?? { builtin: [], custom: [] };
-  } catch (e) {
-    console.error('loadHubSources failed', e);
-  }
-};
-
-const openSourcesDialog = async (): Promise<void> => {
-  sourcesDialog.value = true;
-  await loadHubSources();
-};
-
-const addHubSource = async (): Promise<void> => {
-  sourceSaving.value = true;
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubSourcesAdd?.({ ...sourceForm });
-    if (res?.success) {
-      hubSources.value = res.data ?? hubSources.value;
-      ElMessage.success('已添加，点「刷新索引」后生效');
-      sourceForm.name = '';
-      sourceForm.repo = '';
-      sourceForm.indexUrl = '';
-    } else {
-      ElMessage.error(res?.error || '添加失败');
-    }
-  } catch (e) {
-    console.error('addHubSource failed', e);
-    ElMessage.error('添加失败');
-  } finally {
-    sourceSaving.value = false;
-  }
-};
-
-const removeHubSource = async (id: string): Promise<void> => {
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubSourcesRemove?.(id);
-    if (res?.success) {
-      hubSources.value = res.data ?? hubSources.value;
-      ElMessage.success('已删除，点「刷新索引」后生效');
-    } else {
-      ElMessage.error(res?.error || '删除失败');
-    }
-  } catch (e) {
-    console.error('removeHubSource failed', e);
-    ElMessage.error('删除失败');
-  }
-};
+// 技能库簇(useSkillHub):M4-X 开源技能库(搜索/推荐/刷新/安装前确认门/安装)+ M4-AD 来源管理
+// —— M4-X/M4-AC 授权与确认门知识注释随代码迁入 composable;electronAPI 调用契约与模板
+// 绑定名不变;skills 与 SkillsView 同一响应式源,reloadSkills 委托 loadSkills。
+const {
+  hubQuery, hubItems, hubIndex, hubRefreshing, hubInstalling, hubSearched, hubInstallError,
+  onHubQueryInput, hubRating, isHubInstalled, searchHub, loadHubRecommend, refreshHubIndex, installHubSkill,
+  sourcesDialog, sourceSaving, sourceForm, allSources,
+  openSourcesDialog, addHubSource, removeHubSource,
+} = useSkillHub({ skills, reloadSkills: loadSkills });
 
 const loadUtility = async () => {
   try {
@@ -1223,6 +1041,11 @@ const handleToggleSkill = async (skillId: string, enabled: boolean) => {
       console.error('更新技能状态失败', error);
     }
   }
+};
+
+const openSkillEvolution = (skillId: string) => {
+  evolutionSkill.value = skills.value.find((skill) => skill.id === skillId) ?? null;
+  showSkillEvolution.value = Boolean(evolutionSkill.value);
 };
 
 const handleImportSuccess = (data?: any[]) => {

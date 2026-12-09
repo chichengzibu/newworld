@@ -34,6 +34,12 @@
           </template>
 </template>
         </el-table-column>
+        <el-table-column :label="t('schedule.nextExecution')" width="180">
+          <template #default="scope">
+            <span v-if="scope?.row?.nextRunTime">{{ formatTimestamp(scope.row.nextRunTime) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
         <el-table-column :label="t('common.status')" prop="enabled" width="120">
           <template #default="scope">
 <template v-if="scope?.row">
@@ -77,7 +83,7 @@
           <el-input v-model="form.instruction" type="textarea" :rows="3" :placeholder="t('schedule.instructionPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('schedule.scheduleType')">
-          <el-select v-model="form.scheduleType">
+          <el-select v-model="form.scheduleType" @change="handleTypeChange">
             <el-option :label="t('schedule.once')" value="once" />
             <el-option :label="t('schedule.daily')" value="daily" />
             <el-option :label="t('schedule.weekly')" value="weekly" />
@@ -85,8 +91,43 @@
             <el-option :label="t('schedule.cron')" value="cron" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="form.scheduleType === 'cron'" :label="t('schedule.cronExpr')">
-          <el-input v-model="form.cron" placeholder="0 0 * * *" />
+        <el-form-item v-if="form.scheduleType === 'once'" :label="t('schedule.executionTime')" prop="scheduleValue">
+          <el-date-picker
+            v-model="form.scheduleValue"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+            :placeholder="t('schedule.executionTimePlaceholder')"
+          />
+        </el-form-item>
+        <el-form-item v-else-if="form.scheduleType === 'daily'" :label="t('schedule.executionTime')" prop="scheduleValue">
+          <el-time-picker
+            v-model="form.scheduleValue"
+            format="HH:mm"
+            value-format="HH:mm"
+            :placeholder="t('schedule.executionTimePlaceholder')"
+          />
+        </el-form-item>
+        <el-form-item v-else-if="form.scheduleType === 'weekly'" :label="t('schedule.executionTime')" prop="scheduleValue">
+          <div class="schedule-fields">
+            <el-select v-model="weeklyDay">
+              <el-option
+                v-for="(label, index) in weekdayOptions"
+                :key="index"
+                :label="label"
+                :value="index"
+              />
+            </el-select>
+            <el-time-picker v-model="timeOfDay" format="HH:mm" value-format="HH:mm" />
+          </div>
+        </el-form-item>
+        <el-form-item v-else-if="form.scheduleType === 'monthly'" :label="t('schedule.executionTime')" prop="scheduleValue">
+          <div class="schedule-fields">
+            <el-input-number v-model="monthDay" :min="1" :max="31" :controls="false" />
+            <el-time-picker v-model="timeOfDay" format="HH:mm" value-format="HH:mm" />
+          </div>
+        </el-form-item>
+        <el-form-item v-else :label="t('schedule.cronExpr')" prop="scheduleValue">
+          <el-input v-model="form.scheduleValue" placeholder="0 9 * * 1-5" />
         </el-form-item>
         <el-form-item :label="t('schedule.retryCount')">
           <el-input-number v-model="form.retryCount" :min="0" :max="10" />
@@ -136,10 +177,13 @@ interface ScheduleTask {
   description: string;
   instruction: string;
   scheduleType: 'once' | 'daily' | 'weekly' | 'monthly' | 'cron';
-  cron?: string;
+  scheduleValue: string;
   retryCount: number;
   enabled: boolean;
   createdAt: string;
+  nextRunTime?: number;
+  lastRunTime?: number;
+  lastStatus?: string;
 }
 
 const tasks = ref<ScheduleTask[]>([]);
@@ -149,6 +193,18 @@ const historyVisible = ref(false);
 const submitting = ref(false);
 const isEditing = ref(false);
 const formRef = ref();
+const weeklyDay = ref(1);
+const monthDay = ref(1);
+const timeOfDay = ref('09:00');
+const weekdayOptions = computed(() => [
+  t('schedule.weekdaySun'),
+  t('schedule.weekdayMon'),
+  t('schedule.weekdayTue'),
+  t('schedule.weekdayWed'),
+  t('schedule.weekdayThu'),
+  t('schedule.weekdayFri'),
+  t('schedule.weekdaySat'),
+]);
 
 const form = reactive<ScheduleTask>({
   id: '',
@@ -156,7 +212,7 @@ const form = reactive<ScheduleTask>({
   description: '',
   instruction: '',
   scheduleType: 'daily',
-  cron: '',
+  scheduleValue: '09:00',
   retryCount: 0,
   enabled: true,
   createdAt: ''
@@ -164,7 +220,7 @@ const form = reactive<ScheduleTask>({
 
 const rules = computed(() => ({
   name: [{ required: true, message: t('schedule.taskNamePlaceholder'), trigger: 'blur' }],
-  instruction: [{ required: true, message: t('schedule.pleaseFillNameAndInstruction'), trigger: 'blur' }]
+  instruction: [{ required: true, message: t('schedule.pleaseFillNameAndInstruction'), trigger: 'blur' }],
 }));
 
 const statusTagType: Record<string, string> = {
@@ -200,6 +256,23 @@ function getStatusTagType(status: string): string {
   return statusTagType[status] || 'info';
 }
 
+function formatTimestamp(timestamp?: number): string {
+  if (!timestamp) return '-';
+  return new Date(timestamp).toLocaleString();
+}
+
+function handleTypeChange(type: ScheduleTask['scheduleType']): void {
+  if (type === 'once') form.scheduleValue = '';
+  if (type === 'daily') form.scheduleValue = timeOfDay.value || '09:00';
+  if (type === 'cron') form.scheduleValue = '0 9 * * *';
+}
+
+function scheduleValueForSubmit(): string {
+  if (form.scheduleType === 'weekly') return `${weeklyDay.value},${timeOfDay.value}`;
+  if (form.scheduleType === 'monthly') return `${monthDay.value},${timeOfDay.value}`;
+  return form.scheduleValue;
+}
+
 async function loadTasks(): Promise<void> {
   try {
     const result = await (window as any).electronAPI?.schedule?.list?.();
@@ -219,7 +292,7 @@ function openCreateDialog(): void {
     description: '',
     instruction: '',
     scheduleType: 'daily',
-    cron: '',
+    scheduleValue: '09:00',
     retryCount: 0,
     enabled: true,
     createdAt: ''
@@ -230,6 +303,16 @@ function openCreateDialog(): void {
 function openEditDialog(task: ScheduleTask): void {
   isEditing.value = true;
   Object.assign(form, { ...task });
+  const [first, second] = String(task.scheduleValue ?? '').split(',');
+  if (task.scheduleType === 'weekly') {
+    weeklyDay.value = Number(first) || 0;
+    timeOfDay.value = second || '09:00';
+  } else if (task.scheduleType === 'monthly') {
+    monthDay.value = Number(first) || 1;
+    timeOfDay.value = second || '09:00';
+  } else if (task.scheduleType === 'daily') {
+    timeOfDay.value = task.scheduleValue || '09:00';
+  }
   dialogVisible.value = true;
 }
 
@@ -237,10 +320,15 @@ async function handleSubmit(): Promise<void> {
   if (!formRef.value) return;
   await formRef.value.validate(async (valid: boolean) => {
     if (!valid) return;
+    const scheduleValue = scheduleValueForSubmit()
+    if (!scheduleValue || (form.scheduleType === 'weekly' && !timeOfDay.value)) {
+      ElMessage.error(t('schedule.executionTimePlaceholder'))
+      return
+    }
     submitting.value = true;
     try {
       const api = (window as any).electronAPI?.schedule;
-      const payload = { ...form };
+      const payload = { ...form, scheduleValue };
       let result;
       if (isEditing.value) {
         result = await api?.update?.(payload);
@@ -256,6 +344,8 @@ async function handleSubmit(): Promise<void> {
       if (result?.success) {
         dialogVisible.value = false;
         loadTasks();
+      } else {
+        ElMessage.error(result?.error || t('schedule.saveFailed'));
       }
     } finally {
       submitting.value = false;
@@ -312,6 +402,20 @@ onMounted(loadTasks);
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+.schedule-fields {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+}
+
+.schedule-fields :deep(.el-input-number) {
+  width: 110px;
+}
+
+.muted {
+  color: var(--el-text-color-secondary);
 }
 
 .page-header {

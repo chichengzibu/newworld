@@ -115,6 +115,7 @@ const inputRef = ref<HTMLInputElement | null>(null)
 const resultsRef = ref<HTMLDivElement | null>(null)
 const activeGroupIdx = ref(0)
 const activeItemIdx = ref(0)
+let fillInputTimer: ReturnType<typeof setTimeout> | null = null
 
 const placeholder = computed(() => {
   const hour = new Date().getHours()
@@ -430,7 +431,10 @@ async function commitItem(item: CommandItem): Promise<void> {
 
 function fillInput(text: string): void {
   // 等 Chat.vue 加载完成,触发 input 事件
-  setTimeout(() => {
+  if (fillInputTimer) clearTimeout(fillInputTimer)
+  fillInputTimer = setTimeout(() => {
+    fillInputTimer = null
+    if (typeof window === 'undefined') return
     window.dispatchEvent(new CustomEvent('cmd:fill-chat', { detail: { text } }))
   }, 200)
 }
@@ -477,6 +481,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
+  if (fillInputTimer) {
+    clearTimeout(fillInputTimer)
+    fillInputTimer = null
+  }
 })
 
 // 暴露 openPalette 方法给外部触发

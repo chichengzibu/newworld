@@ -153,7 +153,8 @@ npm run smoke           # smoke 检查
 
 ```bash
 npm run perf            # 基线测量
-PERF_FULL=1 npm run perf   # 完整 build 测量(慢)
+npm run perf:full       # 完整 build 测量(慢)
+npm run perf:sse        # 附加 SSE 维度状态
 ```
 
 ---

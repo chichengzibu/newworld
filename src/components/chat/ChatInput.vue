@@ -1,6 +1,6 @@
 <template>
   <!-- 消息输入区 (P1-3c) -->
-  <div class="input-area">
+  <div ref="inputArea" class="input-area">
     <!-- 文件/图片预览 -->
     <FilePreview
       v-if="attachedFiles.length > 0"
@@ -82,11 +82,34 @@
         style="display: none"
         @change="onPickFiles"
       />
+      <button
+        class="routing-pill"
+        :class="{ 'is-on': modelRouter.isAutoMode }"
+        :title="routingTitle"
+        :aria-label="routingTitle"
+        :aria-pressed="modelRouter.isAutoMode"
+        data-testid="auto-model-toggle"
+        @click="modelRouter.toggleAutoMode()"
+      >
+        <el-icon><MagicStick /></el-icon>
+        {{ modelRouter.isAutoMode ? '自动' : '手动' }}
+      </button>
+      <span
+        v-if="budgetPillVisible"
+        class="budget-pill"
+        :class="'is-' + costBudget.status.level"
+        :title="budgetPillTitle"
+        :aria-label="budgetPillTitle"
+        data-testid="budget-pill"
+      >
+        {{ budgetPillText }}
+      </span>
       <el-select
         class="provider-pill"
         size="small"
         v-model="currentProviderId"
         placeholder="供应商"
+        :disabled="modelRouter.isAutoMode"
         @change="emit('provider-change', currentProviderId)"
       >
         <!-- 【报错修复】无模型的 provider 不再整体禁用 — 之前用户点菜单看到的全是
@@ -104,7 +127,7 @@
         size="small"
         :model-value="combinedModelKey"
         placeholder="选择模型"
-        :disabled="!canSelectModel"
+        :disabled="modelRouter.isAutoMode || !canSelectModel"
         @change="onModelPillChange"
       >
         <el-option
@@ -175,8 +198,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue';
-import { Promotion, VideoPause, Close, Plus, Search } from '@element-plus/icons-vue';
+import { computed, ref, onBeforeUnmount, onMounted } from 'vue';
+import { Promotion, VideoPause, Close, Plus, Search, MagicStick } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
 import FilePreview from './FilePreview.vue';
@@ -184,6 +207,9 @@ import ExecutionModeSwitch from './ExecutionModeSwitch.vue';
 import ContextMeter from './ContextMeter.vue';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useOrbStore } from '@/stores/orb';
+import { useModelRouterStore } from '@/stores/modelRouter';
+import { useCostBudgetStore, formatUsd } from '@/stores/costBudget';
+import { useChatLayoutStore } from '@/stores/chatLayout';
 import type { ChatMessage } from '@/stores/chat';
 import type { ProviderConfig, ModelInfo } from '@/stores/models';
 
@@ -296,7 +322,54 @@ function handleSendClick(): void {
 /* ===== 附件点击入口 ===== */
 const hermes = useHermesMemoryStore();
 const orb = useOrbStore();
+const modelRouter = useModelRouterStore();
+const costBudget = useCostBudgetStore();
+const chatLayout = useChatLayoutStore();
 const fileInput = ref<HTMLInputElement | null>(null);
+const inputArea = ref<HTMLElement | null>(null);
+let composerResizeObserver: ResizeObserver | null = null;
+
+function syncComposerHeight(): void {
+  if (!inputArea.value) return;
+  chatLayout.setComposerHeightPx(inputArea.value.getBoundingClientRect().height);
+}
+
+onMounted(() => {
+  syncComposerHeight();
+  if (typeof ResizeObserver === 'undefined') return;
+  composerResizeObserver = new ResizeObserver(syncComposerHeight);
+  composerResizeObserver.observe(inputArea.value as Element);
+});
+
+onBeforeUnmount(() => {
+  composerResizeObserver?.disconnect();
+  composerResizeObserver = null;
+  chatLayout.setComposerHeightPx(0);
+});
+
+const routingTitle = computed(() => {
+  if (!modelRouter.isAutoMode) {
+    return '当前为手动模型选择；点击启用按任务类型自动路由';
+  }
+  return modelRouter.lastDecision?.explanation
+    ?? '自动路由已启用：图片要求视觉能力，代码优先工具能力，复杂任务优先上下文，简单任务优先成本，并避开近期失败端点';
+});
+
+/* ===== 成本预算 v1：状态常驻 pill（只提醒不阻断；上限在设置「成本预算」调整） ===== */
+const budgetPillVisible = computed(() => costBudget.status.level !== 'disabled');
+const budgetPillText = computed(() => {
+  const s = costBudget.status;
+  return `今日 ${formatUsd(s.todayCostUsd)}/${formatUsd(s.dailyLimitUsd ?? 0)}`;
+});
+const budgetPillTitle = computed(() => {
+  const s = costBudget.status;
+  const used = formatUsd(s.todayCostUsd);
+  const limit = formatUsd(s.dailyLimitUsd ?? 0);
+  const remaining = formatUsd(s.remainingUsd ?? 0);
+  if (s.level === 'exceeded') return `今日已用 ${used}，已到达日预算 ${limit}。预算守卫只提醒，不会自动停止；可在设置「成本预算」中调整上限。`;
+  if (s.level === 'warning') return `今日已用 ${used}，接近日预算 ${limit}（剩余 ${remaining}）。预算守卫只提醒，不会自动停止。`;
+  return `今日已用 ${used}，日预算 ${limit}（剩余 ${remaining}）。`;
+});
 
 function onPickFiles(evt: Event): void {
   const input = evt.target as HTMLInputElement;
@@ -427,8 +500,9 @@ function onModelPillChange(v: string | null | undefined): void {
   &:hover { opacity: 0.85; }
 }
 
-/* 记忆开关 pill: 状态常驻可见 — 点=启用, 灰=关闭 (chip 语言: 同上注释) */
-.memory-pill {
+/* 记忆 / 路由开关 pill: 状态常驻可见 — 点=启用, 灰=关闭 */
+.memory-pill,
+.routing-pill {
   appearance: none;
   font-family: inherit;
   font-size: 12px;
@@ -467,6 +541,39 @@ function onModelPillChange(v: string | null | undefined): void {
 
   &:hover {
     border-color: var(--accent-base);
+  }
+}
+
+.routing-pill .el-icon {
+  margin-right: 0;
+}
+
+/* 预算 pill：状态常驻可见 — 接近=琥珀, 到达=红; 不可点(上限在设置「成本预算」调整) */
+.budget-pill {
+  appearance: none;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  background: transparent;
+  border: 1px solid var(--border-base);
+  color: var(--fg-tertiary);
+  flex-shrink: 0;
+  white-space: nowrap;
+  cursor: default;
+
+  &.is-warning {
+    color: var(--el-color-warning);
+    border-color: var(--el-color-warning-light-5);
+  }
+
+  &.is-exceeded {
+    color: var(--el-color-danger);
+    border-color: var(--el-color-danger-light-5);
   }
 }
 

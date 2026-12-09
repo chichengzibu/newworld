@@ -63,6 +63,31 @@
             </span>
           </div>
 
+          <div v-if="entry.status === 'running'" class="trace-progress">
+            <div
+              v-if="entry.total && entry.total > 0 && entry.progress !== undefined"
+              class="trace-progress-row"
+            >
+              <div
+                class="trace-progress-track"
+                role="progressbar"
+                :aria-valuemin="0"
+                :aria-valuemax="entry.total"
+                :aria-valuenow="entry.progress"
+              >
+                <span
+                  class="trace-progress-fill"
+                  :style="{ width: `${progressPercent(entry)}%` }"
+                />
+              </div>
+              <span class="trace-progress-value">
+                {{ entry.progress }}/{{ entry.total }} · {{ progressPercent(entry) }}%
+              </span>
+            </div>
+            <span v-else class="trace-progress-label">执行中</span>
+            <span v-if="entry.message" class="trace-progress-message">{{ entry.message }}</span>
+          </div>
+
           <details v-if="entry.args && Object.keys(entry.args).length > 0" class="trace-detail">
             <summary class="trace-detail-label">参数</summary>
             <pre class="trace-pre">{{ truncate(formatJson(entry.args)) }}</pre>
@@ -92,25 +117,51 @@ import type { AgentTraceEntry } from '@/stores/chat'
 const props = defineProps<{ entries: AgentTraceEntry[] }>()
 const expanded = ref(false)
 
-/** 工具调用按 name 配对 call/result —— 后端事件是先 call 后 result */
+type TraceStatus = 'ok' | 'failed' | 'running'
+type PairedTraceEntry = AgentTraceEntry & { status: TraceStatus }
+
+/** 优先按 toolCallId 配对；无 id 的旧事件回落到最后一个同名运行项。 */
 const pairedEntries = computed(() => {
-  const byName = new Map<string, AgentTraceEntry[]>()
-  for (const e of props.entries) {
-    const key = `${e.runId}:${e.name}`
-    if (!byName.has(key)) byName.set(key, [])
-    byName.get(key)!.push(e)
+  const out: PairedTraceEntry[] = []
+  const findMatch = (entry: AgentTraceEntry): number => {
+    if (entry.toolCallId) {
+      return out.findIndex(item => item.runId === entry.runId && item.toolCallId === entry.toolCallId)
+    }
+    for (let i = out.length - 1; i >= 0; i--) {
+      if (out[i].runId === entry.runId && out[i].name === entry.name && out[i].status === 'running') {
+        return i
+      }
+    }
+    return -1
   }
-  const out: Array<AgentTraceEntry & { status: 'ok' | 'failed' | 'running' }> = []
-  for (const [, list] of byName) {
-    const call = list.find(e => e.type === 'tool_call')
-    const result = list.find(e => e.type === 'tool_result')
-    const base = call ?? result!
-    out.push({
-      ...base,
-      status: result ? (result.ok ? 'ok' : 'failed') : 'running',
-      durationMs: result?.durationMs,
-      error: result?.error,
-    })
+
+  for (const e of props.entries) {
+    if (e.type === 'tool_call') {
+      out.push({ ...e, status: 'running' })
+      continue
+    }
+    const index = findMatch(e)
+    if (e.type === 'tool_progress') {
+      if (index >= 0) {
+        out[index] = {
+          ...out[index],
+          ...(e.progress === undefined ? {} : { progress: e.progress }),
+          ...(e.total === undefined ? {} : { total: e.total }),
+          ...(e.message ? { message: e.message } : {}),
+        }
+      }
+      continue
+    }
+    const resultPatch = {
+      status: e.ok ? 'ok' as const : 'failed' as const,
+      durationMs: e.durationMs,
+      error: e.error,
+    }
+    if (index >= 0) {
+      out[index] = { ...out[index], ...resultPatch }
+    } else {
+      out.push({ ...e, ...resultPatch })
+    }
   }
   return out
 })
@@ -135,6 +186,11 @@ function truncate(s: string, max = 800): string {
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`
   return `${(ms / 1000).toFixed(1)}s`
+}
+
+function progressPercent(entry: AgentTraceEntry): number {
+  if (entry.progress === undefined || !entry.total || entry.total <= 0) return 0
+  return Math.max(0, Math.min(100, Math.round((entry.progress / entry.total) * 100)))
 }
 </script>
 
@@ -186,6 +242,39 @@ function formatDuration(ms: number): string {
 .trace-head { display: flex; align-items: baseline; gap: 8px; }
 .trace-tool-name { font-family: var(--font-mono, monospace); font-weight: 600; }
 .trace-duration { font-size: 11px; opacity: .6; }
+
+.trace-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+  margin-top: 3px;
+  font-size: 11px;
+}
+.trace-progress-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.trace-progress-track {
+  width: min(220px, 100%);
+  height: 5px;
+  flex: 1;
+  overflow: hidden;
+  background: var(--bg-hover, #f5f7fa);
+  border-radius: 999px;
+}
+.trace-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--el-color-primary, #7c8db5);
+  border-radius: inherit;
+  transition: width .18s ease;
+}
+.trace-progress-label, .trace-progress-value { flex: none; opacity: .72; }
+.trace-progress-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: .68;
+}
 
 .trace-detail { margin-top: 2px; }
 .trace-detail-label {

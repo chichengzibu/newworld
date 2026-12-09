@@ -9,6 +9,7 @@
 
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
+import type { AppRuntimeInfo, IpcResponse } from '@/types/electron-api';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -47,6 +48,9 @@ export const useAppStore = defineStore('app', () => {
   /** 是否首次启动（v4.8：引导已移除，仅保留状态供未来空态/提示使用） */
   const isFirstLaunch = ref<boolean>(true);
 
+  /** 启动恢复状态：安全模式会真实跳过网关、MCP、IM 和用户技能 */
+  const recovery = ref<AppRuntimeInfo | null>(null);
+
   // ==================== 动作方法 ====================
 
   /**
@@ -65,6 +69,18 @@ export const useAppStore = defineStore('app', () => {
 
         // 获取平台信息
         platform.value = window.electronAPI.app.getPlatform();
+
+        if (typeof window.electronAPI.app.getRuntimeInfo === 'function') {
+          try {
+            const runtimeInfo = await window.electronAPI.app.getRuntimeInfo();
+            if (runtimeInfo?.success && runtimeInfo.data) {
+              recovery.value = runtimeInfo.data;
+            }
+          } catch (error) {
+            // 恢复状态查询失败不应阻断主题与首启初始化。
+            console.warn('读取启动恢复状态失败(非致命):', error);
+          }
+        }
 
         // 检查是否首次启动（v4.8：首次引导已移除，仅保留状态供未来空态/提示使用）
         const firstRunResult = await window.electronAPI.config.get('firstRun');
@@ -199,6 +215,20 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
+  async function restartNormal(): Promise<IpcResponse<boolean>> {
+    if (!window.electronAPI) {
+      return { success: false, error: 'Electron API 不可用' };
+    }
+    return window.electronAPI.app.restartNormal();
+  }
+
+  async function rollbackUpdate(): Promise<IpcResponse<{ targetVersion: string }>> {
+    if (!window.electronAPI) {
+      return { success: false, error: 'Electron API 不可用' };
+    }
+    return window.electronAPI.app.rollbackUpdate();
+  }
+
   return {
     // 状态
     version,
@@ -210,6 +240,7 @@ export const useAppStore = defineStore('app', () => {
     initialized,
     initStatus,
     isFirstLaunch,
+    recovery,
 
     // 方法
     initialize,
@@ -218,5 +249,7 @@ export const useAppStore = defineStore('app', () => {
     applyTheme,
     setLanguage,
     markFirstLaunchComplete,
+    restartNormal,
+    rollbackUpdate,
   };
 });

@@ -2,8 +2,16 @@
   <div class="d1-demo">
     <h2>D1 截屏问答 Demo</h2>
     <p class="d1-hint">
-      按 <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> 触发截屏问答。
+      按 <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd>
+      会把完整截图送入聊天输入区，补上问题后发送。
     </p>
+
+    <el-input
+      v-model="question"
+      class="d1-question"
+      placeholder="例如：这个弹窗里的按钮是什么意思？"
+      @keydown.enter.exact.prevent="triggerScreenshot"
+    />
 
     <div class="d1-actions">
       <el-button type="primary" @click="triggerScreenshot" :loading="isCapturing">
@@ -43,11 +51,13 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 
 interface CapturePayload {
+  success: boolean
   ts: number
-  sizeBytes: number
-  width: number
-  height: number
-  note?: string
+  dataUrl?: string
+  sizeBytes?: number
+  width?: number
+  height?: number
+  error?: string
 }
 
 interface LogEntry {
@@ -59,6 +69,7 @@ interface LogEntry {
 const lastCapture = ref<{ width: number; height: number; sizeBytes: number; formattedAt: string } | null>(null)
 const isCapturing = ref(false)
 const qaLog = ref<LogEntry[]>([])
+const question = ref('请描述当前屏幕内容')
 
 function appendLog(content: string, kind: LogEntry['kind'] = 'info') {
   const now = new Date().toLocaleTimeString('zh-CN', { hour12: false })
@@ -67,19 +78,21 @@ function appendLog(content: string, kind: LogEntry['kind'] = 'info') {
 }
 
 async function triggerScreenshot() {
-  if (!(window as unknown as { electronAPI?: unknown }).electronAPI) {
+  if (!window.electronAPI) {
     appendLog('当前非 Electron 环境', 'error')
     return
   }
   isCapturing.value = true
   appendLog('发起截屏请求...', 'info')
   try {
-    const result = await (window as unknown as { electronAPI: { demo: { runD1: (args: { question: string }) => Promise<{ success: boolean; data?: { ok: boolean; stub?: boolean; answer?: string }; error?: string }> } } }).electronAPI.demo.runD1({ question: '请描述当前屏幕内容' })
+    const result = await window.electronAPI.demo.runD1({ question: question.value })
     if (result.success && result.data) {
       appendLog(`D1 真实调用成功: ${result.data.answer ?? JSON.stringify(result.data)}`, 'answer')
     } else {
-      appendLog(`D1 失败: ${result.error ?? 'unknown'}`, 'error')
+      appendLog(`D1 失败: ${result.error ?? result.data?.error ?? 'unknown'}`, 'error')
     }
+  } catch (error) {
+    appendLog(`D1 失败: ${error instanceof Error ? error.message : String(error)}`, 'error')
   } finally {
     isCapturing.value = false
   }
@@ -93,26 +106,22 @@ function clearLog() {
 let cleanup: (() => void) | null = null
 
 onMounted(() => {
-  if (!(window as unknown as { electronAPI?: unknown }).electronAPI) return
-  const handler = (_event: unknown, payload: CapturePayload) => {
+  if (!window.electronAPI?.chat?.onScreenshotCaptured) return
+  const handler = (payload: CapturePayload) => {
+    if (!payload.success) {
+      appendLog(`截屏失败: ${payload.error ?? 'unknown'}`, 'error')
+      return
+    }
     lastCapture.value = {
-      width: payload.width,
-      height: payload.height,
-      sizeBytes: payload.sizeBytes,
+      width: payload.width ?? 0,
+      height: payload.height ?? 0,
+      sizeBytes: payload.sizeBytes ?? 0,
       formattedAt: new Date(payload.ts).toLocaleString('zh-CN'),
     }
-    appendLog(`捕获截图: ${payload.sizeBytes} bytes`, 'info')
-    appendLog(`Agent 回复(W5 stub): ${payload.note ?? '...'}`, 'answer')
+    appendLog(`捕获完整截图: ${payload.sizeBytes ?? 0} bytes`, 'info')
   }
-  ;(window as unknown as { addEventListener?: (k: string, h: (e: Event) => void) => void })
-    .addEventListener?.('d1-screenshot-captured', (e: Event) => {
-      const ce = e as CustomEvent<CapturePayload>
-      handler(null, ce.detail)
-    })
-  cleanup = () => {
-    ;(window as unknown as { removeEventListener?: (k: string) => void })
-      .removeEventListener?.('d1-screenshot-captured')
-  }
+  const unsubscribe = window.electronAPI.chat.onScreenshotCaptured(handler)
+  cleanup = typeof unsubscribe === 'function' ? unsubscribe : null
 })
 
 onUnmounted(() => {
@@ -145,6 +154,10 @@ onUnmounted(() => {
 }
 
 .d1-actions {
+  margin-bottom: var(--space-md, 16px);
+}
+
+.d1-question {
   margin-bottom: var(--space-md, 16px);
 }
 

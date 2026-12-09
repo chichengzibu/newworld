@@ -46,6 +46,15 @@
       :description="current.networkWarning"
       style="margin-top: 12px"
     />
+    <el-alert
+      v-if="current?.executionWarning"
+      type="error"
+      :closable="false"
+      show-icon
+      title="该命令具备任意本机执行能力"
+      :description="current.executionWarning"
+      style="margin-top: 12px"
+    />
 
     <template #footer>
       <el-button @click="respond(false)">拒绝</el-button>
@@ -67,6 +76,8 @@ interface ConfirmRequest {
   workspaceWarning?: string
   /** 网络目标不在白名单内 */
   networkWarning?: string
+  /** AppContainer 边界、默认断网和批准后临时代码/网络风险 */
+  executionWarning?: string
 }
 
 /** 渲染端命令确认对话框 (v3 #5 弹窗, #002-v3 步骤 2.7)

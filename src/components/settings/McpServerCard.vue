@@ -7,7 +7,7 @@
         </div>
         <div class="server-details">
           <h4 class="server-name">{{ server.name }}</h4>
-          <span class="server-command">{{ truncateCommand(server.command) }}</span>
+          <span class="server-command">{{ endpointDisplay }}</span>
         </div>
       </div>
       <div class="status-indicator">
@@ -19,12 +19,29 @@
 
     <div class="card-body">
       <div class="meta-row">
+        <span class="meta-label">传输:</span>
+        <span class="meta-value">{{ server.transport || 'stdio' }}</span>
+      </div>
+      <div class="meta-row">
         <span class="meta-label">参数:</span>
         <span class="meta-value">{{ argsDisplay }}</span>
       </div>
       <div class="meta-row" v-if="server.env && Object.keys(server.env).length > 0">
         <span class="meta-label">环境变量:</span>
         <span class="meta-value">{{ Object.keys(server.env).join(', ') }}</span>
+      </div>
+      <div class="meta-row" v-if="clientCapabilityLabels.length > 0">
+        <span class="meta-label">客户端能力:</span>
+        <span class="meta-value capability-tags">
+          <el-tag
+            v-for="label in clientCapabilityLabels"
+            :key="label"
+            size="small"
+            effect="plain"
+          >
+            {{ label }}
+          </el-tag>
+        </span>
       </div>
     </div>
 
@@ -50,10 +67,17 @@ import { Connection } from '@element-plus/icons-vue';
 
 interface McpServer {
   name: string;
-  command: string;
+  transport?: 'stdio' | 'http' | 'sse';
+  command?: string;
   args?: string[];
   env?: Record<string, string>;
+  url?: string;
   enabled: boolean;
+  clientCapabilities?: {
+    roots?: { enabled?: boolean };
+    sampling?: { enabled?: boolean };
+    elicitation?: { enabled?: boolean };
+  };
 }
 
 const props = defineProps<{ server: McpServer }>();
@@ -61,6 +85,21 @@ const props = defineProps<{ server: McpServer }>();
 const argsDisplay = computed<string>(() => {
   const args = props.server.args;
   return args && args.length > 0 ? args.join(', ') : '-';
+});
+
+const endpointDisplay = computed<string>(() => {
+  const value = props.server.transport === 'http' || props.server.transport === 'sse'
+    ? props.server.url ?? ''
+    : props.server.command ?? ''
+  return truncateCommand(value || '-')
+});
+
+const clientCapabilityLabels = computed<string[]>(() => {
+  const labels: string[] = [];
+  if (props.server.clientCapabilities?.roots?.enabled) labels.push('Roots');
+  if (props.server.clientCapabilities?.sampling?.enabled) labels.push('Sampling');
+  if (props.server.clientCapabilities?.elicitation?.enabled) labels.push('Elicitation');
+  return labels;
 });
 
 const emit = defineEmits<{
@@ -173,6 +212,12 @@ function handleTest(): void {
 .meta-value {
   color: var(--text-primary);
   word-break: break-all;
+}
+
+.capability-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .card-actions {

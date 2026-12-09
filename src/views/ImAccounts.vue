@@ -12,6 +12,22 @@
           <el-form-item :label="t('imAccounts.appSecret')">
             <el-input v-model="feishu.appSecret" type="password" placeholder="xxx" />
           </el-form-item>
+          <el-form-item :label="t('imAccounts.feishuVerificationToken')">
+            <el-input v-model="feishu.callbackToken" type="password" placeholder="与飞书开放平台「事件与回调」的 Verification Token 一致" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.feishuEncryptKey')">
+            <el-input v-model="feishu.callbackEncryptKey" type="password" placeholder="明文模式可留空;加密模式与飞书后台 Encrypt Key 一致" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackPort')">
+            <el-input-number
+              v-model="feishu.callbackPort"
+              :min="0"
+              :max="65535"
+              :step="1"
+              :controls="false"
+              placeholder="0 或空 = 每次启动自动分配"
+            />
+          </el-form-item>
           <el-form-item>
             <el-switch v-model="feishu.enabled" :active-text="t('common.enable')" :inactive-text="t('common.disable')" />
             <el-button @click="testConnection('im-feishu', feishu)" :loading="testing['im-feishu']">
@@ -34,6 +50,16 @@
           </el-form-item>
           <el-form-item :label="t('imAccounts.webhook')">
             <el-input v-model="dingtalk.webhookUrl" placeholder="https://oapi.dingtalk.com/robot/send?access_token=xxx" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackPort')">
+            <el-input-number
+              v-model="dingtalk.callbackPort"
+              :min="0"
+              :max="65535"
+              :step="1"
+              :controls="false"
+              placeholder="0 或空 = 每次启动自动分配"
+            />
           </el-form-item>
           <el-form-item>
             <el-switch v-model="dingtalk.enabled" :active-text="t('common.enable')" :inactive-text="t('common.disable')" />
@@ -58,6 +84,22 @@
           <el-form-item :label="t('imAccounts.agentId')">
             <el-input v-model="wechatwork.agentId" placeholder="1000002" />
           </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackToken')">
+            <el-input v-model="wechatwork.callbackToken" type="password" placeholder="与厂商后台「接收消息服务器」配置一致" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackEncodingAesKey')">
+            <el-input v-model="wechatwork.callbackEncodingAesKey" type="password" placeholder="43 位 EncodingAESKey" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackPort')">
+            <el-input-number
+              v-model="wechatwork.callbackPort"
+              :min="0"
+              :max="65535"
+              :step="1"
+              :controls="false"
+              placeholder="0 或空 = 每次启动自动分配"
+            />
+          </el-form-item>
           <el-form-item>
             <el-switch v-model="wechatwork.enabled" :active-text="t('common.enable')" :inactive-text="t('common.disable')" />
             <el-button @click="testConnection('im-wechat-work', wechatwork)" :loading="testing['im-wechat-work']">
@@ -66,6 +108,78 @@
           </el-form-item>
           <el-form-item v-if="testResults['im-wechat-work']">
             <el-alert :type="testResults['im-wechat-work'].ok ? 'success' : 'error'" :title="testResults['im-wechat-work'].message" :closable="false" />
+          </el-form-item>
+        </el-form>
+      </el-tab-pane>
+
+      <el-tab-pane :label="t('imAccounts.wechat')" name="wechat">
+        <el-form :model="wechat" label-width="120px">
+          <el-form-item :label="t('imAccounts.appId')">
+            <el-input v-model="wechat.appId" placeholder="wx..." />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.appSecret')">
+            <el-input v-model="wechat.appSecret" type="password" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackToken')">
+            <el-input v-model="wechat.callbackToken" type="password" placeholder="与厂商后台「接收消息服务器」配置一致" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackEncodingAesKey')">
+            <el-input v-model="wechat.callbackEncodingAesKey" type="password" placeholder="43 位 EncodingAESKey" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackPort')">
+            <el-input-number
+              v-model="wechat.callbackPort"
+              :min="0"
+              :max="65535"
+              :step="1"
+              :controls="false"
+              placeholder="0 或空 = 每次启动自动分配"
+            />
+          </el-form-item>
+          <el-form-item>
+            <el-switch v-model="wechat.enabled" :active-text="t('common.enable')" :inactive-text="t('common.disable')" />
+            <el-button @click="testConnection('im-wechat', wechat)" :loading="testing['im-wechat']">
+              {{ t('imAccounts.testConnection') }}
+            </el-button>
+          </el-form-item>
+          <el-form-item v-if="testResults['im-wechat']">
+            <el-alert :type="testResults['im-wechat'].ok ? 'success' : 'error'" :title="testResults['im-wechat'].message" :closable="false" />
+          </el-form-item>
+        </el-form>
+      </el-tab-pane>
+
+      <el-tab-pane :label="t('imAccounts.whatsapp')" name="whatsapp">
+        <el-form :model="whatsapp" label-width="120px">
+          <el-form-item :label="t('imAccounts.phoneNumberId')">
+            <el-input v-model="whatsapp.phoneNumberId" placeholder="102290129302442" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.accessToken')">
+            <el-input v-model="whatsapp.botToken" type="password" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.whatsappVerifyToken')">
+            <el-input v-model="whatsapp.callbackToken" type="password" placeholder="与 Meta 后台 Webhook 的 Verify Token 一致" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.appSecret')">
+            <el-input v-model="whatsapp.appSecret" type="password" placeholder="Meta App Secret(X-Hub-Signature-256 验签)" />
+          </el-form-item>
+          <el-form-item :label="t('imAccounts.callbackPort')">
+            <el-input-number
+              v-model="whatsapp.callbackPort"
+              :min="0"
+              :max="65535"
+              :step="1"
+              :controls="false"
+              placeholder="0 或空 = 每次启动自动分配"
+            />
+          </el-form-item>
+          <el-form-item>
+            <el-switch v-model="whatsapp.enabled" :active-text="t('common.enable')" :inactive-text="t('common.disable')" />
+            <el-button @click="testConnection('im-whatsapp', whatsapp)" :loading="testing['im-whatsapp']">
+              {{ t('imAccounts.testConnection') }}
+            </el-button>
+          </el-form-item>
+          <el-form-item v-if="testResults['im-whatsapp']">
+            <el-alert :type="testResults['im-whatsapp'].ok ? 'success' : 'error'" :title="testResults['im-whatsapp'].message" :closable="false" />
           </el-form-item>
         </el-form>
       </el-tab-pane>
@@ -101,9 +215,11 @@ const { t } = useI18n();
 
 const activeTab = ref('feishu');
 
-const feishu = reactive({ appId: '', appSecret: '', enabled: false });
-const dingtalk = reactive({ appKey: '', appSecret: '', webhookUrl: '', enabled: false });
-const wechatwork = reactive({ corpId: '', corpSecret: '', agentId: '', enabled: false });
+const feishu = reactive({ appId: '', appSecret: '', callbackToken: '', callbackEncryptKey: '', callbackPort: 0, enabled: false });
+const dingtalk = reactive({ appKey: '', appSecret: '', webhookUrl: '', callbackPort: 0, enabled: false });
+const wechatwork = reactive({ corpId: '', corpSecret: '', agentId: '', callbackToken: '', callbackEncodingAesKey: '', callbackPort: 0, enabled: false });
+const wechat = reactive({ appId: '', appSecret: '', callbackToken: '', callbackEncodingAesKey: '', callbackPort: 0, enabled: false });
+const whatsapp = reactive({ phoneNumberId: '', botToken: '', callbackToken: '', appSecret: '', callbackPort: 0, enabled: false });
 
 const testing = reactive<Record<string, boolean>>({});
 const testResults = reactive<Record<string, { ok: boolean; message: string } | null>>({});
@@ -117,6 +233,9 @@ async function loadConfigs(): Promise<void> {
     if (feishuConfig) {
       feishu.appId = feishuConfig.appId ?? '';
       feishu.appSecret = feishuConfig.appSecret ?? '';
+      feishu.callbackToken = feishuConfig.callbackToken ?? '';
+      feishu.callbackEncryptKey = feishuConfig.callbackEncryptKey ?? '';
+      feishu.callbackPort = typeof feishuConfig.callbackPort === 'number' ? feishuConfig.callbackPort : 0;
       feishu.enabled = feishuConfig.enabled ?? false;
     }
     const dingtalkConfig = configs.find((c: any) => c.channelKind === 'im-dingtalk');
@@ -124,6 +243,7 @@ async function loadConfigs(): Promise<void> {
       dingtalk.appKey = dingtalkConfig.appKey ?? '';
       dingtalk.appSecret = dingtalkConfig.appSecret ?? '';
       dingtalk.webhookUrl = dingtalkConfig.webhookUrl ?? '';
+      dingtalk.callbackPort = typeof dingtalkConfig.callbackPort === 'number' ? dingtalkConfig.callbackPort : 0;
       dingtalk.enabled = dingtalkConfig.enabled ?? false;
     }
     const wechatConfig = configs.find((c: any) => c.channelKind === 'im-wechat-work');
@@ -131,7 +251,28 @@ async function loadConfigs(): Promise<void> {
       wechatwork.corpId = wechatConfig.corpId ?? '';
       wechatwork.corpSecret = wechatConfig.corpSecret ?? '';
       wechatwork.agentId = wechatConfig.agentId ?? '';
+      wechatwork.callbackToken = wechatConfig.callbackToken ?? '';
+      wechatwork.callbackEncodingAesKey = wechatConfig.callbackEncodingAesKey ?? '';
+      wechatwork.callbackPort = typeof wechatConfig.callbackPort === 'number' ? wechatConfig.callbackPort : 0;
       wechatwork.enabled = wechatConfig.enabled ?? false;
+    }
+    const wechatMpConfig = configs.find((c: any) => c.channelKind === 'im-wechat');
+    if (wechatMpConfig) {
+      wechat.appId = wechatMpConfig.appId ?? '';
+      wechat.appSecret = wechatMpConfig.appSecret ?? '';
+      wechat.callbackToken = wechatMpConfig.callbackToken ?? '';
+      wechat.callbackEncodingAesKey = wechatMpConfig.callbackEncodingAesKey ?? '';
+      wechat.callbackPort = typeof wechatMpConfig.callbackPort === 'number' ? wechatMpConfig.callbackPort : 0;
+      wechat.enabled = wechatMpConfig.enabled ?? false;
+    }
+    const whatsappConfig = configs.find((c: any) => c.channelKind === 'im-whatsapp');
+    if (whatsappConfig) {
+      whatsapp.phoneNumberId = whatsappConfig.phoneNumberId ?? '';
+      whatsapp.botToken = whatsappConfig.botToken ?? '';
+      whatsapp.callbackToken = whatsappConfig.callbackToken ?? '';
+      whatsapp.appSecret = whatsappConfig.appSecret ?? '';
+      whatsapp.callbackPort = typeof whatsappConfig.callbackPort === 'number' ? whatsappConfig.callbackPort : 0;
+      whatsapp.enabled = whatsappConfig.enabled ?? false;
     }
   } catch (e) {
     console.warn('loadConfigs failed', e);
@@ -158,6 +299,8 @@ async function saveAll(): Promise<void> {
       (window as any).electronAPI.channelConfig.save({ platform: 'im-feishu', config: feishu }),
       (window as any).electronAPI.channelConfig.save({ platform: 'im-dingtalk', config: dingtalk }),
       (window as any).electronAPI.channelConfig.save({ platform: 'im-wechat-work', config: wechatwork }),
+      (window as any).electronAPI.channelConfig.save({ platform: 'im-wechat', config: wechat }),
+      (window as any).electronAPI.channelConfig.save({ platform: 'im-whatsapp', config: whatsapp }),
     ]);
     ElMessage.success(t('imAccounts.saved'));
   } catch (e) {
