@@ -1,9 +1,9 @@
 /**
- * IPC 域：会话与消息（chat:*，14 个）
+ * IPC 域：会话与消息（chat:*，18 个）
  *
- * 【承载】conversations / conversation:(get|create|update|delete|archive|pin)、
- * message:(send|stop|continue)、lastModel:get、settings:(get|update)、
- * task:confirm。
+ * 【承载】conversations / conversation:(get|create|update|delete|archive|pin|search)、
+ * message:(send|stop|continue)、screenshot:ask、checkpoint:(list|abandon)、lastModel:get、
+ * settings:(get|update)、task:confirm。
  *
  * 【状态都在 ChatManager 里】本文件 14 个 handler 全部只调 ChatManager，
  * 没有模块级状态、没有方法级共享闭包 —— 之前担心的"会话上下文耦合"
@@ -99,14 +99,49 @@ export function registerChatIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('chat:message:send', async (_, conversationId: string, content: string, providerId?: string, modelId?: string) => {
+    ipcMain.handle('chat:conversation:search', (_, query: string, options?: { limit?: number }) => {
       try {
         const chatManager = ChatManager.getInstance();
-        const message = await chatManager.sendMessage(conversationId, content, providerId, modelId);
+        const hits = chatManager.searchConversations(String(query ?? ''), options);
+        return { success: true, data: hits };
+      } catch (error) {
+        ctx.log.error('chat:conversation:search 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle('chat:message:send', async (_, conversationId: string, content: string, providerId?: string, modelId?: string, clientMessageId?: string) => {
+      try {
+        const chatManager = ChatManager.getInstance();
+        const message = await chatManager.sendMessage(conversationId, content, providerId, modelId, undefined, clientMessageId);
         return { success: true, data: message };
       } catch (error) {
         ctx.log.error('chat:message:send 失败', error);
         return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle('chat:screenshot:ask', async (
+      _,
+      conversationId: string,
+      payload: { question?: string; imageDataUrl?: string; providerId?: string; modelId?: string; clientMessageId?: string },
+    ) => {
+      try {
+        if (!conversationId || typeof payload?.imageDataUrl !== 'string') {
+          return { success: false, error: '截图问答参数不完整' }
+        }
+        const message = await ChatManager.getInstance().sendScreenshotMessage(
+          conversationId,
+          typeof payload.question === 'string' ? payload.question : '',
+          payload.imageDataUrl,
+          payload.providerId,
+          payload.modelId,
+          payload.clientMessageId,
+        )
+        return { success: true, data: message }
+      } catch (error) {
+        ctx.log.error('chat:screenshot:ask 失败', error)
+        return { success: false, error: String(error) }
       }
     });
 
@@ -128,6 +163,28 @@ export function registerChatIpc(ctx: IpcContext): void {
         return { success: true };
       } catch (error) {
         ctx.log.error('chat:message:continue 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle('chat:checkpoint:list', (_, conversationId?: string) => {
+      try {
+        const runs = ChatManager.getInstance().listRecoverableRuns(conversationId);
+        return { success: true, data: runs };
+      } catch (error) {
+        ctx.log.error('chat:checkpoint:list 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle('chat:checkpoint:abandon', (_, conversationId: string, runId: string) => {
+      try {
+        const abandoned = ChatManager.getInstance().abandonRecoverableRun(conversationId, runId);
+        return abandoned
+          ? { success: true, data: true }
+          : { success: false, error: 'checkpoint 不存在、已结束或仍由活跃任务持有' };
+      } catch (error) {
+        ctx.log.error('chat:checkpoint:abandon 失败', error);
         return { success: false, error: String(error) };
       }
     });

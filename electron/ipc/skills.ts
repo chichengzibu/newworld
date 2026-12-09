@@ -16,9 +16,7 @@
 
 import { ipcMain } from 'electron'
 import { SkillLoader } from '../skill/SkillLoader'
-import { SkillHub } from '../skill/SkillHub'
 import { SkillEffectivenessTracker } from '../learning/SkillEffectivenessTracker'
-import { ChatManager } from '../chat/ChatManager'
 import { ClawHubRegistry } from '../skill/ClawHubRegistry'
 import { ModelManager } from '../models/ModelManager'
 import { SelfLearner } from '../learning/SelfLearner'
@@ -562,8 +560,15 @@ export function registerSkillsIpc(ctx: IpcContext): void {
     ipcMain.handle('skills:clawhub:registry:list', async (_, baseUrl?: string) => {
       try {
         const registry = ClawHubRegistry.getInstance()
-        const items = await registry.list(baseUrl)
-        return { success: true, data: items }
+        const result = await registry.listResult(baseUrl)
+        if (!result.success) {
+          return { success: false, error: result.error, code: result.code }
+        }
+        return {
+          success: true,
+          data: result.items,
+          registry: result.registry,
+        }
       } catch (error) {
         ctx.log.error('skills:clawhub:registry:list 失败', error)
         return { success: false, error: String(error) }

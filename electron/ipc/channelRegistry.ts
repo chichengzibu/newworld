@@ -1,0 +1,119 @@
+/**
+ * New World - IPC channel registry(v1:insight 域先行)
+ *
+ * 【要补的短板】P1-10:channel 字符串散落在 handler、preload 的
+ * IpcChannels 常量与 electron-api.d.ts 三处,加一个通道要手改四处,
+ * 全靠两个守卫事后兜底。registry 把「通道名 + 请求/响应契约」收拢到
+ * 单一真源:handler 直接引用常量,守卫做三方一致性核对;其余域按此
+ * 模式增量迁移,不一次性硬搬。
+ *
+ * 【v1 边界(如实)】
+ *   · 只覆盖 insight 域(12 个通道);其余域的迁移是后续包的事。
+ *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
+ *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
+ *     registry 层做运行时拦截,避免双份校验口径分叉。
+ *   · 响应类型直接复用 electron/insight/ 的领域类型(单一真源),不镜像
+ *     渲染层 d.ts —— electron 层不 import 渲染层类型。
+ *
+ * 【信任模型】纯元数据 + 常量,无 I/O、无状态、无副作用;迁移期 handler
+ *   仍可写字符串字面量,守卫保证两种写法指向同一组通道。
+ */
+import type { AgentRunMetricsReport } from '../insight/AgentRunMetrics'
+import type { FailureAttributionResult } from '../insight/FailureAttribution'
+import type { MetricsExportFile } from '../insight/MetricsExport'
+import type { RunAnomaliesResult, RunTrendsResult } from '../insight/RunTrends'
+import type { RunBreakdownResult } from '../insight/RunBreakdown'
+import type { TrendAlertsView, TrendAlertThresholds } from '../insight/TrendAlerts'
+import type { UserProfileStats } from '../hermes/UserProfile'
+
+/** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
+export const insightChannels = {
+  setPricing: 'insight:setPricing',
+  getPricing: 'insight:getPricing',
+  costToday: 'insight:cost:today',
+  agentRuns: 'insight:agent-runs',
+  agentRunsTrends: 'insight:agent-runs:trends',
+  agentRunsAnomalies: 'insight:agent-runs:anomalies',
+  agentRunsBreakdown: 'insight:agent-runs:breakdown',
+  export: 'insight:export',
+  attribution: 'insight:agent-runs:attribution',
+  userProfile: 'insight:agent-runs:user-profile',
+  alertsView: 'insight:alerts:view',
+  alertsConfig: 'insight:alerts:config',
+} as const
+
+export type InsightChannelKey = keyof typeof insightChannels
+
+/**
+ * 请求/响应 schema(编译期契约)。
+ * 口径:request/response 描述的是 IpcResponse 包裹层里的 payload,
+ * 不含 {success, data|error} 信封;无请求体的通道用 never。
+ */
+export interface InsightChannelSchemas {
+  setPricing: {
+    request: { model: string; inputPer1kUsd: number; outputPer1kUsd: number }
+    response: { model: string; inputPer1kUsd: number; outputPer1kUsd: number }
+  }
+  getPricing: {
+    request: never
+    response: unknown[]
+  }
+  costToday: {
+    request: never
+    response: {
+      totalCostUsd: number
+      totalTokens: number
+      totalInputTokens: number
+      totalOutputTokens: number
+      byModel: Record<string, number>
+      recent: unknown[]
+      stub: boolean
+    }
+  }
+  agentRuns: {
+    request: { limit?: number }
+    response: AgentRunMetricsReport
+  }
+  agentRunsTrends: {
+    request: { days?: number }
+    response: RunTrendsResult
+  }
+  agentRunsAnomalies: {
+    request: { filter?: string; limit?: number }
+    response: RunAnomaliesResult
+  }
+  agentRunsBreakdown: {
+    request: { dimension?: string; days?: number; top?: number }
+    response: RunBreakdownResult
+  }
+  export: {
+    request: { format?: 'json' | 'csv'; days?: number }
+    response: MetricsExportFile
+  }
+  attribution: {
+    request: never
+    response: FailureAttributionResult
+  }
+  userProfile: {
+    request: never
+    response: { stats: UserProfileStats; minRuns: number }
+  }
+  alertsView: {
+    request: never
+    response: TrendAlertsView
+  }
+  alertsConfig: {
+    request: { ruleId?: string; enabled?: boolean; notificationsEnabled?: boolean; thresholds?: TrendAlertThresholds }
+    response: TrendAlertsView
+  }
+}
+
+/**
+ * 编译期穷尽断言:schema 键集必须与通道键集完全一致(双向)。
+ * 新增通道键而漏写 schema(或多写不存在的 schema)都过不了 tsc。
+ */
+type SchemaKeysMatchChannelKeys = [keyof InsightChannelSchemas] extends [InsightChannelKey]
+  ? ([InsightChannelKey] extends [keyof InsightChannelSchemas] ? true : false)
+  : false
+const schemaKeysMatchChannelKeys: SchemaKeysMatchChannelKeys = true
+void schemaKeysMatchChannelKeys

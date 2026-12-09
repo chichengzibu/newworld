@@ -73,10 +73,10 @@ export function registerFileIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('file:readClipboardImage', () => {
+    ipcMain.handle('file:readClipboardImage', async () => {
       try {
         const fileParser = FileParser.getInstance();
-        const result = fileParser.readImageFromClipboard();
+        const result = await fileParser.readImageFromClipboard();
         return { success: result.success, data: { base64: result.base64 }, error: result.error };
       } catch (error) {
         ctx.log.error('file:readClipboardImage 失败', error);

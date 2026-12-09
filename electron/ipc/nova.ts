@@ -42,7 +42,7 @@ let novaVoiceSeeded = false
 export function registerNovaIpc(ctx: IpcContext): void {
     // ========== NOVA #003-C · M2 — BootDirector handshake (第②笔) ==========
     // 命名空间 nova:* (与既有 webcontainer:renderer-ready 命名空间分属, 不冲突)
-    //   交叉引用: electron/preload.ts:1228 webcontainer.notifyRendererReady → 'webcontainer:renderer-ready'
+    //   交叉引用: electron/preload/api/imIntegration.ts webcontainer.notifyRendererReady → 'webcontainer:renderer-ready'
     //   本处只追加 nova:renderer-ready(真就绪握手), 零改动既有语义
     //   nova:boot-event 走 main→splash 推(SplashWindow.pushBootLog), 不经 ipcMain
     //   旧 nova:boot-skip 已随"跳过"入口一并移除

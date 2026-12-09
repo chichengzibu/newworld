@@ -1,7 +1,7 @@
 /**
  * IPC 域：OpenClaw 网关（gateway:*，9 个）
  *
- * 【承载】start / stop / restart / status / auth-token / repair / logs /
+ * 【承载】start / stop / restart / status / auth-token / logs /
  * config:get / config:set。
  *
  * 【职责】网关进程生命周期 + 鉴权令牌 + 配置读写。
@@ -12,7 +12,6 @@
 
 import { ipcMain } from 'electron'
 import { OpenClawGateway } from '../openclaw/OpenClawGateway'
-import { OpenClawServer } from '../openclaw/OpenClawServer'
 import { ConfigStore } from '../core/ConfigStore'
 import type { IpcContext } from './types'
 
@@ -70,17 +69,6 @@ export function registerGatewayIpc(ctx: IpcContext): void {
         return { success: true, data: { token: server.getAuthToken() } };
       } catch (error) {
         ctx.log.error('gateway:auth-token 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    ipcMain.handle('gateway:repair', async () => {
-      try {
-        const gateway = OpenClawGateway.getInstance();
-        const result = await gateway.repair();
-        return { success: result.success, error: result.error };
-      } catch (error) {
-        ctx.log.error('gateway:repair 失败', error);
         return { success: false, error: String(error) };
       }
     });

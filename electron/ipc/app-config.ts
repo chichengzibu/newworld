@@ -11,6 +11,13 @@
 
 import { ipcMain, app } from 'electron'
 import { ConfigStore } from '../core/ConfigStore'
+import { StartupRecoveryLedger } from '../core/StartupRecovery'
+import { UpdateRecoveryManager } from '../core/UpdateRecoveryManager'
+import { PermissionConfig } from '../permissions/PermissionConfig'
+import { ChatConfig } from '../chat/ChatConfig'
+import { LlmConfigStore } from '../llm/LlmConfigStore'
+import { IMConfigStore } from '../channel/IMConfigStore'
+import { McpConfigStore } from '../mcp/McpConfigStore'
 import type { IpcContext } from './types'
 
 export function registerAppConfigIpc(ctx: IpcContext): void {
@@ -22,6 +29,90 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       } catch (error) {
         ctx.log.error('app:version 失败', error);
         return { success: true, data: '1.0.0' };
+      }
+    });
+
+    ipcMain.handle('app:runtime-info', () => {
+      try {
+        const persistence = {
+          config: ConfigStore.getInstance().getPersistenceHealth(),
+          permissions: PermissionConfig.getInstance().getPersistenceHealth(),
+          chat: ChatConfig.getInstance().getPersistenceHealth(),
+          llm: LlmConfigStore.getInstance().getPersistenceHealth(),
+          im: IMConfigStore.getInstance().getPersistenceHealth(),
+          mcp: McpConfigStore.getInstance().getPersistenceHealth(),
+        }
+        const updateRecovery = UpdateRecoveryManager.getActive()?.getRuntimeInfo(app.getVersion()) ?? {
+          updatePending: false,
+          currentVersion: app.getVersion(),
+          rollbackAvailable: false,
+          rollbackTargetVersion: null,
+          pendingTargetVersion: null,
+          lastHealthyVersion: null,
+          lastRollbackAt: null,
+        }
+        return {
+          success: true,
+          data: {
+            ...(StartupRecoveryLedger.getActive()?.getRuntimeInfo() ?? {
+              safeMode: false,
+              reason: null,
+              consecutiveUncleanStarts: 0,
+              skipped: [],
+              startedAt: Date.now(),
+              lastHealthyAt: null,
+              lastFailureAt: null,
+              lastFailureReason: null,
+            }),
+            updateRecovery,
+            persistence,
+          },
+        };
+      } catch (error) {
+        ctx.log.error('app:runtime-info 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle('app:recovery:restart-normal', () => {
+      try {
+        const recovery = StartupRecoveryLedger.getActive();
+        recovery?.resetForNormalBoot();
+        setImmediate(() => {
+          app.relaunch();
+          app.exit(0);
+        });
+        return { success: true };
+      } catch (error) {
+        ctx.log.error('app:recovery:restart-normal 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle('app:recovery:rollback-update', async () => {
+      const recovery = StartupRecoveryLedger.getActive();
+      const updateRecovery = UpdateRecoveryManager.getActive();
+      try {
+        if (!updateRecovery) throw new Error('更新恢复管理器未初始化');
+        const runtime = updateRecovery.getRuntimeInfo(app.getVersion());
+        if (!runtime.rollbackAvailable) throw new Error('当前版本没有可用的回滚快照');
+
+        // The retained executable is from the previous app version. Reset the
+        // startup ledger first so that version can boot normally; if spawning
+        // fails, immediately restore safe-mode state for this session.
+        recovery?.resetForNormalBoot();
+        const result = await updateRecovery.launchRollback(app.getVersion());
+        setImmediate(() => app.exit(0));
+        return {
+          success: true,
+          data: {
+            targetVersion: result.targetVersion,
+          },
+        };
+      } catch (error) {
+        recovery?.enterSafeMode(error);
+        ctx.log.error('app:recovery:rollback-update 失败', error);
+        return { success: false, error: String(error) };
       }
     });
 

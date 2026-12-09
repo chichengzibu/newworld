@@ -1,16 +1,18 @@
 /**
- * IPC 域：Hermes 记忆与嵌入后端（hermes:*，6 个）
+ * IPC 域：Hermes 记忆与嵌入后端（hermes:*，8 个）
  *
  * 【承载】getMemories / saveCoreMemory（记忆读写）、
+ * listEdits / rollbackEdit（完整快照审计与回滚）、
  * embedding:get / set / detect / test（嵌入后端配置）。
- * 【注意】嵌入后端配置只存地址与模型名，不存 API Key ——
- * Key 走统一的 LlmConfigStore，避免两处存储不一致。
+ * 【安全】嵌入配置和 API Key 存在独立的 EmbeddingConfigStore（safeStorage
+ * 加密）；IPC 只回传非敏感字段和 apiKeyConfigured。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
  */
 
 import { ipcMain } from 'electron'
 import { HermesMemory } from '../hermes/HermesMemory'
+import { MemoryEditService } from '../hermes/MemoryEditService'
 import { EmbeddingService, type EmbeddingConfig, type EmbeddingModel } from '../hermes/EmbeddingService'
 import type { IpcContext } from './types'
 
@@ -44,6 +46,33 @@ export function registerHermesIpc(ctx: IpcContext): void {
       }
     });
 
+    ipcMain.handle('hermes:listEdits', (_, limit?: number) => {
+      try {
+        const requested = typeof limit === 'number' ? limit : 20
+        return {
+          success: true,
+          data: MemoryEditService.getInstance().list(requested),
+        }
+      } catch (error) {
+        ctx.log.error('hermes:listEdits 失败', error)
+        return { success: false, error: String(error) }
+      }
+    })
+
+    ipcMain.handle('hermes:rollbackEdit', async (_, editId: unknown) => {
+      try {
+        const id = String(editId ?? '').trim()
+        if (!id) return { success: false, error: 'editId 不能为空' }
+        return {
+          success: true,
+          data: await MemoryEditService.getInstance().rollback(id),
+        }
+      } catch (error) {
+        ctx.log.error('hermes:rollbackEdit 失败', error)
+        return { success: false, error: String(error) }
+      }
+    })
+
     // ========== 【M3-A】嵌入后端配置 ==========
     // 此前 EmbeddingService 的三个真后端(ollama/openai/zhipu)代码都在,
     // 但【没有任何配置入口】—— provider 默认 stub-deterministic,
@@ -54,6 +83,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
       try {
         const svc = EmbeddingService.getInstance();
         const cfg = svc.getConfig();
+        const publicConfig = svc.getRedactedConfig();
         const model: EmbeddingModel = cfg.provider === 'ollama' ? 'ollama-nomic'
           : cfg.provider === 'openai' ? 'openai-ada'
           : cfg.provider === 'zhipu' ? 'zhipu-embedding'
@@ -61,7 +91,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
         return {
           success: true,
           data: {
-            config: cfg,
+            config: publicConfig,
             model,
             // 伪向量 = 语义是假的 —— 界面必须如实告知,不能让用户误以为检索在工作
             realVectors: model !== 'stub-deterministic',
@@ -80,7 +110,7 @@ export function registerHermesIpc(ctx: IpcContext): void {
         // 换后端/换模型 = 旧向量全部作废(维度/语义都变了)——
         // MemoryVectorStore 在下次 upsert 时会检测到并重建索引。
         ctx.log.info('[IpcServer] 嵌入后端已更新', { provider: cfg?.provider, model: cfg?.model });
-        return { success: true, data: { config: svc.getConfig() } };
+        return { success: true, data: { config: svc.getRedactedConfig() } };
       } catch (error) {
         ctx.log.error('hermes:embedding:set 失败', error);
         return { success: false, error: String(error) };

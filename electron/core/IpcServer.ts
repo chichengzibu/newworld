@@ -36,6 +36,8 @@ import { registerTaskLogIpc } from '../ipc/task-log';
 import { registerGatewayIpc } from '../ipc/gateway';
 import { registerLearningIpc } from '../ipc/learning';
 import { registerScheduleIpc } from '../ipc/schedule';
+import { registerPluginIpc } from '../ipc/plugin';
+import { registerOfficeTemplateIpc } from '../ipc/officeTemplate';
 import { registerHermesIpc } from '../ipc/hermes';
 import { registerModelUsageIpc } from '../ipc/model-usage';
 import { registerCrashIpc } from '../ipc/crash';
@@ -46,6 +48,9 @@ import { registerLlmConfigIpc } from '../ipc/llm-config';
 import { registerChatIpc } from '../ipc/chat';
 import { registerMcpIpc } from '../ipc/mcp';
 import { registerOpenClawIpc } from '../ipc/openclaw';
+import { registerIMWebhookIpc } from '../ipc/im-webhook';
+import { registerGitCredentialIpc } from '../ipc/git';
+import { registerConnectorConfigIpc } from '../ipc/connector-config';
 import { registerDemoIpc } from '../ipc/demo';
 import type { IpcContext } from '../ipc/types';
 /**
@@ -64,7 +69,6 @@ import type { IpcContext } from '../ipc/types';
  * 都不反向依赖 IpcServer，无循环依赖）。守卫见 tests/unit/ipc-bundle-safety.test.ts。
  */
 import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
-import { SkillLoader } from '../skill/SkillLoader';
 // NOVA #003-C · M2 BootDirector 桥接接口(第②笔) — main.ts 把 BootDirector + SplashWindow
 //   挂到这里, 本文件两个 nova:* handler 只经接口调用, 不直接 import 业务单例,
 //   避免 IpcServer → electron 启动时序耦合。Bridge 未挂载时 handler 静默 no-op。
@@ -72,7 +76,7 @@ import { SkillLoader } from '../skill/SkillLoader';
 //   以免循环依赖）。这里 re-export 保持既有 import 路径不变。
 export type { NovaBootBridge } from '../ipc/types';
 import type { NovaBootBridge } from '../ipc/types';
-import { ClawHubRegistry } from '../skill/ClawHubRegistry';
+import { removeIpcHandlers } from './ipcHandlerCleanup';
 
 export class IpcServer {
   private static instance: IpcServer;
@@ -109,13 +113,8 @@ export class IpcServer {
     this.log.info('注册IPC处理器');
 
     // 先移除所有已有的处理器，避免重复注册导致的问题
-    for (const channel of Object.keys(ipcMain.eventNames())) {
-      try {
-        ipcMain.removeHandler(channel);
-      } catch (e) {
-        // 忽略错误，继续注册
-      }
-    }
+    removeIpcHandlers(ipcMain, this.handlers.keys());
+    this.handlers.clear();
 
     // ========== 文件选择器 + 本地备份（已拆到 electron/ipc/dialog-backup.ts）==========
     registerDialogAndBackupIpc(this.ipcContext());
@@ -199,6 +198,9 @@ export class IpcServer {
 
     // ========== 应用信息 + 通用配置（已拆到 electron/ipc/app-config.ts）==========
     registerAppConfigIpc(this.ipcContext());
+
+    // ========== 连接器配置（日历订阅源，已拆到 electron/ipc/connector-config.ts） ==========
+    registerConnectorConfigIpc(this.ipcContext());
 
 
     // ========== 模型管理（已拆到 electron/ipc/models.ts） ==========
@@ -308,6 +310,9 @@ export class IpcServer {
     // ========== MCP 服务管理（已拆到 electron/ipc/mcp.ts） ==========
     registerMcpIpc(this.ipcContext());
 
+    // ========== 私有 HTTPS Git 凭据（加密存储，仅主进程注入） ==========
+    registerGitCredentialIpc(this.ipcContext());
+
 
 
 
@@ -387,6 +392,7 @@ export class IpcServer {
 
     // ========== IM 平台凭据配置（已拆到 electron/ipc/channel-config.ts） ==========
     registerChannelConfigIpc(this.ipcContext());
+    registerIMWebhookIpc(this.ipcContext());
 
 
 
@@ -431,6 +437,10 @@ export class IpcServer {
 
     // ========== 定时任务（已拆到 electron/ipc/schedule.ts） ==========
     registerScheduleIpc(this.ipcContext());
+    // ========== 插件 SDK 管理（已拆到 electron/ipc/plugin.ts） ==========
+    registerPluginIpc(this.ipcContext());
+    // ========== 用户 Office 模板目录（已拆到 electron/ipc/officeTemplate.ts） ==========
+    registerOfficeTemplateIpc(this.ipcContext());
 
 
 
@@ -453,11 +463,8 @@ export class IpcServer {
   }
 
   public destroy(): void {
+    removeIpcHandlers(ipcMain, this.handlers.keys());
     this.handlers.clear();
-    // 移除所有注册的处理器
-    for (const channel of Object.keys(ipcMain.eventNames())) {
-      ipcMain.removeHandler(channel);
-    }
     IpcServer.instance = null as any;
     this.log.info('IPC服务器已销毁');
   }

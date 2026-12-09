@@ -15,10 +15,32 @@
  */
 
 import { ipcMain } from 'electron'
+import { basename } from 'node:path'
 import { SelfLearner } from '../learning/SelfLearner'
-import { AcceptanceLog } from '../learning/AcceptanceLog'
 import { SkillEvolver } from '../skill/SkillEvolver'
+import { SkillLoader } from '../skill/SkillLoader'
 import type { IpcContext } from './types'
+
+const MAX_REVISION_ADDITIONS = 20
+const MAX_REVISION_ADDITION_LENGTH = 2000
+const MAX_REVISION_NOTE_LENGTH = 500
+
+function trustedSkillFile(skillId: unknown): string | null {
+  const id = String(skillId ?? '').trim()
+  if (!id) return null
+  const loader = SkillLoader.getInstance()
+  const canonicalId = loader.resolveCanonicalSkillId(id)
+  return canonicalId ? loader.getSkillFile(canonicalId) : null
+}
+
+function normalizedAdditions(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+  if (value.length === 0 || value.length > MAX_REVISION_ADDITIONS) return null
+  const additions = value.map((item) => String(item ?? '').trim()).filter(Boolean)
+  if (additions.length === 0) return null
+  if (additions.some((item) => item.length > MAX_REVISION_ADDITION_LENGTH)) return null
+  return additions
+}
 
 export function registerLearningIpc(ctx: IpcContext): void {
     /**
@@ -140,15 +162,39 @@ export function registerLearningIpc(ctx: IpcContext): void {
 
     ipcMain.handle(
       'learning:revise-skill',
-      (_, args: { skillFile: string; additions: string[]; note: string; source?: 'observation' | 'correction' }) => {
+      (_, args: { skillId: string; additions: string[]; note: string; source?: 'observation' | 'correction' }) => {
         try {
+          const skillFile = trustedSkillFile(args?.skillId)
+          if (!skillFile) return { success: false, error: '技能不存在或路径不可信' }
+          const additions = normalizedAdditions(args?.additions)
+          if (!additions) {
+            return {
+              success: false,
+              error: `修订内容需为 1-${MAX_REVISION_ADDITIONS} 条，每条不超过 ${MAX_REVISION_ADDITION_LENGTH} 字`,
+            }
+          }
+          const note = String(args?.note ?? '').trim()
+          if (!note) return { success: false, error: '修订说明不能为空' }
+          if (note.length > MAX_REVISION_NOTE_LENGTH) {
+            return { success: false, error: `修订说明不能超过 ${MAX_REVISION_NOTE_LENGTH} 字` }
+          }
           const result = SkillEvolver.getInstance().revise(
-            args.skillFile,
-            args.additions,
-            args.note,
+            skillFile,
+            additions,
+            note,
             args.source ?? 'correction',
           );
-          return { success: result.ok, data: result, error: result.error };
+          if (result.ok) SkillLoader.getInstance().reloadSkills()
+          return {
+            success: result.ok,
+            data: result.ok
+              ? {
+                  revision: result.revision,
+                  historyId: result.historyFile ? basename(result.historyFile) : undefined,
+                }
+              : undefined,
+            error: result.error,
+          };
         } catch (error) {
           ctx.log.error('learning:revise-skill 失败', error);
           return { success: false, error: String(error) };
@@ -156,9 +202,16 @@ export function registerLearningIpc(ctx: IpcContext): void {
       },
     );
 
-    ipcMain.handle('learning:skill-history', (_, skillFile: string) => {
+    ipcMain.handle('learning:skill-history', (_, skillId: string) => {
       try {
-        return { success: true, data: SkillEvolver.getInstance().listHistory(skillFile) };
+        const skillFile = trustedSkillFile(skillId)
+        if (!skillFile) return { success: false, error: '技能不存在或路径不可信' }
+        const history = SkillEvolver.getInstance().listHistory(skillFile).map((entry) => ({
+          id: basename(entry.file),
+          revision: entry.revision,
+          at: entry.at,
+        }))
+        return { success: true, data: history };
       } catch (error) {
         ctx.log.error('learning:skill-history 失败', error);
         return { success: false, error: String(error) };
@@ -167,10 +220,25 @@ export function registerLearningIpc(ctx: IpcContext): void {
 
     ipcMain.handle(
       'learning:rollback-skill',
-      (_, args: { skillFile: string; historyFile: string }) => {
+      (_, args: { skillId: string; historyId: string }) => {
         try {
-          const result = SkillEvolver.getInstance().rollback(args.skillFile, args.historyFile);
-          return { success: result.ok, data: result, error: result.error };
+          const skillFile = trustedSkillFile(args?.skillId)
+          if (!skillFile) return { success: false, error: '技能不存在或路径不可信' }
+          const historyId = String(args?.historyId ?? '').trim()
+          if (!/^rev-\d+-\d+\.md$/.test(historyId)) {
+            return { success: false, error: '历史版本标识无效' }
+          }
+          const target = SkillEvolver.getInstance()
+            .listHistory(skillFile)
+            .find((entry) => basename(entry.file) === historyId)
+          if (!target) return { success: false, error: '历史版本不存在' }
+          const result = SkillEvolver.getInstance().rollback(skillFile, target.file);
+          if (result.ok) SkillLoader.getInstance().reloadSkills()
+          return {
+            success: result.ok,
+            data: result.ok ? { revision: result.revision } : undefined,
+            error: result.error,
+          };
         } catch (error) {
           ctx.log.error('learning:rollback-skill 失败', error);
           return { success: false, error: String(error) };

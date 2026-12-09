@@ -5,8 +5,9 @@
  * message-history / send / inbound-status，共 7 个。
  *
  * 【IM 真连通】list 里"去掉恒假桩"——真实并行健康检查 + 8s 截止，
- * 避免不可达端点把 UI 拖死。inbound-status 只有 4 个免公网通道有真值
- * （Telegram / Discord / Slack / RocketChat），其余如实报不可用。
+ * 避免不可达端点把 UI 拖死。inbound-status 对 4 个免公网通道
+ * （Telegram / Discord / Slack / RocketChat）与企业微信回调端点（inc-23，
+ * 需用户侧自行公网暴露）有真值，其余如实报不可用。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
  */
@@ -138,7 +139,6 @@ export function registerChannelIpc(ctx: IpcContext): void {
             users.map((userId) => ({
               id: `${channel}:${userId}`,
               subject: userId,
-              level: 'member',
               scope: channel,
             })),
           )
