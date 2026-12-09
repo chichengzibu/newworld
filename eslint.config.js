@@ -28,6 +28,8 @@ export default [
       'ohos/**',
       // MCP 服务端的打包产物目录(vendored bundle)
       'electron/mcp/bin/**',
+      // 随包 Git 运行时由 scripts/build-git-runtime.mjs 生成, 源码在 electron/sandbox/
+      'resources/git-runtime.cjs',
       // 子进程探针 fixture(以 node 子进程方式运行, 不参与源码 lint)
       'tests/fixtures/**',
       // 临时产物(.tmp-*.png/.log/.mjs/.tmp-audit-shots 等)
@@ -120,24 +122,7 @@ export default [
     },
   },
 
-  // 5. 测试文件特殊宽松
-  {
-    files: ['tests/**/*.{ts,js}'],
-    languageOptions: {
-      globals: { ...globals.node, ...globals.browser },
-    },
-    rules: {
-      '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-non-null-assertion': 'off',
-      '@typescript-eslint/no-require-imports': 'off',
-      '@typescript-eslint/no-unused-vars': 'off',
-      'no-empty': 'off',
-      'no-empty-pattern': 'off',
-      'no-undef': 'off',
-    },
-  },
-
-  // 6. 全局兜底:给 types/ 和其他顶层 .ts 同样的宽松
+  // 5. 全局兜底:给 types/ 和其他顶层 .ts 同样的宽松
   {
     files: ['**/*.ts', '**/*.d.ts'],
     languageOptions: {
@@ -166,4 +151,39 @@ export default [
       'prefer-const': 'warn',
     },
   },
+
+  // 6. 测试文件特殊宽松。必须放在全局兜底之后，否则 no-unused-vars
+  // 会被后置配置重新启用；测试夹具常为表达场景保留未消费变量。
+  {
+    files: ['tests/**/*.{ts,js}'],
+    languageOptions: {
+      globals: { ...globals.node, ...globals.browser },
+    },
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-non-null-assertion': 'off',
+      '@typescript-eslint/no-require-imports': 'off',
+      '@typescript-eslint/no-unused-vars': 'off',
+      'no-empty': 'off',
+      'no-empty-pattern': 'off',
+      'no-undef': 'off',
+    },
+  },
+  // 7. 插件沙箱 bootstrap:手写 CJS 子进程脚本(非构建产物),按 node 全局 lint。
+  // 必须放在全局兜底之后,否则 require 规则会被后置配置重新启用;
+  // require 是 CJS 子进程脚本的既定模块形态,不按 import 规则约束。
+  {
+    files: ['electron/plugin/sandbox/*.cjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'commonjs',
+      globals: { ...globals.node },
+    },
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
+      '@typescript-eslint/no-var-requires': 'off',
+      'no-undef': 'off',
+    },
+  },
+
 ]
