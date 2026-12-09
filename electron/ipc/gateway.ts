@@ -8,18 +8,21 @@
  * auth-token 返回的是本机网关的访问令牌，只经 IPC 给渲染层，不进日志。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 gatewayChannels(inc-123),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { OpenClawGateway } from '../openclaw/OpenClawGateway'
 import { OpenClawServer } from '../openclaw/OpenClawServer'
 import { ConfigStore } from '../core/ConfigStore'
+import { gatewayChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerGatewayIpc(ctx: IpcContext): void {
     // ========== 网关管理 ==========
 
-    ipcMain.handle('gateway:start', async (_, options?: any) => {
+    ipcMain.handle(gatewayChannels.start, async (_, options?: any) => {
       try {
         const gateway = OpenClawGateway.getInstance();
         const result = await gateway.start(options || {});
@@ -30,7 +33,7 @@ export function registerGatewayIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('gateway:stop', async () => {
+    ipcMain.handle(gatewayChannels.stop, async () => {
       try {
         const gateway = OpenClawGateway.getInstance();
         const result = await gateway.stop();
@@ -41,7 +44,7 @@ export function registerGatewayIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('gateway:restart', async () => {
+    ipcMain.handle(gatewayChannels.restart, async () => {
       try {
         const gateway = OpenClawGateway.getInstance();
         const result = await gateway.restart();
@@ -52,7 +55,7 @@ export function registerGatewayIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('gateway:status', async () => {
+    ipcMain.handle(gatewayChannels.status, async () => {
       try {
         const gateway = OpenClawGateway.getInstance();
         return { success: true, data: gateway.getStatus() };
@@ -63,7 +66,7 @@ export function registerGatewayIpc(ctx: IpcContext): void {
     });
 
     // 返回 OpenClaw HTTP 鉴权 token (供外部 partner 集成使用)
-    ipcMain.handle('gateway:auth-token', async () => {
+    ipcMain.handle(gatewayChannels.authToken, async () => {
       try {
         const server = OpenClawServer.getInstance();
         return { success: true, data: { token: server.getAuthToken() } };
@@ -73,7 +76,7 @@ export function registerGatewayIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('gateway:logs', async () => {
+    ipcMain.handle(gatewayChannels.logs, async () => {
       try {
         const gateway = OpenClawGateway.getInstance();
         return { success: true, data: gateway.getAuditLogs() };
@@ -83,7 +86,7 @@ export function registerGatewayIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('gateway:config:get', async () => {
+    ipcMain.handle(gatewayChannels.configGet, async () => {
       try {
         // v2: 改用 ConfigStore 的 gateway 字段（替代已删除的 GatewayConfig 单例）
         const configStore = ConfigStore.getInstance();
@@ -94,7 +97,7 @@ export function registerGatewayIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('gateway:config:set', async (_, config: any) => {
+    ipcMain.handle(gatewayChannels.configSet, async (_, config: any) => {
       try {
         // v2: 改用 ConfigStore 的 gateway 字段（替代已删除的 GatewayConfig 单例）
         const configStore = ConfigStore.getInstance();

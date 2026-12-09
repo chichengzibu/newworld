@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -54,6 +54,13 @@ const domains = [
     expectedCount: 4,
     src: readFileSync(join(root, 'electron/ipc/crash.ts'), 'utf8'),
   },
+  {
+    name: 'gateway',
+    mapName: 'gatewayChannels',
+    channels: gatewayChannels,
+    expectedCount: 8,
+    src: readFileSync(join(root, 'electron/ipc/gateway.ts'), 'utf8'),
+  },
 ]
 
 describe('IPC channel registry(多域三方一致性)', () => {
@@ -84,12 +91,19 @@ describe('IPC channel registry(多域三方一致性)', () => {
         expect(domain.src.match(handleRe) ?? []).toHaveLength(0)
       })
 
-      it(`registry 通道集与 preload 的 ${domain.name} 通道集双向一致`, () => {
-        // 只认「常量定义行」里的字面量,避免注释/文案误报;不依赖块内顺序
+      it(`registry 通道集与 preload 的 ${domain.name} 请求通道集双向一致`, () => {
+        // 只认「常量定义行」里的字面量,避免注释/文案误报;不依赖块内顺序。
+        // `:on*` 是 main→renderer 事件通道(webContents.send / ipcRenderer.on,
+        // 如 gateway:onStatusChange),不在 registry 的请求通道(ipcMain.handle)
+        // 范围内,按本仓库既有命名约定排除;事件通道是否入 registry 另行设计。
         const lineRe = new RegExp(`^\\s*[A-Z_]+:\\s*'(${domain.name}:[^']+)'`, 'gm')
         const preloadChannels = new Set<string>()
+        const eventRe = new RegExp(`^${domain.name}:on`)
         let m: RegExpExecArray | null
-        while ((m = lineRe.exec(preloadSrc)) !== null) preloadChannels.add(m[1])
+        while ((m = lineRe.exec(preloadSrc)) !== null) {
+          if (eventRe.test(m[1])) continue
+          preloadChannels.add(m[1])
+        }
         expect(preloadChannels.size).toBeGreaterThan(0)
 
         const registryChannels = new Set<string>(Object.values(domain.channels))

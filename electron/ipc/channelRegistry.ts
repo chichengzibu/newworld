@@ -8,8 +8,8 @@
  * 模式增量迁移,不一次性硬搬。
  *
  * 【v1 边界(如实)】
- *   · 覆盖 insight 域(14)、learning 域(10,inc-121)、llm-config 域(3)、routing 域(3)与
- *     crash 域(4)(后三者 inc-122);其余域按此模式继续增量迁移。
+ *   · 覆盖 insight 域(14)、learning 域(10,inc-121)、llm-config/routing/crash 域(3/3/4,
+ *     inc-122)与 gateway 域(8,inc-123);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -33,6 +33,8 @@ import type { SkillProposal } from '../learning/SelfLearner'
 import type { LlmConfig, LlmResponse } from '../llm/types'
 import type { RouteRule } from '../channel/ChannelTypes'
 import type { CrashReportData } from '../insight/CrashReport'
+import type { GatewayStatus } from '../openclaw/OpenClawGateway'
+import type { OpenClawAuditLogEntry } from '../types/openclaw'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -332,3 +334,72 @@ type CrashSchemaKeysMatchChannelKeys = [keyof CrashChannelSchemas] extends [Cras
   : false
 const crashSchemaKeysMatchChannelKeys: CrashSchemaKeysMatchChannelKeys = true
 void crashSchemaKeysMatchChannelKeys
+
+
+// =====================================================================
+// gateway 域(inc-123:沿用既有模式迁移)
+// =====================================================================
+
+/** gateway 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
+export const gatewayChannels = {
+  start: 'gateway:start',
+  stop: 'gateway:stop',
+  restart: 'gateway:restart',
+  status: 'gateway:status',
+  authToken: 'gateway:auth-token',
+  logs: 'gateway:logs',
+  configGet: 'gateway:config:get',
+  configSet: 'gateway:config:set',
+} as const
+
+export type GatewayChannelKey = keyof typeof gatewayChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。
+ * start 的请求体按 OpenClawGateway.start 的真实实参建模({port?, isRetry?});
+ * handler 上的 any 注记是 IPC 层放宽,schema 记录的是领域层真契约。
+ * config:get / config:set 如实建模为 Record<string, unknown>:
+ * ConfigStore.get 返回 any、config:set 对任意字段做浅合并,领域无单一
+ * 真源类型,不虚构形状,把放宽如实记录在案。
+ * auth-token 的 token 只经 IPC 给渲染层,不进日志(见 gateway.ts 头注释)。
+ */
+export interface GatewayChannelSchemas {
+  start: {
+    request: { port?: number; isRetry?: boolean } | undefined
+    response: GatewayStatus
+  }
+  stop: {
+    request: never
+    response: void
+  }
+  restart: {
+    request: never
+    response: GatewayStatus
+  }
+  status: {
+    request: never
+    response: GatewayStatus
+  }
+  authToken: {
+    request: never
+    response: { token: string }
+  }
+  logs: {
+    request: never
+    response: OpenClawAuditLogEntry[]
+  }
+  configGet: {
+    request: never
+    response: Record<string, unknown>
+  }
+  configSet: {
+    request: Record<string, unknown>
+    response: void
+  }
+}
+
+type GatewaySchemaKeysMatchChannelKeys = [keyof GatewayChannelSchemas] extends [GatewayChannelKey]
+  ? ([GatewayChannelKey] extends [keyof GatewayChannelSchemas] ? true : false)
+  : false
+const gatewaySchemaKeysMatchChannelKeys: GatewaySchemaKeysMatchChannelKeys = true
+void gatewaySchemaKeysMatchChannelKeys
