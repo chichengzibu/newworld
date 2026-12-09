@@ -43,6 +43,8 @@ export interface RoutingDecision {
   estimate?: RoutingCostEstimate | null;
   /** 【inc-87】探索/利用 v1 结果；无候选的早退路径不带此字段。 */
   exploration?: RoutingExplorationOutcome;
+  /** 【inc-89】证据加权结果；无候选的早退路径不带此字段。 */
+  evidence?: RoutingEvidenceOutcome;
 }
 
 /** 路由排除项：调用方显式指定本次路由不再考虑某个 provider/model。 */
@@ -75,6 +77,37 @@ export interface RoutingExplorationOutcome {
   modelId: string | null;
 }
 
+/**
+ * 【inc-89】证据加权 v1 —— 账本证据输入（与 insight/RoutingEvidence 的
+ * RoutingEvidenceEntryView 同构，按 provider 配置 id 一条）。成功率是窗口内
+ * 相关性证据，不是未来表现承诺；加权只「降位」不「剔除」。
+ */
+export interface RoutingEvidenceInput {
+  providerId: string;
+  samples: number;
+  successRate: number;
+}
+
+/** 【inc-89】证据加权策略：用户显式开启（默认关）时才参与选型。 */
+export interface RoutingEvidencePolicy {
+  enabled: boolean;
+  entries: RoutingEvidenceInput[];
+  /** 样本量达到该值才参与降位判断（样本不足 = 置信不足，不动） */
+  minSamples: number;
+  /** 成功率严格低于该值才降位（等于不降位） */
+  successRateBelow: number;
+}
+
+/** 【inc-89】证据加权结果：applied=true 表示本次发生降位；demotedProviderIds 按降位顺序。 */
+export interface RoutingEvidenceOutcome {
+  applied: boolean;
+  demotedProviderIds: string[];
+}
+
+/** 【inc-89】降位门槛默认值：样本 >= 10 且成功率 < 50%（与 RoutingEvidence 置信分档对齐：低置信样本不参与）。 */
+export const EVIDENCE_DEMOTE_MIN_SAMPLES = 10;
+export const EVIDENCE_DEMOTE_SUCCESS_RATE = 0.5;
+
 export interface ModelRoutingRequest {
   content: string;
   attachments?: RoutingAttachment[];
@@ -86,6 +119,8 @@ export interface ModelRoutingRequest {
   now?: number;
   /** 【inc-87】探索策略；调用方（modelRouter store）只在自动路由模式下注入。未提供时永远利用（现行为，零回归）。 */
   exploration?: RoutingExplorationPolicy;
+  /** 【inc-89】证据加权策略；调用方只在自动路由模式且开关开启时注入。未提供时现行为（零回归）。 */
+  evidence?: RoutingEvidencePolicy;
 }
 
 /**
@@ -402,6 +437,44 @@ function resolveExploration(
   return { attempted: true, reason: null, candidate: alternatives[used % alternatives.length] };
 }
 
+/**
+ * 【inc-89】证据加权 —— 纯函数、确定性。
+ * 只把「证据充分（samples >= minSamples）且成功率低（successRate < successRateBelow）」
+ * 的 provider 降位到排序池尾部，保持相对顺序；没有证据条目的 provider 原样
+ * 保留（无证据 ≠ 差，旧账本与新 provider 不受罚）；降位从不剔除候选——
+ * 全员成功率都低时选择结果与未加权完全一致（fail-open）。
+ */
+function applyEvidenceAdjustment(
+  sorted: RoutingCandidate[],
+  policy: RoutingEvidencePolicy | undefined,
+): { sorted: RoutingCandidate[]; demoted: RoutingCandidate[] } {
+  if (!policy?.enabled || !Array.isArray(policy.entries) || policy.entries.length === 0) {
+    return { sorted, demoted: [] };
+  }
+  const minSamples = Number.isFinite(policy.minSamples) && policy.minSamples > 0
+    ? policy.minSamples
+    : EVIDENCE_DEMOTE_MIN_SAMPLES;
+  const rateBelow = Number.isFinite(policy.successRateBelow) && policy.successRateBelow > 0
+    ? policy.successRateBelow
+    : EVIDENCE_DEMOTE_SUCCESS_RATE;
+  const demoteIds = new Set<string>();
+  for (const entry of policy.entries) {
+    if (!entry || typeof entry.providerId !== 'string' || !entry.providerId) continue;
+    const samples = Number.isFinite(entry.samples) ? entry.samples : 0;
+    const rate = Number.isFinite(entry.successRate) ? entry.successRate : 1;
+    if (samples >= minSamples && rate < rateBelow) demoteIds.add(entry.providerId);
+  }
+  if (demoteIds.size === 0) return { sorted, demoted: [] };
+  const kept: RoutingCandidate[] = [];
+  const demoted: RoutingCandidate[] = [];
+  for (const candidate of sorted) {
+    if (demoteIds.has(candidate.providerId)) demoted.push(candidate);
+    else kept.push(candidate);
+  }
+  if (demoted.length === 0) return { sorted, demoted: [] };
+  return { sorted: [...kept, ...demoted], demoted };
+}
+
 export function routeModel(
   providers: ProviderConfig[],
   request: ModelRoutingRequest,
@@ -457,7 +530,7 @@ export function routeModel(
   const healthFallback = healthy.length === 0;
   const pool = healthFallback ? matched : healthy;
   const excludedCoolingDown = healthFallback ? 0 : matched.length - healthy.length;
-  const sorted = [...pool].sort((a, b) => {
+  const ruleSorted = [...pool].sort((a, b) => {
     if (healthFallback) {
       const aCooldown = finiteNumber(a.observation?.cooldownUntil ?? undefined) ?? 0;
       const bCooldown = finiteNumber(b.observation?.cooldownUntil ?? undefined) ?? 0;
@@ -466,6 +539,9 @@ export function routeModel(
     }
     return compareCandidates(a, b, intent);
   });
+  // 【inc-89】证据加权：账本成功率低的 provider 降位到池尾；fail-open，绝不缩小候选池。
+  const evidenceAdjustment = applyEvidenceAdjustment(ruleSorted, request.evidence);
+  const sorted = evidenceAdjustment.sorted;
   // 【inc-87】探索/利用：故障转移重试（exclude 非空）与全员冷却兜底不探索。
   const exploration = resolveExploration(
     sorted,
@@ -493,6 +569,10 @@ export function routeModel(
   );
   if (exploration.attempted && request.exploration) {
     explanation += ` 探索运行：本次尝试次优候选，为路由积累真实证据（今日探索 ${request.exploration.budgetUsed + 1}/${request.exploration.dailyBudget}）。`;
+  }
+  if (evidenceAdjustment.demoted.length > 0) {
+    const demotedNames = [...new Set(evidenceAdjustment.demoted.map((candidate) => candidate.providerName))];
+    explanation += ` 证据加权：${demotedNames.join('、')} 因账本近期成功率低，本次降位到候选池尾部（详见观测看板「路由证据」段；可在输入栏关闭）。`;
   }
   if (estimate) {
     explanation += ` ${formatRoutingCostEstimate(estimate)}`;
@@ -524,6 +604,10 @@ export function routeModel(
       reason: exploration.reason,
       providerId: exploration.candidate?.providerId ?? null,
       modelId: exploration.candidate ? exploration.candidate.model.id : null,
+    },
+    evidence: {
+      applied: evidenceAdjustment.demoted.length > 0,
+      demotedProviderIds: [...new Set(evidenceAdjustment.demoted.map((candidate) => candidate.providerId))],
     },
     estimate,
   };

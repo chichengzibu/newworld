@@ -858,3 +858,200 @@ describe('探索/利用 v1 (inc-87)', () => {
     expect(router.explorationUsedToday).toBe(1);
   });
 });
+
+describe('证据加权 v1 (inc-89)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    delete (window as any).electronAPI;
+    setActivePinia(createPinia());
+  });
+
+  function triProviders(): ProviderConfig[] {
+    return [
+      makeProvider({
+        id: 'p-cheap',
+        name: 'Cheap',
+        models: [makeModel({ id: 'm-cheap', name: 'Cheap Model', inputCost: 1, contextWindow: 32_000 })],
+      }),
+      makeProvider({
+        id: 'p-mid',
+        name: 'Mid',
+        models: [makeModel({ id: 'm-mid', name: 'Mid Model', inputCost: 2, contextWindow: 32_000 })],
+      }),
+      makeProvider({
+        id: 'p-rich',
+        name: 'Rich',
+        models: [makeModel({ id: 'm-rich', name: 'Rich Model', inputCost: 3, contextWindow: 64_000 })],
+      }),
+    ];
+  }
+
+  it('未提供证据策略时零回归 —— 选择与决策字段不变', () => {
+    const decision = routeModel(triProviders(), { content: '你好' });
+    expect(decision.selected?.modelId).toBe('m-cheap');
+    expect(decision.evidence).toEqual({ applied: false, demotedProviderIds: [] });
+  });
+
+  it('样本充分且成功率低的 provider 被降位，解释如实标注', () => {
+    const decision = routeModel(triProviders(), {
+      content: '你好',
+      evidence: { enabled: true, entries: [{ providerId: 'p-cheap', samples: 12, successRate: 0.2 }], minSamples: 10, successRateBelow: 0.5 },
+    });
+    expect(decision.selected?.modelId).toBe('m-mid');
+    expect(decision.evidence).toEqual({ applied: true, demotedProviderIds: ['p-cheap'] });
+    expect(decision.explanation).toContain('证据加权');
+    expect(decision.explanation).toContain('Cheap');
+  });
+
+  it('样本不足、成功率达标或无证据条目的 provider 一律不降位（无证据 ≠ 差）', () => {
+    const decision = routeModel(triProviders(), {
+      content: '你好',
+      evidence: {
+        enabled: true,
+        entries: [
+          { providerId: 'p-cheap', samples: 9, successRate: 0.1 }, // 样本不足
+          { providerId: 'p-mid', samples: 20, successRate: 0.5 }, // 等于阈值不降位（严格小于）
+          { providerId: 'p-unknown', samples: 30, successRate: 0.0 }, // 不在候选池
+        ],
+        minSamples: 10,
+        successRateBelow: 0.5,
+      },
+    });
+    expect(decision.selected?.modelId).toBe('m-cheap');
+    expect(decision.evidence).toEqual({ applied: false, demotedProviderIds: [] });
+  });
+
+  it('fail-open：全员被降位时选择结果与未加权一致（降位从不剔除候选）', () => {
+    const decision = routeModel(triProviders(), {
+      content: '你好',
+      evidence: {
+        enabled: true,
+        entries: [
+          { providerId: 'p-cheap', samples: 20, successRate: 0.1 },
+          { providerId: 'p-mid', samples: 20, successRate: 0.1 },
+          { providerId: 'p-rich', samples: 20, successRate: 0.1 },
+        ],
+        minSamples: 10,
+        successRateBelow: 0.5,
+      },
+    });
+    expect(decision.selected?.modelId).toBe('m-cheap');
+    expect(decision.evidence).toEqual({ applied: true, demotedProviderIds: ['p-cheap', 'p-mid', 'p-rich'] });
+  });
+
+  it('畸形证据条目被忽略不崩溃（空 id 跳过、NaN 样本视为不足）', () => {
+    const decision = routeModel(triProviders(), {
+      content: '你好',
+      evidence: {
+        enabled: true,
+        entries: [
+          { providerId: '', samples: 99, successRate: 0 },
+          { providerId: 'p-cheap', samples: Number.NaN, successRate: 0.1 },
+        ],
+        minSamples: 10,
+        successRateBelow: 0.5,
+      },
+    });
+    expect(decision.selected?.modelId).toBe('m-cheap');
+    expect(decision.evidence?.applied).toBe(false);
+  });
+
+  it('与探索共存：探索候选取自证据调整后的池，两条标注同时如实出现', () => {
+    const decision = routeModel(triProviders(), {
+      content: '你好',
+      exploration: { enabled: true, budgetUsed: 0, dailyBudget: 5 },
+      evidence: { enabled: true, entries: [{ providerId: 'p-cheap', samples: 12, successRate: 0.2 }], minSamples: 10, successRateBelow: 0.5 },
+    });
+    // 调整后池：[mid, rich, cheap]；探索轮换 alternatives=[rich, cheap]，used=0 → rich
+    expect(decision.selected?.modelId).toBe('m-rich');
+    expect(decision.exploration).toMatchObject({ attempted: true, modelId: 'm-rich' });
+    expect(decision.evidence).toEqual({ applied: true, demotedProviderIds: ['p-cheap'] });
+    expect(decision.explanation).toContain('探索运行');
+    expect(decision.explanation).toContain('证据加权');
+  });
+
+  it('开关默认关且持久化（schemaVersion 校验，只认严格 true）', () => {
+    const models = useModelsStore();
+    models.providers = triProviders();
+    const router = useModelRouterStore();
+    expect(router.evidenceWeightingEnabled).toBe(false);
+    router.toggleEvidenceWeighting();
+    expect(router.evidenceWeightingEnabled).toBe(true);
+    expect(JSON.parse(localStorage.getItem('nw:model-routing-evidence-weighting-v1') ?? '{}')).toEqual({
+      schemaVersion: 1,
+      enabled: true,
+    });
+    router.toggleEvidenceWeighting();
+    expect(router.evidenceWeightingEnabled).toBe(false);
+    expect(JSON.parse(localStorage.getItem('nw:model-routing-evidence-weighting-v1') ?? '{}')).toEqual({
+      schemaVersion: 1,
+      enabled: false,
+    });
+    localStorage.setItem('nw:model-routing-evidence-weighting-v1', JSON.stringify({ schemaVersion: 99, enabled: true }));
+    setActivePinia(createPinia());
+    expect(useModelRouterStore().evidenceWeightingEnabled).toBe(false);
+  });
+
+  it('自动模式开启后消费账本证据缓存并降位（解释如实标注）', async () => {
+    (window as any).electronAPI = {
+      insight: {
+        getPricing: async () => ({ success: true, data: [] }),
+        agentRunsRoutingEvidence: async () => ({
+          success: true,
+          data: {
+            days: 14,
+            entries: [{ providerId: 'p-cheap', samples: 12, successes: 2, failures: 10, successRate: 0.1667 }],
+            attributedRuns: 12,
+            excludedRuns: 0,
+            unattributedRuns: 0,
+            minSamples: 5,
+            limitations: [],
+          },
+        }),
+      },
+    };
+    const models = useModelsStore();
+    models.providers = triProviders();
+    const router = useModelRouterStore();
+    router.setAutoMode(true);
+    router.toggleEvidenceWeighting();
+    await router.refreshRoutingEvidence();
+    const decision = router.routeMessage('你好', []);
+    expect(decision.selected?.modelId).toBe('m-mid');
+    expect(decision.evidence).toEqual({ applied: true, demotedProviderIds: ['p-cheap'] });
+    expect(decision.explanation).toContain('证据加权');
+  });
+
+  it('证据 API 缺失时 fail-open：路由照常且不加权', () => {
+    const models = useModelsStore();
+    models.providers = triProviders();
+    const router = useModelRouterStore();
+    router.setAutoMode(true);
+    router.toggleEvidenceWeighting();
+    const decision = router.routeMessage('你好', []);
+    expect(decision.selected?.modelId).toBe('m-cheap');
+    expect(decision.evidence?.applied).toBe(false);
+  });
+
+  it('手动模式不注入证据策略（开关状态保留但不参与选型）', async () => {
+    (window as any).electronAPI = {
+      insight: {
+        getPricing: async () => ({ success: true, data: [] }),
+        agentRunsRoutingEvidence: async () => ({
+          success: true,
+          data: { entries: [{ providerId: 'p-cheap', samples: 12, successRate: 0.1 }] },
+        }),
+      },
+    };
+    const models = useModelsStore();
+    models.providers = triProviders();
+    const router = useModelRouterStore();
+    router.setAutoMode(false);
+    router.toggleEvidenceWeighting();
+    await router.refreshRoutingEvidence();
+    expect(router.evidenceWeightingEnabled).toBe(true);
+    const decision = router.routeMessage('你好', []);
+    expect(decision.selected?.modelId).toBe('m-cheap');
+    expect(decision.evidence?.applied).toBe(false);
+  });
+});

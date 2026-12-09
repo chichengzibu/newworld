@@ -9,9 +9,12 @@ import {
   classifyMessageIntent,
   isChatEligible,
   routeModel,
+  EVIDENCE_DEMOTE_MIN_SAMPLES,
+  EVIDENCE_DEMOTE_SUCCESS_RATE,
   type MessageIntent,
   type RoutingAttachment,
   type RoutingDecision,
+  type RoutingEvidenceInput,
   type RoutingExclusion,
   type ModelRoutingObservation,
 } from '@/utils/modelRouting';
@@ -113,6 +116,41 @@ function persistExploration(state: StoredExplorationState): void {
     if (typeof localStorage === 'undefined') return;
     const envelope: StoredExplorationEnvelope = { schemaVersion: EXPLORATION_SCHEMA_VERSION, ...state };
     localStorage.setItem(EXPLORATION_STORAGE_KEY, JSON.stringify(envelope));
+  } catch {
+    // localStorage can be unavailable in embedded or restricted environments.
+  }
+}
+
+/* ===== 【inc-89】证据加权 v1：开关持久化 + 账本证据缓存（默认关、fail-open） ===== */
+const EVIDENCE_WEIGHTING_STORAGE_KEY = 'nw:model-routing-evidence-weighting-v1';
+const EVIDENCE_WEIGHTING_SCHEMA_VERSION = 1;
+/** 证据缓存 TTL：账本聚合不是高频数据，30 分钟足够，避免每条消息一次 IPC。 */
+const EVIDENCE_CACHE_TTL_MS = 30 * 60 * 1000;
+/** 账本证据查询窗口（天）：与观测看板「路由证据」段同口径。 */
+const EVIDENCE_WINDOW_DAYS = 14;
+
+interface StoredEvidenceWeightingEnvelope {
+  schemaVersion: number;
+  enabled: boolean;
+}
+
+function loadEvidenceWeighting(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    const raw = localStorage.getItem(EVIDENCE_WEIGHTING_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<StoredEvidenceWeightingEnvelope>;
+    return parsed.schemaVersion === EVIDENCE_WEIGHTING_SCHEMA_VERSION && parsed.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+function persistEvidenceWeighting(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const envelope: StoredEvidenceWeightingEnvelope = { schemaVersion: EVIDENCE_WEIGHTING_SCHEMA_VERSION, enabled };
+    localStorage.setItem(EVIDENCE_WEIGHTING_STORAGE_KEY, JSON.stringify(envelope));
   } catch {
     // localStorage can be unavailable in embedded or restricted environments.
   }
@@ -279,6 +317,12 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
   const explorationEnabled = computed(() => explorationState.value.enabled);
   const explorationUsedToday = computed(() => explorationState.value.used);
 
+  /* ===== 【inc-89】证据加权对外状态与账本证据缓存（ChatInput 开关与 tooltip 消费） ===== */
+  const evidenceWeightingEnabled = ref(loadEvidenceWeighting());
+  const evidenceEntries = ref<RoutingEvidenceInput[] | null>(null);
+  const evidenceLoadedAt = ref(0);
+  let evidenceFetching: Promise<void> | null = null;
+
   const modelsStore = useModelsStore();
 
   const pricing = ref<RoutingPricingEntry[]>([]);
@@ -326,6 +370,48 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
     persistExploration(explorationState.value);
   }
 
+  /** 【inc-89】切换证据加权（默认关）；开关状态持久化，开启时主动拉取一次账本证据。 */
+  function toggleEvidenceWeighting(): void {
+    evidenceWeightingEnabled.value = !evidenceWeightingEnabled.value;
+    persistEvidenceWeighting(evidenceWeightingEnabled.value);
+    if (evidenceWeightingEnabled.value) void refreshRoutingEvidence(true);
+  }
+
+  /**
+   * 【inc-89】拉取账本路由证据（insight:agent-runs:routing-evidence，近 14 天）。
+   * fail-open：拉取失败或 API 缺失时保留旧缓存/空缓存，路由照常在没有证据的情况下进行；
+   * force 为 true 时忽略缓存 TTL，否则 TTL 内复用缓存，避免每条消息一次 IPC。
+   */
+  async function refreshRoutingEvidence(force = false): Promise<void> {
+    if (evidenceFetching) return evidenceFetching;
+    if (!force && evidenceEntries.value !== null && Date.now() - evidenceLoadedAt.value < EVIDENCE_CACHE_TTL_MS) {
+      return;
+    }
+    if (typeof window === 'undefined' || !window.electronAPI?.insight?.agentRunsRoutingEvidence) return;
+    evidenceFetching = (async () => {
+      try {
+        const response = await window.electronAPI.insight.agentRunsRoutingEvidence({ days: EVIDENCE_WINDOW_DAYS });
+        if (!response?.success || !Array.isArray(response.data?.entries)) return;
+        const entries: RoutingEvidenceInput[] = [];
+        for (const entry of response.data.entries) {
+          if (!entry || typeof entry.providerId !== 'string' || !entry.providerId) continue;
+          entries.push({
+            providerId: entry.providerId,
+            samples: Number(entry.samples),
+            successRate: Number(entry.successRate),
+          });
+        }
+        evidenceEntries.value = entries;
+        evidenceLoadedAt.value = Date.now();
+      } catch {
+        // 证据拉取失败非致命：fail-open，路由照常在无证据加权下进行。
+      } finally {
+        evidenceFetching = null;
+      }
+    })();
+    return evidenceFetching;
+  }
+
   function setAutoMode(enabled: boolean): void {
     isAutoMode.value = enabled;
     persistAutoMode(enabled);
@@ -366,6 +452,12 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
     // 【inc-87】跨日滚动 + 探索策略：只有自动路由模式才注入策略；
     // 探索预算按「路由到次优候选的消息数」计，决策尝试后立即 +1 并持久化。
     explorationState.value = loadExploration(now);
+    // 【inc-89】证据加权：只在自动路由且开关开启时注入策略；缓存缺失/过期时
+    // 触发后台刷新，本轮路由照常在无证据下进行（fail-open，不阻塞异步）。
+    if (isAutoMode.value && evidenceWeightingEnabled.value
+      && (evidenceEntries.value === null || now - evidenceLoadedAt.value >= EVIDENCE_CACHE_TTL_MS)) {
+      void refreshRoutingEvidence();
+    }
     const decision = routeModel(modelsStore.enabledProviders, {
       content,
       attachments: normalizeAttachments(attachments),
@@ -378,6 +470,14 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
             enabled: explorationState.value.enabled,
             budgetUsed: explorationState.value.used,
             dailyBudget: EXPLORATION_DAILY_BUDGET,
+          }
+        : undefined,
+      evidence: isAutoMode.value && evidenceWeightingEnabled.value
+        ? {
+            enabled: true,
+            entries: evidenceEntries.value ?? [],
+            minSamples: EVIDENCE_DEMOTE_MIN_SAMPLES,
+            successRateBelow: EVIDENCE_DEMOTE_SUCCESS_RATE,
           }
         : undefined,
     });
@@ -569,6 +669,11 @@ export const useModelRouterStore = defineStore('modelRouter', () => {
     explorationUsedToday,
     explorationDailyBudget: EXPLORATION_DAILY_BUDGET,
     toggleExploration,
+    evidenceWeightingEnabled,
+    evidenceDemoteMinSamples: EVIDENCE_DEMOTE_MIN_SAMPLES,
+    evidenceDemoteSuccessRate: EVIDENCE_DEMOTE_SUCCESS_RATE,
+    toggleEvidenceWeighting,
+    refreshRoutingEvidence,
     updateRule,
     analyzeMessageComplexity,
     routeMessage,

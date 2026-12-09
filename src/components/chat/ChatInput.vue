@@ -108,6 +108,20 @@
         <el-icon><Compass /></el-icon>
         探索
       </button>
+      <!-- 【inc-89】证据加权 v1：opt-in 开关，只在自动路由模式显示；降位门槛与 fail-open 语义如实标注 -->
+      <button
+        v-if="modelRouter.isAutoMode"
+        class="routing-pill"
+        :class="{ 'is-on': modelRouter.evidenceWeightingEnabled }"
+        :title="evidenceTitle"
+        :aria-label="evidenceTitle"
+        :aria-pressed="modelRouter.evidenceWeightingEnabled"
+        data-testid="evidence-weighting-toggle"
+        @click="modelRouter.toggleEvidenceWeighting()"
+      >
+        <el-icon><DataLine /></el-icon>
+        证据
+      </button>
       <span
         v-if="budgetPillVisible"
         class="budget-pill"
@@ -213,7 +227,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, onMounted } from 'vue';
-import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Compass } from '@element-plus/icons-vue';
+import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Compass, DataLine } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
 import FilePreview from './FilePreview.vue';
@@ -375,6 +389,16 @@ const explorationTitle = computed(() => {
     return `探索模式已开启：偶尔（每天最多 ${modelRouter.explorationDailyBudget} 次）尝试次优候选，为路由积累真实证据，结果回流路由反馈。今日已用 ${modelRouter.explorationUsedToday}/${modelRouter.explorationDailyBudget}。点击关闭。`;
   }
   return `探索模式已关闭（默认）：自动路由始终选择当前最优候选。开启后偶尔（每天最多 ${modelRouter.explorationDailyBudget} 次）尝试次优候选以积累真实证据；故障转移与全部候选冷却时不探索。`;
+});
+
+/* ===== 【inc-89】证据加权 v1：开关 tooltip（降位门槛、无证据不罚与 fail-open 语义如实说明） ===== */
+const evidenceTitle = computed(() => {
+  const minSamples = modelRouter.evidenceDemoteMinSamples;
+  const ratePercent = Math.round(modelRouter.evidenceDemoteSuccessRate * 100);
+  if (modelRouter.evidenceWeightingEnabled) {
+    return `证据加权已开启：参考账本近 14 天终态 run 证据——样本 >= ${minSamples} 且成功率 < ${ratePercent}% 的 provider 本次降位到候选池尾部（绝不剔除）；无证据的 provider 原样保留；证据不可用时路由照常。点击关闭。`;
+  }
+  return `证据加权已关闭（默认）：自动路由仅按规则选择。开启后参考账本近 14 天终态 run 证据，把样本 >= ${minSamples} 且成功率 < ${ratePercent}% 的 provider 本次降位到候选池尾部（绝不剔除）；无证据不罚，证据不可用时照常路由（fail-open）。`;
 });
 
 /* ===== 成本预算 v1：状态常驻 pill（只提醒不阻断；上限在设置「成本预算」调整） ===== */
