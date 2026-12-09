@@ -585,11 +585,11 @@
  </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, onMounted, watch, nextTick, onUnmounted, type Component } from 'vue';
+import { ref, computed, reactive, onMounted, watch, nextTick, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from "element-plus/es/components/message/index"
-import { Promotion, CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, User, CircleCheck, CircleClose, Refresh, Clock } from '@element-plus/icons-vue';
+import { Promotion, CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, User, CircleCheck } from '@element-plus/icons-vue';
 // P1-6: marked + highlight.js 改动态导入,避免 vendor-text 988KB 进首屏
 // (用户进入 Chat 页才会触发首条消息渲染,延迟加载 ≈0 感知)
 
@@ -619,6 +619,7 @@ import { useTaskPreview } from '@/composables/useTaskPreview';
 import { useMessageActions } from '@/composables/useMessageActions';
 import { useChatScroll } from '@/composables/useChatScroll';
 import { useChatSidebarResize } from '@/composables/useChatSidebarResize';
+import { useChatPresentation } from '@/composables/useChatPresentation';
 
 const chatStore = useChatStore();
 const chatLayoutStore = useChatLayoutStore();
@@ -655,49 +656,12 @@ watch(
   { immediate: true },
 );
 
-// NW: 生命体征悬浮说明 — 呼吸快慢/神经放电/token 消耗都有数据含义
-const orbTooltip = computed(() => {
-  const ctx = Math.round(orbStore.contextUsage * 100);
-  const exact = orbStore.usageSource === 'exact';
-  const source = exact ? '真实 usage' : '流式估算';
-  const lines = [
-    `状态: ${t(orbStore.statusText)}`,
-    `呼吸周期: ${(orbStore.breathDuration / 1000).toFixed(2)}s`,
-    `神经激活: ${Math.round(orbStore.activity * 100)}%`,
-    `生成速率: ${orbStore.tokenRate} tok/s（${source}）`,
-    `上下文占用: ${ctx}%（累计 ${orbStore.tokenCount} tokens）`,
-  ];
-  if (exact) {
-    lines.push(`输入: ${orbStore.exactPromptTokens} / 输出: ${orbStore.exactCompletionTokens} tokens`);
-    // 只在 provider 真回传时显示 —— 没有数据就别拿估算值冒充
-    if (orbStore.exactReasoningTokens > 0) lines.push(`思考: ${orbStore.exactReasoningTokens} tokens`);
-    if (orbStore.usageModel) lines.push(`模型: ${orbStore.usageModel}`);
-  }
-  return lines.join('\n');
-});
+// 呈现文案簇(useChatPresentation):orbTooltip(生命体征悬浮)/greetingText(时段问候)/
+// stepStatusIcon(步骤状态图标) —— 模板绑定名不变
+const { orbTooltip, greetingText, stepStatusIcon } = useChatPresentation({ t });
 const inputMessage = ref('');
 
 // P5-UX: 快速提示词模板组件已在首屏精简中移除(与建议 chips 重复)
-
-const greetingText = computed(() => {
-  const hour = new Date().getHours()
-  if (hour < 6) return '夜深了 — 还有我能帮的吗?'
-  if (hour < 12) return '早上好'
-  if (hour < 14) return '中午好,该吃饭啦'
-  if (hour < 18) return '下午好,继续加油'
-  if (hour < 22) return '晚上好,辛苦了一天'
-  return '深夜了 — 别忘了休息'
-})
-
-/** 任务步骤状态 → Element Plus icon 组件 */
-function stepStatusIcon(status: string): Component {
-  switch (status) {
-    case 'success': return CircleCheck
-    case 'failed': return CircleClose
-    case 'running': return Refresh
-    default: return Clock
-  }
-}
 
 // 侧栏宽度簇(useChatSidebarResize):宽度状态(默认 280/边界 200-400)/拖拽 resize/停止持久化/
 // localStorage 恢复/卸载解绑监听 —— 行为与口径与抽出源完全一致
