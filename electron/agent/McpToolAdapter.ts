@@ -23,8 +23,13 @@
  */
 import { LogManager } from '../core/LogManager'
 import { McpManager } from '../mcp/McpManager'
-import type { McpTool } from '../mcp/types'
-import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './tools/Tool'
+import type { McpProgressEvent, McpTool } from '../mcp/types'
+import type {
+  PiPiTool,
+  ToolExecResult,
+  RuntimeToolContext,
+  ToolProgressEvent,
+} from './tools/Tool'
 
 const log = LogManager.getInstance()
 
@@ -77,13 +82,37 @@ export function adaptMcpTool(mcpTool: McpTool & { server: string }): PiPiTool {
       parametersJson: toParametersJson(mcpTool.inputSchema),
       // MCP 工具来源不可控 → 需要确认
       requiresPermission: true,
+      sideEffect: true,
     } as never,
     async execute(
       args: Record<string, unknown>,
-      _ctx?: RuntimeToolContext,
+      ctx?: RuntimeToolContext,
     ): Promise<ToolExecResult> {
       try {
-        const res = await McpManager.getInstance().invokeByName(qualified, args)
+        const onProgress = ctx?.onProgress
+          ? (event: McpProgressEvent): void => {
+              const safeEvent: ToolProgressEvent = {
+                progress: event.progress,
+                ...(event.total === undefined ? {} : { total: event.total }),
+                ...(event.message ? { message: event.message } : {}),
+              }
+              try {
+                ctx.onProgress?.(safeEvent)
+              } catch (error) {
+                log.warn(
+                  `McpToolAdapter: ${qualified} progress observer failed — ${
+                    error instanceof Error ? error.message : String(error)
+                  }`,
+                )
+              }
+            }
+          : undefined
+        const res = await McpManager.getInstance().invoke({
+          server: mcpTool.server,
+          toolName: mcpTool.name,
+          args,
+          ...(onProgress ? { onProgress } : {}),
+        })
         if (!res?.success) {
           return { ok: false, result: '', error: res?.error ?? `MCP 调用失败:${qualified}` }
         }

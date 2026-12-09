@@ -30,6 +30,7 @@ export const BashToolMetadata = {
     required: ['command'],
   },
   requiresPermission: true, // 跑命令需要权限
+  sideEffect: true,
   domain: 'agent.tools',
 }
 
@@ -49,7 +50,7 @@ export class BashTool implements PiPiTool {
     // v3 #3 咽喉点 + 红线: 绝不从 LLM args 读 contextKind (防安全反转)。
     const r = await execCommand({
       command,
-      args: rawArgs.map((a, i) => typeof a === 'string' ? a : String((a as any)?.toString?.() ?? a)),
+      args: rawArgs.map((a) => typeof a === 'string' ? a : String((a as any)?.toString?.() ?? a)),
       cwd,
       timeoutMs,
       contextKind: ctx?.contextKind ?? 'headless',

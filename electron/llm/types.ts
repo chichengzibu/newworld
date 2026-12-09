@@ -60,6 +60,21 @@ export interface InlineLlmConfig {
   provider: LlmProvider
   apiKey?: string
   apiBaseUrl?: string
+  /**
+   * Ollama exposes two materially different protocols. The OpenAI-compatible
+   * endpoint cannot apply `num_ctx` per request, so local models must use the
+   * native `/api/chat` protocol for bounded memory and predictable latency.
+   */
+  apiFlavor?: 'openai' | 'ollama'
+  /** Runtime context budget for local providers. */
+  contextWindow?: number
+  /** 单次 LLM 请求的超时预算(毫秒)。来自用户配置的 provider. */
+  timeoutMs?: number
+  /**
+   * 含首次调用的总尝试上限。由 ModelManager 的 maxRetries 转换而来,
+   * 仅用于可安全重放的失败;流式输出开始后禁止自动重放。
+   */
+  maxAttempts?: number
 }
 
 export interface LlmRequest {
@@ -67,6 +82,8 @@ export interface LlmRequest {
   messages: LlmMessage[]
   temperature?: number
   maxTokens?: number
+  /** 模型生成遇到任一字符串时停止。 */
+  stop?: string[]
   /** 强制用哪个 provider */
   provider?: LlmProvider
   /**
@@ -118,6 +135,12 @@ export interface LlmConfig {
   defaultModel?: string
   /** API base URL(可选,默认走官方) */
   apiBaseUrl?: string
+  /** Request protocol within the provider family. */
+  apiFlavor?: 'openai' | 'ollama'
+  /** Runtime context budget sent to local providers. */
+  contextWindow?: number
+  /** 单次 LLM 请求的超时预算(毫秒);缺省由 LlmClient 兜底. */
+  timeoutMs?: number
   enabled: boolean
   updatedAt: number
 }
@@ -135,6 +158,9 @@ export const DEFAULT_API_BASE: Record<LlmProvider, string> = {
   zhipu: 'https://open.bigmodel.cn/api/paas/v4',
   'openai-compatible': 'http://127.0.0.1:11434/v1', // Ollama 默认
 }
+
+/** Conservative runtime context for local Ollama models. */
+export const DEFAULT_OLLAMA_CONTEXT_WINDOW = 8192
 
 /** OpenAI 风格流式 chunk (用于 LlmClient.streamChat) */
 export interface LlmStreamChunk {

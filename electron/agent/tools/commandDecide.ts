@@ -42,6 +42,11 @@ import { ProcessLimiter } from '../../sandbox/ProcessLimiter'
 import { ApprovalGate } from '../../sandbox/ApprovalGate'
 import { WorkspacePolicy } from '../../sandbox/WorkspacePolicy'
 import { LogManager } from '../../core/LogManager'
+import { isUnboundedExecutionCommand, unboundedExecutionReason } from './ExecutionBoundary'
+import {
+  executeGitRemoteInMainProcess,
+  resolveGitRemoteInvocation,
+} from '../../git/GitRemoteExecutor'
 
 const AUDIT_DIR = 'audit'
 const AUDIT_FILE = 'openclaw.audit.jsonl'
@@ -108,6 +113,33 @@ export function mcpCallAudit(server: string, tool: string, argKeys: string[]): v
   })
 }
 
+/** MCP server -> client 请求审计。sampling 的资金/权限影响可在此追踪。 */
+export function mcpServerRequestAudit(
+  server: string,
+  method: string,
+  outcome: 'allowed' | 'denied' | 'error',
+  detail?: string,
+): void {
+  const opId = `mcp_req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  auditAppendSync({
+    opId,
+    baseCmd: 'mcp:server-request',
+    args: `${server}/${method}`,
+    cwd: null,
+    mcpServer: server,
+    mcpServerMethod: method,
+    mcpRequestOutcome: outcome,
+    mcpRequestDetail: detail ?? null,
+    exit: outcome === 'error' ? 1 : null,
+    denied: outcome === 'denied',
+    denialReason: outcome === 'denied' ? (detail ?? 'denied') : null,
+    humanConfirm: 'not-required',
+    confirmChannel: 'mcp-capability-policy',
+    contextKind: 'headless',
+    phase: 'record',
+  })
+}
+
 // ── 确认弹窗 (升级 a: 可注入测试 stub) ──
 export interface ConfirmRequest {
   opId: string
@@ -119,6 +151,12 @@ export interface ConfirmRequest {
    * 渲染层应把这条信息显著展示给用户（不是普通确认，是"数据可能外传"的提醒）。
    */
   networkWarning?: string
+  /**
+   * 命令本身具备任意代码/网络能力。Windows 上它会进入工作区
+   * AppContainer，网络默认关闭；即使没有可提取的 URL，也必须让用户
+   * 看到“批准后本次运行可临时开网”的风险。
+   */
+  executionWarning?: string
   /**
    * 【v4.7】工作区越界提示 —— 命令的**参数**里有工作区外的绝对路径。
    * 与 networkWarning 同理：这是"要动工作区外的文件"的提醒，
@@ -341,12 +379,10 @@ function isCwdInSandbox(resolvedCwd: string): boolean {
 
 // ── #005 D6 (可信目录联动, 触达面×授权级别解耦) ───────────────────────────
 //
-// 诚实条款 (裁决 #2 / DEV-022 同款):
+// 诚实条款:
 //   ① 可信目录即「信任授予」—— 配置方须谨慎, **勿添加主目录/祖先目录** (如 C:\Users\, ~/)
-//   ② symlink 逃逸: 本函数**不做 realpath 解析** (词法归一 + 前缀匹配); 若 trusted 目录
-//      内被建 symlink 指向外部, 仍可能触达外部文件 —— 预留 DEV-025, 本单不实施。
-//   ③ args 路径穿越: 不解析 args 里的 ../ ; trusted 扩的是 **cwd 触达面**, args 行为
-//      由具体命令自行处理 (e.g. `cat ../.ssh/id_rsa` 由 cat 处理, 仍会被 secrets guard 拦)。
+//   ② cwd 比较使用 realpath + 父目录兜底, trusted 目录内指向外部的 symlink 不会放行。
+//   ③ args 相对路径穿越仍需具体的命令策略与审批兜底; trusted 扩的是 **cwd 触达面**。
 //
 // 解耦钉子 (本设计核心):
 //   可信目录只扩 **cwd 可触达面** (触达面层); **不**改授权级别 (AUTO/CONFIRM/其余 名单逻辑零改)。
@@ -379,22 +415,37 @@ export function getTrustedDirsForTest(): string[] {
 
 /**
  * #005 D6: 判断 resolvedCwd 是否落在可信目录内 (或可信目录自身)。
- * - 词法归一: path.resolve + lowercase (win32 大小写折叠); 前缀 = 可信目录 + path.sep
- * - 不做 realpath (DEV-025 预留); 不做 symlink 解析
- * - 非绝对路径的可信目录条目: 归一后 (相对当前 CWD) 不参与比较 (path.resolve 会基于进程 CWD)
+ * - 物理路径归一: realpath 优先、父目录 realpath 兜底、最后词法降级
+ * - 非绝对路径的可信目录条目不参与比较，避免其随进程 CWD 漂移
  * - 默认 [] / 全空 → 恒 false (与 sandbox 行为对齐, D6-1 零回归)
  */
 export function isCwdInTrustedDir(resolvedCwd: string): boolean {
   if (!resolvedCwd) return false
   const dirs = getTrustedDirsForTest()
   if (dirs.length === 0) return false
-  const norm = (p: string) => {
-    const r = path.resolve(p).toLowerCase()
-    return r.endsWith(path.sep.toLowerCase()) ? r : r + path.sep.toLowerCase()
+
+  const resolveSafe = (p: string): string => {
+    try {
+      return fs.realpathSync(p)
+    } catch {
+      try {
+        const parent = path.dirname(p)
+        if (parent !== p) return path.join(fs.realpathSync(parent), path.basename(p))
+      } catch {
+        /* 父目录也取不到，走词法 */
+      }
+      return path.resolve(p)
+    }
   }
-  const target = path.resolve(resolvedCwd).toLowerCase()
+  const norm = (p: string) => {
+    const r = resolveSafe(p).replace(/[\\/]+$/, '').toLowerCase()
+    return r + path.sep.toLowerCase()
+  }
+
+  const target = norm(resolvedCwd)
   for (const d of dirs) {
     if (typeof d !== 'string' || d.length === 0) continue
+    if (!path.isAbsolute(d)) continue
     const dNorm = norm(d)
     if (target === dNorm.slice(0, -1) || target.startsWith(dNorm)) return true
   }
@@ -468,6 +519,17 @@ export async function execCommand(args: CommandExecArgs): Promise<CommandExecRes
 
   // CONFIRM (仅 ui 放行; 其余上下文拒)
   if (d.kind === 'confirm') {
+    const networkBoundary = guardCommandNetwork(baseCmdRaw, cmdArgs)
+    if (networkBoundary.kind === 'blocked' && !contextAllowsConfirm(ctx)) {
+      const reason = `网络访问被拦截（context=${ctx} 无人在场，不能批准）：${networkBoundary.reason}`
+      writeDenyRow(opId, norm, cmdArgs, args.cwd ?? '', reason, ctx, 'false', 'network-blocked-no-ui')
+      return { ok: false, opId, stdout: '', stderr: '', exitCode: null, denied: true, denialReason: reason, humanConfirm: 'false' }
+    }
+
+    const executionWarning = isUnboundedExecutionCommand(baseCmdRaw)
+      ? unboundedExecutionReason(baseCmdRaw)
+      : undefined
+
     if (!contextAllowsConfirm(ctx)) {
       const reason = `context=${ctx} 不允许 confirm 级命令 (仅 ui 放行)`
       writeDenyRow(opId, norm, cmdArgs, args.cwd ?? '', reason, ctx, 'false', 'rejected-by-context')
@@ -495,9 +557,9 @@ export async function execCommand(args: CommandExecArgs): Promise<CommandExecRes
        * 越界时不自动放行，落到下面的人工确认。
        */
       const boundary = checkArgsWorkspaceBoundary(baseCmdRaw, cmdArgs)
-      if (boundary.kind !== 'ok') {
+      if (boundary.kind !== 'ok' || networkBoundary.kind === 'blocked' || executionWarning) {
         LogManager.getInstance().info(
-          `[ApprovalGate] 自动审查原拟放行，但参数越界 → 转人工 opId=${opId}: ${boundary.reason}`,
+          `[ApprovalGate] 自动审查原拟放行，但存在执行边界风险 → 转人工 opId=${opId}`,
         )
         // 不 return，继续走下面的确认弹窗
       } else {
@@ -514,6 +576,10 @@ export async function execCommand(args: CommandExecArgs): Promise<CommandExecRes
     const confirmBoundary = checkArgsWorkspaceBoundary(baseCmdRaw, cmdArgs)
     const approved = await (_transport ?? defaultBrowserConfirm)({
       opId, command: baseCmdRaw, args: cmdArgs, cwd: args.cwd,
+      ...(executionWarning ? { executionWarning } : {}),
+      ...(networkBoundary.kind === 'blocked'
+        ? { networkWarning: `${networkBoundary.reason}；该命令可能访问白名单外网络` }
+        : {}),
       ...(confirmBoundary.kind !== 'ok' ? { workspaceWarning: confirmBoundary.reason } : {}),
     })
     if (!approved) {
@@ -593,6 +659,7 @@ async function handleNetworkEscalation(
     command: norm,
     args: cmdArgs,
     cwd: cwdIn,
+    ...(isUnboundedExecutionCommand(norm) ? { executionWarning: unboundedExecutionReason(norm) } : {}),
     networkWarning: `该命令将访问白名单外的网络目标：${targetList}`,
   })
 
@@ -658,6 +725,55 @@ async function doExecFile(
     return { ok: false, opId, stdout: '', stderr: '', exitCode: null, denied: true, denialReason: reason, humanConfirm }
   }
 
+  // Defence in depth: a future AUTO or auto-review path must not execute an
+  // unbounded interpreter without an explicit UI confirmation. The check lives
+  // at the execution choke point, not only in the menu/confirmation layer.
+  if (isUnboundedExecutionCommand(baseCmdRaw) && humanConfirm !== 'true') {
+    const reason = unboundedExecutionReason(baseCmdRaw)
+    writeDenyRow(opId, norm, cmdArgs, resolvedCwd, reason, ctx, humanConfirm, 'unbounded-execution')
+    return { ok: false, opId, stdout: '', stderr: '', exitCode: null, denied: true, denialReason: reason, humanConfirm }
+  }
+
+  /**
+   * Authenticated HTTPS clone/fetch/pull/push and `git remote prune` execute in
+   * the trusted main process.
+   * Windows AppContainer cannot use a loopback credential broker even with its
+   * network capability enabled. The executor enforces the public HTTPS
+   * transport, repository scope, fast-forward-only pull, bounded branch push
+   * and workspace containment; every other Git command stays in the local
+   * AppContainer.
+   */
+  let remoteGitInvocation: ReturnType<typeof resolveGitRemoteInvocation> = null
+  if (path.basename(baseCmdRaw).toLowerCase().replace(/\.exe$/i, '') === 'git') {
+    try {
+      remoteGitInvocation = resolveGitRemoteInvocation(resolvedCwd, cmdArgs)
+    } catch (error) {
+      const reason = `git remote invocation invalid: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+      writeDenyRow(
+        opId,
+        norm,
+        cmdArgs,
+        resolvedCwd,
+        reason,
+        ctx,
+        humanConfirm,
+        'git-remote-invocation',
+      )
+      return {
+        ok: false,
+        opId,
+        stdout: '',
+        stderr: '',
+        exitCode: null,
+        denied: true,
+        denialReason: reason,
+        humanConfirm,
+      }
+    }
+  }
+
   // 钉子[分段失败① + 哨兵 + phase 配对]: start 行 execFile 前同步写, 写失败即拒 (硬 fail-closed)
   try {
     auditAppendSync({
@@ -697,21 +813,62 @@ async function doExecFile(
    *   - 两段式审计:start 行 exec 前同步写,写失败即拒(硬 fail-closed)
    *   - finish 写失败**不改判命令结果**,只标孤儿 + 真 console.error
    */
-  const result = await runInSandbox(baseCmdRaw, cmdArgs, {
-    cwd: resolvedCwd,
-    timeoutMs,
-    env: { PATH: process.env.PATH ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', USERPROFILE: process.env.USERPROFILE ?? '' },
-    maxBuffer: 1024 * 1024,
-    // 【网络归因】把这次执行的出网请求归到本 opId 上，与审计流的 start/finish 行同键，
-    // 这样审计里能直接回答"这条 curl 是哪个命令起的"。
-    // 归因未启用时 beginOp 返回 {}，env 不变化 —— 零影响。
-    attributionOpId: opId,
-    // 【M3-C】中止信号 —— 用户点「停止」时整棵进程树被杀
-    ...(signal ? { signal } : {}),
-  }).finally(() => {
+  const startedAt = Date.now()
+  let result: Awaited<ReturnType<typeof runInSandbox>>
+  try {
+    if (remoteGitInvocation) {
+      const remoteResult = await executeGitRemoteInMainProcess({
+        cwd: resolvedCwd,
+        args: cmdArgs,
+        timeoutMs,
+        ...(signal ? { signal } : {}),
+      })
+      result = {
+        ok: remoteResult.ok,
+        stdout: remoteResult.stdout,
+        stderr: remoteResult.stderr,
+        exitCode: remoteResult.exitCode,
+        killed: remoteResult.timedOut,
+        ...(remoteResult.timedOut
+          ? { killReason: signal?.aborted ? 'aborted' as const : 'timeout' as const }
+          : {}),
+        durationMs: Date.now() - startedAt,
+        isolation: 'none',
+      }
+    } else {
+      result = await runInSandbox(baseCmdRaw, cmdArgs, {
+        cwd: resolvedCwd,
+        timeoutMs,
+        env: {
+          PATH: process.env.PATH ?? '',
+          SYSTEMROOT: process.env.SYSTEMROOT ?? '',
+          USERPROFILE: process.env.USERPROFILE ?? '',
+        },
+        maxBuffer: 1024 * 1024,
+        /**
+         * Windows commands now enter an AppContainer in addition to the Job Object.
+         * The workspace is the only writable location. Network is withheld by
+         * default; an explicit human confirmation is the only path that adds the
+         * internetClient capability.
+         */
+        ...(process.platform === 'win32'
+          ? {
+              isolation: 'windows-appcontainer' as const,
+              appContainerNetwork: humanConfirm === 'true',
+            }
+          : {}),
+        // 【网络归因】把这次执行的出网请求归到本 opId 上，与审计流的 start/finish 行同键，
+        // 这样审计里能直接回答"这条 curl 是哪个命令起的"。
+        // 归因未启用时 beginOp 返回 {}，env 不变化 —— 零影响。
+        attributionOpId: opId,
+        // 【M3-C】中止信号 —— 用户点「停止」时整棵进程树被杀
+        ...(signal ? { signal } : {}),
+      })
+    }
+  } finally {
     // 【M4.9】无论成功失败都释放并发配额，否则配额会被泄漏吃光
     lease.release()
-  })
+  }
 
   // 钉子[phase 配对 + 分段失败② + 升级 b 真 warn]: finish 写失败不改判命令结果
   try {

@@ -18,6 +18,13 @@ export interface ToolMetadata {
   parametersJson: Record<string, unknown>
   /** Whether invocation must pass permission gate */
   requiresPermission: boolean
+  /**
+   * Whether re-running an interrupted invocation can change external state.
+   *
+   * Missing means unknown and is treated as true by the run loop. Read-only
+   * tools must opt in with false so checkpoint recovery can safely retry them.
+   */
+  sideEffect?: boolean
   /** Owning domain (used for routing / RBAC display) */
   domain?: string
 }

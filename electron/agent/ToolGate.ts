@@ -23,7 +23,7 @@
  * 判定不确定时一律 CONFIRM 而非放行。安全边界上,"不知道"不等于"可以"。
  */
 import { LogManager } from '../core/LogManager'
-import type { PiPiTool, RuntimeToolContext } from './tools/Tool'
+import type { PiPiTool, RuntimeToolContext, ToolApprovalGrant } from './tools/Tool'
 import type { ContextKind } from './tools/constants'
 
 export type ToolPermission = 'auto' | 'confirm' | 'deny'
@@ -34,6 +34,8 @@ export interface ToolGateDecision {
   reason: string
   /** 需要人工确认时的提示文案 */
   prompt?: string
+  /** One-shot grant passed to the tool only after explicit approval. */
+  approvalGrant?: ToolApprovalGrant
 }
 
 /**
@@ -122,6 +124,61 @@ const DEFAULT_PERMISSIONS: Record<string, ToolPermission> = {
   // 「联网搜索」开关决定（开关关闭时工具根本不进入 LLM 的 tools schema），
   // 这里只需保证开关开启后不会被档位默认 'confirm' 卡住。
   web_search: 'auto',
+  // 【inc-41】read_email / read_calendar 是只读连接器读取（IMAP/ICS 出站拉取，无本地副作用）。
+  //   授权面是设置页的账号/订阅配置本身（未配置时连接器显式失败「未接入」），
+  //   不登记就会落兜底 'confirm'，重现 load_skill 当年的坑：读一次邮件弹一次确认框，
+  //   headless 场景直接被拒。
+  read_email: 'auto',
+  read_calendar: 'auto',
+  // 【inc-52】find_calendar_free_slots 是基于 ICS 订阅真实日程的只读闲忙计算（无新凭据、无本地副作用），
+  //   授权面同 read_calendar（设置页订阅配置）；不登记会落兜底 'confirm'。
+  find_calendar_free_slots: 'auto',
+  // 【inc-46】read_webdav_files / read_webdav_file 是只读云盘读取（WebDAV 出站拉取，无本地副作用）。
+  //   授权面是设置页的 WebDAV 账号配置本身（未配置时连接器显式失败「云盘未接入」），
+  //   不登记就会落兜底 'confirm'，重现 load_skill 当年的坑。
+  read_webdav_files: 'auto',
+  read_webdav_file: 'auto',
+  // 【inc-50】read_github_repos / read_github_issues / read_github_issue 是只读 GitHub 读取（REST 出站拉取，无本地副作用）。
+  //   授权面是设置页的 GitHub 令牌配置本身（未配置时连接器显式失败「GitHub 未接入」），
+  //   不登记就会落兜底 'confirm'，重现 load_skill 当年的坑。
+  read_github_repos: 'auto',
+  read_github_issues: 'auto',
+  read_github_issue: 'auto',
+  // 【inc-55】read_github_pulls / read_github_pull 是只读 GitHub PR 读取（REST 出站拉取，无本地副作用）。
+  //   授权面同 read_github_issue（设置页 GitHub 令牌配置）；不登记会落兜底 'confirm'。
+  read_github_pulls: 'auto',
+  read_github_pull: 'auto',
+  // 【inc-51】create_github_issue / comment_github_issue 是**写**操作 —— 真实在 GitHub 上创建内容，
+  //   对仓库所有协作者可见。未登记时会落兜底 'confirm'，这里显式登记只为表格自解释
+  //   （与 send_email / write_webdav_file 同模式）：每次创建/评论前必须让用户看见对象。
+  create_github_issue: 'confirm',
+  comment_github_issue: 'confirm',
+  // 【inc-56】merge_github_pull / close_github_pull / reopen_github_pull 是**写**操作 —— 真实改动 GitHub 上的 PR 状态（合并不可轻易撤回）。
+  //   未登记时会落兜底 'confirm'，这里显式登记只为表格自解释（与 create_github_issue 同模式）：每次合并/关闭/重开前必须让用户看见对象。
+  merge_github_pull: 'confirm',
+  close_github_pull: 'confirm',
+  reopen_github_pull: 'confirm',
+  // 【inc-57】close_github_issue / reopen_github_issue 是**写**操作 —— 真实改动 GitHub 上的 issue 状态。
+  //   未登记时会落兜底 'confirm'，这里显式登记只为表格自解释（与 close_github_pull 同模式）。
+  close_github_issue: 'confirm',
+  reopen_github_issue: 'confirm',
+  // 【inc-58】download_email_attachment 是**写**操作 —— 真实在本地工作区落盘新建文件。
+  //   未登记时会落兜底 'confirm'，这里显式登记只为表格自解释（与 write_webdav_file 同模式）：每次下载前必须让用户看见目标路径。
+  download_email_attachment: 'confirm',
+  // 【inc-60】delete_webdav_file 是**高危**写操作 —— 云盘删除不可恢复（多数服务器无回收站）。
+  //   未登记时会落兜底 'confirm'，这里显式登记只为表格自解释（与 write_webdav_file 同模式）：每次删除前必须让用户看见完整路径。
+  delete_webdav_file: 'confirm',
+  // 【inc-61】create_webdav_folder 是**写**操作 —— 真实在云盘创建目录（破坏性低但留下真实痕迹）。
+  //   未登记时会落兜底 'confirm'，这里显式登记只为表格自解释（与 write_webdav_file 同模式）：每次创建前必须让用户看见完整路径。
+  create_webdav_folder: 'confirm',
+  // 【inc-42】send_email 是**写**操作 —— 真实外发邮件，不可撤回。
+  //   未登记时会落兜底 'confirm'，这里显式登记只为表格自解释
+  //   （与 memory_write 同模式）：每次发送前必须让用户看见。
+  send_email: 'confirm',
+  // 【inc-47】write_webdav_file 是**写**操作 —— 真实上传云盘，会覆盖目标路径既有内容。
+  //   未登记时会落兜底 'confirm'，这里显式登记只为表格自解释
+  //   （与 send_email 同模式）：每次上传前必须让用户看见目标路径。
+  write_webdav_file: 'confirm',
   // 【P3】委派本身不直接读写文件:它只派生子代理,子代理的每次工具调用仍走各自权限门,
   // 因此不构成提权。若标 confirm,headless/定时任务会因无人确认而整体拒绝编排。
   parallel_subtasks: 'auto',
@@ -130,6 +187,10 @@ const DEFAULT_PERMISSIONS: Record<string, ToolPermission> = {
   Write: 'confirm',
   // 执行:走 BashTool 自己的 commandDecide 分档,这里只兜底敏感路径
   Bash: 'auto',
+  // Desktop input has its own foreground-window preview and always asks the
+  // user for one action at a time. Registering it explicitly keeps it out of
+  // the unknown-tool fallback while preserving the confirm requirement.
+  computer_use: 'confirm',
 }
 
 /**
@@ -318,8 +379,24 @@ export class ToolGate {
 
     // ⑤ confirm:必须有人在场并明确同意
     //  越界工具用专门的提示文案，让用户知道"这是工作区外"而不只是普通确认
-    const prompt = outsideWorkspace ? workspacePrompt : buildPrompt(name, args)
     const contextKind: ContextKind = ctx?.contextKind ?? 'headless'
+    let prompt = outsideWorkspace ? workspacePrompt : buildPrompt(name, args)
+    let approvalContext: unknown
+
+    if (contextKind === 'ui' && !outsideWorkspace && tool.preparePermission) {
+      try {
+        const prepared = await tool.preparePermission(args, ctx)
+        if (!prepared || typeof prepared.prompt !== 'string' || !prepared.prompt.trim()) {
+          throw new Error('permission preview returned an empty prompt')
+        }
+        prompt = prepared.prompt
+        approvalContext = prepared.approvalContext
+      } catch (e) {
+        const reason = `工具 ${name} 的确认预览失败，已拒绝：${(e as Error).message}`
+        log.warn(reason)
+        return { allowed: false, permission: 'confirm', reason, prompt }
+      }
+    }
 
     if (contextKind !== 'ui') {
       // 无 UI 上下文 → 无法获得用户确认 → 拒绝(不默认放行)。
@@ -332,7 +409,16 @@ export class ToolGate {
       // opts.preApprovedToolConfirm,走与 requestToolConfirmation 同构的
       // 注入路径:生产调用方不传就是拒绝,不存在可被误用的全局旁路。
       if (hooks?.preApproved) {
-        return { allowed: true, permission: 'confirm', reason: '调用方已声明预授权(显式注入)' }
+        return {
+          allowed: true,
+          permission: 'confirm',
+          reason: '调用方已声明预授权(显式注入)',
+          approvalGrant: {
+            toolName: name,
+            approvedAt: Date.now(),
+            ...(approvalContext !== undefined ? { context: approvalContext } : {}),
+          },
+        }
       }
       return {
         allowed: false,
@@ -356,7 +442,16 @@ export class ToolGate {
     try {
       const ok = await hooks.requestConfirmation(name, prompt)
       return ok
-        ? { allowed: true, permission: 'confirm', reason: '用户已确认' }
+        ? {
+            allowed: true,
+            permission: 'confirm',
+            reason: '用户已确认',
+            approvalGrant: {
+              toolName: name,
+              approvedAt: Date.now(),
+              ...(approvalContext !== undefined ? { context: approvalContext } : {}),
+            },
+          }
         : { allowed: false, permission: 'confirm', reason: '用户拒绝执行', prompt }
     } catch (e) {
       log.warn(`ToolGate: 确认桥异常(${e instanceof Error ? e.message : e}),按拒绝处理`)
@@ -400,6 +495,108 @@ function buildPrompt(name: string, args: Record<string, unknown>): string {
     const type = typeof args.type === 'string' ? args.type : '未知类型'
     const file = typeof args.filename === 'string' ? args.filename : '未命名'
     return `即将生成成品文件:${file}（${type}）`
+  }
+  // create_artifact_batch 同理:路径固定在 workspace;它的确认预览由工具
+  // preparePermission 给出(几份/类型/占位符),这里只是预览缺失时的兜底。
+  if (name === 'create_artifact_batch') {
+    const type = typeof args.type === 'string' ? args.type : '未知类型'
+    const count = Array.isArray(args.items) ? args.items.length : 0
+    return `即将批量生成 ${count} 份成品文件（${type}）`
+  }
+  if (name === 'computer_use') {
+    const action = typeof args.action === 'string' ? args.action : '未知动作'
+    return `即将对当前前台窗口执行桌面动作：${action}`
+  }
+  // write_webdav_file 的目标路径在 args.path；提示里说清「要往云盘上传哪个文件」，
+  // 用户确认的才是具体对象而非笼统的工具名。
+  if (name === 'write_webdav_file') {
+    const path = typeof args.path === 'string' ? args.path : '(未提供)'
+    return `即将上传文本文件到云盘:${path}`
+  }
+  // 【inc-59】send_email 确认预览：收件人/主题必须可见；带附件时附件清单必须可见 ——
+  //   盲确认一封「发了什么完全不可见」的外发邮件是不可接受的。
+  if (name === 'send_email') {
+    const to = typeof args.to === 'string' && args.to.trim() ? args.to.trim() : '(未提供)'
+    const subject = typeof args.subject === 'string' && args.subject.trim() ? args.subject.trim() : '(无主题)'
+    const atts = Array.isArray(args.attachments) ? args.attachments : []
+    const attPart = atts.length
+      ? '，含附件 ' + atts.length + ' 个（' + atts.map((a) => (typeof a === 'string' && a.trim() ? a.trim() : '?')).join('、') + '）'
+      : ''
+    // inc-62：带 HTML 正文时在确认语境中点明 —— 富文本渲染效果与纯文本回退差异大，用户应知情
+    const htmlPart = typeof args.html === 'string' && args.html.trim() ? '，含 HTML 正文' : ''
+    return `即将发送邮件：收件人 ${to}，主题「${subject}」${htmlPart}${attPart}`
+  }
+  // create_github_issue / comment_github_issue 的确认预览：说清「要往哪个仓库创建什么/
+  // 评论哪个 issue」，用户确认的才是具体对象而非笼统的工具名。
+  if (name === 'create_github_issue') {
+    const owner = typeof args.owner === 'string' ? args.owner : ''
+    const repo = typeof args.repo === 'string' ? args.repo : ''
+    const title = typeof args.title === 'string' ? args.title : '(未提供)'
+    const where = owner && repo ? owner + '/' + repo : '(缺省仓库)'
+    return `即将在 GitHub 创建 issue:${where}「${title}」`
+  }
+  if (name === 'comment_github_issue') {
+    const owner = typeof args.owner === 'string' ? args.owner : ''
+    const repo = typeof args.repo === 'string' ? args.repo : ''
+    const number = typeof args.number === 'number' ? args.number : '?'
+    const where = owner && repo ? owner + '/' + repo : '(缺省仓库)'
+    return `即将评论 GitHub issue:${where}#${number}`
+  }
+  // 【inc-56】PR 写入预览：合并/关闭/重开的对象与合并方式必须在确认语境中可见
+  if (name === 'merge_github_pull') {
+    const owner = typeof args.owner === 'string' ? args.owner : ''
+    const repo = typeof args.repo === 'string' ? args.repo : ''
+    const number = typeof args.number === 'number' ? args.number : '?'
+    const where = owner && repo ? owner + '/' + repo : '(缺省仓库)'
+    const method = typeof args.merge_method === 'string' && args.merge_method !== '' ? args.merge_method : '仓库设置'
+    return `即将合并 GitHub PR：${where}#${number}（合并方式：${method}）`
+  }
+  if (name === 'close_github_pull') {
+    const owner = typeof args.owner === 'string' ? args.owner : ''
+    const repo = typeof args.repo === 'string' ? args.repo : ''
+    const number = typeof args.number === 'number' ? args.number : '?'
+    const where = owner && repo ? owner + '/' + repo : '(缺省仓库)'
+    return `即将关闭 GitHub PR（仅关闭不合并）：${where}#${number}`
+  }
+  if (name === 'reopen_github_pull') {
+    const owner = typeof args.owner === 'string' ? args.owner : ''
+    const repo = typeof args.repo === 'string' ? args.repo : ''
+    const number = typeof args.number === 'number' ? args.number : '?'
+    const where = owner && repo ? owner + '/' + repo : '(缺省仓库)'
+    return `即将重开 GitHub PR：${where}#${number}`
+  }
+  // 【inc-57】issue 关闭/重开预览：对象必须在确认语境中可见
+  if (name === 'close_github_issue') {
+    const owner = typeof args.owner === 'string' ? args.owner : ''
+    const repo = typeof args.repo === 'string' ? args.repo : ''
+    const number = typeof args.number === 'number' ? args.number : '?'
+    const where = owner && repo ? owner + '/' + repo : '(缺省仓库)'
+    return `即将关闭 GitHub issue（仅关闭不删除）：${where}#${number}`
+  }
+  if (name === 'reopen_github_issue') {
+    const owner = typeof args.owner === 'string' ? args.owner : ''
+    const repo = typeof args.repo === 'string' ? args.repo : ''
+    const number = typeof args.number === 'number' ? args.number : '?'
+    const where = owner && repo ? owner + '/' + repo : '(缺省仓库)'
+    return `即将重开 GitHub issue：${where}#${number}`
+  }
+  // 【inc-58】附件下载预览：目标路径必须在确认语境中可见
+  if (name === 'download_email_attachment') {
+    const uid = typeof args.uid === 'string' ? args.uid : '?'
+    const index = typeof args.index === 'number' ? args.index : '?'
+    const target = typeof args.path === 'string' ? args.path : '(未提供)'
+    return `即将下载邮件附件到工作区：${target}（uid=${uid}，附件 #${index}）`
+  }
+  // 【inc-60】云盘删除预览：完整路径 + 「不可恢复」必须在确认语境中可见 ——
+  //   删除是迄今最危险的写操作，盲确认一个路径不可接受。
+  if (name === 'delete_webdav_file') {
+    const path = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : '(未提供)'
+    return `即将删除云盘文件（不可恢复）：${path}`
+  }
+  // 【inc-61】云盘目录创建预览：完整目录路径必须在确认语境中可见（与删除同模式，破坏性较低）。
+  if (name === 'create_webdav_folder') {
+    const path = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : '(未提供)'
+    return `即将创建云盘目录：${path}`
   }
   return `即将使用工具 ${name}${p ? `:${p}` : ''}`
 }

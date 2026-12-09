@@ -49,6 +49,10 @@ export interface CuratorRunReport {
   reason: string
   removed?: number
   promoted?: number
+  /** 使用反馈修正：importance 被上调的记忆条数（长期记忆闭环 v1） */
+  boosted?: number
+  /** 使用反馈修正：陈旧低分记忆被缓降的条数 */
+  cooled?: number
   durationMs?: number
 }
 
@@ -150,11 +154,13 @@ export class MemoryCuratorScheduler {
       this.log.info('[MemoryCurator] 策展完成', {
         removed: report.removed,
         promoted: report.promoted,
+        boosted: report.boosted,
+        cooled: report.cooled,
         durationMs,
       })
       void EventBus.getInstance().publish(
         'memory:curated',
-        { removed: report.removed, promoted: report.promoted, durationMs },
+        { removed: report.removed, promoted: report.promoted, boosted: report.boosted, cooled: report.cooled, durationMs },
         'MemoryCuratorScheduler',
       )
 
@@ -163,6 +169,8 @@ export class MemoryCuratorScheduler {
         reason: 'ok',
         removed: report.removed,
         promoted: report.promoted,
+        boosted: report.boosted,
+        cooled: report.cooled,
         durationMs,
       }
     } catch (e) {

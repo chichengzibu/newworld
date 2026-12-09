@@ -48,6 +48,39 @@ export interface ToolExecResult {
 }
 
 /**
+ * UI-safe progress signal emitted by a long-running tool.
+ *
+ * Protocol-specific fields (for example MCP progress tokens and `_meta`) must
+ * never cross this boundary. Only observable progress values are forwarded.
+ */
+export interface ToolProgressEvent {
+  progress: number
+  total?: number
+  message?: string
+}
+
+/**
+ * A side-effect-free preview produced immediately before asking the user for
+ * confirmation. Tools such as Computer Use use this to bind an approval to a
+ * concrete foreground window instead of a vague action description.
+ */
+export interface ToolPermissionPreparation {
+  prompt: string
+  approvalContext?: unknown
+}
+
+/**
+ * Internal one-shot approval grant. It is created only by ToolGate after the
+ * user confirms the prepared prompt, then passed through the runtime context
+ * to the tool execution that follows.
+ */
+export interface ToolApprovalGrant {
+  toolName: string
+  approvedAt: number
+  context?: unknown
+}
+
+/**
  * #005 Step 0 (DEV-014 机制切除): 工具执行上下文 — 显式贯穿, 禁模块态。
  * 链深: ChatManager → brain.think → brain.run → tool.execute, 逐跳携带, 无共享可变量;
  * 缺 ctx = 默认 headless (fail-safe 显式, 可 grep 审计)。
@@ -90,12 +123,25 @@ export interface RuntimeToolContext {
    * 不传 = 工具明确拒绝（不伪造结果）。
    */
   delegate?: (instructions: string[]) => Promise<ToolExecResult>
+  /** Optional progress observer for long-running tools. Values are UI-safe. */
+  onProgress?: (event: ToolProgressEvent) => void
+  /** One-shot grant attached by ToolGate after an explicit user approval. */
+  approvalGrant?: ToolApprovalGrant
 }
 
 /** 工具接口 */
 export interface PiPiTool {
   /** ToolMetadata 用于注册到 ToolRegistry / 透传给 LLM */
   metadata: ToolMetadata
+  /**
+   * Optional side-effect-free preview for the confirmation prompt. It must not
+   * execute the action. ToolGate supplies the returned context back only after
+   * approval.
+   */
+  preparePermission?(
+    args: Record<string, unknown>,
+    ctx?: RuntimeToolContext,
+  ): Promise<ToolPermissionPreparation>
   /**
    * 真实执行, args 由 LLM tool_calls.function.arguments 解码得到.
    * @param ctx #005 Step 0: 可选执行上下文 (contextKind 显式贯穿); 缺省 = headless (fail-safe)

@@ -16,7 +16,7 @@
  *
  * 隔离:
  *   - 重依赖 (Hermes/SelfLearner/ModelManager/PermissionManager/
- *     BrowserManager/OpenClawServer/SkillLoader) mock 掉
+ *     OpenClawServer/SkillLoader) mock 掉
  *   - InstructionGenerator 用 vi.spyOn 运行时注入 (避免 vi.mock hoisting TDZ)
  *   - 真 gateway / 真 TaskExecutor / 真 execCommand
  */
@@ -62,9 +62,6 @@ vi.mock('../../electron/permissions/PermissionManager', () => ({
   PermissionManager: { getInstance: () => ({
     checkPermission: () => ({ allowed: true, reason: 'test-allow' }),
   }) },
-}))
-vi.mock('../../electron/browser/BrowserManager', () => ({
-  BrowserManager: { getInstance: () => ({}) },
 }))
 vi.mock('../../electron/openclaw/OpenClawServer', () => ({
   OpenClawServer: { getInstance: () => ({}) },

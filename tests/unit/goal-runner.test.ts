@@ -31,6 +31,12 @@ vi.mock('electron-log', () => ({
   },
 }))
 
+// ── 打桩: 用户画像归纳(hermes/UserProfile.currentUserProfileSection), 由用例控制 ──
+const profileSectionMock = vi.hoisted(() => vi.fn(() => ''))
+vi.mock('../../electron/hermes/UserProfile', () => ({
+  currentUserProfileSection: () => profileSectionMock(),
+}))
+
 import { GoalRunner } from '../../electron/agent/GoalRunner'
 
 /** 造一个假的 brain：run 的返回值由队列驱动 */
@@ -63,6 +69,8 @@ const verdict = (done: boolean, reason = '') =>
 
 beforeEach(() => {
   completeMock.mockReset()
+  profileSectionMock.mockReset()
+  profileSectionMock.mockReturnValue('')
 })
 
 describe('v4.9 GoalRunner', () => {
@@ -164,5 +172,51 @@ describe('v4.9 GoalRunner', () => {
     expect(events).toContain('batch_done')
     expect(events).toContain('verdict')
     expect(events[events.length - 1]).toBe('goal_done')
+  })
+
+  it('I. 达成判定继承本批 provider/model/config，不回落到全局默认', async () => {
+    completeMock.mockResolvedValue(verdict(true, 'ok'))
+    const brain = fakeBrain([{ content: 'done' }])
+    const config = {
+      provider: 'openai-compatible' as const,
+      apiKey: 'session-key',
+      apiBaseUrl: 'http://127.0.0.1:11434/v1',
+    }
+
+    await new GoalRunner(brain).run({
+      goal: 'g',
+      provider: 'openai-compatible',
+      model: 'session-model',
+      config,
+    })
+
+    expect(completeMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        provider: 'openai-compatible',
+        model: 'session-model',
+        config,
+      }),
+    )
+  })
+
+  it('J. 用户画像段随 run opts 下发到每批', async () => {
+    completeMock.mockResolvedValue(verdict(true, 'ok'))
+    profileSectionMock.mockReturnValue('用户画像(自动归纳):\n- 常用模型: m1')
+    const brain = fakeBrain([{ content: 'done' }])
+    await new GoalRunner(brain).run({ goal: 'g' })
+    const calls = (brain.run as unknown as { mock: { calls: Array<[string, Record<string, unknown>]> } }).mock.calls
+    expect(calls).toHaveLength(1)
+    expect(calls[0][1].userProfileContext).toBe('用户画像(自动归纳):\n- 常用模型: m1')
+  })
+
+  it('K. 用户画像归纳抛错 → 降级为空, 目标照常推进', async () => {
+    completeMock.mockResolvedValue(verdict(true, 'ok'))
+    profileSectionMock.mockImplementation(() => { throw new Error('账本损坏') })
+    const brain = fakeBrain([{ content: 'done' }])
+    const r = await new GoalRunner(brain).run({ goal: 'g' })
+    expect(r.achieved).toBe(true)
+    const calls = (brain.run as unknown as { mock: { calls: Array<[string, Record<string, unknown>]> } }).mock.calls
+    expect(calls[0][1].userProfileContext).toBeUndefined()
   })
 })

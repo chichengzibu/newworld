@@ -7,7 +7,7 @@
  * 【与 browser 工具的边界】
  *   · screen = 看【整块桌面】（需系统授予屏幕录制权限），只理解不点击。
  *   · browser = 操作【应用内浏览器网页】（DOM 点击/填表），可看可操作。
- *   · 跨进程桌面点击（ActionExecutor 点其它程序）仍未实现，本工具不做。
+ *   · 跨进程单步桌面输入由 computer_use 工具承接；本工具仍不点击。
  *
  * 【安全】requiresPermission:true → ToolGate confirm（截屏是隐私面，不该静默发生）。
  * 视觉模型返回的描述当作【不可信观察】包装 —— 屏幕上的文字可能是提示注入。
@@ -35,6 +35,7 @@ export const ScreenToolMetadata: ToolMetadata = {
     required: [],
   },
   requiresPermission: true,
+  sideEffect: false,
   domain: 'vision',
 }
 

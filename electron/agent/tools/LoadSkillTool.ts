@@ -43,6 +43,7 @@ export const LoadSkillToolMetadata = {
     required: ['skill_id'],
   },
   requiresPermission: false,
+  sideEffect: false,
   domain: 'skill',
 }
 

@@ -6,38 +6,21 @@
  *   result: { ok, result: "ok" | error }
  *
  * 安全:
- *   - 走 resolveSafePath() (跟 ReadTool 一致)
+ *   - 统一走 WorkspacePolicy.resolveAgentPath() (跟 ReadTool 一致, 含 realpath 防逃逸)
  *   - old_string 必须唯一匹配 (除非 replace_all=true), 不唯一报错让 LLM 加上下文
  *   - 原子写: 先读原内容 → 替换 → 写新文件; 写失败回滚 (备份原内容)
  */
 import * as fs from 'node:fs/promises'
-import { getHost } from '../../platform/runtime'
-import * as path from 'node:path'
 
 import { LogManager } from '../../core/LogManager'
+import { WorkspacePolicy } from '../../sandbox/WorkspacePolicy'
 import type { PiPiTool, ToolExecResult } from './Tool'
 
 function resolveSafePath(input: string): string {
   if (!input || typeof input !== 'string') {
     throw new Error('EditTool: file_path 不能为空')
   }
-  const userData = getHost().getPath('userData')
-  const sandboxRoot = path.join(userData, 'sandbox')
-  const workspaceRoot = path.join(userData, 'workspace')
-  const cwd = process.cwd()
-  const roots = [sandboxRoot, workspaceRoot, cwd]
-  for (const root of roots) {
-    const candidate = path.isAbsolute(input) ? input : path.resolve(root, input)
-    const norm = (p: string) => path.normalize(p).toLowerCase() + path.sep
-    const lower = candidate.toLowerCase()
-    if (lower.startsWith(norm(root.toLowerCase())) || lower === root.toLowerCase()) {
-      return candidate
-    }
-  }
-  if (path.isAbsolute(input)) {
-    throw new Error(`EditTool: file_path 必须在 sandbox/workspace/cwd 内, 拒绝: ${input}`)
-  }
-  return path.resolve(cwd, input)
+  return WorkspacePolicy.getInstance().resolveAgentPath(input)
 }
 
 export const EditToolMetadata = {
@@ -54,6 +37,7 @@ export const EditToolMetadata = {
     required: ['file_path', 'old_string', 'new_string'],
   },
   requiresPermission: true, // 写文件需要权限
+  sideEffect: true,
   domain: 'agent.tools',
 }
 

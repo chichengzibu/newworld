@@ -278,12 +278,12 @@ export class InstructionGenerator {
 - clipboard_read: 读取剪贴板，参数: 无
 - clipboard_write: 写入剪贴板，参数: text
 - browser_open: 打开浏览器，参数: url (可选)
-- browser_navigate: 导航到URL，参数: url, sessionId (可选)
-- browser_click: 点击元素，参数: selector, sessionId (可选)
-- browser_type: 输入文本，参数: selector, text, sessionId (可选)
-- browser_get_text: 获取文本，参数: selector, sessionId (可选)
-- browser_wait_for: 等待元素，参数: selector, timeout (可选), sessionId (可选)
-- browser_screenshot: 截图，参数: path (可选), sessionId (可选)
+- browser_navigate: 导航到URL，参数: url
+- browser_click: 点击元素，参数: ref（来自 snapshot）
+- browser_type: 输入文本，参数: ref（来自 snapshot）, text
+- browser_get_text: 获取页面正文，参数: 无
+- browser_wait_for: 等待页面条件，参数: condition(text/url/element), value 或 ref, timeout (可选)
+- browser_screenshot: 截图，参数: path (可选)
 
 要求：
 1. 先判断用户需求是否与某个技能相关（依据下面给出的技能清单里的描述与适用场景），

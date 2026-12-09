@@ -5,46 +5,22 @@
  *   args: { file_path: string, encoding?: 'utf-8' | 'utf-8-with-bom' | 'base64' }
  *   result: { ok, result: <file content>, error? }
  *
- * 安全: 走 OpenClawGateway 的 resolvePath() 强制在 userData/{sandbox,workspace} 内, 拒绝 ~/.ssh / C:\Windows\ 等敏感路径.
+ * 安全: 统一走 WorkspacePolicy, 强制在工作区内, 并解析 symlink 防止路径逃逸.
  */
 import * as fs from 'node:fs/promises'
-import { getHost } from '../../platform/runtime'
-import * as path from 'node:path'
 
 import { LogManager } from '../../core/LogManager'
+import { WorkspacePolicy } from '../../sandbox/WorkspacePolicy'
 import type { PiPiTool, ToolExecResult } from './Tool'
 
 const MAX_BYTES = 200 * 1024 // 200KB 上限, 超过截断 + 提示
 
-/** 把任意输入 path 转成绝对路径, 必须在 userData/{sandbox,workspace} 内. 其它路径拒绝. */
+/** 把任意输入 path 转成绝对路径, 必须落在 WorkspacePolicy 允许的工作区内. */
 function resolveSafePath(input: string): string {
   if (!input || typeof input !== 'string') {
     throw new Error('ReadTool: file_path 不能为空')
   }
-  // 拒绝 shell metacharacter / null byte (防止后续 string injection)
-  if (/[\0&|`$<>(){}\\]/.test(input) && !path.isAbsolute(input)) {
-    throw new Error(`ReadTool: file_path 含非法字符: ${input.slice(0, 60)}`)
-  }
-  const userData = getHost().getPath('userData')
-  const sandboxRoot = path.join(userData, 'sandbox')
-  const workspaceRoot = path.join(userData, 'workspace')
-  const cwd = process.cwd()
-  // 优先级: 1) userData/sandbox, 2) userData/workspace, 3) cwd
-  const roots = [sandboxRoot, workspaceRoot, cwd]
-  for (const root of roots) {
-    const candidate = path.isAbsolute(input) ? input : path.resolve(root, input)
-    const norm = (p: string) => path.normalize(p).toLowerCase() + path.sep
-    const lower = candidate.toLowerCase()
-    if (lower.startsWith(norm(root.toLowerCase())) || lower === root.toLowerCase()) {
-      return candidate
-    }
-  }
-  // 绝对路径但不在任何 root 内, 直接拒绝
-  if (path.isAbsolute(input)) {
-    throw new Error(`ReadTool: file_path 必须在 sandbox/workspace/cwd 内, 拒绝: ${input}`)
-  }
-  // 兜底: 用 cwd 解析
-  return path.resolve(cwd, input)
+  return WorkspacePolicy.getInstance().resolveAgentPath(input)
 }
 
 export const ReadToolMetadata = {
@@ -59,6 +35,7 @@ export const ReadToolMetadata = {
     required: ['file_path'],
   },
   requiresPermission: false,
+  sideEffect: false,
   domain: 'agent.tools',
 }
 

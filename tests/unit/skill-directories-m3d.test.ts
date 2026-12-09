@@ -178,6 +178,27 @@ describe('M3-D 技能目录(多目录发现)', () => {
     expect(r.error).toContain('未登记')
   })
 
+  it('按技能 id 解析受信 SKILL.md，不接受路径参数', () => {
+    writeSkill(EXTRA_DIR, 'evolution-target', '可修订技能')
+    loader.setExtraDirs([EXTRA_DIR])
+    loader.reloadSkills()
+
+    const file = loader.getSkillFile('evolution-target')
+    expect(file).toBe(path.join(fs.realpathSync.native(EXTRA_DIR), 'evolution-target', 'SKILL.md'))
+    expect(loader.getSkillFile('../../outside')).toBeNull()
+    expect(loader.getSkillFile(path.join(EXTRA_DIR, 'evolution-target', 'SKILL.md'))).toBeNull()
+  })
+
+  it('技能来源目录被篡改为未登记目录时，不返回可写文件路径', () => {
+    writeSkill(SKILLS_DIR, 'trusted-source-check', '来源校验')
+    loader.reloadSkills()
+    const state = (loader as any).skills.get('trusted-source-check')
+    expect(state).toBeDefined()
+    state.sourceDir = path.join(TEST_USER_DATA, 'unregistered-skill-root')
+
+    expect(loader.getSkillFile('trusted-source-check')).toBeNull()
+  })
+
   it('删除技能:目录已不存在 → 只清索引,不算失败', () => {
     writeSkill(EXTRA_DIR, 'vanished', '消失的技能')
     loader.setExtraDirs([EXTRA_DIR])

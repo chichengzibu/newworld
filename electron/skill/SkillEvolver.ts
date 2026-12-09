@@ -20,7 +20,7 @@
  *      会丢掉之前累积的所有修正
  */
 
-import { readFileSync, existsSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs'
+import { readFileSync, existsSync, mkdirSync, readdirSync, copyFileSync, lstatSync } from 'node:fs'
 import { writeFileAtomic } from '../core/atomicWrite'
 import { join, dirname } from 'node:path'
 import { LogManager } from '../core/LogManager'
@@ -83,7 +83,6 @@ export function parseFrontmatter(text: string): { meta: Record<string, unknown>;
   return { meta, body: m[2] ?? '' }
 }
 
-/** 生成 frontmatter 文本 */
 function renderFrontmatter(meta: SkillFrontmatter): string {
   const lines: string[] = ['---']
   lines.push(`name: ${meta.name}`)
@@ -100,6 +99,46 @@ function renderFrontmatter(meta: SkillFrontmatter): string {
   }
   lines.push('---')
   return lines.join('\n')
+}
+
+/**
+ * Update only evolution-owned frontmatter fields while preserving every
+ * other line verbatim. A skill may contain security-relevant fields such as
+ * `allowed-tools`, `user-invocable`, or app-specific metadata that this
+ * module does not parse. Re-serializing the whole block would silently drop
+ * those fields during a routine step correction.
+ */
+function withEvolutionFrontmatter(
+  source: string,
+  meta: SkillFrontmatter,
+  body: string,
+): string {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(source)
+  if (!match) return `${renderFrontmatter(meta)}\n${body}`
+
+  const kept: string[] = []
+  let skippingRevisions = false
+  for (const line of match[1].split(/\r?\n/)) {
+    if (/^revisions:\s*$/.test(line)) {
+      skippingRevisions = true
+      continue
+    }
+    if (skippingRevisions && /^\s+-\s/.test(line)) continue
+    skippingRevisions = false
+    if (/^(revision|updated_at):/.test(line)) continue
+    kept.push(line)
+  }
+
+  kept.push(`revision: ${meta.revision ?? 1}`)
+  if (meta.updated_at) kept.push(`updated_at: ${meta.updated_at}`)
+  if (meta.revisions && meta.revisions.length > 0) {
+    kept.push('revisions:')
+    for (const revision of meta.revisions.slice(-10)) {
+      kept.push(`  - ${JSON.stringify(revision)}`)
+    }
+  }
+
+  return `---\n${kept.join('\n').trimEnd()}\n---\n${body}`
 }
 
 export class SkillEvolver {
@@ -170,14 +209,14 @@ export class SkillEvolver {
       if (!cur) return { ok: false, error: `技能文件不存在：${skillFile}` }
 
       const prevRev = cur.meta.revision ?? 1
-      // 修订前先快照旧版本
+      const added = addition.map((s) => s.trim()).filter(Boolean)
+      if (added.length === 0) return { ok: false, error: '没有要补充的内容' }
+
+      // 先校验内容再快照，避免一次失败的空修订留下孤立历史文件。
       const snapshotPath = this.snapshot(skillFile, prevRev)
 
       // 从正文里抽出"操作步骤"小节，把新步骤追加进去
       let body = cur.body
-      const added = addition.map((s) => s.trim()).filter(Boolean)
-      if (added.length === 0) return { ok: false, error: '没有要补充的内容' }
-
       const stepSectionRe = /(##\s*操作步骤\s*\r?\n)([\s\S]*?)(?=\r?\n##\s|\s*$)/
       const m = stepSectionRe.exec(body)
       if (m) {
@@ -212,7 +251,7 @@ export class SkillEvolver {
       }
 
       // 原子写：技能文件是唯一副本，写到一半被强杀会让技能彻底坏掉
-      writeFileAtomic(skillFile, `${renderFrontmatter(nextMeta)}\n${body}`)
+      writeFileAtomic(skillFile, withEvolutionFrontmatter(cur.raw, nextMeta, body))
       this.log.info('[SkillEvolver] 技能已修订', {
         file: skillFile,
         from: prevRev,
@@ -235,9 +274,14 @@ export class SkillEvolver {
       .filter((f) => f.endsWith('.md'))
       .map((f) => {
         const m = /^rev-(\d+)-(\d+)\.md$/.exec(f)
-        return m
-          ? { file: join(dir, f), revision: Number(m[1]), at: Number(m[2]) }
-          : null
+        if (!m) return null
+        const file = join(dir, f)
+        try {
+          if (!lstatSync(file).isFile()) return null
+        } catch {
+          return null
+        }
+        return { file, revision: Number(m[1]), at: Number(m[2]) }
       })
       .filter((x): x is { file: string; revision: number; at: number } => x !== null)
       .sort((a, b) => b.at - a.at)
@@ -274,7 +318,7 @@ export class SkillEvolver {
         revisions: [...(cur.meta.revisions ?? []), entry],
       }
       // 原子写：回滚同样是整文件覆盖，必须原子
-      writeFileAtomic(skillFile, `${renderFrontmatter(nextMeta)}\n${parsed.body}`)
+      writeFileAtomic(skillFile, withEvolutionFrontmatter(restored, nextMeta, parsed.body))
       this.log.info('[SkillEvolver] 技能已回滚', { file: skillFile, to: targetHistoryFile, revision: nextRev })
       return { ok: true, revision: nextRev }
     } catch (e) {

@@ -13,6 +13,7 @@ import { URL } from 'url';
 import { LogManager } from '../core/LogManager';
 import { ModelConfig } from './ModelConfig';
 import { ProviderConfig, ModelInfo, ModelTestResult, PROVIDER_DEFAULTS } from './ModelProvider';
+import { DEFAULT_OLLAMA_CONTEXT_WINDOW } from '../llm/types';
 
 export class ModelManager {
   private static instance: ModelManager;
@@ -527,7 +528,9 @@ export class ModelManager {
           name: m.name,
           provider: providerId,
           capabilities: ['chat'],
-          contextWindow: m.size ? Math.round(m.size / 1024 / 1024 / 1024 * 10) * 1024 * 1024 * 1024 / 2 : undefined,
+          // Model file size is not a context window. The native adapter applies
+          // this same conservative per-request budget unless a model declares one.
+          contextWindow: DEFAULT_OLLAMA_CONTEXT_WINDOW,
           description: m.details?.parameter_size || ''
         }));
         this.config.updateProvider(providerId, { models });

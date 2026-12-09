@@ -139,6 +139,12 @@ describe('M4-AE 受控对照的统计口径', () => {
       expect(Number.isFinite(n)).toBe(true)
       expect(n).toBeGreaterThan(0)
     })
+
+    it('更高的置信度和功效会要求更多样本', () => {
+      const baseline = requiredPairsForPower(0.3, 0.4)
+      const stricter = requiredPairsForPower(0.3, 0.4, { alpha: 0.01, power: 0.95 })
+      expect(stricter).toBeGreaterThan(baseline)
+    })
   })
 
   it('formatCI 输出百分比区间', () => {

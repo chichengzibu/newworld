@@ -12,7 +12,11 @@ import * as path from 'node:path'
 import { TestHost, TEST_USER_DATA } from './test-host'
 import { setHost } from '../../electron/platform/runtime'
 import { ToolGate } from '../../electron/agent/ToolGate'
-import { CreateArtifactTool, CreateArtifactToolMetadata } from '../../electron/agent/tools/CreateArtifactTool'
+import {
+  CreateArtifactTool,
+  CreateArtifactToolMetadata,
+  parseCsvCell,
+} from '../../electron/agent/tools/CreateArtifactTool'
 
 const WORKSPACE = path.join(TEST_USER_DATA, 'workspace')
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04])
@@ -65,6 +69,65 @@ describe('create_artifact 真实成品交付', () => {
     expect(a.kind).toBe('spreadsheet')
     expect(fs.readFileSync(a.path).subarray(0, 4)).toEqual(ZIP_MAGIC)
     expect(a.size).toBe(fs.statSync(a.path).size)
+  })
+
+  it('CA2b spreadsheet keeps numbers and percentages calculable', async () => {
+    const r = await tool.execute({
+      type: 'spreadsheet',
+      filename: '计算表',
+      content: '项目,预算,完成率\n文档,120,91.7%\n编号,00123,0%',
+    })
+    expect(r.ok).toBe(true)
+
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(fs.readFileSync(r.artifacts![0].path))
+    const ws = wb.worksheets[0]
+
+    expect(ws.getCell('B2').value).toBe(120)
+    expect(ws.getCell('C2').value).toBeCloseTo(0.917)
+    expect(ws.getCell('C2').numFmt).toBe('0.0%')
+    expect(ws.getCell('B3').value).toBe('00123')
+    expect(ws.getCell('C3').value).toBe(0)
+    expect(ws.getCell('C3').numFmt).toBe('0%')
+  })
+
+  it('CA2c CSV cell parser handles signed, decimal and grouped numbers', () => {
+    expect(parseCsvCell('-12.5')).toEqual({ value: -12.5, numberFormat: '0.########' })
+    expect(parseCsvCell('1,234.50')).toEqual({ value: 1234.5, numberFormat: '0.########' })
+    expect(parseCsvCell('1e3')).toEqual({ value: 1000, numberFormat: '0.########' })
+    expect(parseCsvCell('SKU-001')).toEqual({ value: 'SKU-001' })
+  })
+
+  it('CA2d spreadsheet 多行引号字段与转义引号内容保真(RFC 4180)', async () => {
+    const r = await tool.execute({
+      type: 'spreadsheet',
+      filename: '多行字段',
+      content: '名称,备注\n苹果,"第一行\n第二行"\n香蕉,"他说""好"",真的"',
+    })
+    expect(r.ok).toBe(true)
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(fs.readFileSync(r.artifacts![0].path))
+    const ws = wb.worksheets[0]
+    expect(ws.getCell('A2').value).toBe('苹果')
+    expect(ws.getCell('B2').value).toBe('第一行\n第二行')
+    expect(ws.getCell('B3').value).toBe('他说"好",真的')
+  })
+
+  it('CA2e spreadsheet 剥离 BOM,首列表头不带 BOM 字符', async () => {
+    const r = await tool.execute({
+      type: 'spreadsheet',
+      filename: '带BOM',
+      content: '\uFEFF名称,数量\n苹果,3',
+    })
+    expect(r.ok).toBe(true)
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(fs.readFileSync(r.artifacts![0].path))
+    const ws = wb.worksheets[0]
+    expect(ws.getCell('A1').value).toBe('名称')
+    expect(ws.getCell('B1').value).toBe('数量')
   })
 
   it('CA3 presentation → 真 .pptx（空行分页）', async () => {

@@ -32,6 +32,7 @@
 
 import { LogManager } from '../../core/LogManager'
 import { HermesMemory } from '../../hermes/HermesMemory'
+import { MemoryFeedback } from '../../hermes/MemoryFeedback'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
 export const MemoryReadToolMetadata = {
@@ -53,6 +54,7 @@ export const MemoryReadToolMetadata = {
     required: ['ids'],
   },
   requiresPermission: false,
+  sideEffect: false,
   domain: 'memory',
 }
 
@@ -95,6 +97,14 @@ export class MemoryReadTool implements PiPiTool {
           result: '',
           error: `没有找到这些 id 对应的记忆：${capped.join(', ')}`,
         }
+      }
+
+      // 使用反馈（强信号）：模型主动展开 = 它自己判断这条与当前任务相关。
+      // 只记真实命中的 id（未命中的不记 —— 不给不存在的记忆发证据）。fail-soft。
+      try {
+        MemoryFeedback.getInstance().recordExpand(items.map(m => m.id))
+      } catch {
+        /* 补充证据，异常不影响读取 */
       }
 
       const lines: string[] = []

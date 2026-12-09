@@ -13,7 +13,7 @@ import { toOpenAiMessages } from '../multimodal'
 export class OpenAiAdapter {
   private log = LogManager.getInstance()
 
-  async chat(config: LlmConfig, req: LlmRequest): Promise<LlmResponse> {
+  async chat(config: LlmConfig, req: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
     const startMs = Date.now()
     const baseUrl = (config.apiBaseUrl || DEFAULT_API_BASE.openai).replace(/\/+$/, '')
     const model = req.model || config.defaultModel || DEFAULT_MODELS.openai
@@ -28,6 +28,7 @@ export class OpenAiAdapter {
         body.tools = req.tools
         if (req.toolChoice) body.tool_choice = req.toolChoice
       }
+      if (req.stop && req.stop.length > 0) body.stop = req.stop
       if (req.think !== undefined) {
         body.think = req.think
       }
@@ -38,6 +39,7 @@ export class OpenAiAdapter {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
+        signal,
       })
       if (!res.ok) {
         const errText = await res.text()
@@ -118,6 +120,7 @@ export class OpenAiAdapter {
       body.tools = req.tools
       if (req.toolChoice) body.tool_choice = req.toolChoice
     }
+    if (req.stop && req.stop.length > 0) body.stop = req.stop
     let res: Response
     try {
       res = await fetch(`${baseUrl}/chat/completions`, {

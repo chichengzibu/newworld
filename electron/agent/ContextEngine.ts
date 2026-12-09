@@ -54,6 +54,25 @@ export const DEFAULT_BUDGET: ContextBudget = {
   toolResult: 48_000,
 }
 
+/**
+ * Build a budget that matches a provider's actual runtime context.
+ * A local model loaded with an 8K context must not be planned as if it had
+ * 128K, otherwise trimming starts too late and the provider silently truncates.
+ */
+export function contextBudgetForWindow(contextWindow: number): ContextBudget {
+  const total = Math.max(2_048, Math.trunc(contextWindow))
+  const reserve = Math.max(512, Math.min(16_000, Math.floor(total * 0.125)))
+  const system = Math.max(512, Math.min(4_000, Math.floor(total * 0.15)))
+  const remaining = Math.max(0, total - reserve - system)
+  return {
+    total,
+    reserve,
+    system,
+    history: Math.floor(remaining * 0.55),
+    toolResult: Math.floor(remaining * 0.45),
+  }
+}
+
 /** 降级阈值:达到可用容量的比例即触发对应动作 */
 export const TRIM_THRESHOLD = 0.8
 export const SUMMARIZE_THRESHOLD = 0.9
@@ -159,12 +178,6 @@ export function planContext(
   const summaryNote: ContextMessage[] = []
 
   // ── L1/L2: 先淘汰 tool 消息(最占地方且最不重要) ──
-  const fixedTokens =
-    estimateMessagesTokens(system) +
-    estimateMessagesTokens(tail) +
-    budget.system - estimateMessagesTokens(system)  // system 预留补足
-  const target = usable - Math.max(0, fixedTokens)
-
   const keptMiddle: ContextMessage[] = []
   let middleTokens = 0
   for (const m of middle) {

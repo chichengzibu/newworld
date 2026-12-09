@@ -1,8 +1,6 @@
 import { LogManager } from '../core/LogManager'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { randomUUID } from 'node:crypto'
-import { SkillSigner } from './SkillSigner'
-import { SkillVersioning } from './SkillVersioning'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { SkillManager } from './SkillManager'
@@ -24,15 +22,14 @@ export interface AutoCreatorInput {
 }
 
 /**
- * AutoCreator: 把用户输入(录屏转写 / 对话描述)生成 SKILL.md。
- * W6 阶段:基于模板填充,不调 LLM(W7 接 ChatManager 流让 LLM 生成 body)
+ * AutoCreator: 把已整理的用户输入渲染为 SKILL.md 草稿。
+ * 签名和版本记录由完成全部内容拼装的调用方统一执行，避免同一正文
+ * 在追加记忆上下文前先被签名一次。
  */
 export class AutoCreator {
   private static instance: AutoCreator
   private log = LogManager.getInstance()
   private bus = EventBus.getInstance()
-  private signer = SkillSigner.getInstance()
-  private versioning = SkillVersioning.getInstance()
 
   private constructor() {}
 
@@ -58,9 +55,6 @@ export class AutoCreator {
       source: 'recording',
       createdAt: Date.now(),
     }
-
-    this.signer.sign(name, content)
-    this.versioning.record(name, content, '1.0.0', `AutoCreator W6: from trigger "${input.triggerPhrase.slice(0, 30)}"`)
 
     void this.bus.publish('skill:auto-created', { id, name })
     this.log.info(`AutoCreator: ${name} 草稿生成`)
@@ -110,7 +104,7 @@ export class AutoCreator {
       '',
       '## Implementation notes',
       '',
-      '(W6 stub: 内容来自 AutoCreator 模板,W7+ 由 LLM 根据对话/录屏生成 step-by-step 实现)',
+      '(draft-only: 内容由 AutoCreator 根据当前输入渲染。请核对动作、预期结果和失败检查后再启用；该草稿尚未经过可执行链路验证。)',
       '',
     ].join('\n')
   }

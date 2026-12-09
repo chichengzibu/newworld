@@ -23,6 +23,8 @@ import { EditTool, EditToolMetadata } from '../../electron/agent/tools/EditTool'
 import { BashTool, BashToolMetadata } from '../../electron/agent/tools/BashTool'
 import { GlobTool, GlobToolMetadata } from '../../electron/agent/tools/GlobTool'
 import { GrepTool, GrepToolMetadata } from '../../electron/agent/tools/GrepTool'
+import { ConfigStore } from '../../electron/core/ConfigStore'
+import { WorkspacePolicy, WORKSPACE_DIRS_KEY } from '../../electron/sandbox/WorkspacePolicy'
 // #005 Step 0 (DEV-014 切除): setCommandContext 模块态已删 — BashTool 用例改显式 execute(ctx) 第二参
 //   (裁决要求: 现有测试若依赖模块态注入 → 调用点改显式 ctx, 清单进报告); confirmTransport 注入面保留
 import { setConfirmTransport } from '../../electron/agent/tools/commandDecide'
@@ -80,7 +82,53 @@ describe('ReadTool', () => {
   it('路径在 sandbox 外被拒绝 (C:\\Windows)', async () => {
     const r = await tool.execute({ file_path: 'C:\\Windows\\System32\\drivers\\etc\\hosts' })
     expect(r.ok).toBe(false)
-    expect(r.error).toMatch(/sandbox|workspace/)
+    expect(r.error).toMatch(/工作区|sandbox|workspace/)
+  })
+  it('相对路径 ../ 不能逃到工作区外', async () => {
+    const outside = path.join(TEST_ROOT, 'read-outside-secret.txt')
+    await fs.writeFile(outside, 'must-not-read', 'utf-8')
+    try {
+      const r = await tool.execute({ file_path: '../read-outside-secret.txt' })
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/工作区|越出/)
+    } finally {
+      await fs.rm(outside, { force: true })
+    }
+  })
+  it('符号链接不能把读取引到工作区外', async () => {
+    const outsideDir = await fs.mkdtemp(path.join(TEST_ROOT, 'read-sym-outside-'))
+    const outsideFile = path.join(outsideDir, 'secret.txt')
+    const link = path.join(SANDBOX_DIR, 'read-escape-link.txt')
+    await fs.writeFile(outsideFile, 'must-not-read', 'utf-8')
+    try {
+      try {
+        await fs.symlink(outsideFile, link, 'file')
+      } catch {
+        return
+      }
+      const r = await tool.execute({ file_path: 'read-escape-link.txt' })
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/工作区|越界|越出/)
+    } finally {
+      await fs.rm(link, { force: true })
+      await fs.rm(outsideDir, { recursive: true, force: true })
+    }
+  })
+  it('设置中配置的工作目录可通过相对路径和绝对路径读取', async () => {
+    const configured = await fs.mkdtemp(path.join(TEST_ROOT, 'read-configured-'))
+    await fs.writeFile(path.join(configured, 'configured.txt'), 'configured-ok', 'utf-8')
+    try {
+      WorkspacePolicy.getInstance().setConfiguredDirs([configured])
+      const relative = await tool.execute({ file_path: 'configured.txt' })
+      const absolute = await tool.execute({ file_path: path.join(configured, 'configured.txt') })
+      expect(relative.ok).toBe(true)
+      expect(relative.result).toBe('configured-ok')
+      expect(absolute.ok).toBe(true)
+      expect(absolute.result).toBe('configured-ok')
+    } finally {
+      ConfigStore.getInstance().set(WORKSPACE_DIRS_KEY, [])
+      await fs.rm(configured, { recursive: true, force: true })
+    }
   })
 })
 
@@ -117,6 +165,53 @@ describe('EditTool', () => {
     const r = await tool.execute({ file_path: 'edit.txt', old_string: 'NOT_THERE', new_string: 'X' })
     expect(r.ok).toBe(false)
     expect(r.error).toMatch(/未找到/)
+  })
+  it('相对路径 ../ 不能改写工作区外文件', async () => {
+    const outside = path.join(TEST_ROOT, 'edit-outside-secret.txt')
+    await fs.writeFile(outside, 'safe', 'utf-8')
+    try {
+      const r = await tool.execute({ file_path: '../edit-outside-secret.txt', old_string: 'safe', new_string: 'pwned' })
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/工作区|越出/)
+      expect(await fs.readFile(outside, 'utf-8')).toBe('safe')
+    } finally {
+      await fs.rm(outside, { force: true })
+      await fs.rm(`${outside}.bak`, { force: true })
+    }
+  })
+  it('符号链接不能把编辑引到工作区外', async () => {
+    const outsideDir = await fs.mkdtemp(path.join(TEST_ROOT, 'edit-sym-outside-'))
+    const outsideFile = path.join(outsideDir, 'secret.txt')
+    const link = path.join(SANDBOX_DIR, 'edit-escape-link.txt')
+    await fs.writeFile(outsideFile, 'safe', 'utf-8')
+    try {
+      try {
+        await fs.symlink(outsideFile, link, 'file')
+      } catch {
+        return
+      }
+      const r = await tool.execute({ file_path: 'edit-escape-link.txt', old_string: 'safe', new_string: 'pwned' })
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/工作区|越界|越出/)
+      expect(await fs.readFile(outsideFile, 'utf-8')).toBe('safe')
+    } finally {
+      await fs.rm(link, { force: true })
+      await fs.rm(outsideDir, { recursive: true, force: true })
+    }
+  })
+  it('设置中配置的工作目录可通过相对路径编辑', async () => {
+    const configured = await fs.mkdtemp(path.join(TEST_ROOT, 'edit-configured-'))
+    const target = path.join(configured, 'configured.txt')
+    await fs.writeFile(target, 'old', 'utf-8')
+    try {
+      WorkspacePolicy.getInstance().setConfiguredDirs([configured])
+      const r = await tool.execute({ file_path: 'configured.txt', old_string: 'old', new_string: 'new' })
+      expect(r.ok).toBe(true)
+      expect(await fs.readFile(target, 'utf-8')).toBe('new')
+    } finally {
+      ConfigStore.getInstance().set(WORKSPACE_DIRS_KEY, [])
+      await fs.rm(configured, { recursive: true, force: true })
+    }
   })
 })
 

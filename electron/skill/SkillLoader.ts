@@ -12,11 +12,18 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { getHost } from '../platform/runtime';
 import { LogManager } from '../core/LogManager';
 import { ConfigStore } from '../core/ConfigStore';
 import { ModelManager } from '../models/ModelManager';
 import { SkillManager } from './SkillManager';
+import { StartupRecoveryLedger } from '../core/StartupRecovery';
+import {
+  extractArchiveEntry,
+  hasSymlinkArchiveEntry,
+  normalizeArchiveEntryPath,
+  resolveArchiveEntryPath,
+  type ArchiveEntryLike,
+} from '../core/safeArchive';
 
 /**
  * 技能定义接口
@@ -78,6 +85,10 @@ export interface SkillState {
  * 塞一部分又会让模型以为拿全了。16k 字约 4~5k token,对规划提示词是可接受的上限。
  */
 const LEGACY_SKILL_BODY_BUDGET = 16000;
+const MAX_SKILL_ZIP_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_SKILL_ZIP_ENTRIES = 2_000;
+const MAX_SKILL_ZIP_ENTRY_BYTES = 32 * 1024 * 1024;
+const MAX_SKILL_ZIP_TOTAL_BYTES = 128 * 1024 * 1024;
 
 export class SkillLoader {
   private static instance: SkillLoader;
@@ -96,6 +107,13 @@ export class SkillLoader {
     // 且**不再有"首启从项目目录拷贝样例技能"的行为** —— 技能不随应用集成,
     // 由用户从开源技能库下载或手动添加。
     this.skillsDir = SkillManager.getSkillsDir();
+
+    // 安全模式只开放最小工作台。第三方技能和用户目录可能包含损坏内容、
+    // 脚本或超长上下文，启动阶段不扫描；数据仍原样保留。
+    if (StartupRecoveryLedger.isSafeModeActive()) {
+      this.log.warn('[SkillLoader] 安全模式已启用，跳过用户技能加载');
+      return;
+    }
 
     // 确保目录存在
     this.ensureSkillsDir();
@@ -166,6 +184,12 @@ export class SkillLoader {
    * id 变成 `dir:skill` 这种形态,与既有 SKILL.md 约定冲突)。
    */
   private loadAllSkills(): void {
+    if (StartupRecoveryLedger.isSafeModeActive()) {
+      this.skills.clear()
+      this.log.warn('[SkillLoader] 安全模式已启用，忽略技能重载请求')
+      return
+    }
+
     const primary = this.skillsDir
     const extras = this.getExtraDirs()
     this.log.info('[SkillLoader] 开始加载技能...', { path: primary, extraDirs: extras.length })
@@ -773,6 +797,43 @@ export class SkillLoader {
   }
 
   /**
+   * Resolve a loaded skill id to its trusted SKILL.md/skill.md path.
+   *
+   * Renderer code must never submit filesystem paths for skill maintenance.
+   * The id must resolve through the loader, remain a direct child of its
+   * registered skills root, and resolve without a symlink escape.
+   */
+  public getSkillFile(skillId: string): string | null {
+    const skill = this.skills.get(skillId)
+    if (!skill) return null
+
+    const sourceDir = path.resolve(skill.sourceDir ?? this.skillsDir)
+    const allowedRoots = [this.skillsDir, ...this.getExtraDirs()].map((dir) => path.resolve(dir))
+    if (!allowedRoots.includes(sourceDir)) return null
+
+    const skillDir = path.resolve(sourceDir, skill.id)
+    if (path.dirname(skillDir) !== sourceDir) return null
+
+    try {
+      const sourceReal = fs.realpathSync.native(sourceDir)
+      const skillDirReal = fs.realpathSync.native(skillDir)
+      if (path.dirname(skillDirReal) !== sourceReal) return null
+      if (!fs.lstatSync(skillDir).isDirectory()) return null
+
+      for (const fileName of ['SKILL.md', 'skill.md']) {
+        const candidate = path.join(skillDirReal, fileName)
+        if (!fs.existsSync(candidate)) continue
+        if (!fs.lstatSync(candidate).isFile()) continue
+        const fileReal = fs.realpathSync.native(candidate)
+        if (path.dirname(fileReal) === skillDirReal) return fileReal
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+
+  /**
    * 重新加载所有技能
    */
   public reloadSkills(): void {
@@ -948,6 +1009,9 @@ export class SkillLoader {
    * - 整包保留附带脚本/资源，可吃下 OpenClaw / Claude Code 的技能包
    */
   public async importSkillFromZip(zipPath: string): Promise<{ success: boolean; error?: string; skillId?: string }> {
+    let tmpRoot = '';
+    let skillDir = '';
+    let committed = false;
     try {
       if (!fs.existsSync(zipPath)) {
         return { success: false, error: '压缩包不存在' };
@@ -955,30 +1019,57 @@ export class SkillLoader {
       if (!/\.zip$/i.test(zipPath)) {
         return { success: false, error: '仅支持 .zip 格式的技能包' };
       }
+      const archiveSize = fs.statSync(zipPath).size;
+      if (archiveSize > MAX_SKILL_ZIP_ARCHIVE_BYTES) {
+        return {
+          success: false,
+          error: `技能包超过 ${MAX_SKILL_ZIP_ARCHIVE_BYTES} bytes 压缩大小上限`,
+        };
+      }
 
       const JSZip = (await import('jszip')).default;
       const buffer = fs.readFileSync(zipPath);
       const zip = await JSZip.loadAsync(buffer);
 
-      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-skill-'));
+      const entries = Object.entries(zip.files).filter(([, file]) => !file.dir);
+      if (entries.length > MAX_SKILL_ZIP_ENTRIES) {
+        return {
+          success: false,
+          error: `技能包条目数 ${entries.length} 超过 ${MAX_SKILL_ZIP_ENTRIES} 上限`,
+        };
+      }
 
-      const writes: Promise<void>[] = [];
-      zip.forEach((relativePath, file) => {
-        if (file.dir) return;
-        const dest = path.join(tmpRoot, relativePath);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        writes.push(file.async('nodebuffer').then((buf: Buffer) => fs.writeFileSync(dest, buf)));
-      });
-      await Promise.all(writes);
+      tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-skill-'));
+      const targets: Array<{ file: ArchiveEntryLike; dest: string }> = [];
+      for (const [relativePath, file] of entries) {
+        // JSZip 的类型声明停留在遗留 NodeJS.ReadableStream;运行时 nodeStream 返回 stream.Readable
+        const entry = file as unknown as ArchiveEntryLike;
+        const originalName = entry.unsafeOriginalName ?? relativePath;
+        if (hasSymlinkArchiveEntry(entry)) {
+          throw new Error(`技能包不允许符号链接: ${originalName.slice(0, 160)}`);
+        }
+        const normalized = normalizeArchiveEntryPath(originalName);
+        targets.push({ file: entry, dest: resolveArchiveEntryPath(tmpRoot, normalized) });
+      }
+
+      let extractedBytes = 0;
+      for (const target of targets) {
+        fs.mkdirSync(path.dirname(target.dest), { recursive: true });
+        extractedBytes += await extractArchiveEntry(
+          target.file,
+          target.dest,
+          MAX_SKILL_ZIP_TOTAL_BYTES - extractedBytes,
+          { maxEntryBytes: MAX_SKILL_ZIP_ENTRY_BYTES, maxTotalBytes: MAX_SKILL_ZIP_TOTAL_BYTES },
+        );
+      }
 
       const skillDoc = this.findSkillDoc(tmpRoot);
       if (!skillDoc) {
-        fs.rmSync(tmpRoot, { recursive: true, force: true });
         return { success: false, error: '压缩包中未找到 skill.md / SKILL.md 技能文档' };
       }
 
       const skillId = this.resolveSkillId(skillDoc);
-      const skillDir = path.join(this.skillsDir, skillId);
+      skillDir = path.join(this.skillsDir, skillId);
       fs.mkdirSync(skillDir, { recursive: true });
 
       // 复制整包（含脚本/资源），以技能文档所在目录为根
@@ -987,8 +1078,6 @@ export class SkillLoader {
       const content = fs.readFileSync(skillDoc, 'utf-8');
       const skill = this.parseSkillMd(skillId, content);
       if (!skill) {
-        fs.rmSync(skillDir, { recursive: true, force: true });
-        fs.rmSync(tmpRoot, { recursive: true, force: true });
         return { success: false, error: '技能文档解析失败' };
       }
 
@@ -996,13 +1085,23 @@ export class SkillLoader {
       fs.writeFileSync(path.join(skillDir, 'skill.md'), content, 'utf-8');
 
       this.loadSkill(skillId);
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      if (!this.skills.has(skillId)) {
+        return { success: false, error: '技能文件已解包，但未通过加载校验' };
+      }
+      committed = true;
 
       this.log.info('[SkillLoader] 压缩包技能导入成功', { skillId, name: skill.name });
       return { success: true, skillId };
     } catch (error: any) {
       this.log.error('[SkillLoader] 压缩包技能导入失败', error);
       return { success: false, error: error.message || '导入失败' };
+    } finally {
+      if (tmpRoot) {
+        try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+      }
+      if (!committed && skillDir) {
+        try { fs.rmSync(skillDir, { recursive: true, force: true }); } catch { /* best effort */ }
+      }
     }
   }
 

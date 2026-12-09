@@ -32,7 +32,7 @@ function isOllamaBaseUrl(baseUrl: string): boolean {
 export class OpenAiCompatibleAdapter {
   private log = LogManager.getInstance()
 
-  async chat(config: LlmConfig, req: LlmRequest): Promise<LlmResponse> {
+  async chat(config: LlmConfig, req: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
     const startMs = Date.now()
     const baseUrl = (config.apiBaseUrl || DEFAULT_API_BASE['openai-compatible']).replace(/\/+$/, '')
     const model = req.model || config.defaultModel || DEFAULT_MODELS['openai-compatible']
@@ -47,6 +47,7 @@ export class OpenAiCompatibleAdapter {
         body.tools = req.tools
         if (req.toolChoice) body.tool_choice = req.toolChoice
       }
+      if (req.stop && req.stop.length > 0) body.stop = req.stop
       if (req.think !== undefined) {
         body.think = req.think
         // 【M4-J 实测发现】ollama 的 OpenAI 兼容端点**不认** `think` 字段 ——
@@ -73,6 +74,7 @@ export class OpenAiCompatibleAdapter {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
+        signal,
       })
       if (!res.ok) {
         const errText = await res.text()
@@ -153,6 +155,7 @@ export class OpenAiCompatibleAdapter {
       body.tools = req.tools
       if (req.toolChoice) body.tool_choice = req.toolChoice
     }
+    if (req.stop && req.stop.length > 0) body.stop = req.stop
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (config.apiKey) headers['Authorization'] = `Bearer ${config.apiKey}`
     let res: Response

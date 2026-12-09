@@ -6,7 +6,7 @@ import { toAnthropicParts } from '../multimodal'
 export class AnthropicAdapter {
   private log = LogManager.getInstance()
 
-  async chat(config: LlmConfig, req: LlmRequest): Promise<LlmResponse> {
+  async chat(config: LlmConfig, req: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
     const startMs = Date.now()
     const baseUrl = config.apiBaseUrl ?? DEFAULT_API_BASE.anthropic
     const model = req.model || config.defaultModel || DEFAULT_MODELS.anthropic
@@ -27,7 +27,9 @@ export class AnthropicAdapter {
           messages: msgs,
           temperature: req.temperature ?? 0.7,
           max_tokens: req.maxTokens ?? 2048,
+          ...(req.stop && req.stop.length > 0 ? { stop_sequences: req.stop } : {}),
         }),
+        signal,
       })
       if (!res.ok) {
         const errText = await res.text()

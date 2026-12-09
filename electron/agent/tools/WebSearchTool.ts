@@ -83,6 +83,7 @@ export class WebSearchTool implements PiPiTool {
       required: ['query'],
     },
     requiresPermission: true,
+    sideEffect: false,
     domain: 'network',
   }
 

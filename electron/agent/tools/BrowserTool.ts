@@ -92,6 +92,7 @@ export const BrowserToolMetadata: ToolMetadata = {
     required: ['action'],
   },
   requiresPermission: true,
+  sideEffect: true,
   domain: 'browser',
 }
 

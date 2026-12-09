@@ -67,6 +67,7 @@ export const GrepToolMetadata = {
     required: ['pattern'],
   },
   requiresPermission: false, // 只读
+  sideEffect: false,
   domain: 'agent.tools',
 }
 

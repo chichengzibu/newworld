@@ -4,8 +4,8 @@
  * 【背景】agent 工具集此前 9 个，缺「模型读网页」这条刚需路径：
  *   用户说「帮我看看这个链接讲了什么」/「把这篇文章总结一下」，
  *   web_search 只能拿摘要片段，模型没有工具能打开完整页面。
- *   BrowserManager 虽有 Playwright 实例，但它没注册进工具链，且打包后
- *   playwright 在 devDependencies（安装包不含 Chromium），生产不可用。
+ *   应用内浏览器使用 Electron WebContentsView/CDP；Playwright 只用于测试，
+ *   不进入安装包，也不应成为模型读取静态网页的运行时依赖。
  *
  * 【为什么用 fetch 而不是 Playwright】
  *   Claude Code 的 WebFetch 也是这个模式：
@@ -194,6 +194,7 @@ export class WebFetchTool implements PiPiTool {
       required: ['url'],
     },
     requiresPermission: true,
+    sideEffect: false,
     domain: 'network',
   }
 

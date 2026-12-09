@@ -31,7 +31,7 @@ import { ConfigStore } from '../core/ConfigStore';
 import { SkillLoader } from '../skill/SkillLoader';
 import { normalizeTaskCategory } from './TaskCategory';
 import {
-  clusterBySignature, computeIdf, signatureOf, toolOf,
+  clusterBySignature, computeIdf, signatureOf,
   type ToolSignature,
 } from './TrajectorySignature';
 import { SkillManager } from '../skill/SkillManager';

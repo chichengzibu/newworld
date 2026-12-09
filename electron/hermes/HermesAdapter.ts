@@ -1,7 +1,8 @@
 import { HermesMemory } from './HermesMemory'
-import { MemoryVectorStore } from './MemoryVectorStore'
+import { MemoryVectorStore, memoryContentFingerprint } from './MemoryVectorStore'
 import { EmbeddingService } from './EmbeddingService'
 import { KeywordRetriever } from './KeywordRetriever'
+import { MemoryFeedback } from './MemoryFeedback'
 import { LogManager } from '../core/LogManager'
 import { ConfigStore } from '../core/ConfigStore'
 import type { HermesMemory as HermesMemoryInterface, Memory, RecallOptions, CuratorReport, EvolutionReport } from '../contracts/types'
@@ -93,6 +94,8 @@ export class HermesAdapter implements HermesMemoryInterface {
   private embedder = EmbeddingService.getInstance()
   private keywordRetriever = KeywordRetriever.getInstance()
   private configStore = ConfigStore.getInstance()
+  /** 记忆使用反馈（长期记忆闭环 v1）：recall/expand 证据 → 策展时修正 importance */
+  private feedback = MemoryFeedback.getInstance()
 
   private constructor() {}
 
@@ -167,9 +170,18 @@ export class HermesAdapter implements HermesMemoryInterface {
         this.log.warn(`[HermesAdapter] 嵌入模型变化(${indexModel} → ${model}),记忆向量全部重新嵌入`)
         await this.vectorStore.reset()
       }
-      const inStoreIds = new Set(this.vectorStore.list().map(e => e.id))
+      const indexed = new Map(this.vectorStore.list().map((entry) => [entry.id, entry]))
       for (const m of candidates) {
-        if (modelChanged || !inStoreIds.has(m.id)) {
+        const cached = indexed.get(m.id)
+        /**
+         * 记忆 id 稳定，但正文可能被 memory_write 或回滚替换。只判断 id
+         * 是否存在会把旧正文的向量继续当成新正文的向量：结果不是老化，
+         * 而是“撤销后的内容仍被召回”。contentHash 让缓存自校验，旧版本
+         * 缓存没有指纹时也按失效处理，一次重嵌入即可完成迁移。
+         */
+        const contentChanged =
+          !cached?.contentHash || cached.contentHash !== memoryContentFingerprint(m.content)
+        if (modelChanged || !cached || contentChanged) {
           const v = await this.embedder.embedMemory(m, { model })
           await this.vectorStore.upsert(m, v, model)
         }
@@ -233,9 +245,21 @@ export class HermesAdapter implements HermesMemoryInterface {
       RRF_K,
     )
 
-    return merged
+    const results = merged
       .slice(0, topK)
       .map(m => ({ id: m.id, content: m.content, score: m.score, createdAt: m.createdAt }))
+
+    // 记忆使用反馈（弱信号）：进入召回候选集即留痕，策展时参与 importance 修正。
+    // 反馈是补充证据 —— 记录异常只吞掉，绝不阻塞召回主链。
+    if (results.length > 0) {
+      try {
+        this.feedback.recordRecall(results.map(r => r.id))
+      } catch {
+        /* 反馈是补充证据，异常不影响召回 */
+      }
+    }
+
+    return results
   }
 
   /**
@@ -284,7 +308,8 @@ export class HermesAdapter implements HermesMemoryInterface {
    *
    * 【M4.9 修空转】旧实现只 `removed += 1` 计数，一条都不删，
    * `promoted` 恒为 0 —— 名为 curate 实为统计。
-   * 现在按三条规则真执行：
+   * 现在按四条规则真执行：
+   *   ⓪ 使用反馈修正（v1）：被 memory_read 展开过的上调、陈旧且窗口内零证据的缓降
    *   ① importance < 10 且超过 30 天 → 遗忘（删）
    *   ② conversation 层 importance ≥ 70 → 晋升 experience
    *   ③ 重写 MEMORY.md 快照（去重 + 截断）
@@ -293,6 +318,9 @@ export class HermesAdapter implements HermesMemoryInterface {
     const all = this.legacy.getAllMemories()
     const now = Date.now()
     const THIRTY_DAYS = 30 * 86400000
+
+    // ⓪ 使用反馈修正：先调分再遗忘 —— 被展开过的记忆即使暂时低分也不该被误删
+    const { boosted, cooled } = this.applyFeedbackAdjustments(all, now, THIRTY_DAYS)
 
     // ① 遗忘：低重要性 + 陈旧
     const toForget = all
@@ -313,8 +341,65 @@ export class HermesAdapter implements HermesMemoryInterface {
     // ③ 压缩快照
     this.legacy.compactExperience()
 
-    this.log.info('[HermesAdapter] curate 完成', { removed, promoted })
-    return { removed, promoted }
+    this.log.info('[HermesAdapter] curate 完成', { removed, promoted, boosted, cooled })
+    return { removed, promoted, boosted, cooled }
+  }
+
+  /**
+   * ⓪ 使用反馈修正（长期记忆闭环 v1）—— 只调分，不删数据。
+   *
+   * 【信号分级】
+   *   expand（模型主动 memory_read 读全文）= 强信号 → importance 上调：
+   *   边际递减（每次 +5，累计封顶 +15），且不超过 100。
+   *   冷却：30 天以上、当前 <30 分、且反馈窗口内**零证据**的记忆缓降 10 分。
+   *
+   * 【诚实边界 —— 为什么冷却要带 totalEvents > 0 门槛】
+   * 反馈存储是有界窗口（默认最近 500 事件），窗口内无证据 ≠ 从未用过。
+   * 全新安装、备份恢复、刚清过反馈文件时窗口是空的，此时给所有陈旧低分
+   * 记忆判死刑等于用数据缺失惩罚内容。只有窗口确实有证据（说明反馈机制
+   * 在正常工作）时，才敢把窗口内零证据当作真实的冷却信号。
+   *
+   * 【为什么在遗忘之前跑】被展开过的记忆即使当前低分，也应先拿到加分再
+   * 接受遗忘判定 —— 否则一条刚被模型反复读取的记忆可能在策展中先被删掉。
+   *
+   * @returns boosted/cooled 计数（进 CuratorReport，供调度器日志/事件透出）
+   */
+  private applyFeedbackAdjustments(
+    all: ReturnType<HermesMemory['getAllMemories']>,
+    now: number,
+    thirtyDays: number,
+  ): { boosted: number; cooled: number } {
+    let boosted = 0
+    let cooled = 0
+    try {
+      const agg = this.feedback.aggregate()
+      const totalEvents = this.feedback.stats().events
+      for (const m of all) {
+        // core（用户画像）不受自动调分影响 —— 画像错误应由用户/画像链显式修正
+        if (m.type === 'core') continue
+        const current = m.importance ?? 0
+        const a = agg.get(m.id)
+        if (a && a.expandCount > 0) {
+          const bump = Math.min(15, 5 * a.expandCount)
+          const next = Math.min(100, current + bump)
+          if (next > current && this.legacy.updateMemory(m.id, { importance: next })) {
+            boosted += 1
+          }
+        } else if (totalEvents > 0 && now - m.timestamp >= thirtyDays && current < 30) {
+          const next = Math.max(0, current - 10)
+          if (next < current && this.legacy.updateMemory(m.id, { importance: next })) {
+            cooled += 1
+          }
+        }
+      }
+      if (boosted > 0 || cooled > 0) {
+        this.log.info('[HermesAdapter] 反馈修正完成', { boosted, cooled, totalEvents })
+      }
+    } catch (e) {
+      // 反馈是补充证据：修正失败不影响遗忘/晋升/压缩主链
+      this.log.warn('[HermesAdapter] 反馈修正失败（跳过）', e)
+    }
+    return { boosted, cooled }
   }
 
   /**
@@ -329,7 +414,7 @@ export class HermesAdapter implements HermesMemoryInterface {
     const all = this.legacy.getAllMemories()
     if (all.length === 0) return { newMemories: 0, mutated: 0 }
 
-    let newMemories = 0
+    const newMemories = 0
     let mutated = 0
 
     // ① 合并词面重叠的短碎片（两条都很短且互相包含时合并）

@@ -33,7 +33,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as https from 'node:https'
-import * as http from 'node:http'
 import { URL } from 'node:url'
 import { getHost } from '../platform/runtime'
 import { LogManager } from '../core/LogManager'
@@ -172,6 +171,7 @@ const INDEX_CACHE_FILE = 'skill-hub-index.json'
 /** 【M4-AD】用户自建源存这里 */
 const EXTRA_SOURCES_KEY = 'skillHub.extraSources'
 const FETCH_TIMEOUT_MS = 20_000
+const MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 /** 并发度 —— GitHub 对匿名 API 有速率限制,别把请求堆上去 */
 const CONCURRENCY = 4
 
@@ -231,6 +231,12 @@ export class SkillHub {
     }
     if (!/^https:\/\//i.test(indexUrl)) {
       return { ok: false, error: '索引地址必须是 https:// 开头' }
+    }
+    if (!indexUrlMatchesGitHubSource(indexUrl, repo, branch)) {
+      return {
+        ok: false,
+        error: '索引地址必须指向同一个 GitHub 仓库和分支，避免索引与下载来源不一致',
+      }
     }
 
     // id 由名称/仓库派生，保证唯一
@@ -456,21 +462,24 @@ export class SkillHub {
    */
   public async install(entry: SkillHubEntry): Promise<{ ok: boolean; skillId?: string; error?: string }> {
     let targetDir = ''
+    let stagingDir = ''
     try {
       const source = this.getSources().find(s => s.id === entry.sourceId)
       if (!source) return { ok: false, error: `未知来源:${entry.sourceId}` }
 
       const skillsDir = SkillManager.getSkillsDir()
-      targetDir = path.join(skillsDir, this.uniqueSlug(entry.slug))
-      fs.mkdirSync(targetDir, { recursive: true })
+      fs.mkdirSync(skillsDir, { recursive: true })
+      // Stage beside the destination so the final rename stays on one volume.
+      // A half-downloaded skill must never become loadable product state.
+      stagingDir = fs.mkdtempSync(path.join(skillsDir, '.skillhub-install-'))
 
       if (entry.installKind === 'file') {
         const text = await httpText(this.rawUrl(source, entry.sourcePath))
-        fs.writeFileSync(path.join(targetDir, 'SKILL.md'), this.normalizeSkillMd(text, entry), 'utf-8')
+        fs.writeFileSync(path.join(stagingDir, 'SKILL.md'), this.normalizeSkillMd(text, entry), 'utf-8')
       } else {
         const files = await this.listDirFiles(source, entry.sourcePath)
         if (files.length === 0) {
-          return { ok: false, error: `源仓库里找不到 ${entry.sourcePath}` }
+          throw new Error(`源仓库里找不到 ${entry.sourcePath}`)
         }
         const prefix = entry.sourcePath.replace(/\/+$/, '') + '/'
         let written = 0
@@ -479,23 +488,24 @@ export class SkillHub {
           // 落到本地时去掉目录前缀 —— 技能目录里就是 SKILL.md + references/ + scripts/
           const rel = fullPath.startsWith(prefix) ? fullPath.slice(prefix.length) : path.basename(fullPath)
           if (!rel) return   // 防御:理论上不会是空
-          const dest = path.join(targetDir, rel)
+          const safeRel = requireSafeSkillRelativePath(rel)
+          const dest = resolveWithin(stagingDir, safeRel)
           fs.mkdirSync(path.dirname(dest), { recursive: true })
           fs.writeFileSync(dest, content)
           written++
         })
-        if (written === 0) return { ok: false, error: '下载到 0 个文件' }
+        if (written === 0) throw new Error('下载到 0 个文件')
       }
 
+      targetDir = path.join(skillsDir, this.uniqueSlug(entry.slug))
+      fs.renameSync(stagingDir, targetDir)
+      stagingDir = ''
       return { ok: true, skillId: path.basename(targetDir) }
     } catch (e) {
       const err = e instanceof Error ? e.message : String(e)
       this.log.warn('[SkillHub] 安装失败', { entry: entry.id, error: err })
-      // 【清理半成品】下载中途失败会留下一个缺文件的技能目录 ——
-      // 那种目录会被 SkillLoader 扫到并加载,但正文/脚本是残缺的,
-      // 比"没装"更糟(用户看不出来它不完整)。故失败即清掉。
       try {
-        if (targetDir && fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true })
+        if (stagingDir && fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true })
       } catch { /* 删不掉就算了,不该因此盖掉真正的错误 */ }
       return { ok: false, error: err }
     }
@@ -517,26 +527,31 @@ export class SkillHub {
     const raw = await httpText(src.indexUrl)
     const data = JSON.parse(raw) as { skills?: any[] }
     const list = Array.isArray(data.skills) ? data.skills : []
-    return list.map(s => ({
-      id: `${src.id}:${s.slug}`,
-      sourceId: src.id,
-      official: !!src.official,
-      slug: String(s.slug ?? s.name ?? ''),
-      name: String(s.name ?? s.slug ?? ''),
-      description: String(s.description ?? ''),
-      category: s.category ? String(s.category) : undefined,
-      tags: normalizeTags(s.tags),
-      version: s.version ? String(s.version) : undefined,
-      date: s.date ? String(s.date) : undefined,
-      license: s.license ? String(s.license) : undefined,
-      // 只在索引给出有效数字时才带评分/热度, 缺失就是缺失(UI 显示"暂无评分")
-      downloads: numberOrUndefined(s.downloads),
-      rating: numberOrUndefined(s.rating),
-      stars: numberOrUndefined(s.stars),
-      installKind: 'file' as const,
-      sourcePath: String(s.path ?? ''),
-      homepage: src.homepage,
-    })).filter(e => e.slug && e.sourcePath)
+    return list.flatMap(s => {
+      const sourcePath = normalizeSkillRelativePath(s.path)
+      const slug = String(s.slug ?? s.name ?? '').trim()
+      if (!sourcePath || !slug) return []
+      return [{
+        id: `${src.id}:${slug}`,
+        sourceId: src.id,
+        official: !!src.official,
+        slug,
+        name: String(s.name ?? s.slug ?? ''),
+        description: String(s.description ?? ''),
+        category: s.category ? String(s.category) : undefined,
+        tags: normalizeTags(s.tags),
+        version: s.version ? String(s.version) : undefined,
+        date: s.date ? String(s.date) : undefined,
+        license: s.license ? String(s.license) : undefined,
+        // 只在索引给出有效数字时才带评分/热度, 缺失就是缺失(UI 显示"暂无评分")
+        downloads: numberOrUndefined(s.downloads),
+        rating: numberOrUndefined(s.rating),
+        stars: numberOrUndefined(s.stars),
+        installKind: 'file' as const,
+        sourcePath,
+        homepage: src.homepage,
+      }]
+    })
   }
 
   /**
@@ -556,7 +571,7 @@ export class SkillHub {
     for (const p of plugins) {
       const list = Array.isArray(p?.skills) ? p.skills : []
       for (const s of list) {
-        const clean = String(s).replace(/^\.\//, '').replace(/\/+$/, '')
+        const clean = normalizeSkillRelativePath(s)
         if (clean) dirs.push(clean)
       }
     }
@@ -598,18 +613,21 @@ export class SkillHub {
    * 故:完整路径用于下载,相对路径在写盘时再算。
    */
   private async listDirFiles(src: SkillHubSourceDef, dir: string): Promise<string[]> {
+    const safeDir = requireSafeSkillRelativePath(dir)
     const url = `https://api.github.com/repos/${src.repo}/git/trees/${src.branch}?recursive=1`
     const buf = await httpBuffer(url, { accept: 'application/vnd.github+json' })
     const tree = JSON.parse(buf.toString('utf-8')) as { tree?: Array<{ path: string; type: string }> }
-    const prefix = dir.replace(/\/+$/, '') + '/'
+    const prefix = safeDir.replace(/\/+$/, '') + '/'
     return (tree.tree ?? [])
       .filter(t => t.type === 'blob' && t.path.startsWith(prefix))
-      .map(t => t.path)
+      .map(t => requireSafeSkillRelativePath(t.path))
   }
 
   /** 源仓库里某个路径的 raw 直链 */
   private rawUrl(src: SkillHubSourceDef, p: string): string {
-    return `https://raw.githubusercontent.com/${src.repo}/${src.branch}/${p}`
+    const safePath = requireSafeSkillRelativePath(p)
+    const encodedPath = safePath.split('/').map(encodeURIComponent).join('/')
+    return `https://raw.githubusercontent.com/${src.repo}/${src.branch}/${encodedPath}`
   }
 
   /**
@@ -684,11 +702,66 @@ function isValidSourceDef(v: unknown): v is SkillHubSourceDef {
   return (
     typeof o.id === 'string' && o.id.length > 0 &&
     typeof o.name === 'string' && o.name.length > 0 &&
-    typeof o.repo === 'string' && o.repo.includes('/') &&
+    typeof o.repo === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(o.repo) &&
     typeof o.branch === 'string' && o.branch.length > 0 &&
     typeof o.indexUrl === 'string' && o.indexUrl.startsWith('https://') &&
+    indexUrlMatchesGitHubSource(o.indexUrl, o.repo, o.branch) &&
     (o.kind === 'shelf-index' || o.kind === 'anthropic-marketplace')
   )
+}
+
+/**
+ * SkillHub 只从 `repo/branch` 拼 raw 下载地址，因此索引也必须属于同一来源。
+ * 否则用户看到的来源、索引元数据和最终下载内容可能来自三个不同仓库。
+ */
+function indexUrlMatchesGitHubSource(indexUrl: string, repo: string, branch: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(indexUrl)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false
+
+  const path = parsed.pathname.replace(/\/+$/, '')
+  const repoPrefix = `/${repo}`
+  if (path.slice(0, repoPrefix.length).toLowerCase() !== repoPrefix.toLowerCase()) return false
+  const tail = path.slice(repoPrefix.length)
+  if (parsed.hostname === 'raw.githubusercontent.com') {
+    const prefix = `/${branch}/`
+    return tail.startsWith(prefix) && tail.length > prefix.length
+  }
+  if (parsed.hostname === 'github.com') {
+    const prefix = `/raw/${branch}/`
+    return tail.startsWith(prefix) && tail.length > prefix.length
+  }
+  return false
+}
+
+/** Normalize a repository-relative path and reject absolute or parent traversal. */
+export function normalizeSkillRelativePath(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const raw = value.trim().replace(/\\/g, '/').replace(/^\.\/+/, '')
+  if (!raw || raw.includes('\0')) return null
+  if (path.posix.isAbsolute(raw) || path.win32.isAbsolute(raw)) return null
+  const normalized = path.posix.normalize(raw)
+  if (normalized === '.' || normalized === '..' || normalized.startsWith('../')) return null
+  return normalized
+}
+
+function requireSafeSkillRelativePath(value: unknown): string {
+  const normalized = normalizeSkillRelativePath(value)
+  if (!normalized) throw new Error(`技能包含非法相对路径: ${String(value).slice(0, 120)}`)
+  return normalized
+}
+
+function resolveWithin(root: string, relativePath: string): string {
+  const resolvedRoot = path.resolve(root)
+  const resolvedPath = path.resolve(root, relativePath)
+  if (resolvedPath !== resolvedRoot && !resolvedPath.startsWith(resolvedRoot + path.sep)) {
+    throw new Error(`技能路径越界: ${relativePath}`)
+  }
+  return resolvedPath
 }
 
 /** 关键词命中权重 */
@@ -778,8 +851,25 @@ async function httpText(url: string): Promise<string> {
 /** HTTP 取字节(超时、重定向) */
 async function httpBuffer(url: string, headers: Record<string, string> = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    let settled = false
+    const fail = (error: unknown): void => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
     const doFetch = (u: string, redirects: number): void => {
-      const client = u.startsWith('https') ? https : http
+      let parsed: URL
+      try {
+        parsed = new URL(u)
+      } catch {
+        fail(new Error(`无效 URL — ${u}`))
+        return
+      }
+      if (parsed.protocol !== 'https:') {
+        fail(new Error(`仅允许 HTTPS — ${u}`))
+        return
+      }
+      const client = https
       const req = client.get(u, {
         headers: {
           'User-Agent': 'New World-SkillHub/1.0',
@@ -789,23 +879,50 @@ async function httpBuffer(url: string, headers: Record<string, string> = {}): Pr
         const status = res.statusCode ?? 0
         if (status >= 300 && status < 400 && res.headers.location && redirects < 5) {
           res.resume()
-          doFetch(new URL(res.headers.location, u).toString(), redirects + 1)
+          let next: URL
+          try {
+            next = new URL(res.headers.location, u)
+          } catch {
+            fail(new Error(`重定向地址无效 — ${u}`))
+            return
+          }
+          if (next.protocol !== 'https:') {
+            fail(new Error(`拒绝 HTTPS 降级重定向 — ${next.toString()}`))
+            return
+          }
+          doFetch(next.toString(), redirects + 1)
           return
         }
         if (status < 200 || status >= 300) {
           res.resume()
-          reject(new Error(`HTTP ${status} — ${u}`))
+          fail(new Error(`HTTP ${status} — ${u}`))
           return
         }
         const chunks: Buffer[] = []
-        res.on('data', c => chunks.push(Buffer.from(c)))
-        res.on('end', () => resolve(Buffer.concat(chunks)))
+        let total = 0
+        res.on('data', c => {
+          if (settled) return
+          const chunk = Buffer.from(c)
+          total += chunk.length
+          if (total > MAX_RESPONSE_BYTES) {
+            fail(new Error(`响应超过 ${MAX_RESPONSE_BYTES} bytes — ${u}`))
+            res.destroy()
+            return
+          }
+          chunks.push(chunk)
+        })
+        res.on('end', () => {
+          if (settled) return
+          settled = true
+          resolve(Buffer.concat(chunks))
+        })
+        res.on('error', fail)
       })
       req.setTimeout(FETCH_TIMEOUT_MS, () => {
         req.destroy()
-        reject(new Error(`请求超时(${FETCH_TIMEOUT_MS}ms) — ${u}`))
+        fail(new Error(`请求超时(${FETCH_TIMEOUT_MS}ms) — ${u}`))
       })
-      req.on('error', e => reject(e))
+      req.on('error', fail)
     }
     doFetch(url, 0)
   })

@@ -42,9 +42,11 @@ export interface D2PrimeResult {
   workspaceId?: string
   templateId?: string
   fileCount?: number
+  runtime?: 'webcontainer' | 'docker'
+  runtimeAvailable?: boolean
   forwardId?: string
   forwardUrl?: string
-  /** 预计启动时间(W11 stub,前端类 30s / 后端类 5min) */
+  /** 仅在运行时真实可用时返回 */
   estimatedStartSeconds?: number
   durationMs: number
   error?: string
@@ -73,28 +75,58 @@ export async function runD2Prime(input: D2PrimeInput): Promise<D2PrimeResult> {
 
     const isFrontend = ['vite-react-ts', 'nextjs-app'].includes(buildResult.template.id)
     const useWebContainer = input.useWebContainer ?? isFrontend
+    const baseFailure = {
+      ok: false as const,
+      workspaceId: buildResult.workspace.id,
+      templateId: buildResult.template.id,
+      fileCount: buildResult.fileCount,
+      durationMs: Date.now() - startMs,
+    }
+
+    if (useWebContainer) {
+      const boot = await wc.boot()
+      if (!boot.ok || boot.stub) {
+        return {
+          ...baseFailure,
+          runtime: 'webcontainer',
+          runtimeAvailable: false,
+          error: 'WebContainer 运行时尚未接通，脚手架文件已生成，但未启动应用或创建可用预览。',
+        }
+      }
+      const mounted = await wc.mount(buildResult.workspace.id)
+      if (!mounted.ok || mounted.stub) {
+        return {
+          ...baseFailure,
+          runtime: 'webcontainer',
+          runtimeAvailable: false,
+          error: 'WebContainer 文件挂载未完成，未创建可用预览。',
+        }
+      }
+      log.info(`D2PrimeScaffold: WebContainer mounted ${buildResult.workspace.id} (${mounted.fileCount} files)`)
+    } else {
+      return {
+        ...baseFailure,
+        runtime: 'docker',
+        runtimeAvailable: false,
+        error: 'D2-Prime Docker 启动路径尚未实现，脚手架文件已生成，但未启动应用或创建可用预览。',
+      }
+    }
 
     const forwardResult = forwarder.forwardPort(buildResult.template.devPort, buildResult.workspace.id)
     if (!forwardResult.ok || !forwardResult.entry) {
-      return { ok: false, workspaceId: buildResult.workspace.id, templateId: buildResult.template.id, fileCount: buildResult.fileCount, durationMs: Date.now() - startMs, error: forwardResult.error }
-    }
-
-    let estimatedStartSeconds = 0
-    if (useWebContainer) {
-      const boot = await wc.boot()
-      await wc.mount(buildResult.workspace.id)
-      estimatedStartSeconds = 30
-      log.info(`D2PrimeScaffold: WebContainer boot=${boot.stub} mount=${buildResult.workspace.id}`)
-    } else {
-      estimatedStartSeconds = 300
-      log.info(`D2PrimeScaffold: docker stub for ${buildResult.template.id}`)
+      return {
+        ...baseFailure,
+        runtime: 'webcontainer',
+        runtimeAvailable: false,
+        error: forwardResult.error ?? '端口转发失败',
+      }
     }
 
     void EventBus.getInstance().publish('d2-prime:scaffolded', {
       workspaceId: buildResult.workspace.id,
       templateId: buildResult.template.id,
       fileCount: buildResult.fileCount,
-      useWebContainer,
+      runtime: 'webcontainer',
       forwardUrl: forwardResult.entry.url,
     })
 
@@ -103,9 +135,11 @@ export async function runD2Prime(input: D2PrimeInput): Promise<D2PrimeResult> {
       workspaceId: buildResult.workspace.id,
       templateId: buildResult.template.id,
       fileCount: buildResult.fileCount,
+      runtime: 'webcontainer',
+      runtimeAvailable: true,
       forwardId: forwardResult.entry.id,
       forwardUrl: forwardResult.entry.url,
-      estimatedStartSeconds,
+      estimatedStartSeconds: 30,
       durationMs: Date.now() - startMs,
     }
   } catch (e) {
@@ -128,6 +162,7 @@ export function registerD2PrimeSkill(): void {
   SkillRuntime.getInstance().register({
     name: D2_PRIME_SKILL_NAME,
     description: 'D2-Prime 项目骨架搭建(P7 旗舰)',
+    requiresPermission: true,
     handler: async (args: any) => runD2Prime(args as D2PrimeInput),
   })
 }

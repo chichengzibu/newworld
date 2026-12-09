@@ -726,4 +726,56 @@ export class HermesMemory {
   public getAllMemories(): MemoryItem[] {
     return [...this.memories];
   }
+
+  /** 深拷贝当前记忆，供自编辑审计与回滚使用。 */
+  public exportSnapshot(): MemoryItem[] {
+    return this.memories.map((memory) => ({
+      ...memory,
+      tags: memory.tags ? [...memory.tags] : undefined,
+    }));
+  }
+
+  /** 原子恢复完整记忆快照，同时重建经验快照文件。 */
+  public restoreSnapshot(snapshot: MemoryItem[]): void {
+    if (!Array.isArray(snapshot)) throw new Error('invalid memory snapshot');
+    const ids = new Set<string>();
+    const restored = snapshot.map((item) => {
+      if (
+        !item
+        || typeof item.id !== 'string'
+        || !item.id
+        || !['core', 'experience', 'conversation'].includes(item.type)
+        || typeof item.content !== 'string'
+        || !Number.isFinite(item.timestamp)
+      ) {
+        throw new Error('invalid memory snapshot item');
+      }
+      if (ids.has(item.id)) throw new Error(`duplicate memory id: ${item.id}`);
+      ids.add(item.id);
+      return {
+        ...item,
+        tags: Array.isArray(item.tags) ? item.tags.filter((tag) => typeof tag === 'string') : undefined,
+        importance: typeof item.importance === 'number' ? item.importance : undefined,
+      };
+    });
+
+    this.memories = restored;
+    this.saveMemories();
+    this.rebuildExperienceSnapshot();
+  }
+
+  private rebuildExperienceSnapshot(): void {
+    const experience = this.memories
+      .filter((memory) => memory.type === 'experience')
+      .sort((a, b) => a.timestamp - b.timestamp);
+    const lines = ['# 经验记忆', ''];
+    for (const memory of experience) {
+      lines.push(`## ${new Date(memory.timestamp).toLocaleString('zh-CN')}`);
+      lines.push('');
+      lines.push(memory.content.trim());
+      lines.push('');
+    }
+    this.backupBeforeOverwrite(this.experienceMemoryPath);
+    writeFileAtomic(this.experienceMemoryPath, lines.join('\n'));
+  }
 }

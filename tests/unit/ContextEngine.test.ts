@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest'
 import {
   planContext, estimateTokens, estimateMessagesTokens,
   DEFAULT_BUDGET, usableTokens, TRIM_THRESHOLD, SUMMARIZE_THRESHOLD,
+  contextBudgetForWindow,
   type ContextMessage, type ContextBudget,
 } from '../../electron/agent/ContextEngine'
 
@@ -42,6 +43,23 @@ describe('ContextEngine', () => {
 
     it('每条消息有固定结构开销', () => {
       expect(estimateMessagesTokens([{ role: 'user', content: '' }])).toBeGreaterThan(0)
+    })
+  })
+
+  describe('contextBudgetForWindow', () => {
+    it('8K 本地窗口的配额总和不超过真实上下文', () => {
+      const budget = contextBudgetForWindow(8_192)
+      expect(budget.total).toBe(8_192)
+      expect(budget.reserve + budget.system + budget.history + budget.toolResult)
+        .toBeLessThanOrEqual(budget.total)
+      expect(usableTokens(budget)).toBe(8_192 - budget.reserve - budget.system)
+    })
+
+    it('异常小的窗口也有可执行的下限', () => {
+      const budget = contextBudgetForWindow(1)
+      expect(budget.total).toBe(2_048)
+      expect(budget.history).toBeGreaterThan(0)
+      expect(budget.toolResult).toBeGreaterThan(0)
     })
   })
 

@@ -45,7 +45,6 @@ vi.mock('../../electron/models/ModelManager', () => ({
 vi.mock('../../electron/permissions/PermissionManager', () => ({
   PermissionManager: { getInstance: () => ({ checkPermission: () => ({ allowed: true, reason: 'test' }) }) },
 }))
-vi.mock('../../electron/browser/BrowserManager', () => ({ BrowserManager: { getInstance: () => ({}) } }))
 vi.mock('../../electron/openclaw/OpenClawServer', () => ({ OpenClawServer: { getInstance: () => ({}) } }))
 vi.mock('../../electron/skill/SkillLoader', () => ({
   SkillLoader: { getInstance: () => ({ listSkills: () => [], loadSkill: () => null }) },

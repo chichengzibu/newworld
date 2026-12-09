@@ -35,7 +35,6 @@ import { ModelManager } from '../models/ModelManager'
 import { LlmConfigStore } from '../llm/LlmConfigStore'
 import { ChatConfig } from '../chat/ChatConfig'
 import type { LlmProvider } from '../llm/types'
-import type { MemoryItem } from './HermesMemory'
 
 /** 提炼出的记忆（LLM 输出的结构化结果） */
 export interface DistilledMemory {

@@ -33,6 +33,7 @@
 import { LlmClient } from '../llm/LlmClient'
 import type { LlmAgentBrain } from './LlmAgentBrain'
 import { LogManager } from '../core/LogManager'
+import { currentUserProfileSection } from '../hermes/UserProfile'
 
 export interface GoalOptions {
   /** 用户给出的目标（自然语言） */
@@ -99,6 +100,15 @@ export class GoalRunner {
     const maxBatches = Math.max(1, opts.maxBatches ?? DEFAULT_MAX_BATCHES)
     const emit = opts.onEvent ?? (() => {})
 
+    // 用户画像 v1: 复用运行账本规则归纳作为目标模式的额外上下文
+    // (与 ChatManager.dispatchToAgent 同一降级口径: 归纳失败即为空, 不阻塞主链路)
+    let userProfileContext = ''
+    try {
+      userProfileContext = currentUserProfileSection()
+    } catch (e) {
+      this.log.warn('[GoalRunner] run: 用户画像归纳失败,降级为空')
+    }
+
     let totalTokens = 0
     let totalIterations = 0
     let content = ''
@@ -130,6 +140,7 @@ export class GoalRunner {
           ...(opts.history ? { history: opts.history } : {}),
           ...(opts.conversationId ? { conversationId: opts.conversationId } : {}),
           ...(opts.contextKind ? { contextKind: opts.contextKind } : {}),
+          ...(userProfileContext ? { userProfileContext } : {}),
           // 全局预算按剩余额度下发给单批，防止单批烧穿
           ...(opts.maxTotalTokens !== undefined
             ? { maxTokens: Math.max(1, opts.maxTotalTokens - totalTokens) }
@@ -165,7 +176,13 @@ export class GoalRunner {
       }
 
       // 判定目标是否达成
-      const verdict = await this.verify(opts.goal, progress, opts.model, opts.config)
+      const verdict = await this.verify(
+        opts.goal,
+        progress,
+        opts.provider,
+        opts.model,
+        opts.config,
+      )
       emit({ type: 'verdict', batch, done: verdict.done, reason: verdict.reason })
 
       if (verdict.done) {
@@ -216,6 +233,7 @@ export class GoalRunner {
   private async verify(
     goal: string,
     progress: string[],
+    provider?: GoalOptions['provider'],
     model?: string,
     config?: GoalOptions['config'],
   ): Promise<{ done: boolean; reason: string }> {
@@ -232,6 +250,7 @@ export class GoalRunner {
           system: VERDICT_SYSTEM,
           maxTokens: 120,
           temperature: 0,
+          ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
           ...(config ? { config } : {}),
         },
