@@ -2,11 +2,13 @@
  * IPC 域：应用信息 + 通用配置读写
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
- * 承载 app:version 与 config:get / config:set / config:getAll。
+ * 承载 app:version / app:runtime-info / app:recovery:* 与 config:get / config:set / config:getAll。
  *
  * 【注意】config:* 是**通用键值**通道（不等于设置页的各个专用域）。
  * 设置页的 models / permissions / llm-config 等另有专用 handler，
  * 不要把它们混进来 —— 那些有各自的校验与副作用。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 appChannels/configChannels(inc-129),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain, app } from 'electron'
@@ -18,12 +20,13 @@ import { ChatConfig } from '../chat/ChatConfig'
 import { LlmConfigStore } from '../llm/LlmConfigStore'
 import { IMConfigStore } from '../channel/IMConfigStore'
 import { McpConfigStore } from '../mcp/McpConfigStore'
+import { appChannels, configChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerAppConfigIpc(ctx: IpcContext): void {
     // ========== 应用信息 ==========
 
-    ipcMain.handle('app:version', async () => {
+    ipcMain.handle(appChannels.version, async () => {
       try {
         return { success: true, data: app.getVersion() };
       } catch (error) {
@@ -32,7 +35,7 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('app:runtime-info', () => {
+    ipcMain.handle(appChannels.runtimeInfo, () => {
       try {
         const persistence = {
           config: ConfigStore.getInstance().getPersistenceHealth(),
@@ -74,7 +77,7 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('app:recovery:restart-normal', () => {
+    ipcMain.handle(appChannels.recoveryRestartNormal, () => {
       try {
         const recovery = StartupRecoveryLedger.getActive();
         recovery?.resetForNormalBoot();
@@ -89,7 +92,7 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('app:recovery:rollback-update', async () => {
+    ipcMain.handle(appChannels.recoveryRollbackUpdate, async () => {
       const recovery = StartupRecoveryLedger.getActive();
       const updateRecovery = UpdateRecoveryManager.getActive();
       try {
@@ -118,7 +121,7 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
 
     // ========== 配置管理 ==========
 
-    ipcMain.handle('config:get', (_, key: string) => {
+    ipcMain.handle(configChannels.get, (_, key: string) => {
       try {
         const configStore = ConfigStore.getInstance();
         return { success: true, data: configStore.get(key) };
@@ -128,7 +131,7 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('config:set', (_, key: string, value: any) => {
+    ipcMain.handle(configChannels.set, (_, key: string, value: any) => {
       try {
         const configStore = ConfigStore.getInstance();
         configStore.set(key, value);
@@ -139,7 +142,7 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('config:getAll', () => {
+    ipcMain.handle(configChannels.getAll, () => {
       try {
         const configStore = ConfigStore.getInstance();
         return { success: true, data: configStore.getAll() };

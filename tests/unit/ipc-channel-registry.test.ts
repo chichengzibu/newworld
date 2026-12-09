@@ -1,6 +1,6 @@
 /**
  * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
- * 共 21 域,inc-128,P1-10)。
+ * 共 26 域,inc-129,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -8,12 +8,13 @@
  * 故类型级断言不放这里。
  *
  * 【多域】domains 表是守卫的唯一登记处:后续域迁移进 registry 时
- * 追加一行,四组核对项自动生效,无需复制粘贴测试体。
+ * 追加一行,四组核对项自动生效,无需复制粘贴测试体。多前缀域
+ * (如 demo)用 prefixes 字段登记全部 wire 前缀,核对按前缀逐一执行。
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -173,16 +174,56 @@ const domains = [
     expectedCount: 11,
     src: readFileSync(join(root, 'electron/ipc/permissions.ts'), 'utf8'),
   },
+  {
+    name: 'app',
+    mapName: 'appChannels',
+    channels: appChannels,
+    expectedCount: 4,
+    // app 与 config 域同文件承载(app-config.ts),各自登记、各自核对
+    src: readFileSync(join(root, 'electron/ipc/app-config.ts'), 'utf8'),
+  },
+  {
+    name: 'config',
+    mapName: 'configChannels',
+    channels: configChannels,
+    expectedCount: 3,
+    src: readFileSync(join(root, 'electron/ipc/app-config.ts'), 'utf8'),
+  },
+  {
+    name: 'dialog',
+    mapName: 'dialogChannels',
+    channels: dialogChannels,
+    expectedCount: 3,
+    // dialog 与 backup 域同文件承载(dialog-backup.ts),各自登记、各自核对
+    src: readFileSync(join(root, 'electron/ipc/dialog-backup.ts'), 'utf8'),
+  },
+  {
+    name: 'backup',
+    mapName: 'backupChannels',
+    channels: backupChannels,
+    expectedCount: 7,
+    src: readFileSync(join(root, 'electron/ipc/dialog-backup.ts'), 'utf8'),
+  },
+  {
+    // demo 是多前缀域:wire 名横跨 d5:/d5-demo:/d1-demo:/d2-prime-demo:/d3-demo:/a5-demo: 六种前缀
+    name: 'demo',
+    mapName: 'demoChannels',
+    channels: demoChannels,
+    expectedCount: 6,
+    prefixes: ['d5', 'd5-demo', 'd1-demo', 'd2-prime-demo', 'd3-demo', 'a5-demo'],
+    src: readFileSync(join(root, 'electron/ipc/demo.ts'), 'utf8'),
+  },
 ]
 
 describe('IPC channel registry(多域三方一致性)', () => {
   for (const domain of domains) {
     describe(`${domain.name} 域(${domain.mapName})`, () => {
-      it(`通道值唯一、共 ${domain.expectedCount} 个且都在 ${domain.name}: 前缀下`, () => {
+      it(`通道值唯一、共 ${domain.expectedCount} 个且都在登记的 wire 前缀下`, () => {
         const values = Object.values(domain.channels)
+        const prefixes = domain.prefixes ?? [domain.name]
         expect(new Set(values).size).toBe(values.length)
         expect(values).toHaveLength(domain.expectedCount)
-        expect(values.every((channel) => channel.startsWith(`${domain.name}:`))).toBe(true)
+        expect(values.every((channel) => prefixes.some((p) => channel.startsWith(`${p}:`)))).toBe(true)
       })
 
       it('每个通道都在 preload IpcChannels 里有对应字面量', () => {
@@ -191,34 +232,40 @@ describe('IPC channel registry(多域三方一致性)', () => {
         }
       })
 
-      it(`${domain.name}.ts 的 handler 全部走 registry 常量,无残留字符串字面量`, () => {
+      it(`${domain.name} 域 handler 全部走 registry 常量,无残留字符串字面量`, () => {
         const referenced = new Set<string>()
         const refRe = new RegExp(`${domain.mapName}\\.(\\w+)`, 'g')
         let m: RegExpExecArray | null
         while ((m = refRe.exec(domain.src)) !== null) referenced.add(m[1])
         expect(referenced).toEqual(new Set(Object.keys(domain.channels)))
 
-        // 注册处不再有该域前缀的字符串字面量(注释里的提及不算)
-        const handleRe = new RegExp(`ipcMain\\.handle\\(\\s*['"]${domain.name}:`, 'g')
-        expect(domain.src.match(handleRe) ?? []).toHaveLength(0)
+        // 注册处不再有该域前缀的字符串字面量(多前缀域按前缀逐一核对;注释里的提及不算)
+        for (const p of domain.prefixes ?? [domain.name]) {
+          const handleRe = new RegExp(`ipcMain\\.handle\\(\\s*['"]${p}:`, 'g')
+          expect(domain.src.match(handleRe) ?? [], `${p}: 残留字符串字面量`).toHaveLength(0)
+        }
       })
 
       it(`registry 通道集与 preload 的 ${domain.name} 请求通道集双向一致`, () => {
-        // 只认「常量定义行」里的字面量,避免注释/文案误报;不依赖块内顺序。
+        // 只认「常量定义行」里的字面量,避免注释/文案误报;不依赖块内顺序;
+        // 常量名字符集含数字(D5_RUN 等);多前缀域按 prefixes 逐一收集。
         // `:on*` 是 main→renderer 事件通道(webContents.send / ipcRenderer.on,
         // 如 gateway:onStatusChange),不在 registry 的请求通道(ipcMain.handle)
         // 范围内,按本仓库既有命名约定排除;不遵循 :on* 约定的事件通道(如
         // nova:boot-event)经域登记的 eventChannels 清单显式排除,且要求其确实
         // 存在于 preload(防陈旧条目);事件通道是否入 registry 另行设计。
-        const lineRe = new RegExp(`^\\s*[A-Z_]+:\\s*'(${domain.name}:[^']+)'`, 'gm')
+        const prefixes = domain.prefixes ?? [domain.name]
         const listedEvents = domain.eventChannels ?? []
         const preloadChannels = new Set<string>()
-        const eventRe = new RegExp(`^${domain.name}:on`)
-        let m: RegExpExecArray | null
-        while ((m = lineRe.exec(preloadSrc)) !== null) {
-          if (eventRe.test(m[1])) continue
-          if (listedEvents.includes(m[1])) continue
-          preloadChannels.add(m[1])
+        for (const p of prefixes) {
+          const lineRe = new RegExp(`^\\s*[A-Z0-9_]+:\\s*'(${p}:[^']+)'`, 'gm')
+          const eventRe = new RegExp(`^${p}:on`)
+          let m: RegExpExecArray | null
+          while ((m = lineRe.exec(preloadSrc)) !== null) {
+            if (eventRe.test(m[1])) continue
+            if (listedEvents.includes(m[1])) continue
+            preloadChannels.add(m[1])
+          }
         }
         expect(preloadChannels.size).toBeGreaterThan(0)
         for (const ev of listedEvents) {

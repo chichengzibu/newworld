@@ -12,7 +12,8 @@
  *     gateway(8,inc-123)、nova(6,inc-124)、hermes(8)/openclaw(5,inc-125)、officeTemplate(5)/
  *     execution(2)/channel-config(4)/git(4)(后四者 inc-126),
  *     plugin(6)/schedule(6)/channel-webhook(6)/model(6)(后四者 inc-127),
- *     models(10)/window(10)/file(9)/permissions(11)(后四者 inc-128);其余域按此模式继续增量迁移。
+ *     models(10)/window(10)/file(9)/permissions(11)(后四者 inc-128),
+ *     app(4)/config(3)/dialog(3)/backup(7)/demo(6)(inc-129);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -69,6 +70,15 @@ import type {
   PermissionCheckResult,
   PermissionTemplate,
 } from '../permissions/PermissionTypes'
+import type { StartupRecoveryRuntimeInfo } from '../core/StartupRecovery'
+import type { UpdateRecoveryRuntimeInfo } from '../core/UpdateRecoveryManager'
+import type { BackupCreateOptions, BackupCreated, BackupInfo, BackupRestoreResult } from '../core/BackupManager'
+import type { D5Input, D5Result } from '../skill/builtin/D5RecordingToSkill'
+import type { D3Input, D3Result } from '../skill/builtin/D3RemoteCommand'
+import type { D2PrimeInput, D2PrimeResult } from '../skill/builtin/D2PrimeScaffold'
+import type { A5Input } from '../skill/builtin/A5ComputerUse'
+import type { ComputerUseResult } from '../computeruse/ComputerUseHandler'
+import type { FileFilter, OpenDialogOptions, OpenDialogReturnValue } from 'electron'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -1446,3 +1456,255 @@ type PermissionsSchemaKeysMatchChannelKeys = [keyof PermissionsChannelSchemas] e
   : false
 const permissionsSchemaKeysMatchChannelKeys: PermissionsSchemaKeysMatchChannelKeys = true
 void permissionsSchemaKeysMatchChannelKeys
+
+/** app 域通道清单:应用版本、运行时信息与启动/更新恢复动作 */
+export const appChannels = {
+  version: 'app:version',
+  runtimeInfo: 'app:runtime-info',
+  recoveryRestartNormal: 'app:recovery:restart-normal',
+  recoveryRollbackUpdate: 'app:recovery:rollback-update',
+} as const
+
+export type AppChannelKey = keyof typeof appChannels
+
+/**
+ * app:runtime-info 的 data:handler 现场拼装的复合视图 ——
+ * StartupRecoveryLedger.getRuntimeInfo() 展开(无活动实例时为同形默认值),
+ * 加 UpdateRecoveryManager.getRuntimeInfo() 与六个持久化配置库的健康状态。
+ */
+export type AppRuntimeInfoView = StartupRecoveryRuntimeInfo & {
+  updateRecovery: UpdateRecoveryRuntimeInfo
+  persistence: {
+    config: PersistenceHealth
+    permissions: PersistenceHealth
+    chat: PersistenceHealth
+    llm: PersistenceHealth
+    im: PersistenceHealth
+    mcp: PersistenceHealth
+  }
+}
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * version 的 data 是 app.getVersion();handler 异常时降级返回 '1.0.0'
+ * 且仍 success:true(如实记录:渲染层无法区分降级值)。
+ * recoveryRestartNormal 有 relaunch/exit 副作用,响应无载荷;
+ * recoveryRollbackUpdate 成功时 data 只透出 targetVersion(launchRollback
+ * 还返回 executablePath,handler 不透出),失败时 enterSafeMode 兜底
+ * + success:false(无 data)。
+ */
+export interface AppChannelSchemas {
+  version: {
+    request: never
+    response: string
+  }
+  runtimeInfo: {
+    request: never
+    response: AppRuntimeInfoView
+  }
+  recoveryRestartNormal: {
+    request: never
+    response: void
+  }
+  recoveryRollbackUpdate: {
+    request: never
+    response: { targetVersion: string }
+  }
+}
+
+type AppSchemaKeysMatchChannelKeys = [keyof AppChannelSchemas] extends [AppChannelKey]
+  ? ([AppChannelKey] extends [keyof AppChannelSchemas] ? true : false)
+  : false
+const appSchemaKeysMatchChannelKeys: AppSchemaKeysMatchChannelKeys = true
+void appSchemaKeysMatchChannelKeys
+
+/** config 域通道清单:通用键值读写(不等于设置页各专用域,见 ipc/app-config.ts 头注释) */
+export const configChannels = {
+  get: 'config:get',
+  set: 'config:set',
+  getAll: 'config:getAll',
+} as const
+
+export type ConfigChannelKey = keyof typeof configChannels
+
+/**
+ * 请求/响应 schema。config:get / config:set 如实建模为 unknown:
+ * ConfigStore.get 返回 any、config:set 对任意值直写,领域无单一真源
+ * 类型,不虚构形状(口径同 gateway 域 config:* 先例,inc-123);
+ * config:getAll 返回 ConfigStore.getAll() 的全量键值表。
+ */
+export interface ConfigChannelSchemas {
+  get: {
+    request: string
+    response: unknown
+  }
+  set: {
+    request: [key: string, value: unknown]
+    response: void
+  }
+  getAll: {
+    request: never
+    response: Record<string, unknown>
+  }
+}
+
+type ConfigSchemaKeysMatchChannelKeys = [keyof ConfigChannelSchemas] extends [ConfigChannelKey]
+  ? ([ConfigChannelKey] extends [keyof ConfigChannelSchemas] ? true : false)
+  : false
+const configSchemaKeysMatchChannelKeys: ConfigSchemaKeysMatchChannelKeys = true
+void configSchemaKeysMatchChannelKeys
+
+/** dialog 域通道清单:系统文件/目录选择对话框 */
+export const dialogChannels = {
+  openFile: 'dialog:openFile',
+  saveFile: 'dialog:saveFile',
+  selectDirectory: 'dialog:selectDirectory',
+} as const
+
+export type DialogChannelKey = keyof typeof dialogChannels
+
+/**
+ * 请求/响应 schema。openFile / saveFile 是本仓库少见的**不走信封**通道:
+ * handler 直接返回 Electron showOpenDialog/showSaveDialog 的结果形状
+ * (openFile 异常时兜底 { canceled: true, filePaths: [] },saveFile 异常时
+ * { canceled: true, filePath: undefined }),如实建模;handler 的 any 注记
+ * 是 IPC 层放宽,openFile 的 options 原样透传给 showOpenDialog。
+ * selectDirectory 走标准信封,data 是判别联合(取消 → path: null)。
+ */
+export interface DialogChannelSchemas {
+  openFile: {
+    request: OpenDialogOptions
+    response: OpenDialogReturnValue
+  }
+  saveFile: {
+    request: { title?: string; defaultPath?: string; filters?: FileFilter[] }
+    response: { canceled: boolean; filePath: string | undefined }
+  }
+  selectDirectory: {
+    request: { title?: string; defaultPath?: string } | undefined
+    response: { canceled: true; path: null } | { canceled: false; path: string }
+  }
+}
+
+type DialogSchemaKeysMatchChannelKeys = [keyof DialogChannelSchemas] extends [DialogChannelKey]
+  ? ([DialogChannelKey] extends [keyof DialogChannelSchemas] ? true : false)
+  : false
+const dialogSchemaKeysMatchChannelKeys: DialogSchemaKeysMatchChannelKeys = true
+void dialogSchemaKeysMatchChannelKeys
+
+/** backup 域通道清单:配置/技能本地备份(建/列/恢复/导出/复制/打开目录) */
+export const backupChannels = {
+  create: 'backup:create',
+  list: 'backup:list',
+  restore: 'backup:restore',
+  exportToFile: 'backup:exportToFile',
+  exportSkills: 'backup:exportSkills',
+  copy: 'backup:copy',
+  openFolder: 'backup:openFolder',
+} as const
+
+export type BackupChannelKey = keyof typeof backupChannels
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。多实参通道
+ * (exportToFile/copy)按位置参数元组建模。restore 成功后会向所有窗口
+ * webContents.send('backup:restored', result) 广播(该事件通道不在
+ * preload IpcChannels 常量表里,守卫不可见,如实记录);copy 有安全
+ * 口径:源文件 realpath 后必须位于 userData/backups 目录内,否则
+ * 失败关闭(只能导出本地备份目录内的文件)。
+ */
+export interface BackupChannelSchemas {
+  create: {
+    request: BackupCreateOptions | undefined
+    response: BackupCreated
+  }
+  list: {
+    request: never
+    response: BackupInfo[]
+  }
+  restore: {
+    request: string
+    response: BackupRestoreResult
+  }
+  exportToFile: {
+    request: [filePath: string, options?: BackupCreateOptions]
+    response: BackupCreated
+  }
+  exportSkills: {
+    request: string
+    response: { filePath: string; size: number; skillCount: number }
+  }
+  copy: {
+    request: [sourcePath: string, targetPath: string]
+    response: { filePath: string; size: number }
+  }
+  openFolder: {
+    request: never
+    response: void
+  }
+}
+
+type BackupSchemaKeysMatchChannelKeys = [keyof BackupChannelSchemas] extends [BackupChannelKey]
+  ? ([BackupChannelKey] extends [keyof BackupChannelSchemas] ? true : false)
+  : false
+const backupSchemaKeysMatchChannelKeys: BackupSchemaKeysMatchChannelKeys = true
+void backupSchemaKeysMatchChannelKeys
+
+/**
+ * demo 域通道清单:内置演示场景的 run 通道。本域是**多前缀**域:
+ * wire 名横跨 d5:/d5-demo:/d1-demo:/d2-prime-demo:/d3-demo:/a5-demo:
+ * 六种前缀(d5:run 是正式的录屏转技能入口,d5-demo:run 是演示壳),
+ * 守卫登记需带 prefixes 字段。
+ */
+export const demoChannels = {
+  d5Run: 'd5:run',
+  d1DemoRun: 'd1-demo:run',
+  d2PrimeDemoRun: 'd2-prime-demo:run',
+  d3DemoRun: 'd3-demo:run',
+  d5DemoRun: 'd5-demo:run',
+  a5DemoRun: 'a5-demo:run',
+} as const
+
+export type DemoChannelKey = keyof typeof demoChannels
+
+/**
+ * 请求/响应 schema,口径同既有域。d5/d5-demo/d2-prime/d3/a5 的请求与
+ * 响应直接复用领域层类型(D5Input/D5Result 等,单一真源);d1-demo 的
+ * 入参是 IPC 层形状(截图缺省时 handler 内部补 imageDataUrl 再调
+ * d1SkillDefinition.handler),响应按 handler 的 cast 注记如实建模为
+ * 宽松的 { ok?: boolean; error?: string }。所有通道经 operationResponse
+ * 返回:失败时 success:false 但 data 仍携带结果对象(与非 demo 域的
+ * 失败无 data 不同,如实记录)。
+ */
+export interface DemoChannelSchemas {
+  d5Run: {
+    request: D5Input
+    response: D5Result
+  }
+  d1DemoRun: {
+    request: { question: string; imageBase64?: string }
+    response: { ok?: boolean; error?: string }
+  }
+  d2PrimeDemoRun: {
+    request: D2PrimeInput
+    response: D2PrimeResult
+  }
+  d3DemoRun: {
+    request: D3Input
+    response: D3Result
+  }
+  d5DemoRun: {
+    request: D5Input
+    response: D5Result
+  }
+  a5DemoRun: {
+    request: A5Input
+    response: { ok: boolean; result?: ComputerUseResult; error?: string }
+  }
+}
+
+type DemoSchemaKeysMatchChannelKeys = [keyof DemoChannelSchemas] extends [DemoChannelKey]
+  ? ([DemoChannelKey] extends [keyof DemoChannelSchemas] ? true : false)
+  : false
+const demoSchemaKeysMatchChannelKeys: DemoSchemaKeysMatchChannelKeys = true
+void demoSchemaKeysMatchChannelKeys

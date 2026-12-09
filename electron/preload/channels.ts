@@ -21,6 +21,7 @@ export const IpcChannels = {
   // 文件选择器
   DIALOG_OPEN_FILE: 'dialog:openFile',
   DIALOG_SAVE_FILE: 'dialog:saveFile',
+  DIALOG_SELECT_DIRECTORY: 'dialog:selectDirectory',
 
   // 窗口管理
   WINDOW_MINIMIZE: 'window:minimize',

@@ -13,7 +13,7 @@ export const dialog = {
     openFile: (options: any) => ipcRenderer.invoke(IpcChannels.DIALOG_OPEN_FILE, options),
     saveFile: (options: any) => ipcRenderer.invoke(IpcChannels.DIALOG_SAVE_FILE, options),
     selectDirectory: (options?: { title?: string; defaultPath?: string }): Promise<IpcResponse<{ canceled: boolean; path: string | null }>> =>
-      ipcRenderer.invoke('dialog:selectDirectory', options)
+      ipcRenderer.invoke(IpcChannels.DIALOG_SELECT_DIRECTORY, options)
 };
 
 // ========== 窗口管理 ==========
