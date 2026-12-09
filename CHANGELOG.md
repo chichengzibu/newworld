@@ -450,6 +450,10 @@ All notable changes to New World will be documented in this file.
 
 - 验证:临时计时探针测完即删(不入库),两轮采样一致;真实 AppContainer 兼容测试复跑 7 passed / 2 skipped;无产品代码改动,windows-job-object 参数守卫已存在无需新增。
 
+- **仓库行尾策略与 git diff --check 门禁(inc-70)**:新增 `.gitattributes`(`* text=auto eol=lf`、图片二进制、`.cmd/.bat` 预留 CRLF),`git add --renormalize .` 将 8 个索引存 CRLF 的文件归一为 LF(独立提交 4573b63,`--ignore-cr-at-eol` 验证零内容变化);smoke-test 新增「7. Repo hygiene」段,对 `git diff --check` 工作树与索引做可执行门禁(只检查 stdout,CRLF 转换警告走 stderr 不拦截),冒烟 31→32 项。诚实边界:既有工作树磁盘文件保留原行尾(checkout-index/restore 因 clean-filter 等价性跳过重写),Git 层面(索引/diff/add)已全量归一 LF,新检出统一 LF;不做有风险的删除重建;门禁只约束 diff,仓库约 400 行既有尾随空白(多在源码文件、部分位于模板字符串内,不可安全批量清除)记为债务随后续增量消化,竞品文档头部 3 行两空格硬换行已改反斜杠硬换行避免门禁误伤。
+
+- 验证:负向验证临时追加尾随空格行被门禁捕获(trailing whitespace 报告)后逐字节还原;冒烟 32 passed/0 failed/297 IPC handler;node --check 通过;全量 vitest 与 vite build 复跑通过。
+
 - 统计口径：`requiredPairsForPower()` 不再忽略 `alpha/power` 入参，按实际置信度和功效计算标准正态分位数，并补充参数回归测试。
 - 定向回归：6 个测试文件、111 passed，覆盖 MCP 真实调用入口、进度安全字段、同名工具 `toolCallId` 配对、聊天轨迹更新和工具卡片进度展示。
 - secureJsonStore 直接单测：新增 `tests/unit/secure-json-store.test.ts` 11 个用例，直接覆盖加密读写往返、missing、legacy、解密失败回落 plaintext-legacy 迁移、corrupt 保留、future-schema 保护与原件留存、非法 schemaVersion 拒绝、安全存储不可用时的明文回写/回读与 unreadable 保护，以及 `healthForSecureRead` 的 healthy/migrated/protected/recovered 映射。共享 helper 已由 LLM/MCP/IM/IMWebhook/Embedding/GitCredential 六个 store 消费，竞品报告 6.2 的“安全存储迁移重复”风险据此收敛；tsc 与 ESLint 0 问题。

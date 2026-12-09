@@ -11,6 +11,8 @@
  *   3. Configuration integrity (package.json, electron-builder.json5)
  *   4. Source code integrity (electron/main.ts, electron/preload.ts, src/main.ts, src/App.vue)
  *   5. IPC surface: built main.js exposes a healthy number of ipcMain.handle calls
+ *   6. Renderer build artifacts (dist/ hashed js assets)
+ *   7. Repo hygiene: git diff --check clean for working tree and index
  *
  * Usage:
  *   node scripts/smoke-test.mjs     # verify existing build artifacts
@@ -385,6 +387,17 @@ check('dist/ contains hashed js assets (recursive scan)', () => {
   walk(distDir)
   if (jsAssets.length === 0) throw new Error('no js assets under dist/')
   console.log(`     -> ${jsAssets.length} renderer assets`)
+  return true
+})
+
+console.log('\n7. Repo hygiene:')
+check('git diff --check clean (working tree + index, no whitespace errors)', () => {
+  for (const args of [['diff', '--check'], ['diff', '--cached', '--check']]) {
+    const res = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' })
+    if (res.error) throw new Error(`failed to run git ${args.join(' ')}: ${res.error.message}`)
+    const out = (res.stdout || '').trim()
+    if (out !== '') throw new Error(`git ${args.join(' ')} reported whitespace errors:\n${out}`)
+  }
   return true
 })
 
