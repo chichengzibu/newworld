@@ -18,7 +18,8 @@
  *     sandbox(4)(inc-131),
  *     task(7)/task-log(8)(inc-132),
  *     connector(20)(inc-133),
- *     error(2)/autoUpdater(4)/conversation(1)/agent(1)/llm(1)/webcontainer(1)(inc-134);其余域按此模式继续增量迁移。
+ *     error(2)/autoUpdater(4)/conversation(1)/agent(1)/llm(1)/webcontainer(1)(inc-134),
+ *     skills(31)(inc-135);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -101,6 +102,13 @@ import type { D2PrimeInput, D2PrimeResult } from '../skill/builtin/D2PrimeScaffo
 import type { A5Input } from '../skill/builtin/A5ComputerUse'
 import type { ComputerUseResult } from '../computeruse/ComputerUseHandler'
 import type { FileFilter, OpenDialogOptions, OpenDialogReturnValue } from 'electron'
+import type { SkillState, SkillLoader } from '../skill/SkillLoader'
+import type { SkillHub, SkillHubEntry, SkillHubQuery, SkillHubIndex } from '../skill/SkillHub'
+import type { ClawHubRegistryItem, ClawHubRegistryErrorCode } from '../skill/ClawHubRegistry'
+import type { TrialResult } from '../learning/SkillTrial'
+import type { TaskExpectation } from '../learning/TaskGrader'
+import type { SkillVerdictInfo, SkillUtility } from '../learning/SkillEffectivenessTracker'
+import type { ChatManager } from '../chat/ChatManager'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -2447,3 +2455,247 @@ type WebcontainerSchemaKeysMatchChannelKeys = [keyof WebcontainerChannelSchemas]
   : false
 const webcontainerSchemaKeysMatchChannelKeys: WebcontainerSchemaKeysMatchChannelKeys = true
 void webcontainerSchemaKeysMatchChannelKeys
+
+/**
+ * skills 域通道清单:技能管理(electron/ipc/skills.ts 承载,拆分中最大的单域,
+ * inc-135 迁移;原文件头标注 29 个 channel 系陈旧计数,实际 31 个请求通道)。
+ * skills:new-proposal 是 main→渲染端的技能提案事件推送(SelfLearner/ChatManager
+ * 直接 webContents.send),不走 ipcMain.handle,不属本清单;守卫以 eventChannels
+ * 显式排除(nova:boot-event 先例)。
+ */
+export const skillsChannels = {
+  list: 'skills:list',
+  runUtilityTrial: 'skills:runUtilityTrial',
+  hubSearch: 'skills:hub:search',
+  hubRecommend: 'skills:hub:recommend',
+  hubRefresh: 'skills:hub:refresh',
+  hubSourcesList: 'skills:hub:sources:list',
+  hubSourcesAdd: 'skills:hub:sources:add',
+  hubSourcesRemove: 'skills:hub:sources:remove',
+  hubPreview: 'skills:hub:preview',
+  hubInstall: 'skills:hub:install',
+  trialGuidance: 'skills:trialGuidance',
+  judgeTrust: 'skills:judgeTrust',
+  getEffectiveness: 'skills:getEffectiveness',
+  getUtility: 'skills:getUtility',
+  addCustomDir: 'skills:addCustomDir',
+  removeCustomDir: 'skills:removeCustomDir',
+  getCustomDirs: 'skills:getCustomDirs',
+  getDirectoryPreview: 'skills:getDirectoryPreview',
+  getStorageInfo: 'skills:getStorageInfo',
+  remove: 'skills:remove',
+  toggle: 'skills:toggle',
+  setSecurityApproval: 'skills:setSecurityApproval',
+  reload: 'skills:reload',
+  importFile: 'skills:importFile',
+  importUrl: 'skills:importUrl',
+  importZip: 'skills:importZip',
+  importFolder: 'skills:importFolder',
+  mergeCandidates: 'skills:merge-candidates',
+  performMerge: 'skills:perform-merge',
+  clawhubRegistryList: 'skills:clawhub:registry:list',
+  clawhubRegistryInstall: 'skills:clawhub:registry:install',
+} as const
+
+export type SkillsChannelKey = keyof typeof skillsChannels
+
+/** list 的 data:SkillState 叠加 M4-D 真实使用统计 —— 用 Omit 覆盖而非交叉类型:
+ *  SkillState 自带的 usageCount/successRate 是恒为占位的陈旧字段
+ *  (recordSkillUsage 全仓零调用方),真实数据取自 SkillEffectivenessTracker,
+ *  successRate 无数据时为 null(UI 显示 "—"),交叉类型会把它吞回 number */
+export type SkillsListEntry = Omit<SkillState, 'usageCount' | 'successRate'> & {
+  usageCount: number
+  successRate: number | null
+}
+
+/** hub:recommend 的 data:items + 索引状态 —— 界面要如实显示"缓存/离线",
+ *  别让用户以为是实时结果 */
+export interface SkillsHubRecommendView {
+  items: SkillHubEntry[]
+  index: { fetchedAt: number; count: number; sources: SkillHubIndex['sources'] } | null
+}
+
+/** 四个 import* 通道的信封非标准:除 success/data 外还携带 skillId(导入成功的
+ *  技能 id);data 是最新技能列表(导入失败也会重查返回,不谎报) */
+export interface SkillsImportWire {
+  success: boolean
+  error?: string
+  skillId?: string
+  data: SkillState[]
+}
+
+/** merge-candidates 的候选对(相似度降序;两两比较,模型优先、关键词降级) */
+export interface SkillsMergeCandidate {
+  skillId1: string
+  skillName1: string
+  skillId2: string
+  skillName2: string
+  similarity: number
+}
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * runUtilityTrial 的 tasks 期望字段:wire 声明(preload api 与 handler payload)
+ * 为 any,领域真签名是 TrialTask.expectation(TaskExpectation),handler 以
+ * as any 委托 ChatManager —— 按领域真类型建模;enableJudge 仅显式 true 生效
+ * (M4-V 裁判对照默认关),repeats 缺省 1、主进程封顶 5。
+ * hub 系列:search/recommend 走本地索引缓存(断网可用,过期后台静默刷新,
+ * 本次先用缓存返回);sources:add/remove 的 data 是最新 builtin+custom 源列表;
+ * preview/install 按索引条目定位,找不到即失败关闭;install 成功即重扫并返回
+ * 最新技能列表(skillId 透传领域结果,类型为可选)。
+ * 自定义目录系列是标准信封;remove 的 data 是领域原始结果对象(ok/error/
+ * removedFrom)而非业务载荷;toggle 响应无 data(仅 { success },preload 声明
+ * IpcResponse<boolean> 与实际 wire 不符,以 handler 为准);setSecurityApproval
+ * 的 data 与 success 同值(r.ok 双份回显,approved 强制 === true);
+ * reload 的 data 是最新技能列表(preload 声明 IpcResponse<void> 同样以 handler
+ * 为准);import* 见 SkillsImportWire。
+ * merge-candidates 不足 2 个技能直接回空数组;perform-merge 合并到第一个技能
+ * (触发关键词/操作步骤并集去重)。clawhub 系列信封非标准:list 失败分支携带
+ * code(ClawHubRegistryErrorCode)且成功分支回显实际使用的 registry 基址,
+ * install 成功分支额外携带 skillId(inc-85 已撤销条目 fail-closed)。
+ * trialGuidance 的 minTasks 硬编码 6(McNemar 精确检验硬下限),byEffect 经
+ * requiredPairsForPower 按效应量 0.5/0.3/0.2 动态算。
+ * judgeTrust/getDirectoryPreview/getStorageInfo 的匿名内联返回经
+ * ReturnType<类方法索引访问> 钉住单一真源。
+ */
+export interface SkillsChannelSchemas {
+  list: {
+    request: never
+    response: SkillsListEntry[]
+  }
+  runUtilityTrial: {
+    request: {
+      skillId: string
+      tasks: Array<{ id: string; instruction: string; expectation?: TaskExpectation }>
+      enableJudge?: boolean
+      repeats?: number
+    }
+    response: TrialResult
+  }
+  hubSearch: {
+    request: SkillHubQuery
+    response: SkillHubEntry[]
+  }
+  hubRecommend: {
+    request: { limit?: number }
+    response: SkillsHubRecommendView
+  }
+  hubRefresh: {
+    request: never
+    response: { fetchedAt: number; count: number; sources: SkillHubIndex['sources'] }
+  }
+  hubSourcesList: {
+    request: never
+    response: ReturnType<SkillHub['listSources']>
+  }
+  hubSourcesAdd: {
+    request: { name?: string; repo?: string; branch?: string; indexUrl?: string; kind?: string }
+    response: ReturnType<SkillHub['listSources']>
+  }
+  hubSourcesRemove: {
+    request: { id: string }
+    response: ReturnType<SkillHub['listSources']>
+  }
+  hubPreview: {
+    request: { id: string }
+    response: { files: string[]; executables: string[] }
+  }
+  hubInstall: {
+    request: { id: string }
+    response: { skillId?: string; skills: SkillState[] }
+  }
+  trialGuidance: {
+    request: never
+    response: { minTasks: number; byEffect: Array<{ delta: number; pairs: number }> }
+  }
+  judgeTrust: {
+    request: never
+    response: ReturnType<ChatManager['getJudgeTrust']>
+  }
+  getEffectiveness: {
+    request: never
+    response: SkillVerdictInfo[]
+  }
+  getUtility: {
+    request: never
+    response: SkillUtility[]
+  }
+  addCustomDir: {
+    request: string
+    response: string[]
+  }
+  removeCustomDir: {
+    request: string
+    response: string[]
+  }
+  getCustomDirs: {
+    request: never
+    response: string[]
+  }
+  getDirectoryPreview: {
+    request: string
+    response: ReturnType<SkillLoader['previewDirectory']>
+  }
+  getStorageInfo: {
+    request: never
+    response: ReturnType<SkillLoader['getStorageInfo']>
+  }
+  remove: {
+    request: string
+    response: ReturnType<SkillLoader['removeSkill']>
+  }
+  toggle: {
+    request: [skillId: string, enabled: boolean]
+    response: void
+  }
+  setSecurityApproval: {
+    request: [skillId: string, approved: boolean]
+    response: boolean
+  }
+  reload: {
+    request: never
+    response: SkillState[]
+  }
+  importFile: {
+    request: string
+    response: SkillsImportWire
+  }
+  importUrl: {
+    request: string
+    response: SkillsImportWire
+  }
+  importZip: {
+    request: string
+    response: SkillsImportWire
+  }
+  importFolder: {
+    request: string
+    response: SkillsImportWire
+  }
+  mergeCandidates: {
+    request: never
+    response: SkillsMergeCandidate[]
+  }
+  performMerge: {
+    request: [skillId1: string, skillId2: string]
+    response: { mergedTo: string }
+  }
+  clawhubRegistryList: {
+    request: string | undefined
+    response:
+      | { success: true; data: ClawHubRegistryItem[]; registry?: string }
+      | { success: false; error: string; code?: ClawHubRegistryErrorCode }
+  }
+  clawhubRegistryInstall: {
+    request: [entryId: string, baseUrl?: string]
+    response:
+      | { success: true; skillId?: string; data: SkillState[] }
+      | { success: false; error?: string }
+  }
+}
+
+type SkillsSchemaKeysMatchChannelKeys = [keyof SkillsChannelSchemas] extends [SkillsChannelKey]
+  ? ([SkillsChannelKey] extends [keyof SkillsChannelSchemas] ? true : false)
+  : false
+const skillsSchemaKeysMatchChannelKeys: SkillsSchemaKeysMatchChannelKeys = true
+void skillsSchemaKeysMatchChannelKeys

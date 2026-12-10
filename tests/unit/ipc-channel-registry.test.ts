@@ -1,6 +1,6 @@
 /**
  * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
- * 共 38 域,inc-134,P1-10)。
+ * 共 39 域,inc-135,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -18,7 +18,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels, taskChannels, taskLogChannels, connectorChannels, errorChannels, autoUpdaterChannels, conversationChannels, agentChannels, llmChannels, webcontainerChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels, taskChannels, taskLogChannels, connectorChannels, errorChannels, autoUpdaterChannels, conversationChannels, agentChannels, llmChannels, webcontainerChannels, skillsChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -321,6 +321,18 @@ const domains = [
     channels: webcontainerChannels,
     expectedCount: 1,
     src: readFileSync(join(root, 'electron/core/IpcServer.ts'), 'utf8'),
+  },
+  {
+    // skills 域:拆分中最大的单域(electron/ipc/skills.ts,31 个请求通道);
+    // skills:new-proposal 是 main→渲染端的技能提案事件推送
+    // (SelfLearner/ChatManager 直接 webContents.send),不走 ipcMain.handle,
+    // 不遵循 :on* 约定,经 eventChannels 显式排除
+    name: 'skills',
+    mapName: 'skillsChannels',
+    channels: skillsChannels,
+    expectedCount: 31,
+    src: readFileSync(join(root, 'electron/ipc/skills.ts'), 'utf8'),
+    eventChannels: ['skills:new-proposal'],
   },
 ]
 
