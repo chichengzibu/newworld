@@ -84,12 +84,10 @@ import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
 //   以免循环依赖）。这里 re-export 保持既有 import 路径不变。
 export type { NovaBootBridge } from '../ipc/types';
 import type { NovaBootBridge } from '../ipc/types';
-import { removeIpcHandlers } from './ipcHandlerCleanup';
 
 export class IpcServer {
   private static instance: IpcServer;
   private log = LogManager.getInstance();
-  private handlers: Map<string, Function> = new Map();
 
   private constructor() {}
 
@@ -119,10 +117,7 @@ export class IpcServer {
 
   public registerHandlers(): void {
     this.log.info('注册IPC处理器');
-
-    // 先移除所有已有的处理器，避免重复注册导致的问题
-    removeIpcHandlers(ipcMain, this.handlers.keys());
-    this.handlers.clear();
+    // handler 由各域注册函数直接 ipcMain.handle 注册,不在此跟踪;重复注册由调用点守卫(main.ts 恢复路径 if(!ipcServer))防止,进程退出随主进程销毁
 
     // ========== 文件选择器 + 本地备份（已拆到 electron/ipc/dialog-backup.ts）==========
     registerDialogAndBackupIpc(this.ipcContext());
@@ -459,21 +454,8 @@ export class IpcServer {
     this.log.info('IPC处理器注册完成');
   }
 
-  public register(channel: string, handler: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => any): void {
-    this.handlers.set(channel, handler);
-    ipcMain.handle(channel, handler);
-    this.log.debug(`注册IPC处理器: ${channel}`);
-  }
-
-  public unregister(channel: string): void {
-    this.handlers.delete(channel);
-    ipcMain.removeHandler(channel);
-    this.log.debug(`移除IPC处理器: ${channel}`);
-  }
-
   public destroy(): void {
-    removeIpcHandlers(ipcMain, this.handlers.keys());
-    this.handlers.clear();
+    // handler 由各域注册函数直接 ipcMain.handle 注册,不在此跟踪;进程退出随主进程销毁,无需逐一移除
     IpcServer.instance = null as any;
     this.log.info('IPC服务器已销毁');
   }

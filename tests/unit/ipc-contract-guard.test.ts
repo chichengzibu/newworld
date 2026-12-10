@@ -170,11 +170,9 @@ describe('IPC bridge contract', () => {
     expect(unresolvedPreloads, `无法静态解析的 preload.invoke：${JSON.stringify(unresolvedPreloads)}`)
       .toEqual([])
 
-    // IpcServer.register(channel, handler) is the single intentional dynamic
-    // registration. Business handlers must stay statically auditable.
-    expect(unresolvedHandlers).toEqual([
-      { where: 'electron/core/IpcServer.ts', raw: 'channel' },
-    ])
+    // inc-144: IpcServer 通用 register(channel, handler) 动态注册 API(零调用者死代码)已移除,
+    // 至此全部 handler 注册均可静态审计,契约守卫无动态盲点。
+    expect(unresolvedHandlers).toEqual([])
   })
 
   it('has no duplicate handler registrations', () => {
