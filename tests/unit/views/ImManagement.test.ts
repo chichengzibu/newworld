@@ -92,6 +92,8 @@ const mockWebhookSnapshot = {
     permissionList: vi.fn().mockResolvedValue({ success: true, data: [] }),
     permissionGrant: vi.fn().mockResolvedValue({ success: true }),
     permissionRevoke: vi.fn().mockResolvedValue({ success: true, data: { revoked: true } }),
+    permissionExport: vi.fn().mockResolvedValue({ success: true, data: '{}' }),
+    permissionImport: vi.fn().mockResolvedValue({ success: true, data: { imported: 0, skipped: 0 } }),
   },
   channelWebhook: {
     get: vi.fn().mockResolvedValue({ success: true, data: mockWebhookSnapshot }),
@@ -124,7 +126,7 @@ const elementPlusStubs = {
   'el-switch': { template: '<button class="el-switch-stub" @click="$emit(\'update:modelValue\', !modelValue)" role="switch" />', props: ['modelValue'] },
   'el-form': { template: '<form><slot /></form>' },
   'el-form-item': { template: '<div class="el-form-item-stub"><span class="el-form-item-label">{{ label }}</span><slot /></div>', props: ['label'] },
-  'el-dialog': { template: '<div class="el-dialog-stub" v-if="modelValue"><slot /></div>', props: ['modelValue', 'title', 'width'] },
+  'el-dialog': { template: '<div class="el-dialog-stub" v-if="modelValue"><slot /><slot name="footer" /></div>', props: ['modelValue', 'title', 'width'] },
   'el-empty': { template: '<div class="el-empty-stub">{{ description }}</div>', props: ['description'] },
   'el-statistic': { template: '<div class="el-statistic-stub"><span class="title">{{ title }}</span> <span class="value">{{ value }}</span></div>', props: ['title', 'value'] },
   'el-table': { template: '<div class="el-table-stub"><slot /></div>' },
@@ -1155,5 +1157,184 @@ describe('inc-36: 入站面板 QQ Gateway', () => {
     expect(row.detail).toContain('已收到 3 条消息')
     expect(vm.outboundOnlyLabels).not.toContain('QQ 机器人')
     wrapper.unmount()
+  })
+})
+
+describe('P2-04: ImManagement 权限导入导出(inc-176 激活 permission:export/import)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(window as any).electronAPI.channel.permissionExport = vi.fn().mockResolvedValue({ success: true, data: '{}' })
+    ;(window as any).electronAPI.channel.permissionImport = vi.fn().mockResolvedValue({ success: true, data: { imported: 0, skipped: 0 } })
+  })
+
+  function mountView() {
+    return mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+  }
+
+  it('导出:取回 JSON 并打开预览对话框', async () => {
+    ;(window as any).electronAPI.channel.permissionExport = vi.fn().mockResolvedValue({
+      success: true,
+      data: '{\n  "im-feishu": ["张三"]\n}',
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openExportDialog()
+    expect((window as any).electronAPI.channel.permissionExport).toHaveBeenCalled()
+    expect(vm.exportDialogVisible).toBe(true)
+    expect(vm.exportJson).toContain('im-feishu')
+  })
+
+  it('导出:空授权集显示空对象提示', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openExportDialog()
+    expect(vm.exportJson).toBe('{}')
+    expect(wrapper.text()).toContain('当前没有任何授权记录')
+  })
+
+  it('导出:success:false 显式报错且不开窗', async () => {
+    ;(window as any).electronAPI.channel.permissionExport = vi.fn().mockResolvedValue({ success: false, error: 'boom' })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openExportDialog()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.error).toHaveBeenCalled()
+    expect(vm.exportDialogVisible).toBe(false)
+  })
+
+  it('导出:API 缺失显式提示不调用', async () => {
+    const saved = (window as any).electronAPI.channel.permissionExport
+    ;(window as any).electronAPI.channel.permissionExport = undefined
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openExportDialog()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.warning).toHaveBeenCalled()
+    expect(vm.exportDialogVisible).toBe(false)
+    ;(window as any).electronAPI.channel.permissionExport = saved
+  })
+
+  it('复制:有 clipboard 能力写入并成功提示', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.exportJson = '{"im-feishu":["张三"]}'
+    await vm.copyExportJson()
+    expect(writeText).toHaveBeenCalledWith('{"im-feishu":["张三"]}')
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.success).toHaveBeenCalled()
+    Object.defineProperty(globalThis.navigator, 'clipboard', { value: undefined, configurable: true })
+  })
+
+  it('复制:无 clipboard 能力显式提示不静默', async () => {
+    Object.defineProperty(globalThis.navigator, 'clipboard', { value: undefined, configurable: true })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.exportJson = '{}'
+    await vm.copyExportJson()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.error).toHaveBeenCalled()
+    expect(ElMessage.success).not.toHaveBeenCalled()
+  })
+
+  it('导入:空内容 warning 且不弹确认', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importJson = '   '
+    await vm.handleImportPermissions()
+    const { ElMessage, ElMessageBox } = await import('element-plus')
+    expect(ElMessage.warning).toHaveBeenCalled()
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+    expect((window as any).electronAPI.channel.permissionImport).not.toHaveBeenCalled()
+  })
+
+  it('导入:确认门先行,确认后真调用并刷新列表', async () => {
+    ;(window as any).electronAPI.channel.permissionImport = vi.fn().mockResolvedValue({
+      success: true,
+      data: { imported: 2, skipped: 1 },
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importDialogVisible = true
+    vm.importJson = '{"im-feishu":["李四","王五"]}'
+    vm.importMode = 'merge'
+    await vm.handleImportPermissions()
+    const { ElMessage, ElMessageBox } = await import('element-plus')
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    expect((window as any).electronAPI.channel.permissionImport).toHaveBeenCalledWith({
+      json: '{"im-feishu":["李四","王五"]}',
+      mode: 'merge',
+    })
+    expect(vm.importDialogVisible).toBe(false)
+    expect(ElMessage.success).toHaveBeenCalled()
+    // 导入后从后端回读刷新列表
+    expect((window as any).electronAPI.channel.permissionList).toHaveBeenCalled()
+  })
+
+  it('导入:覆盖模式传导 mode=replace 且确认文案明示破坏性', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importJson = '{"im-feishu":["赵六"]}'
+    vm.importMode = 'replace'
+    await vm.handleImportPermissions()
+    const { ElMessageBox } = await import('element-plus')
+    const confirmCall = (ElMessageBox.confirm as any).mock.calls[0]
+    expect(String(confirmCall[0])).toContain('覆盖导入会先清空现有全部授权')
+    expect((window as any).electronAPI.channel.permissionImport).toHaveBeenCalledWith({
+      json: '{"im-feishu":["赵六"]}',
+      mode: 'replace',
+    })
+  })
+
+  it('导入:用户取消确认则不调用', async () => {
+    const { ElMessageBox } = await import('element-plus')
+    ElMessageBox.confirm.mockRejectedValueOnce('cancel')
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importJson = '{"im-feishu":["李四"]}'
+    await vm.handleImportPermissions()
+    expect((window as any).electronAPI.channel.permissionImport).not.toHaveBeenCalled()
+    expect(vm.importing).toBe(false)
+  })
+
+  it('导入:success:false 显式报错且窗口不关', async () => {
+    ;(window as any).electronAPI.channel.permissionImport = vi.fn().mockResolvedValue({
+      success: false,
+      error: 'JSON 解析失败: xxx',
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importDialogVisible = true
+    vm.importJson = 'not-json{'
+    await vm.handleImportPermissions()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.error).toHaveBeenCalled()
+    expect(vm.importDialogVisible).toBe(true)
+    expect(vm.importing).toBe(false)
+  })
+
+  it('导入:API 缺失显式提示', async () => {
+    const saved = (window as any).electronAPI.channel.permissionImport
+    ;(window as any).electronAPI.channel.permissionImport = undefined
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openImportDialog()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.warning).toHaveBeenCalled()
+    expect(vm.importDialogVisible).toBe(false)
+    ;(window as any).electronAPI.channel.permissionImport = saved
   })
 })

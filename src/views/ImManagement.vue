@@ -246,6 +246,8 @@
       <el-tab-pane label="入站授权" name="permissions">
         <div class="permissions-header">
           <el-button type="primary" @click="openPermissionDialog()">+ 授权发送者</el-button>
+          <el-button @click="openExportDialog">导出权限</el-button>
+          <el-button @click="openImportDialog">导入权限</el-button>
         </div>
         <div class="permissions-policy-tip">
           未授权的发送者会被拒绝。群聊按成员的真实用户 ID 判定，不按群 ID 放行。
@@ -420,6 +422,33 @@
       <template #footer>
         <el-button @click="permissionDialogVisible = false">取消</el-button>
         <el-button type="primary" @click="handleSavePermission">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 入站授权导出 弹窗(inc-176 激活 permission:export):应用内预览 + 剪贴板复制。
+         无文件写入 IPC,任意路径落盘属安全敏感面,不做落盘(与任务执行历史导出同口径)。 -->
+    <el-dialog v-model="exportDialogVisible" title="导出入站授权" width="560px">
+      <el-input v-model="exportJson" type="textarea" :rows="12" readonly />
+      <div v-if="exportJson === '{}'" class="perm-dialog-tip">当前没有任何授权记录，导出内容为空对象 {}。</div>
+      <template #footer>
+        <el-button @click="exportDialogVisible = false">关闭</el-button>
+        <el-button type="primary" @click="copyExportJson">复制到剪贴板</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 入站授权导入 弹窗(inc-176 激活 permission:import):粘贴 JSON + 模式选择 + 确认门。
+         导入即授权(白名单发送者获得入站许可),确认门先行;覆盖模式明示破坏性。 -->
+    <el-dialog v-model="importDialogVisible" title="导入入站授权" width="560px">
+      <el-input v-model="importJson" type="textarea" :rows="10" placeholder="粘贴权限 JSON 内容" />
+      <div class="perm-dialog-tip">格式示例：{ "im-feishu": ["user1", "user2"] } —— 键为通道类型，值为发送者真实用户 ID 数组。</div>
+      <el-select v-model="importMode" class="perm-import-mode">
+        <el-option label="合并导入(追加到现有白名单)" value="merge" />
+        <el-option label="覆盖导入(清空现有白名单后导入)" value="replace" />
+      </el-select>
+      <div class="perm-dialog-tip">导入即授权:白名单中的发送者将获得向智能体发消息的权限，请确认 JSON 来源可信。</div>
+      <template #footer>
+        <el-button @click="importDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="importing" @click="handleImportPermissions">导入</el-button>
       </template>
     </el-dialog>
   </div>
@@ -1075,6 +1104,95 @@ async function deletePermission(p: any): Promise<void> {
   }
 }
 
+// P2-04 权限导入导出(inc-176 激活 permission:export/import 零消费者通道)
+// 导出:应用内预览 + 剪贴板复制(无文件写入 IPC,不做落盘);导入:粘贴 JSON + 模式 + 确认门。
+// 调用点一律 (window as any).electronAPI.channel.* 直链,与 permissionList/Grant/Revoke 同口径。
+const exportDialogVisible = ref(false)
+const exportJson = ref('')
+const importDialogVisible = ref(false)
+const importJson = ref('')
+const importMode = ref<'merge' | 'replace'>('merge')
+const importing = ref(false)
+
+async function openExportDialog(): Promise<void> {
+  if (typeof (window as any).electronAPI?.channel?.permissionExport !== 'function') {
+    ElMessage.warning('当前环境不支持权限导出')
+    return
+  }
+  try {
+    const result = await (window as any).electronAPI.channel.permissionExport()
+    if (result?.success) {
+      exportJson.value = result.data || '{}'
+      exportDialogVisible.value = true
+    } else {
+      ElMessage.error('导出失败: ' + (result?.error || '未知错误'))
+    }
+  } catch (e) {
+    ElMessage.error('导出失败:' + String(e))
+  }
+}
+
+async function copyExportJson(): Promise<void> {
+  if (!navigator.clipboard?.writeText) {
+    ElMessage.error('复制失败:当前环境不支持剪贴板,请手动全选复制')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(exportJson.value)
+    ElMessage.success('已复制到剪贴板')
+  } catch (e) {
+    ElMessage.error('复制失败:' + String(e))
+  }
+}
+
+function openImportDialog(): void {
+  if (typeof (window as any).electronAPI?.channel?.permissionImport !== 'function') {
+    ElMessage.warning('当前环境不支持权限导入')
+    return
+  }
+  importJson.value = ''
+  importMode.value = 'merge'
+  importDialogVisible.value = true
+}
+
+async function handleImportPermissions(): Promise<void> {
+  const json = importJson.value.trim()
+  if (!json) {
+    ElMessage.warning('请粘贴权限 JSON 内容')
+    return
+  }
+  const mode = importMode.value
+  const modeLabel = mode === 'replace'
+    ? '覆盖导入会先清空现有全部授权，再写入导入内容'
+    : '合并导入会把导入内容追加到现有白名单'
+  try {
+    await ElMessageBox.confirm(`${modeLabel}。导入即授权，请确认 JSON 来源可信。`, '确认导入入站授权', {
+      confirmButtonText: '确认导入',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  importing.value = true
+  try {
+    const result = await (window as any).electronAPI.channel.permissionImport({ json, mode })
+    if (result?.success) {
+      const imported = result.data?.imported ?? 0
+      const skipped = result.data?.skipped ?? 0
+      ElMessage.success(`导入完成:新增 ${imported} 条,跳过 ${skipped} 条`)
+      importDialogVisible.value = false
+      await loadPermissions()
+    } else {
+      ElMessage.error('导入失败: ' + (result?.error || '未知错误'))
+    }
+  } catch (e) {
+    ElMessage.error('导入失败:' + String(e))
+  } finally {
+    importing.value = false
+  }
+}
+
 // P0-03 消息
 async function reloadMessages(): Promise<void> {
   try {
@@ -1165,6 +1283,16 @@ onMounted(async () => {
   color: var(--text-secondary, #666);
   font-size: 12px;
   line-height: 1.6;
+}
+.perm-dialog-tip {
+  margin-top: 10px;
+  color: var(--text-secondary, #666);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.perm-import-mode {
+  width: 100%;
+  margin-top: 10px;
 }
 .channel-grid {
   display: grid;
