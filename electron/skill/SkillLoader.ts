@@ -112,6 +112,53 @@ const MAX_SKILL_ZIP_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const MAX_SKILL_ZIP_ENTRIES = 2_000;
 const MAX_SKILL_ZIP_ENTRY_BYTES = 32 * 1024 * 1024;
 const MAX_SKILL_ZIP_TOTAL_BYTES = 128 * 1024 * 1024;
+/** 【inc-192】URL 导入下载上限 —— 网络侧无界下载防御:zip 与本地档案预算对齐,md 给宽限上限 */
+const MAX_SKILL_URL_ZIP_BYTES = MAX_SKILL_ZIP_ARCHIVE_BYTES;
+const MAX_SKILL_URL_TEXT_BYTES = 16 * 1024 * 1024;
+
+/**
+ * 【inc-192】按字节上限流式读响应体;超限即取消流并抛错(importSkillFromUrl 无界下载防御)。
+ * content-length 不可信(恶意服务器可谎报或不声明),真上限在这里强制;无流回退也走上限。
+ * 结构类型而非直接用 Response,便于单测注入 mock。
+ */
+export async function readBodyCapped(
+  res: {
+    body:
+      | {
+          getReader(): {
+            read(): Promise<{ done: boolean; value?: Uint8Array }>;
+            cancel(reason?: unknown): Promise<void>;
+          };
+        }
+      | null;
+    arrayBuffer(): Promise<ArrayBuffer>;
+  },
+  maxBytes: number,
+): Promise<Buffer> {
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error(`下载内容超过 ${maxBytes} bytes 上限,已中止`);
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      try {
+        await reader.cancel();
+      } catch {
+        /* best effort */
+      }
+      throw new Error(`下载内容超过 ${maxBytes} bytes 上限,已中止`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
 
 /**
  * 【inc-187】L1 摘要不可信元数据定界符中和(与 inc-149/156/186 不可信内容家族同构)。
@@ -1056,9 +1103,16 @@ export class SkillLoader {
         return { success: false, error: `下载失败: HTTP ${res.status} ${res.statusText}` };
       }
 
+      // 【inc-192】网络侧无界下载防御:content-length 只做提前拒绝(省带宽),
+      // 真上限由流式 readBodyCapped 强制(服务器谎报也绕不过)。
       const isZip = /\.zip(\?.*)?$/i.test(url);
+      const downloadCap = isZip ? MAX_SKILL_URL_ZIP_BYTES : MAX_SKILL_URL_TEXT_BYTES;
+      const declaredLength = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declaredLength) && declaredLength > downloadCap) {
+        return { success: false, error: `下载内容超过 ${downloadCap} bytes 上限,已中止` };
+      }
       if (isZip) {
-        const buf = Buffer.from(await res.arrayBuffer());
+        const buf = await readBodyCapped(res, downloadCap);
         const tmpZip = path.join(os.tmpdir(), `newworld-url-${Date.now()}.zip`);
         fs.writeFileSync(tmpZip, buf);
         try {
@@ -1068,7 +1122,7 @@ export class SkillLoader {
         }
       }
 
-      const content = await res.text();
+      const content = (await readBodyCapped(res, downloadCap)).toString('utf-8');
       if (!content || !content.trim()) {
         return { success: false, error: '链接内容为空，确认是否为技能 .md 文件' };
       }

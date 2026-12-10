@@ -85,8 +85,16 @@ export async function extractArchiveEntry(
       if (settled) return
       settled = true
       stream.destroy()
+      // 【inc-192】清理改为「立即尽力 + close 时再扫」:写入流可能尚未完成 open,rm 先于
+      // 文件创建会留下孤儿文件(D2 竞态实测);destroy 回调在 open 完成前不可靠(实测不回调),
+      // 而 close 事件必在 fd 释放(或确定未获取)后触发,在那里补扫使清理是确定性的。
+      // 调用方临时目录的整目录清扫仍是最终兜底(双层清理)。
+      const rmBestEffort = (): void => {
+        try { fs.rmSync(destination, { force: true }) } catch { /* best effort */ }
+      }
+      rmBestEffort()
+      output.once('close', rmBestEffort)
       output.destroy()
-      try { fs.rmSync(destination, { force: true }) } catch { /* best effort */ }
       reject(error)
     }
 
