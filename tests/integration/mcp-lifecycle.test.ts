@@ -599,7 +599,7 @@ describe('MCP notification lifecycle', () => {
       { contextKind: 'headless', onProgress: event => progress.push(event) },
     )).resolves.toEqual(expect.objectContaining({
       ok: true,
-      result: 'adapter-ok',
+      result: expect.stringContaining('adapter-ok'),
     }))
     expect(progress).toEqual([
       { progress: 1, total: 2, message: 'working' },

@@ -142,7 +142,9 @@ describe('M3-A McpToolAdapter', () => {
       })
       const r = await t.execute({ title: 'x' })
       expect(r.ok).toBe(true)
-      expect(r.result).toBe('issue #42 已创建')
+      expect(r.result).toContain('issue #42 已创建')
+      expect(r.result).toContain('<<<mcp_tool_result')
+      expect(r.result).toContain('<<<end_mcp_tool_result>>>')
     })
 
     it('多个 content 块用换行拼接', async () => {
