@@ -599,6 +599,7 @@
                 @test="handleTestServer(server.name)"
                 @start="handleStartServer(server)"
                 @stop="handleStopServer(server.name)"
+                @inspect="handleInspectServer(server)"
               />
             </div>
           </div>
@@ -1146,6 +1147,14 @@
       @save="handleSaveMcp"
     />
 
+    <!-- MCP 工具检视图对话框(inc-180:mcp:list-tools 转活) -->
+    <McpToolsDialog
+      v-model="mcpToolsDialogVisible"
+      :server-name="inspectedServerName"
+      :tools="inspectedTools"
+      :loading="mcpToolsLoading"
+    />
+
     <FeedbackModal v-model="showFeedbackModal" />
   </div>
 </template>
@@ -1157,6 +1166,7 @@ import ShortcutRecorder from '@/components/settings/ShortcutRecorder.vue';
 import FeedbackModal from '@/components/common/FeedbackModal.vue';
 import McpServerCard from '@/components/settings/McpServerCard.vue';
 import McpServerFormDialog from '@/components/settings/McpServerFormDialog.vue';
+import McpToolsDialog from '@/components/settings/McpToolsDialog.vue';
 import GitCredentialPanel from '@/components/settings/GitCredentialPanel.vue';
 import CalendarConfigPanel from '@/components/settings/CalendarConfigPanel.vue';
 import EmailConfigPanel from '@/components/settings/EmailConfigPanel.vue';
@@ -1407,6 +1417,11 @@ const {
   handleStopServer,
   handleStartAllEnabled,
   handleStopAll,
+  mcpToolsDialogVisible,
+  inspectedServerName,
+  inspectedTools,
+  mcpToolsLoading,
+  handleInspectServer,
 } = useMcpServers();
 // 设置导航簇(useSettingsNavigation):activeTab/侧栏 navTabs/配置中心内嵌面板映射/
 // 路由同步与焦点切换 —— 模板绑定名不变;mcpServers 经参数注入同一实例

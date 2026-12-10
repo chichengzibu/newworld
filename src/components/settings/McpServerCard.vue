@@ -66,6 +66,9 @@
         <el-button size="small" @click="handleTest">
           测试连接
         </el-button>
+        <el-button v-if="status" size="small" @click="handleInspect">
+          查看工具
+        </el-button>
         <el-button
           v-if="controlState === 'start'"
           size="small"
@@ -207,6 +210,7 @@ const emit = defineEmits<{
   test: [];
   start: [];
   stop: [];
+  inspect: [];
 }>();
 
 function truncateCommand(command: string): string {
@@ -232,6 +236,10 @@ function handleStart(): void {
 
 function handleStop(): void {
   emit('stop');
+}
+
+function handleInspect(): void {
+  emit('inspect');
 }
 </script>
 

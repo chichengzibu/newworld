@@ -43,6 +43,7 @@ const mcpApi = vi.hoisted(() => ({
   stopServer: vi.fn(),
   startAllEnabled: vi.fn(),
   stopAll: vi.fn(),
+  listTools: vi.fn(),
 }))
 
 import { useMcpServers } from '../../src/composables/useMcpServers'
@@ -374,3 +375,67 @@ describe('useMcpServers: 运行时控制(inc-174)', () => {
     expect(ui.errors.some((e) => e.includes('x'))).toBe(true)
   })
 })
+
+describe('useMcpServers: 工具检视图(inc-180 mcp:list-tools 转活)', () => {
+  const SERVER = { name: 'alpha', transport: 'stdio', command: 'a.exe', enabled: true }
+
+  it('成功 → 按 server 名过滤,对话框打开,标题落点', async () => {
+    mcpApi.listTools.mockResolvedValue({
+      success: true,
+      data: [
+        { name: 'create_issue', description: '创建 issue', server: 'alpha', inputSchema: { type: 'object', required: ['title'] } },
+        { name: 'other_tool', description: '别的', server: 'beta' },
+        { name: 'list_prs', description: '列 PR', server: 'alpha' },
+      ],
+    })
+    const s = setup()
+    await s.handleInspectServer(SERVER)
+    expect(s.mcpToolsDialogVisible.value).toBe(true)
+    expect(s.inspectedServerName.value).toBe('alpha')
+    expect(s.inspectedTools.value.map((t) => t.name)).toEqual(['create_issue', 'list_prs'])
+    expect(s.mcpToolsLoading.value).toBe(false)
+  })
+
+  it('坏行过滤:无名工具剔除,坏 description/inputSchema 归一', async () => {
+    mcpApi.listTools.mockResolvedValue({
+      success: true,
+      data: [
+        { name: '', server: 'alpha' },
+        { name: 'ok', server: 'alpha', description: 123, inputSchema: 'bad' },
+        null,
+      ],
+    })
+    const s = setup()
+    await s.handleInspectServer(SERVER)
+    expect(s.inspectedTools.value).toEqual([{ name: 'ok', description: '', inputSchema: undefined }])
+  })
+
+  it('API 缺失 → 显式提示不支持,不调用,对话框仍开呈空态', async () => {
+    ;(globalThis as any).window.electronAPI = { mcp: {} }
+    const s = setup()
+    await s.handleInspectServer(SERVER)
+    expect(ui.warnings).toHaveLength(1)
+    expect(s.mcpToolsDialogVisible.value).toBe(true)
+    expect(s.inspectedTools.value).toEqual([])
+    expect(mcpApi.listTools).not.toHaveBeenCalled()
+  })
+
+  it('success:false → 报错提示,工具为空', async () => {
+    mcpApi.listTools.mockResolvedValue({ success: false, error: '未就绪' })
+    const s = setup()
+    await s.handleInspectServer(SERVER)
+    expect(ui.errors.some((e) => e.includes('未就绪'))).toBe(true)
+    expect(s.inspectedTools.value).toEqual([])
+    expect(s.mcpToolsLoading.value).toBe(false)
+  })
+
+  it('调用异常 → console.error + 报错提示,不上抛', async () => {
+    mcpApi.listTools.mockRejectedValue(new Error('network'))
+    const s = setup()
+    await s.handleInspectServer(SERVER)
+    expect(console.error).toHaveBeenCalled()
+    expect(ui.errors).toContain('工具列表读取失败')
+    expect(s.mcpToolsLoading.value).toBe(false)
+  })
+})
+

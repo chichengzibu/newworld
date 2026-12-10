@@ -143,3 +143,24 @@ describe('McpServerCard - 运行时控制(inc-174)', () => {
     expect(findButton(wrapper, '停止')?.attributes('disabled')).toBeDefined()
   })
 })
+
+describe('McpServerCard - 工具检视图入口(inc-180)', () => {
+  function findButton(wrapper: ReturnType<typeof mountCard>, label: string) {
+    return wrapper.findAll('button').find((b) => b.text().trim() === label)
+  }
+
+  it('status 存在 → 呈「查看工具」,点击 emit inspect', async () => {
+    const wrapper = mountCard({ server: SERVER, status: statusOf() })
+    const btn = findButton(wrapper, '查看工具')
+    expect(btn?.exists()).toBe(true)
+    await btn!.trigger('click')
+    expect(wrapper.emitted('inspect')).toBeTruthy()
+  })
+
+  it('无 status → 不呈「查看工具」(无运行态无从检阅,如实不臆造)', () => {
+    const wrapper = mountCard({ server: SERVER })
+    expect(findButton(wrapper, '查看工具')).toBeUndefined()
+    expect(wrapper.emitted('inspect')).toBeFalsy()
+  })
+})
+

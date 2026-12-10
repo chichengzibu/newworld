@@ -28,6 +28,16 @@ export interface McpServerRuntimeStatus {
   capabilities: Record<string, unknown>;
 }
 
+/**
+ * MCP 工具条目(inc-180:mcp:list-tools 检视图)——McpTool 的渲染端消费面投影。
+ * inputSchema 仅消费 required(必填参数提示),逐字段防御归一在 handleInspectServer 完成。
+ */
+export interface McpToolItem {
+  name: string;
+  description: string;
+  inputSchema?: { required?: unknown; properties?: unknown };
+}
+
 export function useMcpServers() {
   const mcpServers = ref<any[]>([]);
   const mcpDialogVisible = ref(false);
@@ -35,6 +45,12 @@ export function useMcpServers() {
   // 运行态映射(inc-172):name → McpServerStatus。运行时无实例的 server 不在映射内,
   // 卡片侧按「无运行态信息」如实呈现,不臆造「未启动」。
   const mcpStatusByName = ref<Record<string, McpServerRuntimeStatus>>({});
+  // 工具检视图(inc-180:mcp:list-tools 此前零消费者)。对话框即时打开呈加载态,工具列表预取后注入;
+  // 卡片保持呈现式(不在卡片内取数),与本簇既有「宿主取数、卡片呈现」分工一致。
+  const mcpToolsDialogVisible = ref(false);
+  const inspectedServerName = ref('');
+  const inspectedTools = ref<McpToolItem[]>([]);
+  const mcpToolsLoading = ref(false);
 
   async function loadMcpServers(): Promise<void> {
     // 配置与运行态独立加载(inc-172):任一失败不阻塞另一路;
@@ -248,6 +264,44 @@ export function useMcpServers() {
     }
   }
 
+  /**
+   * 工具检视图(inc-180):列出某 server 当前提供的工具(只读发现,不涉执行;invoke 属审批边界另行评估)。
+   * listTools 回全量就绪工具(带 server 归属),按 server 名过滤;坏行过滤与防御归一同既有口径。
+   * API 缺失/读取失败显式提示不谎报(inc-169 口径),对话框保持打开呈空态由提示承载真相。
+   */
+  async function handleInspectServer(server: any): Promise<void> {
+    inspectedServerName.value = server?.name ?? '';
+    inspectedTools.value = [];
+    mcpToolsDialogVisible.value = true;
+    const api = (window as any).electronAPI?.mcp;
+    if (typeof api?.listTools !== 'function') {
+      ElMessage.warning('当前环境不支持 MCP 工具检视图');
+      return;
+    }
+    mcpToolsLoading.value = true;
+    try {
+      const result = await api.listTools();
+      if (!result?.success || !Array.isArray(result.data)) {
+        ElMessage.error('工具列表读取失败:' + (result?.error || '未知错误'));
+        return;
+      }
+      const name = server?.name;
+      inspectedTools.value = result.data
+        .filter((t: any) => t && t.server === name)
+        .map((t: any) => ({
+          name: typeof t.name === 'string' ? t.name : '',
+          description: typeof t.description === 'string' ? t.description : '',
+          inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
+        }))
+        .filter((t: McpToolItem) => t.name);
+    } catch (error) {
+      console.error('加载 MCP 工具失败:', error);
+      ElMessage.error('工具列表读取失败');
+    } finally {
+      mcpToolsLoading.value = false;
+    }
+  }
+
   return {
     mcpServers,
     mcpStatusByName,
@@ -264,5 +318,10 @@ export function useMcpServers() {
     handleStopServer,
     handleStartAllEnabled,
     handleStopAll,
+    mcpToolsDialogVisible,
+    inspectedServerName,
+    inspectedTools,
+    mcpToolsLoading,
+    handleInspectServer,
   };
 }
