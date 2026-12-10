@@ -111,14 +111,6 @@ export interface Connector {
   execute(intent: ConnectorIntent, ctx: ConnectorContext): Promise<ConnectorResult>
 }
 
-/**
- * Insight 域入口(参考 spec 段 4)
- */
-export interface TraceCollector {
-  startSpan(name: string, attrs?: Record<string, unknown>): Span
-  endSpan(span: Span, result?: unknown): void
-}
-
 // ============ 类型占位(后续 W4-W12 填充) ============
 
 export interface AgentContext { conversationId?: string; [k: string]: unknown }
@@ -172,4 +164,3 @@ export interface AuditEntry { ts: number; action: string; args?: unknown; result
 export interface ConnectorIntent { verb: string; args: Record<string, unknown> }
 export interface ConnectorContext { userId?: string; permissionToken?: string }
 export interface ConnectorResult { ok: boolean; data?: unknown; error?: string }
-export interface Span { id: string; name: string; startMs: number; endMs?: number; attrs: Record<string, unknown> }

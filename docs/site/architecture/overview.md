@@ -105,7 +105,7 @@
 | `channel/` | 11 个 IM 通道(4 个免公网真入站) | IM |
 | `agent/` | AgentBrain / ExecutionEngine / ToolRegistry | Agent 核心;含 Office 成品渲染与用户模板目录(fail-closed) |
 | `openclaw/` | OpenClawGateway / Executor | 任务执行网关 |
-| `insight/` | TraceCollector / CostTracker / AgentRunMetrics | 可观测性与每次 Agent 运行的有界脱敏账本 |
+| `insight/` | AgentRunMetrics / CostTracker / RunBreakdown | 可观测性与每次 Agent 运行的有界脱敏账本 |
 | `runtime/` | Actor / Bridge / Scheduler / Skill | runtime 子层 |
 
 ### 渲染端模块 (`src/`)
