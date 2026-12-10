@@ -19,6 +19,7 @@
  */
 
 import { CalendarConnector } from '../../connector/CalendarConnector'
+import { wrapUntrustedConnectorResult } from './untrustedContent'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
 export const CalendarReadToolMetadata = {
@@ -98,7 +99,7 @@ export class CalendarReadTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? '日历读取失败' }
     }
-    return { ok: true, result: this.format(action, result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_calendar', this.format(action, result.data)) }
   }
 
   /** 连接器 data（formatEvent 产物数组）→ 模型可读文本 */
@@ -202,7 +203,7 @@ export class CalendarFreeSlotsTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? '日历闲忙查询失败' }
     }
-    return { ok: true, result: this.format(result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('find_calendar_free_slots', this.format(result.data)) }
   }
 
   /** 连接器 data（闲忙计算产物）→ 模型可读文本 */

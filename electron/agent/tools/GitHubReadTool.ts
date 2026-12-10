@@ -24,6 +24,7 @@
  */
 
 import { GitHubConnector } from '../../connector/GitHubConnector'
+import { wrapUntrustedConnectorResult } from './untrustedContent'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
 /** list_repos 仓库条目（连接器产物视图） */
@@ -130,7 +131,7 @@ export class GitHubReposTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? 'GitHub 仓库列表读取失败' }
     }
-    return { ok: true, result: this.format(result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_github_repos', this.format(result.data)) }
   }
 
   /** 连接器 data（list_repos 产物）→ 模型可读文本；形状不符时如实处理，不猜内容 */
@@ -211,7 +212,7 @@ export class GitHubIssuesTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? 'GitHub issue 列表读取失败' }
     }
-    return { ok: true, result: this.format(result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_github_issues', this.format(result.data)) }
   }
 
   /** 连接器 data（list_issues 产物）→ 模型可读文本 */
@@ -289,7 +290,7 @@ export class GitHubIssueTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? 'GitHub issue 详情读取失败' }
     }
-    return { ok: true, result: this.format(result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_github_issue', this.format(result.data)) }
   }
 
   /** 连接器 data（get_issue 产物）→ 模型可读文本 */
@@ -368,7 +369,7 @@ export class GitHubPullsTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? 'GitHub PR 列表读取失败' }
     }
-    return { ok: true, result: this.format(result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_github_pulls', this.format(result.data)) }
   }
 
   /** 连接器 data（list_pulls 产物）→ 模型可读文本；已合并/草稿如实标注，不猜内容 */
@@ -448,7 +449,7 @@ export class GitHubPullTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? 'GitHub PR 详情读取失败' }
     }
-    return { ok: true, result: this.format(result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_github_pull', this.format(result.data)) }
   }
 
   /** 连接器 data（get_pull 产物）→ 模型可读文本；分支/增删行/正文如实，不猜内容 */

@@ -19,6 +19,7 @@
  */
 
 import { WebDavConnector } from '../../connector/WebDavConnector'
+import { wrapUntrustedConnectorResult } from './untrustedContent'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
 /** list_files 条目（连接器产物视图） */
@@ -81,7 +82,7 @@ export class WebDavFilesTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? '云盘目录读取失败' }
     }
-    return { ok: true, result: this.format(result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_webdav_files', this.format(result.data)) }
   }
 
   /** 连接器 data（list_files 产物）→ 模型可读文本；形状不符时如实处理，不猜内容 */
@@ -146,7 +147,7 @@ export class WebDavFileTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? '云盘文件读取失败' }
     }
-    return { ok: true, result: this.format(result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_webdav_file', this.format(result.data)) }
   }
 
   /** 连接器 data（read_file 产物）→ 模型可读文本 */

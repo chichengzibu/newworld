@@ -20,6 +20,7 @@
  */
 
 import { EmailConnector } from '../../connector/EmailConnector'
+import { wrapUntrustedConnectorResult } from './untrustedContent'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
 export const EmailReadToolMetadata = {
@@ -119,7 +120,7 @@ export class EmailReadTool implements PiPiTool {
     if (!result.ok) {
       return { ok: false, result: '', error: result.error ?? '邮件读取失败' }
     }
-    return { ok: true, result: this.format(action, result.data) }
+    return { ok: true, result: wrapUntrustedConnectorResult('read_email', this.format(action, result.data)) }
   }
 
   /** 连接器 data → 模型可读文本；形状不符时如实报错，不猜内容 */

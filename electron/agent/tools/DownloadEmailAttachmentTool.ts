@@ -27,6 +27,7 @@ import * as path from 'node:path'
 import { getHost } from '../../platform/runtime'
 import { hasAlternateDataStream } from '../../sandbox/WorkspacePolicy'
 import { EmailConnector } from '../../connector/EmailConnector'
+import { oneLineUntrustedField } from './untrustedContent'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
 export const DownloadEmailAttachmentToolMetadata = {
@@ -142,7 +143,9 @@ export class DownloadEmailAttachmentTool implements PiPiTool {
     } catch (error) {
       return { ok: false, result: '', error: error instanceof Error ? error.message : String(error) }
     }
-    const name = data?.filename || '(未命名附件)'
+    // 【inc-189】附件文件名是发件人可控字段:单行化+定界符中和后进状态文案
+    // (状态行是工具生成文本而非外部数据块,字段级处理即可,不做整块包装)。
+    const name = oneLineUntrustedField(data?.filename || '(未命名附件)')
     const displayPath = target.rel.split(path.sep).join('/')
     return { ok: true, result: '已下载附件「' + name + '」到工作区 ' + displayPath + '（' + formatSize(bytes.length) + '）' }
   }
