@@ -149,17 +149,17 @@ describe('McpServerCard - 工具检视图入口(inc-180)', () => {
     return wrapper.findAll('button').find((b) => b.text().trim() === label)
   }
 
-  it('status 存在 → 呈「查看工具」,点击 emit inspect', async () => {
+  it('status 存在 → 呈「查看能力」,点击 emit inspect', async () => {
     const wrapper = mountCard({ server: SERVER, status: statusOf() })
-    const btn = findButton(wrapper, '查看工具')
+    const btn = findButton(wrapper, '查看能力')
     expect(btn?.exists()).toBe(true)
     await btn!.trigger('click')
     expect(wrapper.emitted('inspect')).toBeTruthy()
   })
 
-  it('无 status → 不呈「查看工具」(无运行态无从检阅,如实不臆造)', () => {
+  it('无 status → 不呈「查看能力」(无运行态无从检阅,如实不臆造)', () => {
     const wrapper = mountCard({ server: SERVER })
-    expect(findButton(wrapper, '查看工具')).toBeUndefined()
+    expect(findButton(wrapper, '查看能力')).toBeUndefined()
     expect(wrapper.emitted('inspect')).toBeFalsy()
   })
 })

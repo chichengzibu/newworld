@@ -38,6 +38,27 @@ export interface McpToolItem {
   inputSchema?: { required?: unknown; properties?: unknown };
 }
 
+/**
+ * MCP 提示词条目(inc-182:mcp:list-prompts 检视图)——McpPrompt 的渲染端消费面投影。
+ * arguments 仅消费 name/required(参数提示),逐字段防御归一在 handleInspectServer 完成。
+ */
+export interface McpPromptItem {
+  name: string;
+  description: string;
+  arguments: Array<{ name: string; required: boolean }>;
+}
+
+/**
+ * MCP 资源条目(inc-182:mcp:list-resources 检视图)——McpResource 的渲染端消费面投影。
+ * 只读发现呈 uri/名称/描述/mimeType;资源内容读取(read-resource)与提示词渲染后续切片。
+ */
+export interface McpResourceItem {
+  uri: string;
+  name: string;
+  description: string;
+  mimeType: string;
+}
+
 export function useMcpServers() {
   const mcpServers = ref<any[]>([]);
   const mcpDialogVisible = ref(false);
@@ -45,11 +66,13 @@ export function useMcpServers() {
   // 运行态映射(inc-172):name → McpServerStatus。运行时无实例的 server 不在映射内,
   // 卡片侧按「无运行态信息」如实呈现,不臆造「未启动」。
   const mcpStatusByName = ref<Record<string, McpServerRuntimeStatus>>({});
-  // 工具检视图(inc-180:mcp:list-tools 此前零消费者)。对话框即时打开呈加载态,工具列表预取后注入;
-  // 卡片保持呈现式(不在卡片内取数),与本簇既有「宿主取数、卡片呈现」分工一致。
+  // 能力检视图(inc-180 工具 + inc-182 提示词/资源,三目录此前均零消费者)。对话框即时打开呈加载态,
+  // 三目录并行预取后注入;卡片保持呈现式(不在卡片内取数),与本簇既有「宿主取数、卡片呈现」分工一致。
   const mcpToolsDialogVisible = ref(false);
   const inspectedServerName = ref('');
   const inspectedTools = ref<McpToolItem[]>([]);
+  const inspectedPrompts = ref<McpPromptItem[]>([]);
+  const inspectedResources = ref<McpResourceItem[]>([]);
   const mcpToolsLoading = ref(false);
 
   async function loadMcpServers(): Promise<void> {
@@ -265,41 +288,81 @@ export function useMcpServers() {
   }
 
   /**
-   * 工具检视图(inc-180):列出某 server 当前提供的工具(只读发现,不涉执行;invoke 属审批边界另行评估)。
-   * listTools 回全量就绪工具(带 server 归属),按 server 名过滤;坏行过滤与防御归一同既有口径。
-   * API 缺失/读取失败显式提示不谎报(inc-169 口径),对话框保持打开呈空态由提示承载真相。
+   * 能力检视图(inc-180 工具 + inc-182 提示词/资源):列出某 server 当前提供的工具/提示词/资源
+   * (只读发现,不涉执行;invoke 属审批边界另行评估,资源内容读取与提示词渲染后续切片)。
+   * 三目录并行预取(Promise.allSettled 语义,单路失败不阻塞其余两路);各回全量就绪条目(带 server
+   * 归属)按 server 名过滤,坏行过滤与防御归一同既有口径。API 缺失/读取失败显式提示不谎报
+   * (inc-169 口径),对话框保持打开呈空态由提示承载真相。
    */
   async function handleInspectServer(server: any): Promise<void> {
     inspectedServerName.value = server?.name ?? '';
     inspectedTools.value = [];
+    inspectedPrompts.value = [];
+    inspectedResources.value = [];
     mcpToolsDialogVisible.value = true;
     const api = (window as any).electronAPI?.mcp;
-    if (typeof api?.listTools !== 'function') {
-      ElMessage.warning('当前环境不支持 MCP 工具检视图');
+    if (
+      typeof api?.listTools !== 'function' ||
+      typeof api?.listPrompts !== 'function' ||
+      typeof api?.listResources !== 'function'
+    ) {
+      ElMessage.warning('当前环境不支持 MCP 能力检视图');
       return;
     }
     mcpToolsLoading.value = true;
-    try {
-      const result = await api.listTools();
-      if (!result?.success || !Array.isArray(result.data)) {
-        ElMessage.error('工具列表读取失败:' + (result?.error || '未知错误'));
-        return;
+    const name = server?.name;
+    // 单目录结算:成功则过滤注入,失败显式提示并 console 记录;单路异常不阻塞其余两路。
+    const settle = async (request: Promise<any>, apply: (data: any[]) => void, label: string): Promise<void> => {
+      try {
+        const result = await request;
+        if (result?.success && Array.isArray(result.data)) {
+          apply(result.data);
+        } else {
+          ElMessage.error(label + '读取失败:' + (result?.error || '未知错误'));
+        }
+      } catch (error) {
+        console.error('加载 ' + label + ' 失败:', error);
+        ElMessage.error(label + '读取失败');
       }
-      const name = server?.name;
-      inspectedTools.value = result.data
-        .filter((t: any) => t && t.server === name)
-        .map((t: any) => ({
-          name: typeof t.name === 'string' ? t.name : '',
-          description: typeof t.description === 'string' ? t.description : '',
-          inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
-        }))
-        .filter((t: McpToolItem) => t.name);
-    } catch (error) {
-      console.error('加载 MCP 工具失败:', error);
-      ElMessage.error('工具列表读取失败');
-    } finally {
-      mcpToolsLoading.value = false;
-    }
+    };
+    await Promise.all([
+      settle(api.listTools(), (data) => {
+        inspectedTools.value = data
+          .filter((t: any) => t && t.server === name)
+          .map((t: any) => ({
+            name: typeof t.name === 'string' ? t.name : '',
+            description: typeof t.description === 'string' ? t.description : '',
+            inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
+          }))
+          .filter((t: McpToolItem) => t.name);
+      }, '工具列表'),
+      settle(api.listPrompts(), (data) => {
+        inspectedPrompts.value = data
+          .filter((p: any) => p && p.server === name)
+          .map((p: any) => ({
+            name: typeof p.name === 'string' ? p.name : '',
+            description: typeof p.description === 'string' ? p.description : '',
+            arguments: Array.isArray(p.arguments)
+              ? p.arguments
+                  .filter((a: any) => a && typeof a.name === 'string')
+                  .map((a: any) => ({ name: a.name, required: a.required === true }))
+              : [],
+          }))
+          .filter((p: McpPromptItem) => p.name);
+      }, '提示词列表'),
+      settle(api.listResources(), (data) => {
+        inspectedResources.value = data
+          .filter((r: any) => r && r.server === name)
+          .map((r: any) => ({
+            uri: typeof r.uri === 'string' ? r.uri : '',
+            name: typeof r.name === 'string' ? r.name : '',
+            description: typeof r.description === 'string' ? r.description : '',
+            mimeType: typeof r.mimeType === 'string' ? r.mimeType : '',
+          }))
+          .filter((r: McpResourceItem) => r.uri || r.name);
+      }, '资源列表'),
+    ]);
+    mcpToolsLoading.value = false;
   }
 
   return {
@@ -321,6 +384,8 @@ export function useMcpServers() {
     mcpToolsDialogVisible,
     inspectedServerName,
     inspectedTools,
+    inspectedPrompts,
+    inspectedResources,
     mcpToolsLoading,
     handleInspectServer,
   };

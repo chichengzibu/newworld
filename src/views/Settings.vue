@@ -1147,11 +1147,13 @@
       @save="handleSaveMcp"
     />
 
-    <!-- MCP 工具检视图对话框(inc-180:mcp:list-tools 转活) -->
+    <!-- MCP 能力检视图对话框(inc-180 工具 + inc-182 提示词/资源转活) -->
     <McpToolsDialog
       v-model="mcpToolsDialogVisible"
       :server-name="inspectedServerName"
       :tools="inspectedTools"
+      :prompts="inspectedPrompts"
+      :resources="inspectedResources"
       :loading="mcpToolsLoading"
     />
 
@@ -1420,6 +1422,8 @@ const {
   mcpToolsDialogVisible,
   inspectedServerName,
   inspectedTools,
+  inspectedPrompts,
+  inspectedResources,
   mcpToolsLoading,
   handleInspectServer,
 } = useMcpServers();

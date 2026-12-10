@@ -67,7 +67,7 @@
           测试连接
         </el-button>
         <el-button v-if="status" size="small" @click="handleInspect">
-          查看工具
+          查看能力
         </el-button>
         <el-button
           v-if="controlState === 'start'"

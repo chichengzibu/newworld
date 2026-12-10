@@ -44,6 +44,8 @@ const mcpApi = vi.hoisted(() => ({
   startAllEnabled: vi.fn(),
   stopAll: vi.fn(),
   listTools: vi.fn(),
+  listPrompts: vi.fn(),
+  listResources: vi.fn(),
 }))
 
 import { useMcpServers } from '../../src/composables/useMcpServers'
@@ -376,8 +378,14 @@ describe('useMcpServers: 运行时控制(inc-174)', () => {
   })
 })
 
-describe('useMcpServers: 工具检视图(inc-180 mcp:list-tools 转活)', () => {
+describe('useMcpServers: 能力检视图(inc-180 工具 + inc-182 提示词/资源)', () => {
   const SERVER = { name: 'alpha', transport: 'stdio', command: 'a.exe', enabled: true }
+
+  beforeEach(() => {
+    // 默认提示词/资源空目录成功,使工具聚焦用例不产生无关目录的报错噪音;单路失败用例各自覆写。
+    mcpApi.listPrompts.mockResolvedValue({ success: true, data: [] })
+    mcpApi.listResources.mockResolvedValue({ success: true, data: [] })
+  })
 
   it('成功 → 按 server 名过滤,对话框打开,标题落点', async () => {
     mcpApi.listTools.mockResolvedValue({
@@ -435,6 +443,44 @@ describe('useMcpServers: 工具检视图(inc-180 mcp:list-tools 转活)', () => 
     await s.handleInspectServer(SERVER)
     expect(console.error).toHaveBeenCalled()
     expect(ui.errors).toContain('工具列表读取失败')
+    expect(s.mcpToolsLoading.value).toBe(false)
+  })
+
+  it('提示词/资源按 server 过滤并防御归一(inc-182)', async () => {
+    mcpApi.listPrompts.mockResolvedValue({
+      success: true,
+      data: [
+        { name: 'review', description: '评审', server: 'alpha', arguments: [{ name: 'pr', required: true }, { name: 'draft' }, null] },
+        { name: 'other', server: 'beta' },
+      ],
+    })
+    mcpApi.listResources.mockResolvedValue({
+      success: true,
+      data: [
+        { uri: 'file:///a.txt', name: 'A', description: '文件 A', mimeType: 'text/plain', server: 'alpha' },
+        { uri: '', name: '', server: 'alpha' },
+        { uri: 'file:///b.txt', name: 'B', server: 'beta' },
+      ],
+    })
+    const s = setup()
+    await s.handleInspectServer(SERVER)
+    expect(s.inspectedPrompts.value).toEqual([
+      { name: 'review', description: '评审', arguments: [{ name: 'pr', required: true }, { name: 'draft', required: false }] },
+    ])
+    expect(s.inspectedResources.value).toEqual([
+      { uri: 'file:///a.txt', name: 'A', description: '文件 A', mimeType: 'text/plain' },
+    ])
+  })
+
+  it('单路失败不阻塞其余:工具成功 + 提示词失败 → 工具仍注入(inc-182)', async () => {
+    mcpApi.listTools.mockResolvedValue({ success: true, data: [{ name: 'create_issue', server: 'alpha' }] })
+    mcpApi.listPrompts.mockRejectedValue(new Error('prompts down'))
+    const s = setup()
+    await s.handleInspectServer(SERVER)
+    expect(s.inspectedTools.value.map((t) => t.name)).toEqual(['create_issue'])
+    expect(s.inspectedPrompts.value).toEqual([])
+    expect(ui.errors.some((e) => e.includes('提示词列表读取失败'))).toBe(true)
+    expect(console.error).toHaveBeenCalled()
     expect(s.mcpToolsLoading.value).toBe(false)
   })
 })
