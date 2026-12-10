@@ -41,11 +41,14 @@ class FileReaderStub {
   }
 }
 
-function makeFile(name: string, type: string, sizeOverride?: number): File {
-  const file = new File(['x'], name, { type })
+function makeFile(name: string, type: string, sizeOverride?: number, content = 'x'): File {
+  const file = new File([content], name, { type })
   if (sizeOverride !== undefined) {
     Object.defineProperty(file, 'size', { value: sizeOverride })
   }
+  // jsdom 25 未实现 Blob.text();Chromium 实现。此处按构造内容确定性补实现
+  //(inc-164 文本接线测试依赖;真实 File 对象在 Chromium 自带该方法)。
+  Object.defineProperty(file, 'text', { value: async () => content, configurable: true })
   return file
 }
 
@@ -111,7 +114,7 @@ describe('useChatAttachments: 校验与读取', () => {
     expect(ui.warnings).toEqual(['文件大小超过限制 (100MB)'])
   })
 
-  it('图片附件带 base64 与 url,文档附件不带', async () => {
+  it('图片附件带 base64 与 url,文档附件带 content 接线(inc-164)', async () => {
     const m = setup()
     await m.processFiles([makeFile('a.png', 'image/png'), makeFile('b.txt', 'text/plain')])
     const [img, doc] = m.attachedFiles.value
@@ -119,6 +122,7 @@ describe('useChatAttachments: 校验与读取', () => {
     expect(img.url).toBe(DATA_URL)
     expect(doc.base64).toBeUndefined()
     expect(doc.url).toBeUndefined()
+    expect(doc.content).toBe('x')
     expect(doc.mimeType).toBe('text/plain')
   })
 })
@@ -196,5 +200,65 @@ describe('useChatAttachments: 截图接入', () => {
     m.applyPendingScreenshot()
     // base64 'QUJD' 长度 4 -> Math.floor(4 * 3 / 4) = 3
     expect(m.attachedFiles.value[0].size).toBe(3)
+  })
+})
+
+
+describe('useChatAttachments: 文档附件内容接线(inc-164)', () => {
+  it('文本附件经 File.text() 接线 content', async () => {
+    const m = setup()
+    await m.processFiles([makeFile('doc.md', 'text/markdown', undefined, '# hello')])
+    expect(m.attachedFiles.value).toHaveLength(1)
+    expect(m.attachedFiles.value[0].type).toBe('document')
+    expect(m.attachedFiles.value[0].content).toBe('# hello')
+    expect(ui.warnings).toEqual([])
+  })
+
+  it('文本附件超 50,000 字符上限截断并带标记', async () => {
+    const m = setup()
+    const big = 'x'.repeat(50001)
+    await m.processFiles([makeFile('big.txt', 'text/plain', undefined, big)])
+    const [doc] = m.attachedFiles.value
+    const marker = '\n\n【内容已截断:原文 50001 字符,注入上限 50000 字符】'
+    expect(doc.content).toBe('x'.repeat(50000) + marker)
+    expect(doc.content).toContain('内容已截断')
+    expect(doc.content).toContain('原文 50001 字符')
+  })
+
+  it('文本附件读取失败显式警告且不进列表', async () => {
+    const m = setup()
+    const bad = makeFile('bad.txt', 'text/plain')
+    Object.defineProperty(bad, 'text', { value: async () => { throw new Error('read error') } })
+    await m.processFiles([bad])
+    expect(m.attachedFiles.value).toHaveLength(0)
+    expect(ui.warnings).toEqual(['读取「bad.txt」失败,请重试'])
+  })
+
+  it('office/pdf/.ico 显式拒绝不进列表(不再产生静默丢内容的假附件)', async () => {
+    const m = setup()
+    await m.processFiles([
+      makeFile('report.pdf', 'application/pdf'),
+      makeFile('sheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+      makeFile('doc.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+      makeFile('legacy.doc', 'application/msword'),
+      makeFile('legacy.xls', 'application/vnd.ms-excel'),
+      makeFile('icon.ico', 'image/x-icon'),
+    ])
+    expect(m.attachedFiles.value).toHaveLength(0)
+    expect(ui.warnings).toHaveLength(6)
+    expect(ui.warnings[0]).toContain('「report.pdf」')
+    expect(ui.warnings[0]).toContain('暂不支持内容解析')
+    expect(ui.warnings[0]).toContain('附件不会进入模型上下文')
+    expect(ui.warnings[5]).toContain('「icon.ico」')
+  })
+
+  it('图片附件仍走 base64 且不受文本接线影响', async () => {
+    const m = setup()
+    await m.processFiles([makeFile('a.png', 'image/png')])
+    const [img] = m.attachedFiles.value
+    expect(img.type).toBe('image')
+    expect(img.base64).toBe('QUJD')
+    expect(img.url).toBe(DATA_URL)
+    expect(img.content).toBeUndefined()
   })
 })
