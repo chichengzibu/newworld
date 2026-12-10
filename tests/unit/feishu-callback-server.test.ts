@@ -611,8 +611,15 @@ describe('事件接收 —— 映射、幂等与注入', () => {
     await startHarness({
       config: { encryptKey: ENCRYPT_KEY, verificationToken: VERIFICATION_TOKEN },
     })
-    // iv16 + 32 字节随机密文:块对齐但填充几乎必然非法 → invalid-ciphertext
-    const garbage = randomBytes(48).toString('base64')
+    // 确定性无效填充:随机 IV 对 0x00 结尾的 32 字节「明文」做 AES-CBC 加密(关自动填充),
+    // 服务端严格 pkcs7Unpad 必判 invalid-ciphertext;旧版用随机密文依赖填充「几乎必然」非法,
+    // 约 1/256 概率意外合法填充会走 INVALID_PLAINTEXT 路径,造成概率性测试失败(inc-188 全量复跑暴露)。
+    const decryptKey = createHash('sha256').update(ENCRYPT_KEY, 'utf8').digest()
+    const iv = randomBytes(16)
+    const badPlain = Buffer.concat([randomBytes(31), Buffer.from([0x00])])
+    const padOffCipher = createCipheriv('aes-256-cbc', decryptKey, iv)
+    padOffCipher.setAutoPadding(false)
+    const garbage = Buffer.concat([iv, padOffCipher.update(badPlain), padOffCipher.final()]).toString('base64')
     const rawBody = JSON.stringify({ encrypt: garbage })
     const signature = signForTest('1700000000', 'nonce-abc', ENCRYPT_KEY, rawBody)
     const res = await request({
