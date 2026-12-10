@@ -1471,9 +1471,11 @@ export interface NWElectronAPI {
     onNavigated: (cb: (info: { url: string; title: string }) => void) => () => void
   }
 
-  // ========== 全局快捷键事件(inc-142: 托盘「新建会话」+ Ctrl+Alt+N 默认加速键) ==========
+  // ========== 全局快捷键(inc-142 事件: 托盘「新建会话」+ Ctrl+Alt+N;inc-157 配置读写 get/set) ==========
   shortcut: {
     onNewConversation: (callback: () => void) => () => void
+    get: () => Promise<{ success: boolean; data?: { toggle?: string }; error?: string }>
+    set: (key: string, accelerator: string) => Promise<{ success: boolean; error?: string }>
   }
 
   // ========== 渐进迁移兜底: 其余 11 个命名空间(permissions/execution/openclaw/agent/d5/channelConfig/llmConfig/webcontainer/nova/schedule/command) ==========

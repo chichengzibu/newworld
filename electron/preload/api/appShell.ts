@@ -62,4 +62,8 @@ export const shortcut = {
       ipcRenderer.on(IpcChannels.SHORTCUT_NEW_CONVERSATION, handler);
       return () => ipcRenderer.removeListener(IpcChannels.SHORTCUT_NEW_CONVERSATION, handler);
     },
+    // inc-157: 设置页「全局唤起快捷键」读写(此前 useShortcutConfig 调用的 get/set 不在本
+    // 命名空间,UI 静默失效;主进程桥接见 electron/ipc/shortcut.ts)
+    get: () => ipcRenderer.invoke(IpcChannels.SHORTCUT_GET),
+    set: (key: string, accelerator: string) => ipcRenderer.invoke(IpcChannels.SHORTCUT_SET, key, accelerator),
 };

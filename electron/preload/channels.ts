@@ -453,6 +453,10 @@ export const IpcChannels = {
   // ========== 全局快捷键事件(inc-142: 托盘「新建会话」与 Ctrl+Alt+N 默认加速键,此前渲染端无消费者,零效果) ==========
   SHORTCUT_NEW_CONVERSATION: 'shortcut:newConversation',
 
+  // ========== 全局快捷键配置(inc-157: 设置页「全局唤起快捷键」读写,接线 useShortcutConfig 的 shortcut.get/set 调用,桥接主进程 GlobalShortcut) ==========
+  SHORTCUT_GET: 'shortcut:get',
+  SHORTCUT_SET: 'shortcut:set',
+
   // ========== 开发者工具事件(inc-143: 命令palette「打开开发者工具」发送端;主进程 main.ts 经 ipcMain.on('open-devtools') 监听,此前渲染端无发送方,监听为零效果) ==========
   OPEN_DEVTOOLS: 'open-devtools'
 } as const;

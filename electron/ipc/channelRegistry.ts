@@ -22,7 +22,8 @@
  *     skills(31)(inc-135),
  *     mcp(20)(inc-136),
  *     chat(18)(inc-137),
- *     browser(6)(inc-138);其余域按此模式继续增量迁移。
+ *     browser(6)(inc-138),
+ *     shortcut(2)(inc-157);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -3048,3 +3049,42 @@ type BrowserSchemaKeysMatchChannelKeys = [keyof BrowserChannelSchemas] extends [
   : false
 const browserSchemaKeysMatchChannelKeys: BrowserSchemaKeysMatchChannelKeys = true
 void browserSchemaKeysMatchChannelKeys
+
+/** shortcut 域通道清单:全局快捷键配置(electron/ipc/shortcut.ts 承载,inc-157);
+ *  设置页「全局唤起快捷键」条目经此读写,桥接主进程 GlobalShortcut 的
+ *  getShortcutConfig/updateShortcut(此前渲染端 useShortcutConfig 调用的
+ *  shortcut.get/set 从未接线,UI 静默失效,inc-143 调用点守卫冻结清单入账)。
+ *  shortcut:newConversation 是 main→渲染端事件推送(GlobalShortcut.registerNewConversation
+ *  经 webContents.send 发送,preload shortcut.onNewConversation 订阅),不遵循 :on*
+ *  约定,守卫以 eventChannels 显式排除,不属本清单。 */
+export const shortcutChannels = {
+  get: 'shortcut:get',
+  set: 'shortcut:set',
+} as const
+
+export type ShortcutChannelKey = keyof typeof shortcutChannels
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * get 的 data 是 { toggle } —— 渲染端契约键,映射主进程配置键
+ * shortcuts.toggleWindow(同一档:全局唤起/隐藏主窗口);set 的请求是
+ * (key, accelerator) 二元参数,handler 白名单只收 'toggle' 并做加速键
+ * 基础校验(非空字符串、长度上限),映射 updateShortcut('toggleWindow', 新值);
+ * 成功响应无 data(void),失败携带 error 字符串。
+ */
+export interface ShortcutChannelSchemas {
+  get: {
+    request: never
+    response: { toggle: string }
+  }
+  set: {
+    request: { key: 'toggle'; accelerator: string }
+    response: void
+  }
+}
+
+type ShortcutSchemaKeysMatchChannelKeys = [keyof ShortcutChannelSchemas] extends [ShortcutChannelKey]
+  ? ([ShortcutChannelKey] extends [keyof ShortcutChannelSchemas] ? true : false)
+  : false
+const shortcutSchemaKeysMatchChannelKeys: ShortcutSchemaKeysMatchChannelKeys = true
+void shortcutSchemaKeysMatchChannelKeys

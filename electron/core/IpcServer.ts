@@ -29,6 +29,7 @@ import { EventBus } from '../runtime/bridge/EventBus';
 import { registerDialogAndBackupIpc } from '../ipc/dialog-backup';
 import { registerWindowIpc } from '../ipc/window';
 import { registerAppConfigIpc } from '../ipc/app-config';
+import { registerShortcutIpc } from '../ipc/shortcut';
 import { registerSkillsIpc } from '../ipc/skills';
 import { registerSandboxIpc } from '../ipc/sandbox';
 import { registerInsightIpc } from '../ipc/insight';
@@ -201,6 +202,9 @@ export class IpcServer {
 
     // ========== 应用信息 + 通用配置（已拆到 electron/ipc/app-config.ts）==========
     registerAppConfigIpc(this.ipcContext());
+
+    // ========== 全局快捷键配置（inc-157，已拆到 electron/ipc/shortcut.ts）==========
+    registerShortcutIpc(this.ipcContext());
 
     // ========== 连接器配置（日历订阅源，已拆到 electron/ipc/connector-config.ts） ==========
     registerConnectorConfigIpc(this.ipcContext());

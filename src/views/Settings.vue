@@ -327,7 +327,7 @@
               <div class="setting-row">
                 <div>
                   <div class="setting-label">{{ t('settings.globalShortcut') }}</div>
-                  <div class="setting-desc">Ctrl+Alt+P</div>
+                  <div class="setting-desc">{{ shortcutConfig.toggle }}</div>
                 </div>
                 <div class="shortcut-actions">
                   <ShortcutRecorder

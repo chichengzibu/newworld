@@ -11,9 +11,10 @@
  *   · CommandPalette 的 window.openDevTools(本批修复:preload window 补 openDevTools 发送端)
  *   · FeedbackModal 的 taskLog.crashCount(本批修复:陈旧命名空间,真实面是 task.crashCount)
  *   · useShortcutConfig 的 shortcut.get/set(UI+composable+单测照着一个从未接线的 API 建,
- *     Settings.test.ts 以 mock 给了假信心;完整接线涉及新增 IPC 通道与 registry 域,待决策)
- * 前两处已修复;第三处以冻结清单入账。清单双向如实:条目一旦可解析(调用点修复或
- * 方法补齐),守卫同样报错——不允许静默过期(与事件面守卫同一纪律)。
+ *     Settings.test.ts 以 mock 给了假信心;完整接线涉及新增 IPC 通道与 registry 域)
+ * 三处均已修复(第三处 inc-157:preload shortcut 命名空间补 get/set,新增
+ * electron/ipc/shortcut.ts 域桥接主进程 GlobalShortcut)。清单双向如实:条目一旦可解析
+ * (调用点修复或方法补齐),守卫同样报错——不允许静默过期(与事件面守卫同一纪律)。
  *
  * 扫描口径:
  *   · preload 面:electron/preload/api/*.ts 导出对象字面量 + preload.ts 暴露清单交叉核对
@@ -30,8 +31,10 @@ const root = resolve(__dirname, '../..')
 const apiDir = join(root, 'electron', 'preload', 'api')
 const srcDir = join(root, 'src')
 
-/** 冻结清单:已知陈旧调用点(ns.method),待决策(完整接线 / config 部分修复 / 移除 UI 集群)。修复任一处必须同步移除对应条目。 */
-const KNOWN_STALE_CALL_SITES = ['shortcut.get', 'shortcut.set']
+/** 冻结清单:已知陈旧调用点(ns.method),待决策(完整接线 / config 部分修复 / 移除 UI 集群)。修复任一处必须同步移除对应条目。
+ *  (shortcut.get / shortcut.set 曾在此列:inc-157 完整接线——preload shortcut 命名空间补
+ *   get/set + 新增 electron/ipc/shortcut.ts 域桥接主进程 GlobalShortcut,缺口消失,按双向如实纪律从清单移除) */
+const KNOWN_STALE_CALL_SITES: string[] = []
 
 function parseTs(name: string, text: string): ts.SourceFile {
   return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
