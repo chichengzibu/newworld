@@ -19,7 +19,6 @@ import { SETTINGS_LINKS } from '@/components/layout/nav-config';
 import { useModelsStore } from '@/stores/models';
 import ImManagement from '@/views/ImManagement.vue';
 import Permissions from '@/views/Permissions.vue';
-import RemoteControl from '@/views/RemoteControl.vue';
 import ImAccounts from '@/views/ImAccounts.vue';
 
 export interface UseSettingsNavigationOptions {
@@ -51,7 +50,6 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
   const CONFIG_PAGE_COMPONENTS: Record<string, ReturnType<typeof markRaw>> = {
     '/im-management': markRaw(ImManagement),
     '/permissions': markRaw(Permissions),
-    '/remote-control': markRaw(RemoteControl),
     '/settings/im-accounts': markRaw(ImAccounts),
   };
 

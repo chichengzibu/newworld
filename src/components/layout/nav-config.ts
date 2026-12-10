@@ -11,7 +11,7 @@
  *
  *   1. 工作对象  PRIMARY_NAV   → rail 常驻（对话 / 技能 / 定时任务）
  *   2. 输入能力  INPUT_TOOLS   → ChatInput 工具条（搜索 / 语音）
- *   3. 配置容器  SETTINGS_*    → 设置页内的配置导航（模型 / IM / 权限 / 远程 / 账号）
+ *   3. 配置容器  SETTINGS_*    → 设置页内的配置导航（模型 / IM / 权限 / 账号）
  *   4. 内容浏览  MORE_GROUPS   → 「更多」面板（私有技能仓库）
  *
  * 命令面板 Ctrl+K 仍是全量兜底。设置入口留在 rail 底部（a.nav-icon），
@@ -23,7 +23,7 @@
 import type { Component } from 'vue'
 import {
   ChatDotRound, Box, Calendar, ChatLineRound,
-  Search, Microphone, Connection,
+  Search, Microphone,
   Goods, Lock, User,
 } from '@element-plus/icons-vue'
 
@@ -59,7 +59,6 @@ export const PRODUCTION_ROUTES = [
   '/im-management',
   '/search',
   '/voice',
-  '/remote-control',
   '/clawhub',
   '/permissions',
   '/settings/im-accounts',
@@ -92,7 +91,6 @@ export const INPUT_TOOLS: NavLinkItem[] = [
 export const SETTINGS_LINKS: NavLinkItem[] = [
   { path: '/im-management', titleKey: 'nav.imManagement', descKey: 'nav.descImManagement', icon: ChatLineRound },
   { path: '/permissions', titleKey: 'nav.permissions', descKey: 'nav.descPermissions', icon: Lock },
-  { path: '/remote-control', titleKey: 'nav.remoteControl', descKey: 'nav.descRemoteControl', icon: Connection },
   { path: '/settings/im-accounts', titleKey: 'nav.imAccounts', descKey: 'nav.descImAccounts', icon: User },
 ]
 

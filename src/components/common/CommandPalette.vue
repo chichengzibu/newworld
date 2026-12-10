@@ -209,11 +209,6 @@ const navigationCommands = computed<CommandItem[]>(() => {
       action: () => router.push('/voice'),
     },
     {
-      id: 'nav-remote-control', kind: 'nav', title: '远程控制', subtitle: '通过 IM 远程下发指令', icon: 'Connection',
-      keywords: ['remote', '远程', '控制'],
-      action: () => router.push('/remote-control'),
-    },
-    {
       id: 'nav-im-accounts', kind: 'nav', title: 'IM 账号', subtitle: 'IM 平台账号绑定', icon: 'User',
       keywords: ['im accounts', '账号', '绑定'],
       action: () => router.push('/settings/im-accounts'),

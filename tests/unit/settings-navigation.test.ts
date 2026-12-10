@@ -32,14 +32,12 @@ vi.mock('@/components/layout/nav-config', () => ({
   SETTINGS_LINKS: [
     { path: '/im-management' },
     { path: '/permissions' },
-    { path: '/remote-control' },
     { path: '/settings/im-accounts' },
   ],
 }))
 
 vi.mock('@/views/ImManagement.vue', () => ({ default: { name: 'ImManagementStub' } }))
 vi.mock('@/views/Permissions.vue', () => ({ default: { name: 'PermissionsStub' } }))
-vi.mock('@/views/RemoteControl.vue', () => ({ default: { name: 'RemoteControlStub' } }))
 vi.mock('@/views/ImAccounts.vue', () => ({ default: { name: 'ImAccountsStub' } }))
 
 import ImManagementStub from '@/views/ImManagement.vue'
@@ -100,14 +98,14 @@ describe('useSettingsNavigation - 内嵌面板映射', () => {
 describe('useSettingsNavigation - selectConfig', () => {
   it('切换 activeTab 并 router.replace 保持深链', () => {
     const { selectConfig, activeTab } = setup({ routePath: '/settings' })
-    selectConfig('/remote-control')
-    expect(activeTab.value).toBe('/remote-control')
-    expect(holder.router.replace).toHaveBeenCalledWith('/remote-control')
+    selectConfig('/im-management')
+    expect(activeTab.value).toBe('/im-management')
+    expect(holder.router.replace).toHaveBeenCalledWith('/im-management')
   })
 
   it('route.path 已一致时不重复 replace', () => {
-    const { selectConfig } = setup({ routePath: '/remote-control' })
-    selectConfig('/remote-control')
+    const { selectConfig } = setup({ routePath: '/im-management' })
+    selectConfig('/im-management')
     expect(holder.router.replace).not.toHaveBeenCalled()
   })
 
@@ -132,13 +130,13 @@ describe('useSettingsNavigation - 路由同步 watch', () => {
     await nextTick()
     expect(activeTab.value).toBe('basic')
 
-    holder.route.path = '/remote-control'
+    holder.route.path = '/im-management'
     await nextTick()
-    expect(activeTab.value).toBe('/remote-control')
+    expect(activeTab.value).toBe('/im-management')
 
     holder.route.path = '/other'
     await nextTick()
-    expect(activeTab.value).toBe('/remote-control')
+    expect(activeTab.value).toBe('/im-management')
   })
 })
 

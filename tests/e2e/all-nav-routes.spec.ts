@@ -12,10 +12,10 @@ import {
  *   1. 工作对象  rail 常驻        /chat /skills /schedule  (+ 底部 /settings)
  *   2. 输入能力  ChatInput 工具条  /search /voice
  *   3. 配置容器  Settings 配置中心 /models /im-management /permissions
- *                                 /remote-control /settings/im-accounts
+ *                                 /settings/im-accounts
  *   4. 内容浏览  「更多」面板      /clawhub（模型对比/帮助中心 v4.9 已下线）
  *
- * 四层加起来恰好覆盖 12 个生产路由。清单与 nav-config.ts 的一致性由
+ * 四层加起来恰好覆盖 11 个生产路由。清单与 nav-config.ts 的一致性由
  * tests/unit/nav-ia.test.ts 锁定,这里验证真实 Electron 里的四层行为。
  */
 const RAIL_ROUTES = [
@@ -25,7 +25,7 @@ const RAIL_ROUTES = [
 const INPUT_TOOL_ROUTES = ['/search', '/voice'] as const
 
 const CONFIG_CENTER_ROUTES = [
-  '/im-management', '/permissions', '/remote-control', '/settings/im-accounts',
+  '/im-management', '/permissions', '/settings/im-accounts',
 ] as const
 /** 模型管理是设置页内建 tab，不在配置中心重复列出 */
 const SETTINGS_EMBEDDED_ROUTES = ['/models'] as const
@@ -92,7 +92,7 @@ test.describe('Navigation IA (v4.7 four-layer)', () => {
     await window.waitForURL(/#\/voice/, { timeout: 10_000 })
   })
 
-  test('Settings 配置中心 4 个入口，模型管理只在内嵌 tab（不重复）', async ({ window }) => {
+  test('Settings 配置中心 3 个入口，模型管理只在内嵌 tab（不重复）', async ({ window }) => {
     await gotoRoute(window, '/settings')
     const configNav = window.locator('[data-testid="settings-config-nav"]')
     await expect(configNav).toBeVisible({ timeout: 8_000 })
@@ -108,7 +108,7 @@ test.describe('Navigation IA (v4.7 four-layer)', () => {
     await expect(window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")')).toHaveCount(1)
   })
 
-  test('全部 12 个生产路由按四层真实路径可达，且无 JS 错误', async ({ window }) => {
+  test('全部 11 个生产路由按四层真实路径可达，且无 JS 错误', async ({ window }) => {
     test.setTimeout(180_000)
     const errors: string[] = []
     window.on('console', (msg) => {

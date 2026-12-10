@@ -56,7 +56,7 @@ describe('侧栏信息架构契约 (v4.7)', () => {
     expect(PRIMARY_NAV.map((i) => i.path)).toEqual(['/chat', '/skills', '/schedule'])
     expect(PRIMARY_DIVIDER_AFTER).toBe(1)
     // 配置类页面不得再占一级导航
-    const configPaths = ['/models', '/im-management', '/permissions', '/remote-control']
+    const configPaths = ['/models', '/im-management', '/permissions']
     for (const p of configPaths) {
       expect(PRIMARY_NAV.map((i) => i.path), `${p} 是配置页,不应在 rail 上`).not.toContain(p)
     }
@@ -65,7 +65,7 @@ describe('侧栏信息架构契约 (v4.7)', () => {
   it('四层各司其职，且不含已下线的路由', () => {
     expect(INPUT_TOOLS.map((i) => i.path)).toEqual(['/search', '/voice'])
     expect(SETTINGS_LINKS.map((i) => i.path)).toEqual([
-      '/im-management', '/permissions', '/remote-control', '/settings/im-accounts',
+      '/im-management', '/permissions', '/settings/im-accounts',
     ])
     // 模型管理是设置页内建 tab，不得在配置中心重复列出（否则左侧出现两个「模型管理」）
     expect(SETTINGS_EMBEDDED_PATHS).toEqual(['/models'])
@@ -74,7 +74,8 @@ describe('侧栏信息架构契约 (v4.7)', () => {
     expect(MORE_GROUPS).toHaveLength(1)
 
     // v4.9：模型对比 / 帮助中心已按用户要求下线，不得回潮
-    const retired = ['/dashboard', '/tasks', '/plugin-market', '/settings/llm-config', '/model-compare', '/help']
+    // inc-173：远程控制剧场页已下架，真实远程控制能力由 /im-management 承载，不得回潮
+    const retired = ['/dashboard', '/tasks', '/plugin-market', '/settings/llm-config', '/model-compare', '/help', '/remote-control']
     for (const p of retired) {
       expect(ALL_NAV_PATHS, `${p} 已下线,不应再出现在导航里`).not.toContain(p)
     }
@@ -82,7 +83,7 @@ describe('侧栏信息架构契约 (v4.7)', () => {
 
   it('「更多」不再混装输入能力与配置管理', () => {
     const morePaths = new Set(MORE_ITEMS.map((i) => i.path))
-    for (const p of ['/search', '/voice', '/models', '/permissions', '/remote-control', '/settings/im-accounts']) {
+    for (const p of ['/search', '/voice', '/models', '/permissions', '/settings/im-accounts']) {
       expect(morePaths.has(p), `${p} 不该留在杂物抽屉里`).toBe(false)
     }
   })
@@ -98,10 +99,10 @@ describe('侧栏信息架构契约 (v4.7)', () => {
     expect([...PRODUCTION_ROUTES].sort()).toEqual(fromRouter)
   })
 
-  it('设置容器路径存在且所有配置入口都归位（配置中心 4 + 内嵌 tab 1）', () => {
+  it('设置容器路径存在且所有配置入口都归位（配置中心 3 + 内嵌 tab 1）', () => {
     expect(SETTINGS_PATH).toBe('/settings')
     expect(ALL_NAV_PATHS).toContain(SETTINGS_PATH)
-    expect(SETTINGS_LINKS).toHaveLength(4)
+    expect(SETTINGS_LINKS).toHaveLength(3)
     expect(SETTINGS_EMBEDDED_PATHS).toEqual(['/models'])
     for (const g of MORE_GROUPS) {
       expect(g.items.length, `分组 ${g.key} 不能为空`).toBeGreaterThan(0)

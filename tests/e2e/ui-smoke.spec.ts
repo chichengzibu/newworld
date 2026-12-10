@@ -48,7 +48,7 @@ test.describe('UI interaction smoke test', () => {
     }
 
     // 配置页不得再平铺在 rail 上
-    for (const p of ['#/models', '#/im-management', '#/permissions', '#/remote-control']) {
+    for (const p of ['#/models', '#/im-management', '#/permissions']) {
       await expect(window.locator(`nav.sidenav a.nav-icon[href$="${p}"]`), `${p} 不该在 rail`).toHaveCount(0)
     }
 

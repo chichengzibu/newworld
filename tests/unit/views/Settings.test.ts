@@ -12,7 +12,6 @@ const testRouter = createRouter({
     { path: '/settings', component: { template: '<div />' } },
     { path: '/im-management', component: { template: '<div />' } },
     { path: '/permissions', component: { template: '<div />' } },
-    { path: '/remote-control', component: { template: '<div />' } },
     { path: '/settings/im-accounts', component: { template: '<div />' } },
     { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
   ],
