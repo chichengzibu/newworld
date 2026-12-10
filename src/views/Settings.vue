@@ -565,6 +565,12 @@
             <div class="section-header">
               <span class="mcp-count">{{ mcpServers.length }} 个已配置</span>
               <div class="mcp-header-actions">
+                <el-button size="small" text :loading="mcpControlPending.all === true" @click="handleStartAllEnabled">
+                  全部启动
+                </el-button>
+                <el-button size="small" text type="warning" :loading="mcpControlPending.all === true" @click="handleStopAll">
+                  全部停止
+                </el-button>
                 <el-tooltip content="刷新配置与运行态" placement="top">
                   <el-button text circle @click="loadMcpServers()">
                     <el-icon><Refresh /></el-icon>
@@ -587,9 +593,12 @@
                 :key="server.name"
                 :server="server"
                 :status="mcpStatusByName[server.name]"
+                :control-busy="mcpControlPending[server.name] === true"
                 @edit="openEditDialog(server)"
                 @delete="handleDeleteServer(server.name)"
                 @test="handleTestServer(server.name)"
+                @start="handleStartServer(server)"
+                @stop="handleStopServer(server.name)"
               />
             </div>
           </div>
@@ -1375,18 +1384,24 @@ const {
   embeddingProbeDetail,
 } = useEmbeddingConfig({ t });
 
-// MCP server 管理簇(useMcpServers):列表加载 / 新增-编辑对话框 / 保存 / 删除确认门 / 连接测试 / 运行态映射(inc-172)
+// MCP server 管理簇(useMcpServers):列表加载 / 新增-编辑对话框 / 保存 / 删除确认门 / 连接测试 /
+// 运行态映射(inc-172) / 运行时控制(inc-174)
 const {
   mcpServers,
   mcpStatusByName,
   mcpDialogVisible,
   editingServer,
+  mcpControlPending,
   loadMcpServers,
   openAddDialog,
   openEditDialog,
   handleSaveMcp,
   handleDeleteServer,
   handleTestServer,
+  handleStartServer,
+  handleStopServer,
+  handleStartAllEnabled,
+  handleStopAll,
 } = useMcpServers();
 // 设置导航簇(useSettingsNavigation):activeTab/侧栏 navTabs/配置中心内嵌面板映射/
 // 路由同步与焦点切换 —— 模板绑定名不变;mcpServers 经参数注入同一实例

@@ -66,6 +66,27 @@
         <el-button size="small" @click="handleTest">
           测试连接
         </el-button>
+        <el-button
+          v-if="controlState === 'start'"
+          size="small"
+          :disabled="controlBusy"
+          @click="handleStart"
+        >
+          启动
+        </el-button>
+        <el-button
+          v-else-if="controlState === 'stop'"
+          size="small"
+          type="warning"
+          text
+          :disabled="controlBusy"
+          @click="handleStop"
+        >
+          停止
+        </el-button>
+        <el-button v-else-if="controlState === 'busy'" size="small" text disabled>
+          {{ controlLabel }}
+        </el-button>
         <el-button size="small" @click="handleEdit">
           编辑
         </el-button>
@@ -101,6 +122,8 @@ const props = defineProps<{
   server: McpServer;
   /** 运行态(inc-172);无运行实例或加载失败时为 undefined/null,卡片不呈现运行态 */
   status?: McpServerRuntimeStatus | null;
+  /** 运行时控制忙碌(inc-174);忙碌期间启动/停止按钮禁用 */
+  controlBusy?: boolean;
 }>();
 
 const argsDisplay = computed<string>(() => {
@@ -157,10 +180,33 @@ const truncatedLastError = computed<string>(() => {
   return e.length <= 80 ? e : e.substring(0, 80) + '...';
 });
 
+/** 运行时控制按钮态(inc-174):仅就绪呈「停止」、仅已停止/崩溃呈「启动」、
+ *  启动中/停止中呈禁用态忙碌按钮;运行态未知(无 status 或未知状态值)不呈控制入口
+ *  (如实,不臆造——与运行态标签的防御口径一致) */
+const controlState = computed<'start' | 'stop' | 'busy' | 'none'>(() => {
+  const state = props.status?.state;
+  if (!state) return 'none';
+  if (state === 'ready') return 'stop';
+  if (state === 'stopped' || state === 'crashed') return 'start';
+  if (state === 'starting' || state === 'stopping') return 'busy';
+  return 'none';
+});
+
+const controlLabel = computed<string>(() => {
+  if (controlState.value === 'start') return '启动';
+  if (controlState.value === 'stop') return '停止';
+  const state = props.status?.state;
+  if (state === 'starting') return '启动中';
+  if (state === 'stopping') return '停止中';
+  return '';
+});
+
 const emit = defineEmits<{
   edit: [];
   delete: [];
   test: [];
+  start: [];
+  stop: [];
 }>();
 
 function truncateCommand(command: string): string {
@@ -178,6 +224,14 @@ function handleDelete(): void {
 
 function handleTest(): void {
   emit('test');
+}
+
+function handleStart(): void {
+  emit('start');
+}
+
+function handleStop(): void {
+  emit('stop');
 }
 </script>
 

@@ -4,7 +4,9 @@
  * 无 status → 不呈现任何运行态 UI(配置照常);ready → 运行中标签 + 工具数;
  * crashed + lastError → 崩溃标签 + 错误行截断呈现且 title 含全文;
  * 未知状态值 → 原样呈现不崩溃(防御);status null → 与缺失同口径。
- * el-icon 替身同 GitCredentialPanel 测试口径。
+ * 运行时控制(inc-174):按运行态呈启动/停止/忙碌按钮,未知态不呈入口,controlBusy 禁用。
+ * el-icon 替身同 GitCredentialPanel 测试口径;el-button 替身带 Boolean 化 disabled/loading
+ * (保留真实禁用语义,inc-174 控制按钮测试面)。
  */
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
@@ -32,6 +34,13 @@ function statusOf(over: Partial<McpServerRuntimeStatus> = {}): McpServerRuntimeS
 
 const stubs = {
   'el-icon': { template: '<i><slot /></i>' },
+  // el-card 替身:渲染默认插槽与 footer 插槽——单测环境无法解析真实 el-card,
+  // footer 插槽内容会被整体丢弃,按钮不可测(inc-174)
+  'el-card': { template: '<div class="el-card-stub"><slot /><slot name="footer" /></div>' },
+  'el-button': {
+    props: { disabled: { type: Boolean, default: false }, loading: { type: Boolean, default: false } },
+    template: '<button :disabled="disabled || loading" @click="$emit(\'click\')"><slot /></button>',
+  },
 }
 
 function mountCard(props: Record<string, unknown>) {
@@ -81,5 +90,56 @@ describe('McpServerCard - 运行态呈现(inc-172)', () => {
     const wrapper = mountCard({ server: SERVER, status: null })
     expect(wrapper.text()).not.toContain('运行中')
     expect(wrapper.text()).not.toContain('工具:')
+  })
+})
+
+describe('McpServerCard - 运行时控制(inc-174)', () => {
+  function findButton(wrapper: ReturnType<typeof mountCard>, label: string) {
+    return wrapper.findAll('button').find((b) => b.text().trim() === label)
+  }
+
+  it('status ready → 呈「停止」不呈「启动」,点击 emit stop', async () => {
+    const wrapper = mountCard({ server: SERVER, status: statusOf({ state: 'ready' }) })
+    expect(findButton(wrapper, '停止')?.exists()).toBe(true)
+    expect(findButton(wrapper, '启动')).toBeUndefined()
+    await findButton(wrapper, '停止')!.trigger('click')
+    expect(wrapper.emitted('stop')).toBeTruthy()
+    expect(wrapper.emitted('start')).toBeFalsy()
+  })
+
+  it('status crashed → 呈「启动」不呈「停止」,点击 emit start', async () => {
+    const wrapper = mountCard({ server: SERVER, status: statusOf({ state: 'crashed' }) })
+    expect(findButton(wrapper, '启动')?.exists()).toBe(true)
+    expect(findButton(wrapper, '停止')).toBeUndefined()
+    await findButton(wrapper, '启动')!.trigger('click')
+    expect(wrapper.emitted('start')).toBeTruthy()
+  })
+
+  it('status stopped → 呈「启动」', () => {
+    const wrapper = mountCard({ server: SERVER, status: statusOf({ state: 'stopped' }) })
+    expect(findButton(wrapper, '启动')?.exists()).toBe(true)
+  })
+
+  it('status starting/stopping → 呈禁用态忙碌按钮(启动中/停止中)', () => {
+    const w1 = mountCard({ server: SERVER, status: statusOf({ state: 'starting' }) })
+    const busy1 = findButton(w1, '启动中')
+    expect(busy1?.exists()).toBe(true)
+    expect(busy1?.attributes('disabled')).toBeDefined()
+    const w2 = mountCard({ server: SERVER, status: statusOf({ state: 'stopping' }) })
+    expect(findButton(w2, '停止中')?.exists()).toBe(true)
+  })
+
+  it('无 status / 未知状态值 → 不呈控制入口(如实,不臆造)', () => {
+    const wNone = mountCard({ server: SERVER })
+    expect(findButton(wNone, '启动')).toBeUndefined()
+    expect(findButton(wNone, '停止')).toBeUndefined()
+    const wWeird = mountCard({ server: SERVER, status: statusOf({ state: 'weird-state' as unknown as McpServerRuntimeStatus['state'] }) })
+    expect(findButton(wWeird, '启动')).toBeUndefined()
+    expect(findButton(wWeird, '停止')).toBeUndefined()
+  })
+
+  it('controlBusy → 启动/停止按钮禁用', () => {
+    const wrapper = mountCard({ server: SERVER, status: statusOf({ state: 'ready' }), controlBusy: true })
+    expect(findButton(wrapper, '停止')?.attributes('disabled')).toBeDefined()
   })
 })

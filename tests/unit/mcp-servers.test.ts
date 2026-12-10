@@ -3,7 +3,8 @@
  *
  * MCP server 管理簇的直接单测:列表加载与异常降级 / 新增-编辑对话框状态 /
  * 保存新增与更新双路径(含失败与异常提示) / 删除确认门(确认与取消静默) /
- * 连接测试三态 / 运行态加载(inc-172:mcp:list-servers 零消费者收口)。
+ * 连接测试三态 / 运行态加载(inc-172:mcp:list-servers 零消费者收口) /
+ * 运行时控制(inc-174:mcp:start-server/stop-server/start-all-enabled/stop-all 零消费者收口)。
  * electronAPI.mcp 全替身,ElMessage/ElMessageBox 深路径桩。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -11,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 const ui = vi.hoisted(() => ({
   success: [] as string[],
   errors: [] as string[],
+  warnings: [] as string[],
   confirmMode: 'ok' as 'ok' | 'cancel',
 }))
 
@@ -18,6 +20,7 @@ vi.mock('element-plus/es/components/message/index', () => ({
   ElMessage: {
     success: (m: string) => { ui.success.push(String(m)) },
     error: (m: string) => { ui.errors.push(String(m)) },
+    warning: (m: string) => { ui.warnings.push(String(m)) },
   },
 }))
 
@@ -36,6 +39,10 @@ const mcpApi = vi.hoisted(() => ({
   remove: vi.fn(),
   test: vi.fn(),
   listServers: vi.fn(),
+  startServer: vi.fn(),
+  stopServer: vi.fn(),
+  startAllEnabled: vi.fn(),
+  stopAll: vi.fn(),
 }))
 
 import { useMcpServers } from '../../src/composables/useMcpServers'
@@ -47,6 +54,7 @@ function setup() {
 beforeEach(() => {
   ui.success = []
   ui.errors = []
+  ui.warnings = []
   ui.confirmMode = 'ok'
   for (const fn of Object.values(mcpApi)) fn.mockReset()
   ;(globalThis as any).window = (globalThis as any).window || {}
@@ -263,5 +271,106 @@ describe('useMcpServers: 运行态加载(inc-172)', () => {
     await m.loadMcpServers()
     expect(m.mcpServers.value).toHaveLength(0)
     expect(m.mcpStatusByName.value.alpha?.state).toBe('ready')
+  })
+})
+
+describe('useMcpServers: 运行时控制(inc-174)', () => {
+  const SERVER = { name: 'alpha', transport: 'stdio', command: 'a.exe', enabled: true }
+
+  it('handleStartServer 成功 → 以完整配置调 startServer,提示已启动并重读运行态', async () => {
+    mcpApi.startServer.mockResolvedValue({ success: true, data: { name: 'alpha', state: 'ready' } })
+    mcpApi.listServers.mockResolvedValue({ success: true, data: [] })
+    const s = setup()
+    await s.handleStartServer(SERVER)
+    expect(mcpApi.startServer).toHaveBeenCalledWith(SERVER)
+    expect(ui.success).toContain('"alpha" 已启动')
+    expect(mcpApi.listServers).toHaveBeenCalled()
+    expect(s.mcpControlPending.value.alpha).toBeUndefined()
+  })
+
+  it('handleStartServer 失败 → 提示后端错误文案,仍重读运行态', async () => {
+    mcpApi.startServer.mockResolvedValue({ success: false, error: 'spawn a.exe ENOENT' })
+    const s = setup()
+    await s.handleStartServer(SERVER)
+    expect(ui.errors.some((e) => e.includes('spawn a.exe ENOENT'))).toBe(true)
+    expect(mcpApi.listServers).toHaveBeenCalled()
+  })
+
+  it('handleStartServer 调用异常 → 提示启动失败并记日志,不上抛', async () => {
+    mcpApi.startServer.mockRejectedValue(new Error('boom'))
+    const s = setup()
+    await s.handleStartServer(SERVER)
+    expect(ui.errors).toContain('启动失败')
+    expect(mcpApi.listServers).toHaveBeenCalled()
+  })
+
+  it('handleStartServer API 缺失 → 显式提示不支持,不调用', async () => {
+    ;(globalThis as any).window.electronAPI = { mcp: {} }
+    const s = setup()
+    await s.handleStartServer(SERVER)
+    expect(ui.warnings).toHaveLength(1)
+    expect(mcpApi.startServer).not.toHaveBeenCalled()
+  })
+
+  it('handleStartServer 防重入 → 进行中忽略重复触发,完成后解除', async () => {
+    let release: (v: unknown) => void = () => {}
+    mcpApi.startServer.mockReturnValue(new Promise((r) => { release = r }))
+    const s = setup()
+    const first = s.handleStartServer(SERVER)
+    expect(s.mcpControlPending.value.alpha).toBe(true)
+    await s.handleStartServer(SERVER)
+    expect(mcpApi.startServer).toHaveBeenCalledTimes(1)
+    release({ success: true })
+    await first
+    expect(s.mcpControlPending.value.alpha).toBeUndefined()
+  })
+
+  it('handleStopServer 成功 → 调 stopServer(name),提示已停止并重读运行态', async () => {
+    mcpApi.stopServer.mockResolvedValue({ success: true })
+    const s = setup()
+    await s.handleStopServer('alpha')
+    expect(mcpApi.stopServer).toHaveBeenCalledWith('alpha')
+    expect(ui.success).toContain('"alpha" 已停止')
+    expect(mcpApi.listServers).toHaveBeenCalled()
+  })
+
+  it('handleStopServer 失败 → 提示后端错误文案', async () => {
+    mcpApi.stopServer.mockResolvedValue({ success: false, error: 'MCP Server 不存在' })
+    const s = setup()
+    await s.handleStopServer('alpha')
+    expect(ui.errors.some((e) => e.includes('MCP Server 不存在'))).toBe(true)
+  })
+
+  it('handleStartAllEnabled 成功 → 按 ready 计数如实提示', async () => {
+    mcpApi.startAllEnabled.mockResolvedValue({
+      success: true,
+      data: [
+        { name: 'alpha', state: 'ready' },
+        { name: 'beta', state: 'ready' },
+        { name: 'gamma', state: 'crashed' },
+      ],
+    })
+    const s = setup()
+    await s.handleStartAllEnabled()
+    expect(ui.success).toContain('已启动 2/3 个已启用服务')
+    expect(mcpApi.listServers).toHaveBeenCalled()
+  })
+
+  it('handleStartAllEnabled API 缺失 → 显式提示不支持', async () => {
+    ;(globalThis as any).window.electronAPI = { mcp: {} }
+    const s = setup()
+    await s.handleStartAllEnabled()
+    expect(ui.warnings).toHaveLength(1)
+    expect(mcpApi.startAllEnabled).not.toHaveBeenCalled()
+  })
+
+  it('handleStopAll 成功与失败提示', async () => {
+    mcpApi.stopAll.mockResolvedValue({ success: true })
+    const s = setup()
+    await s.handleStopAll()
+    expect(ui.success).toContain('已全部停止 MCP Server')
+    mcpApi.stopAll.mockResolvedValue({ success: false, error: 'x' })
+    await s.handleStopAll()
+    expect(ui.errors.some((e) => e.includes('x'))).toBe(true)
   })
 })

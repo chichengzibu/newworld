@@ -3,7 +3,8 @@
  *
  * 自 Settings.vue 机械抽出(代码结构整理):MCP server 列表加载 / 新增-编辑对话框 /
  * 保存(新增与更新双路径) / 删除确认门 / 连接测试 / 运行态加载(inc-172:
- * mcp:list-servers 此前零消费者)。消息文案保持原样
+ * mcp:list-servers 此前零消费者) / 运行时控制(inc-174:mcp:start-server/stop-server/
+ * start-all-enabled/stop-all 此前零消费者)。消息文案保持原样
  * (硬编码中文,与抽出源同口径);模板绑定名不变。
  */
 import { ref } from 'vue';
@@ -138,16 +139,130 @@ export function useMcpServers() {
     }
   }
 
+
+  // ========== 运行时控制(inc-174:mcp:start-server/stop-server/start-all-enabled/stop-all 此前零消费者) ==========
+  // 控制忙碌台账:key=server 名,'all' 表示全局操作。启动/停止期间按钮禁用并防重入。
+  // 配置层与运行时层分离是后端既定语义(add/update/remove 只改配置;stop 只停进程不删配置),
+  // 控制动作只触碰运行时层,不改配置;mcp:toggle(配置层启用开关)无产品端入口,维持零消费者。
+  const mcpControlPending = ref<Record<string, boolean>>({});
+
+  function setControlPending(key: string, on: boolean): void {
+    if (on) {
+      mcpControlPending.value = { ...mcpControlPending.value, [key]: true };
+    } else {
+      const next = { ...mcpControlPending.value };
+      delete next[key];
+      mcpControlPending.value = next;
+    }
+  }
+
+  /** 控制 API 缺失时显式提示不可用(inc-169 API 缺失口径),返回 false 表示不可继续 */
+  function controlApiReady(method: 'startServer' | 'stopServer' | 'startAllEnabled' | 'stopAll'): boolean {
+    const api = (window as any).electronAPI?.mcp;
+    if (typeof api?.[method] !== 'function') {
+      ElMessage.warning('当前环境不支持 MCP 运行时控制');
+      return false;
+    }
+    return true;
+  }
+
+  async function handleStartServer(server: any): Promise<void> {
+    if (!controlApiReady('startServer')) return;
+    const key = String(server?.name ?? '');
+    if (mcpControlPending.value[key]) return; // 防重入:进行中的控制未完成前忽略重复触发
+    setControlPending(key, true);
+    try {
+      const result = await (window as any).electronAPI?.mcp?.startServer(server);
+      if (result?.success) {
+        ElMessage.success(`"${key}" 已启动`);
+      } else {
+        ElMessage.error('启动失败: ' + (result?.error || '未知错误'));
+      }
+    } catch (error) {
+      console.error('启动 MCP Server 失败:', error);
+      ElMessage.error('启动失败');
+    } finally {
+      setControlPending(key, false);
+      void loadMcpServerStatus(); // 无论成败如实重读运行态(与连接测试同口径)
+    }
+  }
+
+  async function handleStopServer(name: string): Promise<void> {
+    if (!controlApiReady('stopServer')) return;
+    if (mcpControlPending.value[name]) return;
+    setControlPending(name, true);
+    try {
+      const result = await (window as any).electronAPI?.mcp?.stopServer(name);
+      if (result?.success) {
+        ElMessage.success(`"${name}" 已停止`);
+      } else {
+        ElMessage.error('停止失败: ' + (result?.error || '未知错误'));
+      }
+    } catch (error) {
+      console.error('停止 MCP Server 失败:', error);
+      ElMessage.error('停止失败');
+    } finally {
+      setControlPending(name, false);
+      void loadMcpServerStatus();
+    }
+  }
+
+  async function handleStartAllEnabled(): Promise<void> {
+    if (!controlApiReady('startAllEnabled')) return;
+    if (mcpControlPending.value.all) return;
+    setControlPending('all', true);
+    try {
+      const result = await (window as any).electronAPI?.mcp?.startAllEnabled();
+      if (result?.success && Array.isArray(result?.data)) {
+        const ready = (result.data as McpServerRuntimeStatus[]).filter((s) => s?.state === 'ready').length;
+        ElMessage.success(`已启动 ${ready}/${result.data.length} 个已启用服务`);
+      } else {
+        ElMessage.error('全部启动失败: ' + (result?.error || '未知错误'));
+      }
+    } catch (error) {
+      console.error('全部启动 MCP Server 失败:', error);
+      ElMessage.error('全部启动失败');
+    } finally {
+      setControlPending('all', false);
+      void loadMcpServerStatus();
+    }
+  }
+
+  async function handleStopAll(): Promise<void> {
+    if (!controlApiReady('stopAll')) return;
+    if (mcpControlPending.value.all) return;
+    setControlPending('all', true);
+    try {
+      const result = await (window as any).electronAPI?.mcp?.stopAll();
+      if (result?.success) {
+        ElMessage.success('已全部停止 MCP Server');
+      } else {
+        ElMessage.error('全部停止失败: ' + (result?.error || '未知错误'));
+      }
+    } catch (error) {
+      console.error('全部停止 MCP Server 失败:', error);
+      ElMessage.error('全部停止失败');
+    } finally {
+      setControlPending('all', false);
+      void loadMcpServerStatus();
+    }
+  }
+
   return {
     mcpServers,
     mcpStatusByName,
     mcpDialogVisible,
     editingServer,
+    mcpControlPending,
     loadMcpServers,
     openAddDialog,
     openEditDialog,
     handleSaveMcp,
     handleDeleteServer,
     handleTestServer,
+    handleStartServer,
+    handleStopServer,
+    handleStartAllEnabled,
+    handleStopAll,
   };
 }
