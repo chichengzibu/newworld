@@ -7,7 +7,7 @@
 
 export const IpcChannels = {
   // ========== NOVA #003-C · M2 — BootDirector handshake(第②笔, 纯追加) ==========
-  //   命名空间 nova:* 与既有 webcontainer:* / runtime:* 不冲突
+  //   命名空间 nova:* 为纯追加,与既有命名空间不冲突(inc-162 后 webcontainer:* 已随零消费者审计移除)
   //   交叉引用: nova.ts 的 nova:renderer-ready handler
   //   splash.html 在 window.electronAPI.nova 下消费 onBootEvent 真实日志流
   NOVA_RENDERER_READY: 'nova:renderer-ready',
@@ -172,7 +172,6 @@ export const IpcChannels = {
   ERROR_SUMMARY: 'error:summary',
 
   // 任务执行
-  TASK_EXECUTE: 'task:execute',
   TASK_CANCEL: 'task:cancel',
   TASK_TOOLS_GET: 'task:toolsGet',
   TASK_GATEWAY_CHECK: 'task:gatewayCheck',
@@ -223,10 +222,6 @@ export const IpcChannels = {
 
   // OpenClaw 核心执行引擎
   OPENCLAW_EXECUTE: 'openclaw:execute',
-  OPENCLAW_BATCH_EXECUTE: 'openclaw:batch-execute',
-  OPENCLAW_CHECK_PERMISSION: 'openclaw:check-permission',
-  OPENCLAW_GET_AUDIT_LOGS: 'openclaw:get-audit-logs',
-  OPENCLAW_HEALTH_CHECK: 'openclaw:health-check',
 
   // Hermes 记忆管理
   HERMES_GET_MEMORIES: 'hermes:getMemories',
@@ -242,8 +237,6 @@ export const IpcChannels = {
   LEARNING_RECORD_ACCEPTANCE: 'learning:recordAcceptance',
   LEARNING_GET_ACCEPTANCE: 'learning:getAcceptance',
 
-  // Phase 2: 任务追踪
-  TASK_TRACE: 'task:trace',
   // 命令确认 (v3 #5 弹窗): 主进程→渲染 请求确认; 渲染→主进程 回执
   COMMAND_CONFIRM_REQUEST: 'command:confirm-request',
   COMMAND_CONFIRM_REPLY: 'command:confirm-reply',
@@ -326,9 +319,6 @@ export const IpcChannels = {
   LEARNING_REVISE_SKILL: 'learning:revise-skill',
   LEARNING_SKILL_HISTORY: 'learning:skill-history',
   LEARNING_ROLLBACK_SKILL: 'learning:rollback-skill',
-
-  // ========== Agent 能力域 (W3 新增) ==========
-  AGENT_LIST: 'agent:list',
 
   // ========== Channel 能力域 (W3 新增) ==========
   CHANNEL_LIST: 'channel:list',
@@ -421,12 +411,6 @@ export const IpcChannels = {
   D5_DEMO_RUN: 'd5-demo:run',
   A5_DEMO_RUN: 'a5-demo:run',
 
-  // ========== W14.A: LLM provider config IPC ==========
-  LLM_CONFIG_LIST: 'llm-config:list',
-  LLM_CONFIG_UPSERT: 'llm-config:upsert',
-  LLM_CONFIG_TEST: 'llm-config:test',
-  LLM_CHAT: 'llm:chat',
-
   // ========== Phase 4 Task 4: Auto-updater IPC ==========
   AUTO_UPDATER_CHECK: 'autoUpdater:check',
   AUTO_UPDATER_DOWNLOAD: 'autoUpdater:download',
@@ -435,9 +419,6 @@ export const IpcChannels = {
   AUTO_UPDATER_ON_UPDATE_AVAILABLE: 'autoUpdater:onUpdateAvailable',
   AUTO_UPDATER_ON_UPDATE_DOWNLOADED: 'autoUpdater:onUpdateDownloaded',
   AUTO_UPDATER_ON_ERROR: 'autoUpdater:onError',
-
-  // ========== W13: WebContainerRunner renderer-ready ack (inc-134: 原 imIntegration.ts 内联字面量,收拢进常量表) ==========
-  WEBCONTAINER_RENDERER_READY: 'webcontainer:renderer-ready',
 
   // ========== 定时任务 Schedule ==========
   SCHEDULE_LIST: 'schedule:list',

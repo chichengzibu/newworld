@@ -145,16 +145,17 @@ describe('IpcServer 拆分完整性', () => {
   })
 
   it('IpcServer 只剩编排逻辑（不再直接注册 handler）', () => {
-    // 只剩 4 个"不该拆"的单通道：conversation:export / agent:list / llm:chat /
-    // webcontainer:renderer-ready。它们各自只有一个 handler，为该建文件反而更碎。
+    // 只剩 1 个"不该拆"的单通道:conversation:export。它只有一个 handler,为该建文件反而更碎。
+    // inc-162 零消费者审计:agent:list / llm:chat / webcontainer:renderer-ready 移除
+    // (零消费者),详见 inc162-classification.md。
     //
     // 【这条断言的实际价值】第七轮它抓到了 skills:clawhub:registry:install ——
     // 那个 handler 被 prettier 格式化成了跨行写法（ipcMain.handle( 单独一行），
     // 我的抽取脚本正则只匹配行首，漏了它。总量断言把它揪了出来。
     const ch = channelsIn(ipcServer)
-    expect(ch.length, `IpcServer 里还有 ${ch.length} 个 handler：${ch.join(', ')}`).toBeLessThanOrEqual(4)
+    expect(ch.length, `IpcServer 里还有 ${ch.length} 个 handler：${ch.join(', ')}`).toBeLessThanOrEqual(1)
     const allowed = new Set([
-      'conversation:export', 'agent:list', 'llm:chat', 'webcontainer:renderer-ready',
+      'conversation:export',
     ])
     const unexpected = ch.filter((c) => !allowed.has(c))
     expect(unexpected, `IpcServer 里出现了意外的 handler：${unexpected.join(', ')}`).toEqual([])
@@ -376,11 +377,12 @@ describe('IpcServer 拆分完整性', () => {
    *      必须留下（属于 chat / 执行模式域）
    *   ③ learning:* 原来散在两处（397 附近 + 1299 附近），要收拢
    */
-  it('第五轮四域 channel 数守恒（task5 / tasklog8 / gateway8 / learning10）', () => {
+  it('第五轮四域 channel 数守恒（task3 / tasklog8 / gateway8 / learning10）', () => {
     // inc-159 收口决策队列 #3:移除 task:executeTool/task:confirm-preview 两个损坏
     // 死通道,task 域 7→5(第五轮时 task 域即为 5,「31 个 channel」注释口径恢复吻合)。
+    // inc-162 零消费者审计:移除 task:execute(主侧活路径取代)/task:trace(no-op),task 域 5→3。
     const expectCount: Record<string, number> = {
-      'task.ts': 5, 'task-log.ts': 8, 'gateway.ts': 8, 'learning.ts': 10,
+      'task.ts': 3, 'task-log.ts': 8, 'gateway.ts': 8, 'learning.ts': 10,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))
@@ -417,20 +419,20 @@ describe('IpcServer 拆分完整性', () => {
   })
 
   /**
-   * 第六轮：八个小型域一次搬完（36 个 channel）。
+   * 第六轮：七个小型域一次搬完（33 个 channel）。
    * schedule6 / hermes8 / model-usage6 / crash4 / routing3 /
-   * channel-config4 / execution2 / llm-config3
+   * channel-config4 / execution2
    */
-  it('第六轮八域 channel 数守恒', () => {
+  it('第六轮七域 channel 数守恒', () => {
     const expectCount: Record<string, number> = {
       'schedule.ts': 6, 'hermes.ts': 8, 'model-usage.ts': 6, 'crash.ts': 4,
-      'routing.ts': 3, 'channel-config.ts': 4, 'execution.ts': 2, 'llm-config.ts': 3,
+      'routing.ts': 3, 'channel-config.ts': 4, 'execution.ts': 2,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))
       expect(got.length, `${file} 应有 ${n} 个，实际 ${got.length}：${got.join(', ')}`).toBe(n)
     }
-    const prefixes = ['schedule', 'hermes', 'model', 'crash', 'routing', 'channel-config', 'execution', 'llm-config']
+    const prefixes = ['schedule', 'hermes', 'model', 'crash', 'routing', 'channel-config', 'execution']
     const re = new RegExp('^(' + prefixes.join('|') + '):')
     const leftovers = channelsIn(ipcServer).filter((c) => re.test(c))
     expect(leftovers, `IpcServer 里仍有残留：${leftovers.join(', ')}`).toEqual([])
@@ -457,11 +459,13 @@ describe('IpcServer 拆分完整性', () => {
    * 实际核查发现：两个域都零方法级局部状态，状态全在单例里。
    * 所以它们和普通域一样能整块搬。这个担心是多余的。
    */
-  it('终轮四域 channel 数守恒（chat18 / mcp20 / openclaw5 / demo6）', () => {
+  it('终轮四域 channel 数守恒（chat18 / mcp20 / openclaw1 / demo6）', () => {
     const expectCount: Record<string, number> = {
       // chat 新增 conversation:search 会话全文检索通道（17→18）。
       // MCP resources / prompts 新增 6 个接口：list/read resources + list/get prompts。
-      'chat.ts': 18, 'mcp.ts': 20, 'openclaw.ts': 5, 'demo.ts': 6,
+      // inc-162 零消费者审计:openclaw 域移除 batch-execute/check-permission/get-audit-logs/
+      // health-check 四个渲染端桥,5→1(execute 保留为 P0 安全 e2e 入口)。
+      'chat.ts': 18, 'mcp.ts': 20, 'openclaw.ts': 1, 'demo.ts': 6,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))

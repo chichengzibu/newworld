@@ -1,5 +1,5 @@
 /**
- * OpenClaw/Agent/Channel/Sandbox/命令确认（自 electron/preload.ts 拆出；P1-10 模块拆分）
+ * OpenClaw/Channel/Sandbox/命令确认（自 electron/preload.ts 拆出；P1-10 模块拆分）
  */
 
 import { ipcRenderer } from 'electron';
@@ -9,33 +9,14 @@ import { IpcChannels } from '../channels';
 import type { IpcCallback, IpcResponse } from '../types';
 
 // ========== OpenClaw 核心执行引擎 ==========
+// inc-162 零消费者审计:移除 healthCheck/batchExecute/checkPermission/getAuditLogs 四个渲染端桥方法
+// (零消费;网关产品走外部 HTTP 链路,e2e 审计读取走 node:fs 直读);
+// execute 保留:P0 安全 e2e 确定性入口(confirm 级命令在 HTTP/headless 源 fail-safe 拒绝,
+// HTTP 不可达;task 管线需 LLM),属测试基础设施入口(非产品面),详见 inc162-classification.md。
 export const openclaw = {
-    // 健康检查
-    healthCheck: (): Promise<IpcResponse<{ healthy: boolean; status: string; version?: string; timestamp: number; error?: string }>> =>
-      ipcRenderer.invoke(IpcChannels.OPENCLAW_HEALTH_CHECK),
-
     // 执行操作
     execute: (request: any): Promise<IpcResponse<any>> =>
-      ipcRenderer.invoke(IpcChannels.OPENCLAW_EXECUTE, request),
-
-    // 批量执行
-    batchExecute: (request: any): Promise<IpcResponse<any>> =>
-      ipcRenderer.invoke(IpcChannels.OPENCLAW_BATCH_EXECUTE, request),
-
-    // 权限检查
-    checkPermission: (request: any): Promise<IpcResponse<any>> =>
-      ipcRenderer.invoke(IpcChannels.OPENCLAW_CHECK_PERMISSION, request),
-
-    // 获取审计日志
-    getAuditLogs: (limit?: number): Promise<IpcResponse<any[]>> =>
-      ipcRenderer.invoke(IpcChannels.OPENCLAW_GET_AUDIT_LOGS, limit)
-};
-
-// ========== Agent 能力域 (W3 新增) ==========
-// agent.think/spawn 的 stub 方法已删除（真实决策走主进程 LlmAgentBrain，不经 IPC）
-export const agent = {
-    list: (): Promise<IpcResponse<any[]>> =>
-      ipcRenderer.invoke(IpcChannels.AGENT_LIST)
+      ipcRenderer.invoke(IpcChannels.OPENCLAW_EXECUTE, request)
 };
 
 // ========== Channel 能力域 (W3 新增) ==========

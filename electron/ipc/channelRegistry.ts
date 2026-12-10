@@ -44,17 +44,14 @@ import type { TrendAlertsView, TrendAlertThresholds } from '../insight/TrendAler
 import type { UserProfileStats } from '../hermes/UserProfile'
 import type { SkillAcceptance } from '../learning/AcceptanceLog'
 import type { SkillProposal } from '../learning/SelfLearner'
-import type { LlmConfig, LlmResponse } from '../llm/types'
 import type { RouteRule, ChannelKind } from '../channel/ChannelTypes'
 import type { CrashReportData } from '../insight/CrashReport'
 import type { GatewayStatus } from '../openclaw/OpenClawGateway'
 import type { OpenClawAuditLogEntry } from '../types/openclaw'
 import type { SearchQuery, SearchResult } from '../core/search/types'
 import type {
-  OpenClawOperationRequest, OpenClawBatchRequest, OpenClawPermissionCheckRequest,
-  OpenClawOperationResult, OpenClawBatchResult, OpenClawPermissionCheckResult,
+  OpenClawOperationRequest, OpenClawOperationResult,
 } from '../types/openclaw'
-import type { GatewayState } from '../openclaw/OpenClawGateway'
 import type { MemoryItem } from '../hermes/HermesMemory'
 import type { MemoryEditSummary, MemoryRollbackResult } from '../hermes/MemoryEditService'
 import type { EmbeddingConfig, EmbeddingModel, EmbeddingProbeResult, OllamaEmbeddingModels } from '../hermes/EmbeddingService'
@@ -67,7 +64,6 @@ import type { StoredMessage } from '../channel/IMMessageStore'
 import type { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import type { SandboxTier } from '../sandbox/ApprovalGate'
 import type { DEFAULT_LIMITS } from '../sandbox/ProcessLimiter'
-import type { Task } from '../task/TaskTypes'
 import type { TaskExecutor } from '../task/TaskExecutor'
 import type { TaskLog, TaskLogEntry, TaskLogQuery } from '../task/TaskLog'
 import type { CalendarConfig } from '../connector/CalendarConfigStore'
@@ -78,7 +74,6 @@ import type { ImapMessageSummary } from '../connector/imap/ImapClient'
 import type { EmailMessageView } from '../connector/imap/ImapMessage'
 import type { ErrorLedger, ErrorRecord } from '../core/ErrorLedger'
 import type { Conversation, ChatMessage, ChatSettings } from '../chat/ChatTypes'
-import type { CapabilityRegistry } from '../contracts/CapabilityRegistry'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
 import type { PluginRecord } from '../plugin/PluginTypes'
@@ -312,43 +307,6 @@ void learningSchemaKeysMatchChannelKeys
 // 小域批量迁移(inc-122:llm-config / routing / crash,沿用同一模式)
 // =====================================================================
 
-/** llm-config 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
-export const llmConfigChannels = {
-  list: 'llm-config:list',
-  upsert: 'llm-config:upsert',
-  test: 'llm-config:test',
-} as const
-
-export type LlmConfigChannelKey = keyof typeof llmConfigChannels
-
-/**
- * 请求/响应 schema,口径同 insight/learning 域。
- * upsert/test 的 provider 联合按 handler 实参如实收窄为三家具名厂商
- * (LlmProvider 还含 'openai-compatible',但该域 handler 不接受它)。
- * list/upsert 的响应复用 LlmConfigStore 的领域类型(list 为脱敏视图,
- * upsert 返回 get(provider),未命中时为 undefined)。
- */
-export interface LlmConfigChannelSchemas {
-  list: {
-    request: never
-    response: LlmConfig[]
-  }
-  upsert: {
-    request: { provider: 'openai' | 'anthropic' | 'zhipu'; apiKey?: string; defaultModel?: string; apiBaseUrl?: string; enabled: boolean }
-    response: LlmConfig | undefined
-  }
-  test: {
-    request: { provider: 'openai' | 'anthropic' | 'zhipu'; prompt?: string }
-    response: LlmResponse
-  }
-}
-
-type LlmConfigSchemaKeysMatchChannelKeys = [keyof LlmConfigChannelSchemas] extends [LlmConfigChannelKey]
-  ? ([LlmConfigChannelKey] extends [keyof LlmConfigChannelSchemas] ? true : false)
-  : false
-const llmConfigSchemaKeysMatchChannelKeys: LlmConfigSchemaKeysMatchChannelKeys = true
-void llmConfigSchemaKeysMatchChannelKeys
-
 /** routing 域通道清单:IM 消息路由规则 CRUD */
 export const routingChannels = {
   list: 'routing:list',
@@ -574,13 +532,11 @@ void novaSchemaKeysMatchChannelKeys
 // openclaw 域(inc-125:执行引擎,与 gateway 域的进程生命周期分属)
 // =====================================================================
 
-/** openclaw 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
+/** openclaw 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串
+ *  (inc-162 零消费者审计:移除 batch-execute/check-permission/get-audit-logs/health-check
+ *  四个渲染端桥;execute 保留为 P0 安全 e2e 确定性入口,详见 preload/api/agentRuntime.ts 注释) */
 export const openclawChannels = {
   execute: 'openclaw:execute',
-  batchExecute: 'openclaw:batch-execute',
-  checkPermission: 'openclaw:check-permission',
-  getAuditLogs: 'openclaw:get-audit-logs',
-  healthCheck: 'openclaw:health-check',
 } as const
 
 export type OpenClawChannelKey = keyof typeof openclawChannels
@@ -595,25 +551,6 @@ export interface OpenClawChannelSchemas {
   execute: {
     request: OpenClawOperationRequest
     response: OpenClawOperationResult
-  }
-  batchExecute: {
-    request: OpenClawBatchRequest
-    response: OpenClawBatchResult
-  }
-  checkPermission: {
-    request: OpenClawPermissionCheckRequest
-    response: OpenClawPermissionCheckResult
-  }
-  getAuditLogs: {
-    // 请求体是裸标量 limit(缺省 100,见 OpenClawGateway.getAuditLogs)
-    request: number | undefined
-    response: OpenClawAuditLogEntry[]
-  }
-  healthCheck: {
-    request: never
-    // 成功路径 version 必有;catch 路径返回无 version 的降级形状
-    // (healthy:false / status:'failed'),故 version 如实建模为可选
-    response: { healthy: boolean; status: GatewayState; version?: string; timestamp: number; error?: string }
   }
 }
 
@@ -1955,14 +1892,14 @@ type SandboxSchemaKeysMatchChannelKeys = [keyof SandboxChannelSchemas] extends [
 const sandboxSchemaKeysMatchChannelKeys: SandboxSchemaKeysMatchChannelKeys = true
 void sandboxSchemaKeysMatchChannelKeys
 
-/** task 域通道清单:任务执行(TaskExecutor 通路)5 个;task:log:* 子域由 task-log.ts 承载。
- * inc-159 收口决策队列 #3:移除 executeTool/confirmPreview 两个损坏死通道(详见下方 schema 注释)。 */
+/** task 域通道清单:任务执行(TaskExecutor 通路)3 个;task:log:* 子域由 task-log.ts 承载。
+ * inc-159 收口决策队列 #3:移除 executeTool/confirmPreview 两个损坏死通道(详见下方 schema 注释)。
+ * inc-162 零消费者审计:移除 execute(已被 TaskPipelineCoordinator 'ui' 源 + ScheduleTask
+ * 'scheduler' 源活路径取代,渲染端再调会双执行)与 trace(no-op,仅日志)。 */
 export const taskChannels = {
-  execute: 'task:execute',
   cancel: 'task:cancel',
   toolsGet: 'task:toolsGet',
   gatewayCheck: 'task:gatewayCheck',
-  trace: 'task:trace',
 } as const
 
 export type TaskChannelKey = keyof typeof taskChannels
@@ -1984,7 +1921,7 @@ export type TaskLogChannelKey = keyof typeof taskLogChannels
 /**
  * 领域层匿名内联返回类型:类方法经索引访问 + ReturnType(异步再 Awaited)
  * 钉住单一真源(GoalRunner 的 LlmAgentBrain['run'] 先例)。
- * TaskExecuteResultView 是 task:execute / task:log:retry 的 data;
+ * TaskExecuteResultView 是 task:log:retry 的 data;
  * TaskToolList 是 task:toolsGet 的 data;TaskLogStatsView 是 task:log:stats 的 data。
  */
 export type TaskExecuteResultView = Awaited<ReturnType<TaskExecutor['executeTask']>>
@@ -1999,14 +1936,10 @@ export type TaskLogStatsView = ReturnType<TaskLog['getStatistics']>
  * 为 success:false,且渲染端零调用点;真实确认通路为工具级确认
  * (chat:onToolConfirm / chat.confirmToolRequest)与 M1-D 计划确认,本簇属重复建设——
  * 连同主进程从未发射的 task:on-preview 死事件与渲染端死预览对话框簇同批移除。
- * execute 的 handler 对请求与响应做 JSON 安全序列化往返(undefined 字段丢失),
- * source 由入口硬编码 'ui' 不经边界;trace 的 data 仅被日志记录,不消费字段。
+ * inc-162 零消费者审计:曾有 execute/trace 两通道——execute 已被主侧活路径取代
+ * (TaskPipelineCoordinator 'ui' 源 + ScheduleTask 'scheduler' 源),trace 为 no-op,同批移除。
  */
 export interface TaskChannelSchemas {
-  execute: {
-    request: Task
-    response: TaskExecuteResultView
-  }
   cancel: {
     request: string
     response: boolean
@@ -2018,10 +1951,6 @@ export interface TaskChannelSchemas {
   gatewayCheck: {
     request: never
     response: boolean
-  }
-  trace: {
-    request: unknown
-    response: void
   }
 }
 
@@ -2385,82 +2314,6 @@ type ConversationSchemaKeysMatchChannelKeys = [keyof ConversationChannelSchemas]
   : false
 const conversationSchemaKeysMatchChannelKeys: ConversationSchemaKeysMatchChannelKeys = true
 void conversationSchemaKeysMatchChannelKeys
-
-/** agent 域通道清单:IpcServer.ts 遗留残留(agent:think/spawn 假决策 stub 已删除的先例
- *  在 IpcServer.ts 文件头注释);渲染端当前无调用点(仅 preload api/agentRuntime.ts 的
- *  agent.list 声明,inc-134 审计);agent:onEvent 事件通道按 :on* 约定不入 registry */
-export const agentChannels = {
-  list: 'agent:list',
-} as const
-
-export type AgentChannelKey = keyof typeof agentChannels
-
-/** agent:list 的响应是 listDomains() 的 readonly Domain[](经 IPC 结构化克隆后是普通数组) */
-export interface AgentChannelSchemas {
-  list: {
-    request: never
-    response: ReturnType<CapabilityRegistry['listDomains']>
-  }
-}
-
-type AgentSchemaKeysMatchChannelKeys = [keyof AgentChannelSchemas] extends [AgentChannelKey]
-  ? ([AgentChannelKey] extends [keyof AgentChannelSchemas] ? true : false)
-  : false
-const agentSchemaKeysMatchChannelKeys: AgentSchemaKeysMatchChannelKeys = true
-void agentSchemaKeysMatchChannelKeys
-
-/** llm 域通道清单:IpcServer.ts 遗留残留(与 llm-config 域的 llm-config:* 是两套前缀);
- *  渲染端当前无调用点(仅 preload api/imIntegration.ts 的 llmConfig.chat 声明,inc-134 审计) */
-export const llmChannels = {
-  chat: 'llm:chat',
-} as const
-
-export type LlmChannelKey = keyof typeof llmChannels
-
-/** llm:chat 的信封 success/error 镜像 LlmResponse.ok/error,data 是完整 LlmResponse
- *  (含 ok/error 字段,信封与载荷双份如实回显) */
-export interface LlmChannelSchemas {
-  chat: {
-    request: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }
-    response: LlmResponse
-  }
-}
-
-type LlmSchemaKeysMatchChannelKeys = [keyof LlmChannelSchemas] extends [LlmChannelKey]
-  ? ([LlmChannelKey] extends [keyof LlmChannelSchemas] ? true : false)
-  : false
-const llmSchemaKeysMatchChannelKeys: LlmSchemaKeysMatchChannelKeys = true
-void llmSchemaKeysMatchChannelKeys
-
-/** webcontainer 域通道清单:WebContainerRunner 渲染端就绪 ack(IpcServer.ts 遗留);
- *  原为 preload api/imIntegration.ts 内联字面量、channels.ts 常量表缺失(与 sandbox
- *  同类问题),inc-134 补 WEBCONTAINER_RENDERER_READY 常量并改引常量;渲染端当前无
- *  调用点(inc-134 审计) */
-export const webcontainerChannels = {
-  rendererReady: 'webcontainer:renderer-ready',
-} as const
-
-export type WebcontainerChannelKey = keyof typeof webcontainerChannels
-
-/** webcontainer:renderer-ready 的信封非标准:回 { ok } 而非 { success, data };
- *  handler 只发 EventBus 事件 webcontainer:renderer-acknowledged,不回业务数据 */
-export interface WebcontainerReadyWire {
-  ok: boolean
-  error?: string
-}
-
-export interface WebcontainerChannelSchemas {
-  rendererReady: {
-    request: never
-    response: WebcontainerReadyWire
-  }
-}
-
-type WebcontainerSchemaKeysMatchChannelKeys = [keyof WebcontainerChannelSchemas] extends [WebcontainerChannelKey]
-  ? ([WebcontainerChannelKey] extends [keyof WebcontainerChannelSchemas] ? true : false)
-  : false
-const webcontainerSchemaKeysMatchChannelKeys: WebcontainerSchemaKeysMatchChannelKeys = true
-void webcontainerSchemaKeysMatchChannelKeys
 
 /**
  * skills 域通道清单:技能管理(electron/ipc/skills.ts 承载,拆分中最大的单域,

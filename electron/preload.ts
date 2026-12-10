@@ -19,12 +19,12 @@ import { config, gitCredentials, backup, connectorCalendar, connectorEmail, conn
 import { gateway, models, permissions } from './preload/api/gatewayModels';
 import { chat } from './preload/api/chat';
 import { task, execution, file, conversation } from './preload/api/tasks';
-import { openclaw, agent, channel, sandbox, command } from './preload/api/agentRuntime';
+import { openclaw, channel, sandbox, command } from './preload/api/agentRuntime';
 import { hermes, learning } from './preload/api/memory';
 import { skills, mcp, d5 } from './preload/api/skillsMcp';
 import { insight } from './preload/api/insight';
 import { plugin, officeTemplate } from './preload/api/pluginsOffice';
-import { channelConfig, channelWebhook, demo, llmConfig, webcontainer } from './preload/api/imIntegration';
+import { channelConfig, channelWebhook, demo } from './preload/api/imIntegration';
 import { nova, autoUpdater, schedule, browser } from './preload/api/system';
 
 // ========== API对象 ==========
@@ -75,9 +75,6 @@ const electronAPI = {
   mcp,
   // ========== Hermes 学习统计 ==========
   learning,
-  // ========== Agent 能力域 (W3 新增) ==========
-  // agent.think/spawn 的 stub 方法已删除（真实决策走主进程 LlmAgentBrain，不经 IPC）
-  agent,
   // ========== Channel 能力域 (W3 新增) ==========
   channel,
   // ========== Sandbox 档位配置（真实实现） ==========
@@ -98,10 +95,6 @@ const electronAPI = {
   channelWebhook,
   // ========== W13.A: 5 demo IPC ==========
   demo,
-  // ========== W14.A: LLM provider config ==========
-  llmConfig,
-  // ========== W13: WebContainerRunner renderer bridge ==========
-  webcontainer,
   // ========== NOVA #003-C · M2 — Boot handshake(第②笔, 纯追加) ==========
   //   渲染端 Chat 壳首帧后 → window.electronAPI.nova.notifyRendererReady()
   //   splash 只消费 nova:boot-event 真实日志流; 跳过入口已移除

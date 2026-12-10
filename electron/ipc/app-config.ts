@@ -5,7 +5,7 @@
  * 承载 app:version / app:runtime-info / app:recovery:* 与 config:get / config:set / config:getAll。
  *
  * 【注意】config:* 是**通用键值**通道（不等于设置页的各个专用域）。
- * 设置页的 models / permissions / llm-config 等另有专用 handler，
+ * 设置页的 models / permissions 等另有专用 handler，
  * 不要把它们混进来 —— 那些有各自的校验与副作用。
  * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 appChannels/configChannels(inc-129),
  *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。

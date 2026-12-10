@@ -6,13 +6,10 @@ import { ipcRenderer } from 'electron';
 
 import { IpcChannels } from '../channels';
 
-import type { IpcResponse, Task, TaskResult, ExecutionMode, TaskLogEntry, TaskLogQuery, TaskLogStats, ToolDefinition } from '../types';
+import type { IpcResponse, TaskResult, ExecutionMode, TaskLogEntry, TaskLogQuery, TaskLogStats, ToolDefinition } from '../types';
 
 // ========== 任务执行 ==========
 export const task = {
-    execute: (task: Task): Promise<IpcResponse<TaskResult>> =>
-      ipcRenderer.invoke(IpcChannels.TASK_EXECUTE, task),
-
     cancelExecution: (taskId: string): Promise<IpcResponse<boolean>> =>
       ipcRenderer.invoke(IpcChannels.TASK_CANCEL, taskId),
 
@@ -57,9 +54,6 @@ export const task = {
     crashCount: (): Promise<IpcResponse<{ count: number }>> =>
       ipcRenderer.invoke(IpcChannels.CRASH_COUNT),
 
-    // Phase 2: 任务追踪
-    trace: (data: any): Promise<IpcResponse<void>> =>
-      ipcRenderer.invoke(IpcChannels.TASK_TRACE, data)
 };
 
 // ========== 执行模式 ==========

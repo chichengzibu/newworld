@@ -1477,7 +1477,7 @@ export interface NWElectronAPI {
     set: (key: string, accelerator: string) => Promise<{ success: boolean; error?: string }>
   }
 
-  // ========== 渐进迁移兜底: 其余 11 个命名空间(permissions/execution/openclaw/agent/d5/channelConfig/llmConfig/webcontainer/nova/schedule/command) ==========
+  // ========== 渐进迁移兜底: 其余 8 个命名空间(permissions/execution/openclaw/d5/channelConfig/nova/schedule/command) ==========
   // 未精确收编前保持 any-ish 调用可用; 收编一个就把签名挪进上面的接口。
   [key: string]: unknown
 }

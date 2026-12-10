@@ -35,7 +35,6 @@ export class TaskExecutor {
    * 调用点:
    *   ChatManager.sendMessage → taskExecutor.executeTask(task, 'ui')         (commit B)
    *   ScheduleTask.executeTask → taskExecutor.executeTask(task, 'scheduler')
-   *   IpcServer.task:execute → taskExecutor.executeTask(task, 'ui')
    */
   public async executeTask(
     task: Task,

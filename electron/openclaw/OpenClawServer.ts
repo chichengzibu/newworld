@@ -3,7 +3,7 @@
  *
  * 核心能力：
  * 1. 基于Node.js http模块创建HTTP服务，监听18789端口
- * 2. 对接已有的OpenClawExecutor执行器
+ * 2. 对接 OpenClawGateway 执行网关(独立 HTTP 服务链路)
  * 3. 集成权限校验中间件
  * 4. 健康检查接口
  * 5. 完整的启动/停止/重启方法

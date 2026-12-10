@@ -210,15 +210,13 @@ inc-68 另有 download 通道（本域唯一写侧）：先取附件字节再失
 
 ---
 
-## Tasks (13)
+## Tasks (11)
 
 | Handler | 描述 |
 | --- | --- |
-| `task:execute` | 启动任务 |
 | `task:cancel` | 取消 |
 | `task:toolsGet` | 列出可用工具 |
 | `task:gatewayCheck` | 检查 gateway |
-| `task:trace` | 记录 trace |
 | `task:log:get` | 拉单任务日志 |
 | `task:log:query` | 多条件查询 |
 | `task:log:delete` | 删除单条 |
@@ -261,15 +259,11 @@ inc-68 另有 download 通道（本域唯一写侧）：先取附件字节再失
 
 ---
 
-## OpenClaw (5)
+## OpenClaw (1)
 
 | Handler | 描述 |
 | --- | --- |
 | `openclaw:execute` | 执行操作 |
-| `openclaw:batch-execute` | 批量 |
-| `openclaw:check-permission` | 检查权限 |
-| `openclaw:get-audit-logs` | 审计日志 |
-| `openclaw:health-check` | 健康检查 |
 
 ---
 

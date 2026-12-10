@@ -1,13 +1,18 @@
 /**
- * IPC 域：任务执行（task:*，5 个，不含 task:log:）
+ * IPC 域：任务执行（task:*，3 个，不含 task:log:）
  *
- * 【承载】execute / cancel / toolsGet / gatewayCheck / trace。
+ * 【承载】cancel / toolsGet / gatewayCheck。
  *
  * 【inc-159】收口决策队列 #3:移除 executeTool/confirm-preview 两个损坏死通道——
  * 二者原经 as any 委托 TaskExecutor.executeToolCall 与 ChatManager.handleUserConfirmation,
  * 两方法在对应领域类上均不存在(运行期必抛 TypeError 被 catch 为 success:false),
  * 且渲染端零调用点;真实确认通路为工具级确认(chat:onToolConfirm/chat.confirmToolRequest)
  * 与 M1-D 计划确认,本簇属重复建设,连同主进程从未发射的 task:on-preview 死事件整簇移除。
+ *
+ * 【inc-162】零消费者审计:移除 execute/trace 两个通道——
+ * execute 已被主侧活路径取代(TaskPipelineCoordinator 的 'ui' 源与 ScheduleTask 的
+ * 'scheduler' 源),渲染端再调会双执行;trace 为 no-op(仅日志记录后返回 success)。
+ * 详见 inc162-classification.md。
  *
  * 【为什么 task:log:* 不在这个文件】任务日志是独立子域（8 个 channel，
  * 主要用 TaskLog），放在 task-log.ts。混在一起会让本文件依赖变重。
@@ -27,28 +32,6 @@ import type { IpcContext } from './types'
 
 export function registerTaskIpc(ctx: IpcContext): void {
     // ========== 任务执行 ==========
-
-    ipcMain.handle(taskChannels.execute, async (_, task: any) => {
-      try {
-        ctx.log.info('[IpcServer] 收到任务执行请求');
-
-        // 安全反序列化，确保没有问题
-        const safeTask = JSON.parse(JSON.stringify(task));
-        ctx.log.info('[IpcServer] 安全序列化完成');
-
-        const taskExecutor = TaskExecutor.getInstance();
-        // commit A 堵 #13: source 由入口硬编码派生 — task:execute IPC (渲染端用户触发) → 'ui'
-        const result = await taskExecutor.executeTask(safeTask, 'ui');
-
-        // 安全序列化返回结果
-        const safeResult = JSON.parse(JSON.stringify(result));
-
-        return { success: true, data: safeResult };
-      } catch (error) {
-        ctx.log.error('task:execute 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
     ipcMain.handle(taskChannels.cancel, async (_, taskId: string) => {
       try {
@@ -80,18 +63,6 @@ export function registerTaskIpc(ctx: IpcContext): void {
         return { success: true, data: isRunning };
       } catch (error) {
         ctx.log.error('task:gatewayCheck 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
-    // ========== Phase 2: 任务追踪 ==========
-
-    ipcMain.handle(taskChannels.trace, (_, data: any) => {
-      try {
-        ctx.log.info('[IpcServer] 任务追踪事件', data);
-        return { success: true };
-      } catch (error) {
-        ctx.log.error('task:trace 失败', error);
         return { success: false, error: String(error) };
       }
     });

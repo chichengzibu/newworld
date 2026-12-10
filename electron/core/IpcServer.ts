@@ -1,9 +1,11 @@
 /**
  * New World - IPC服务器
- * 【P1-10】残留通道(conversation:export / agent:list / llm:chat /
- *   webcontainer:renderer-ready)的字符串收拢到 ../ipc/channelRegistry 的
- *   conversationChannels/agentChannels/llmChannels/webcontainerChannels(inc-134),
- *   本文件 handler 一律引用常量;契约见 registry 的 schema。
+ * 【P1-10】残留通道(conversation:export)的字符串收拢到 ../ipc/channelRegistry 的
+ *   conversationChannels(inc-134),本文件 handler 一律引用常量;契约见 registry 的 schema。
+ * 【inc-162】零消费者审计:agent:list / llm:chat / webcontainer:renderer-ready 三个残留通道移除
+ *   (agent:list 返回恒空能力域清单——registerDomain 无生产调用方;llm:chat 与 chat.sendMessage
+ *   冗余;webcontainer:renderer-ready 发射的事件全库零订阅者,死发射端反模式);llm-config.ts
+ *   整文件同批移除。
  */
 
 import { ipcMain } from 'electron';
@@ -23,8 +25,6 @@ import { LogManager } from './LogManager';
  * e2e goal-mode.spec.ts 把它暴露出来。
  */
 import { ConversationExporter } from '../utils/ConversationExporter';
-import { LlmClient } from '../llm/LlmClient';
-import { EventBus } from '../runtime/bridge/EventBus';
 // M1 P0-4: 静态 import runD5 (修复 d5:run 内部 require 在 bundled main.js 路径错位, qa report line 184)
 import { registerDialogAndBackupIpc } from '../ipc/dialog-backup';
 import { registerWindowIpc } from '../ipc/window';
@@ -51,7 +51,6 @@ import { registerCrashIpc } from '../ipc/crash';
 import { registerRoutingIpc } from '../ipc/routing';
 import { registerChannelConfigIpc } from '../ipc/channel-config';
 import { registerExecutionIpc } from '../ipc/execution';
-import { registerLlmConfigIpc } from '../ipc/llm-config';
 import { registerChatIpc } from '../ipc/chat';
 import { registerMcpIpc } from '../ipc/mcp';
 import { registerOpenClawIpc } from '../ipc/openclaw';
@@ -60,7 +59,7 @@ import { registerGitCredentialIpc } from '../ipc/git';
 import { registerConnectorConfigIpc } from '../ipc/connector-config';
 import { registerConnectorMailIpc } from '../ipc/connector-mail';
 import { registerDemoIpc } from '../ipc/demo';
-import { conversationChannels, agentChannels, llmChannels, webcontainerChannels } from '../ipc/channelRegistry';
+import { conversationChannels } from '../ipc/channelRegistry';
 import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
@@ -77,7 +76,6 @@ import type { IpcContext } from '../ipc/types';
  * 这里把 IpcServer 里所有本地 require 收敛成静态 import（已确认这些模块
  * 都不反向依赖 IpcServer，无循环依赖）。守卫见 tests/unit/ipc-bundle-safety.test.ts。
  */
-import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
 // NOVA #003-C · M2 BootDirector 桥接接口(第②笔) — main.ts 把 BootDirector + SplashWindow
 //   挂到这里, 本文件两个 nova:* handler 只经接口调用, 不直接 import 业务单例,
 //   避免 IpcServer → electron 启动时序耦合。Bridge 未挂载时 handler 静默 no-op。
@@ -353,15 +351,8 @@ export class IpcServer {
     // ========== Agent 能力域 (W3 新增) ==========
     // 注：agent:think / agent:spawn 曾在这里返回 stub:true 假决策，零消费者，已删除。
     // 真实 agent 决策走 LlmAgentBrain / SubtaskOrchestrator（不经 IPC）。
-    ipcMain.handle(agentChannels.list, async () => {
-      try {
-        const reg = CapabilityRegistry.getInstance();
-        return { success: true, data: reg.listDomains() };
-      } catch (error) {
-        this.log.error('agent:list 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // agent:list 亦于 inc-162 移除(返回 CapabilityRegistry.listDomains() 恒空,
+    // registerDomain 无生产调用方)。
 
     // ========== IM 通道（已拆到 electron/ipc/channel.ts） ==========
     registerChannelIpc(this.ipcContext());
@@ -411,37 +402,6 @@ export class IpcServer {
 
 
 
-
-    // ========== LLM Provider 配置（已拆到 electron/ipc/llm-config.ts） ==========
-    registerLlmConfigIpc(this.ipcContext());
-
-
-
-    ipcMain.handle(llmChannels.chat, async (_: any, args: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }) => {
-      try {
-        const result = await LlmClient.getInstance().chat({
-          model: args.model ?? '',
-          messages: args.messages,
-          maxTokens: args.maxTokens,
-          provider: args.provider,
-        })
-        return { success: result.ok, data: result, error: result.error }
-      } catch (error) {
-        this.log.error('llm:chat 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
-
-    // ============ W13: WebContainerRunner renderer-ready 接收(renderer 加载 @webcontainer/api 后回 ack) ============
-    ipcMain.handle(webcontainerChannels.rendererReady, async () => {
-      try {
-        void EventBus.getInstance().publish('webcontainer:renderer-acknowledged', { ts: Date.now() })
-        return { ok: true }
-      } catch (error) {
-        this.log.error('webcontainer:renderer-ready 失败', error)
-        return { ok: false, error: String(error) }
-      }
-    })
 
     // ========== 定时任务（已拆到 electron/ipc/schedule.ts） ==========
     registerScheduleIpc(this.ipcContext());

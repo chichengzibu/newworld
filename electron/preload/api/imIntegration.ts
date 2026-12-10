@@ -1,5 +1,5 @@
 /**
- * IM 账号配置/Webhook/演示/LLM 配置/WebContainer（自 electron/preload.ts 拆出；P1-10 模块拆分）
+ * IM 账号配置/Webhook/演示（自 electron/preload.ts 拆出；P1-10 模块拆分）
  */
 
 import { ipcRenderer } from 'electron';
@@ -56,21 +56,4 @@ export const demo = {
       ipcRenderer.invoke(IpcChannels.D5_DEMO_RUN, args),
     runA5: (args: { instruction: string; maxSteps?: number; autoExecute?: boolean }): Promise<IpcResponse<any>> =>
       ipcRenderer.invoke(IpcChannels.A5_DEMO_RUN, args)
-};
-
-// ========== W14.A: LLM provider config ==========
-export const llmConfig = {
-    list: (): Promise<IpcResponse<Array<{ provider: string; apiKey?: string; enabled: boolean; defaultModel?: string; apiBaseUrl?: string; updatedAt: number }>>> =>
-      ipcRenderer.invoke(IpcChannels.LLM_CONFIG_LIST),
-    upsert: (args: { provider: 'openai' | 'anthropic' | 'zhipu'; apiKey?: string; defaultModel?: string; apiBaseUrl?: string; enabled: boolean }): Promise<IpcResponse<any>> =>
-      ipcRenderer.invoke(IpcChannels.LLM_CONFIG_UPSERT, args),
-    test: (args: { provider: 'openai' | 'anthropic' | 'zhipu'; prompt?: string }): Promise<IpcResponse<any>> =>
-      ipcRenderer.invoke(IpcChannels.LLM_CONFIG_TEST, args),
-    chat: (args: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }): Promise<IpcResponse<any>> =>
-      ipcRenderer.invoke(IpcChannels.LLM_CHAT, args)
-};
-
-// ========== W13: WebContainerRunner renderer bridge ==========
-export const webcontainer = {
-    notifyRendererReady: () => ipcRenderer.invoke(IpcChannels.WEBCONTAINER_RENDERER_READY)
 };
