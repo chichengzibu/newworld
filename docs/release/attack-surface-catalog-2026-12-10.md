@@ -11,7 +11,7 @@
 
 状态词:已收口 = 该表面已知缺口的防御与回归证据齐备;部分收口 = 主路径已关、边界形态仍开放;开放 = 未关闭或未做。
 
-另有两条如实观察(非安全洞,属口径待澄清):见缺口总账 #12(web_search 档位声明与 DEFAULT 登记不一致)与 #13(Write 预留条目)。
+另有两条如实观察(非安全洞,均已处置):见缺口总账 #12(web_search 档位声明与 DEFAULT 登记不一致,inc-195 已收口)与 #13(Write 预留条目,inc-195 口径已澄清维持)。
 
 ## 表面 1:Agent 工具环(模型可调用面)
 
@@ -67,8 +67,8 @@
 
 观察(如实入账,非洞):
 
-1. `Write` 在 DEFAULT_PERMISSIONS、ALWAYS_PATH_CHECKED(electron/agent/ToolGate.ts)与 TOOL_CAPABILITIES(electron/agent/ToolRbac.ts)三处有预留条目,但 BUILTIN_TOOLS 无 Write 工具实例。若未来 MCP server 提供同名工具,ToolGate 的路径检查语义依然适用,预留无害;口径待未来增量澄清(缺口总账 #13)。
-2. web_search 的 metadata 声明 requiresPermission:true → ToolGate 判 confirm,但 DEFAULT_PERMISSIONS 登记为 auto 且注释称「开关开启后不会被档位默认 confirm 卡住」——两口径不一致,DEFAULT 登记实际不生效(声明短路在前)。行为更保守,非安全洞;登记为清理候选(缺口总账 #12)。
+1. `Write` 在 DEFAULT_PERMISSIONS、ALWAYS_PATH_CHECKED(electron/agent/ToolGate.ts)与 TOOL_CAPABILITIES(electron/agent/ToolRbac.ts)三处有预留条目,但 BUILTIN_TOOLS 无 Write 工具实例。若未来 MCP server 提供同名工具,ToolGate 的路径检查语义依然适用,预留无害;口径已澄清(inc-195):该预留为有意的向前兼容保留,维持现状不移除,代码零改动(缺口总账 #13)。
+2. web_search 的 metadata 声明 requiresPermission:true → ToolGate 判 confirm,但 DEFAULT_PERMISSIONS 曾登记为 auto 且注释称「开关开启后不会被档位默认 confirm 卡住」——两口径不一致,DEFAULT 登记实际不生效(声明短路在前)。行为更保守,非安全洞;已收口(inc-195):移除该死登记与 v4.8 误导注释,代之一行如实说明(档位由声明短路为 confirm,不登记于此表),档位行为不变(仍 confirm),tests/unit/ToolGate.test.ts「内置工具档位与声明一致」钉住(缺口总账 #12)。
 ## 表面 2:文件路径面
 
 - **入口点**:Read/Edit/Glob/Grep/create_artifact/create_artifact_batch/download_email_attachment 等工具的路径型参数;MCP filesystem shim;邮件附件下载落盘路径。

@@ -121,10 +121,7 @@ const DEFAULT_PERMISSIONS: Record<string, ToolPermission> = {
   // 成本是偶尔一次点击，收益是"记忆被改写"这件事用户至少看见过。
   // 若将来改为 auto，等于把追溯责任完全推给审计日志，需要重新评估。
   memory_write: 'confirm',
-  // 【v4.8】联网搜索是只读网络检索，无本地副作用。是否可用由 ChatInput 的
-  // 「联网搜索」开关决定（开关关闭时工具根本不进入 LLM 的 tools schema），
-  // 这里只需保证开关开启后不会被档位默认 'confirm' 卡住。
-  web_search: 'auto',
+  // web_search 的档位由其 metadata 声明决定（requiresPermission:true → confirm），不登记于此表。
   // 【inc-41】read_email / read_calendar 是只读连接器读取（IMAP/ICS 出站拉取，无本地副作用）。
   //   授权面是设置页的账号/订阅配置本身（未配置时连接器显式失败「未接入」），
   //   不登记就会落兜底 'confirm'，重现 load_skill 当年的坑：读一次邮件弹一次确认框，
