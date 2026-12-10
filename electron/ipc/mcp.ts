@@ -13,6 +13,8 @@
  * server + toolName。任一缺失直接报错，不猜。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 mcpChannels(inc-136),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
@@ -20,12 +22,13 @@ import { McpManager } from '../mcp/McpManager'
 import { McpConfigStore } from '../mcp/McpConfigStore'
 import { LlmAgentBrain } from '../agent/LlmAgentBrain'
 import type { McpServerConfig, McpInvokeResult, McpServerStatus, McpTool } from '../mcp/types'
+import { mcpChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerMcpIpc(ctx: IpcContext): void {
     // ========== MCP 配置管理 ==========
 
-    ipcMain.handle('mcp:list', () => {
+    ipcMain.handle(mcpChannels.list, () => {
       try {
         const mcpServers = McpConfigStore.getInstance().list();
         return { success: true, data: mcpServers };
@@ -35,7 +38,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:add', (_, data: any) => {
+    ipcMain.handle(mcpChannels.add, (_, data: any) => {
       try {
         const newServer = McpConfigStore.getInstance().add(data);
 
@@ -47,7 +50,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:update', (_, data: any) => {
+    ipcMain.handle(mcpChannels.update, (_, data: any) => {
       try {
         const updated = McpConfigStore.getInstance().update(data.name, data);
 
@@ -59,7 +62,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:remove', (_, name: string) => {
+    ipcMain.handle(mcpChannels.remove, (_, name: string) => {
       try {
         if (!McpConfigStore.getInstance().remove(name)) {
           return { success: false, error: 'MCP Server 不存在' };
@@ -73,7 +76,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:toggle', (_, name: string, enabled: boolean) => {
+    ipcMain.handle(mcpChannels.toggle, (_, name: string, enabled: boolean) => {
       try {
         McpConfigStore.getInstance().setEnabled(name, enabled);
 
@@ -85,7 +88,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:test', async (_, name: string) => {
+    ipcMain.handle(mcpChannels.test, async (_, name: string) => {
       try {
         const server = McpConfigStore.getInstance().list().find(s => s.name === name);
         if (!server) {
@@ -106,7 +109,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
 
     // ========== M1: MCP 运行时 (stdio + filesystem server PoC) ==========
     // 启动一个 server (按 config)
-    ipcMain.handle('mcp:start-server', async (_, config: McpServerConfig) => {
+    ipcMain.handle(mcpChannels.startServer, async (_, config: McpServerConfig) => {
       try {
         const mgr = McpManager.getInstance();
         const status = await mgr.startServer(config);
@@ -132,7 +135,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     });
 
     // 停止一个 server
-    ipcMain.handle('mcp:stop-server', async (_, name: string) => {
+    ipcMain.handle(mcpChannels.stopServer, async (_, name: string) => {
       try {
         const mgr = McpManager.getInstance();
         await mgr.stopServer(name);
@@ -152,7 +155,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     });
 
     // 列出所有 server 状态
-    ipcMain.handle('mcp:list-servers', async () => {
+    ipcMain.handle(mcpChannels.listServers, async () => {
       try {
         const mgr = McpManager.getInstance();
         return { success: true, data: mgr.listServers() satisfies McpServerStatus[] };
@@ -163,7 +166,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     });
 
     // 列出所有 server 的所有 tools (聚合, 带 server 字段)
-    ipcMain.handle('mcp:list-tools', async () => {
+    ipcMain.handle(mcpChannels.listTools, async () => {
       try {
         const mgr = McpManager.getInstance();
         const tools = await mgr.listAllTools();
@@ -175,7 +178,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     });
 
     // 列出所有 server 的 tools (按 server 分组)
-    ipcMain.handle('mcp:list-tools-by-server', async () => {
+    ipcMain.handle(mcpChannels.listToolsByServer, async () => {
       try {
         const mgr = McpManager.getInstance();
         return { success: true, data: mgr.listServerTools() satisfies Record<string, McpTool[]> };
@@ -185,7 +188,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:list-resources', async () => {
+    ipcMain.handle(mcpChannels.listResources, async () => {
       try {
         return { success: true, data: await McpManager.getInstance().listAllResources() };
       } catch (error) {
@@ -193,7 +196,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:list-resources-by-server', async () => {
+    ipcMain.handle(mcpChannels.listResourcesByServer, async () => {
       try {
         return { success: true, data: McpManager.getInstance().listServerResources() };
       } catch (error) {
@@ -201,7 +204,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:read-resource', async (_, server: string, uri: string) => {
+    ipcMain.handle(mcpChannels.readResource, async (_, server: string, uri: string) => {
       try {
         const result = await McpManager.getInstance().readResource(server, uri);
         return { success: result.success, data: result, error: result.error };
@@ -210,7 +213,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:list-prompts', async () => {
+    ipcMain.handle(mcpChannels.listPrompts, async () => {
       try {
         return { success: true, data: await McpManager.getInstance().listAllPrompts() };
       } catch (error) {
@@ -218,7 +221,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:list-prompts-by-server', async () => {
+    ipcMain.handle(mcpChannels.listPromptsByServer, async () => {
       try {
         return { success: true, data: McpManager.getInstance().listServerPrompts() };
       } catch (error) {
@@ -226,7 +229,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('mcp:get-prompt', async (_, server: string, name: string, args?: Record<string, string>) => {
+    ipcMain.handle(mcpChannels.getPrompt, async (_, server: string, name: string, args?: Record<string, string>) => {
       try {
         const result = await McpManager.getInstance().getPrompt(server, name, args ?? {});
         return { success: result.success, data: result, error: result.error };
@@ -238,7 +241,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     // 调用一个 tool
     // payload: { server: string, toolName: string, args: Record<string, unknown> }
     //        或 { qualifiedName: '<server>:<tool>', args: Record<string, unknown> }
-    ipcMain.handle('mcp:invoke', async (_, payload: {
+    ipcMain.handle(mcpChannels.invoke, async (_, payload: {
       server?: string;
       toolName?: string;
       qualifiedName?: string;
@@ -266,7 +269,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     });
 
     // 启动所有 enabled 的 server (config-driven, 给 main.ts boot 时用)
-    ipcMain.handle('mcp:start-all-enabled', async () => {
+    ipcMain.handle(mcpChannels.startAllEnabled, async () => {
       try {
         const servers = McpConfigStore.getInstance().list();
         const mgr = McpManager.getInstance();
@@ -284,7 +287,7 @@ export function registerMcpIpc(ctx: IpcContext): void {
     });
 
     // 停止所有 server (app 退出时用)
-    ipcMain.handle('mcp:stop-all', async () => {
+    ipcMain.handle(mcpChannels.stopAll, async () => {
       try {
         const mgr = McpManager.getInstance();
         await mgr.stopAll();

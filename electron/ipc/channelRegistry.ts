@@ -19,7 +19,8 @@
  *     task(7)/task-log(8)(inc-132),
  *     connector(20)(inc-133),
  *     error(2)/autoUpdater(4)/conversation(1)/agent(1)/llm(1)/webcontainer(1)(inc-134),
- *     skills(31)(inc-135);其余域按此模式继续增量迁移。
+ *     skills(31)(inc-135),
+ *     mcp(20)(inc-136);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -109,6 +110,12 @@ import type { TrialResult } from '../learning/SkillTrial'
 import type { TaskExpectation } from '../learning/TaskGrader'
 import type { SkillVerdictInfo, SkillUtility } from '../learning/SkillEffectivenessTracker'
 import type { ChatManager } from '../chat/ChatManager'
+import type { McpConfigStore } from '../mcp/McpConfigStore'
+import type {
+  McpServerConfig, McpServerStatus, McpTool, McpInvokeResult,
+  McpResource, McpResourceTemplate, McpPrompt, McpPromptResult,
+  McpResourceReadResult, McpOperationResult,
+} from '../mcp/types'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -2699,3 +2706,149 @@ type SkillsSchemaKeysMatchChannelKeys = [keyof SkillsChannelSchemas] extends [Sk
   : false
 const skillsSchemaKeysMatchChannelKeys: SkillsSchemaKeysMatchChannelKeys = true
 void skillsSchemaKeysMatchChannelKeys
+
+/**
+ * mcp 域通道清单:MCP 服务管理(electron/ipc/mcp.ts 承载,inc-136 迁移)。
+ * 配置面(add/update/remove/toggle 只改 ConfigStore 里的 mcpServers)与
+ * 运行时面(start/stop/list-servers 管 McpManager 里的进程与工具表)是两层。
+ * mcp:elicit-request / mcp:elicit-reply 是 elicitation 事件通道
+ * (main↔renderer:前者 webContents.send 推送、后者 ipcRenderer.send +
+ * ipcMain.on,承载在 McpElicitationBroker),不走 ipcMain.handle,不属本
+ * 清单;守卫以 eventChannels 显式排除。
+ */
+export const mcpChannels = {
+  list: 'mcp:list',
+  add: 'mcp:add',
+  update: 'mcp:update',
+  remove: 'mcp:remove',
+  toggle: 'mcp:toggle',
+  test: 'mcp:test',
+  startServer: 'mcp:start-server',
+  stopServer: 'mcp:stop-server',
+  startAllEnabled: 'mcp:start-all-enabled',
+  stopAll: 'mcp:stop-all',
+  listServers: 'mcp:list-servers',
+  listTools: 'mcp:list-tools',
+  listToolsByServer: 'mcp:list-tools-by-server',
+  invoke: 'mcp:invoke',
+  listResources: 'mcp:list-resources',
+  listResourcesByServer: 'mcp:list-resources-by-server',
+  readResource: 'mcp:read-resource',
+  listPrompts: 'mcp:list-prompts',
+  listPromptsByServer: 'mcp:list-prompts-by-server',
+  getPrompt: 'mcp:get-prompt',
+} as const
+
+export type McpChannelKey = keyof typeof mcpChannels
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * 配置面 add/update 的 wire 声明(preload api 与 handler)是 any,按领域真
+ * 签名建模:McpConfigStore.add 接受 McpServerConfig & { id? },update 以
+ * data.name 为键、整对象作 Partial patch;两者的 data 是 StoredMcpServerConfig
+ * (未导出类型,经 ReturnType<McpConfigStore[...]> 钉住)。
+ * test 仅当 state==='ready' 才回 data: status,否则 success:false 不带状态;
+ * start-server 启动失败(crashed)时 handler throw(不假装 success:false),
+ * 由自身 catch 转 { success:false, error: message };就绪后同步触发
+ * LlmAgentBrain.syncMcpTools(非致命)。start-all-enabled 只启动 enabled 的
+ * server,单个失败不抛错、状态如实入列(可能含 crashed);stop-all 只停进程
+ * 不删配置。
+ * read-resource/get-prompt/invoke 的 data 是完整操作结果对象
+ * (McpOperationResult/McpInvokeResult,自带 success/error/errorCode/
+ * durationMs,信封 success/error 与其镜像双份);invoke 两种寻址:
+ * qualifiedName 优先,否则 server+toolName,任一缺失失败关闭不猜。
+ * remove/toggle/stop-server/stop-all 响应无 data(仅 { success })。
+ */
+export interface McpChannelSchemas {
+  list: {
+    request: never
+    response: ReturnType<McpConfigStore['list']>
+  }
+  add: {
+    request: McpServerConfig & { id?: string }
+    response: ReturnType<McpConfigStore['add']>
+  }
+  update: {
+    request: Partial<McpServerConfig> & { name: string }
+    response: ReturnType<McpConfigStore['update']>
+  }
+  remove: {
+    request: string
+    response: void
+  }
+  toggle: {
+    request: [name: string, enabled: boolean]
+    response: void
+  }
+  test: {
+    request: string
+    response: McpServerStatus
+  }
+  startServer: {
+    request: McpServerConfig
+    response: McpServerStatus
+  }
+  stopServer: {
+    request: string
+    response: void
+  }
+  startAllEnabled: {
+    request: never
+    response: McpServerStatus[]
+  }
+  stopAll: {
+    request: never
+    response: void
+  }
+  listServers: {
+    request: never
+    response: McpServerStatus[]
+  }
+  listTools: {
+    request: never
+    response: Array<McpTool & { server: string }>
+  }
+  listToolsByServer: {
+    request: never
+    response: Record<string, McpTool[]>
+  }
+  invoke: {
+    request: {
+      server?: string
+      toolName?: string
+      qualifiedName?: string
+      args?: Record<string, unknown>
+    }
+    response: McpInvokeResult
+  }
+  listResources: {
+    request: never
+    response: Array<McpResource & { server: string }>
+  }
+  listResourcesByServer: {
+    request: never
+    response: Record<string, { resources: McpResource[]; templates: McpResourceTemplate[] }>
+  }
+  readResource: {
+    request: [server: string, uri: string]
+    response: McpOperationResult<McpResourceReadResult>
+  }
+  listPrompts: {
+    request: never
+    response: Array<McpPrompt & { server: string }>
+  }
+  listPromptsByServer: {
+    request: never
+    response: Record<string, McpPrompt[]>
+  }
+  getPrompt: {
+    request: [server: string, name: string, args?: Record<string, string>]
+    response: McpOperationResult<McpPromptResult>
+  }
+}
+
+type McpSchemaKeysMatchChannelKeys = [keyof McpChannelSchemas] extends [McpChannelKey]
+  ? ([McpChannelKey] extends [keyof McpChannelSchemas] ? true : false)
+  : false
+const mcpSchemaKeysMatchChannelKeys: McpSchemaKeysMatchChannelKeys = true
+void mcpSchemaKeysMatchChannelKeys

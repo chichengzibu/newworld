@@ -1,6 +1,6 @@
 /**
  * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
- * 共 39 域,inc-135,P1-10)。
+ * 共 40 域,inc-136,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -18,7 +18,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels, taskChannels, taskLogChannels, connectorChannels, errorChannels, autoUpdaterChannels, conversationChannels, agentChannels, llmChannels, webcontainerChannels, skillsChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels, taskChannels, taskLogChannels, connectorChannels, errorChannels, autoUpdaterChannels, conversationChannels, agentChannels, llmChannels, webcontainerChannels, skillsChannels, mcpChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -333,6 +333,19 @@ const domains = [
     expectedCount: 31,
     src: readFileSync(join(root, 'electron/ipc/skills.ts'), 'utf8'),
     eventChannels: ['skills:new-proposal'],
+  },
+  {
+    // mcp 域:MCP 服务管理(electron/ipc/mcp.ts,20 个请求通道);
+    // mcp:elicit-request / mcp:elicit-reply 是 elicitation 事件通道
+    // (main↔renderer:webContents.send 推送 / ipcRenderer.send +
+    // ipcMain.on,承载在 McpElicitationBroker),不走 ipcMain.handle,
+    // 也不遵循 :on* 约定,经 eventChannels 显式排除
+    name: 'mcp',
+    mapName: 'mcpChannels',
+    channels: mcpChannels,
+    expectedCount: 20,
+    src: readFileSync(join(root, 'electron/ipc/mcp.ts'), 'utf8'),
+    eventChannels: ['mcp:elicit-request', 'mcp:elicit-reply'],
   },
 ]
 
