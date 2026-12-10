@@ -812,6 +812,17 @@ export default {
     testFailedWithReason: 'Connection test failed: {reason}',
     unknownError: 'Unknown error'
   },
+  // inc-179: error ledger diagnostics panel (error:summary wired, hosted in Settings > About)
+  errorLedger: {
+    title: 'Error Ledger',
+    desc: 'Local aggregation of renderer-process errors: counted by kind with recent records. Stored on this machine only, for diagnostics.',
+    total: 'Total',
+    recentTitle: 'Recent records (newest first, up to 20)',
+    empty: 'No errors recorded',
+    loadFailed: 'Failed to load the error ledger',
+    refresh: 'Refresh',
+    unsupported: 'Error ledger is unavailable in this environment'
+  },
   // [M1-E] Execution mode -- users must always know how much power the agent has
   executionMode: {
     safe: 'Chat only',

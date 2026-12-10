@@ -898,6 +898,10 @@
                 </el-form-item>
               </el-form>
             </el-card>
+
+            <el-card class="settings-card">
+              <ErrorLedgerPanel />
+            </el-card>
           </div>
         </div>
 
@@ -1162,6 +1166,7 @@ import MemoryAuditPanel from '@/components/settings/MemoryAuditPanel.vue';
 import InsightsDashboard from '@/components/settings/InsightsDashboard.vue';
 import PluginPanel from '@/components/settings/PluginPanel.vue';
 import OfficeTemplatePanel from '@/components/settings/OfficeTemplatePanel.vue';
+import ErrorLedgerPanel from '@/components/settings/ErrorLedgerPanel.vue';
 import { useAppStore } from '@/stores/app';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useModelsStore } from '@/stores/models';

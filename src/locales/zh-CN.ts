@@ -825,6 +825,17 @@ export default {
     testFailedWithReason: '连接测试失败: {reason}',
     unknownError: '未知错误'
   },
+  // inc-179: 错误台账诊断面板(error:summary 转活,设置页「关于」承载)
+  errorLedger: {
+    title: '错误台账',
+    desc: '渲染进程错误的本地聚合:按类型计数并列出最近记录。数据仅保存在本机,供诊断参考。',
+    total: '总记录',
+    recentTitle: '最近记录(最新在前,最多 20 条)',
+    empty: '暂无错误记录',
+    loadFailed: '台账读取失败',
+    refresh: '刷新',
+    unsupported: '当前环境不支持错误台账'
+  },
   // 【M1-E】执行模式 —— 用户必须随时知道给 agent 多大权限
   executionMode: {
     safe: '纯对话',
