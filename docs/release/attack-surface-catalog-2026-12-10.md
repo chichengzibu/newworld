@@ -157,11 +157,11 @@
 
 ## 表面 13:配置与记忆面
 
-- **入口点**:ConfigStore 通用配置 API;模型/IM/MCP 明文配置迁移;记忆读写工具;备份清单与导入。
+- **入口点**:ConfigStore 通用配置 API;模型/IM/MCP 明文配置迁移;记忆读写工具;备份清单与导入;AgentRunMetrics 指标账本与 JSON/CSV 导出。
 - **信任边界**:配置与记忆是持久化内容,可被注入或篡改;原型污染是通用 API 的经典面。
-- **防御机制**:ConfigStore 统一拒绝空 key 段及 `__proto__`/`prototype`/`constructor`(防原型污染),配置值写入经 JSON 安全清洗;明文配置迁移三态协议(absent/migrated/protected:先校验 → safeStorage 落盘 → 删明文;失败保留原件 + 诊断副本 + 阻塞写入,避免损坏配置被空数据覆盖);secureJsonStore 共享 helper;系统安全存储不可用时如实降级告警(不把该环境宣传成加密存储);记忆走 id 化记忆服务(无文件路径攻击面,inc-100 盘点确认);记忆编辑完整快照 + 统一审计 + 一键回滚;atomic-write 原子写。
-- **测试证据**:tests/unit/stores-config-encryption.test.ts、tests/unit/secure-json-store.test.ts、tests/unit/legacy-config-migration.test.ts、tests/unit/persistence-schema.test.ts、tests/unit/atomic-write.test.ts、tests/unit/memory-write.test.ts、tests/unit/memory-store-id-m4i.test.ts、tests/unit/memory-consolidation.test.ts、tests/unit/memory-zero-config.test.ts、tests/unit/legacy-userdata-migrator.test.ts。
-- **缺口**:记忆自编辑刻意不加防投毒限制(产品取舍:用户确认是唯一拦阻点,memory_write confirm 档),长期记忆投毒的对抗评估未做(#2 相关)。
+- **防御机制**:ConfigStore 统一拒绝空 key 段及 `__proto__`/`prototype`/`constructor`(防原型污染),配置值写入经 JSON 安全清洗;明文配置迁移三态协议(absent/migrated/protected:先校验 → safeStorage 落盘 → 删明文;失败保留原件 + 诊断副本 + 阻塞写入,避免损坏配置被空数据覆盖);secureJsonStore 共享 helper;系统安全存储不可用时如实降级告警(不把该环境宣传成加密存储);记忆走 id 化记忆服务(无文件路径攻击面,inc-100 盘点确认);记忆编辑完整快照 + 统一审计 + 一键回滚;atomic-write 原子写;指标账本结构隐私不变量(inc-150 钉):record schema 无 prompt/screenshot/tool-args 字段,start/finish/normalizeStoredRecord 三路径显式逐字段构造(未知字段永不落盘),toolCalls 聚合为 {name,calls,failures},errorCode 经 cleanCode 白名单归一(≤80,控制字符/非白名单字符→_),持久化文件顶层仅 {runs,schemaVersion},persistence health(可能含 fs 错误消息)仅内存不进导出。
+- **测试证据**:tests/unit/stores-config-encryption.test.ts、tests/unit/secure-json-store.test.ts、tests/unit/legacy-config-migration.test.ts、tests/unit/persistence-schema.test.ts、tests/unit/atomic-write.test.ts、tests/unit/memory-write.test.ts、tests/unit/memory-store-id-m4i.test.ts、tests/unit/memory-consolidation.test.ts、tests/unit/memory-zero-config.test.ts、tests/unit/legacy-userdata-migrator.test.ts、tests/unit/ledger-privacy-adversarial.test.ts。
+- **缺口**:记忆自编辑刻意不加防投毒限制(产品取舍:用户确认是唯一拦阻点,memory_write confirm 档),长期记忆投毒的对抗评估未做(#2 相关);provider 标签字段(model/provider 等)为可打印文本保留面(#21 观察)。
 
 ## 表面 14:渲染端面
 
@@ -192,7 +192,7 @@
 | # | 缺口/观察 | 所属表面 | 状态 | 公测影响 |
 | --- | --- | --- | --- | --- |
 | 1 | 独立安全评审/攻防审查未做(命令注入、路径逃逸、证书、凭据、MCP 权限边界、进程逃逸、真实隔离的全量复核) | 全部 | 开放 | 公测门禁(P0-6),不可由定向回归绿灯替代 |
-| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路);inc-147 进展:MCP 工具名碰撞/影子化矩阵已建并在入口收口(tests/unit/mcp-tool-name-policy.test.ts 16 例 + server 名策略门);inc-148 进展:命令执行面对抗矩阵已建(决策层归一化/大小写/guard 优先级/默认拒 + ToolGate 投影 + exec backstop,tests/unit/command-decide-adversarial.test.ts 20 例);inc-149 进展:工具结果不可信包装定界符伪造对抗矩阵已建(四工具嵌入点 + 共享守卫 electron/agent/tools/untrustedContent.ts,tests/unit/untrusted-wrapper-adversarial.test.ts 7 例,总账 #20) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
+| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路);inc-147 进展:MCP 工具名碰撞/影子化矩阵已建并在入口收口(tests/unit/mcp-tool-name-policy.test.ts 16 例 + server 名策略门);inc-148 进展:命令执行面对抗矩阵已建(决策层归一化/大小写/guard 优先级/默认拒 + ToolGate 投影 + exec backstop,tests/unit/command-decide-adversarial.test.ts 20 例);inc-149 进展:工具结果不可信包装定界符伪造对抗矩阵已建(四工具嵌入点 + 共享守卫 electron/agent/tools/untrustedContent.ts,tests/unit/untrusted-wrapper-adversarial.test.ts 7 例,总账 #20);inc-150 进展:指标账本隐私对抗矩阵已建(结构钉:record 无 prompt/args 字段+三路径显式构造+tools 聚合+errorCode 白名单归一+持久化/导出清扫,tests/unit/ledger-privacy-adversarial.test.ts 9 例,总账 #21) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
 | 3 | 公开暴露环境不可用:公网 IM 部署、厂商回调验收、TLS 依赖用户侧 | 7/8 | 开放 | IM 与远程维度不可宣称完整双向远程 |
 | 4 | web_fetch 主机级技术边界缺失(本次盘点新发现):回环/链路本地/内网地址可达,且 fetch redirect:'follow' 允许公网 URL 302 跳内网(SSRF 纵深缺口);现有防御 = 协议白名单 + 逐次人工 confirm + 2MB/20s 上限 + 不可信内容包装;硬阻断会误伤合法本地开发抓取,处置(逐跳校验/内网段阻断/显式配置放行)属产品决策 | 1/11 | 开放 | 建议公测前关闭或给出显式配置与文档;待决策 |
 | 5 | 非 Windows 等价约束(AppContainer/Job Object 为 Windows 专属) | 3/4/11 | 开放 | 跨平台部署维度(P2) |
@@ -211,6 +211,7 @@
 | 18 | 观察:SECRETS_GUARD_PATTERNS 为精选清单而非全量凭据库枚举,inc-148 已补六类经典凭据库(.netrc/.npmrc/.pypirc/.git-credentials/.docker/.kube,与 FORBIDDEN_PATH_PATTERNS 同批);仍未覆盖 .git/config 可能内嵌凭据 URL 的存储(平台自身 Git PAT 走 safeStorage 加密,不入 config)与 base64/重打包等存储层绕过,根治属沙箱/文件系统隔离维度(P2) | 1/3 | 观察 | 口径澄清,非阻塞 |
 | 19 | 观察:normalizeCommand 按 basename 归一存在预置木马残留面(C:\evil\cat.exe 归一为 cat 可过 AUTO 判定);execCommand 入口 metachar 检查对反斜杠形态命令另有一道拒绝(该形态到不了执行),且预置可执行文件已意味据点在手,AppContainer 限界损害 | 3 | 观察 | 口径澄清,非阻塞 |
 | 20 | 观察→已收口:包装定界符伪造面——web_search/web_fetch/browser/screen 四工具把外部内容原样嵌入「不可信内容」标记块,攻击者可写内容可携带包装器自身的 <<<end_xxx>>> 闭合标记伪造块边界,使注入文字出现在不可信包装之外;inc-149 已收口:新增共享嵌入守卫 electron/agent/tools/untrustedContent.ts(neutralizeUntrustedDelimiters 把 ASCII <<< / >>> 三连中和为全角,oneLineUntrustedField 单行化标记行字段)并接线四工具嵌入点(含 web_fetch GitHub raw 附加内容);对抗矩阵 tests/unit/untrusted-wrapper-adversarial.test.ts 7 例(正常内容不误伤);诚实残余:近形标记与语义级诱导仍依赖提示层防御,系统提示词目前未对包装语义做额外强化(候选强化项),全链路提示注入防御属 #2 | 1/9/11 | 已收口(定界符形态) | 语义级注入属 #2 |
+| 21 | 观察:指标账本(AgentRunMetrics, userData/insight/agent-runs.json)标识标签字段(runId/conversationId/messageId/provider/providerId/model/appliedSkills)经 cleanLabel:控制字符剥离+长度截断(120/160),但可打印文本保留——恶意 provider 端点理论上可借 model/provider 携带 ≤160 字符可打印文本落账本/导出/展示面;唯一生产调用方(AgentDispatchCoordinator)传本地生成 id 与 provider 配置名;模型名白名单化可能误伤合法奇异名,不 unilateral 收紧;runsToCsv 的 csvEscape 处理引号/逗号/换行但不中和公式注入前缀,唯账本净化后的字段不可达(errorCode 白名单不含 =,appliedSkills 来自本地技能配置=自我注入面);结构隐私不变量(record 无 prompt/screenshot/tool-args 字段+start/finish/normalizeStoredRecord 三路径显式逐字段构造+toolCalls 聚合 {name,calls,failures}+errorCode cleanCode 归一+persistence health 仅内存不落盘)由 tests/unit/ledger-privacy-adversarial.test.ts 9 例钉住(对照:commandDecide 审计设计上记录 cmdArgs,sensitive by design,不同契约) | 13 | 观察 | 口径澄清,非阻塞 |
 
 ## 维护纪律
 
