@@ -43,6 +43,14 @@ const MAX_INDEX_BYTES = 2 * 1024 * 1024
 const MAX_ZIP_BYTES = 64 * 1024 * 1024
 const MAX_REGISTRY_ENTRIES = 5_000
 
+/**
+ * 【inc-193】条目 id 安全形态 —— 与发布端 scripts/build-registry.mjs 的 ID_PATTERN 同口径。
+ * 条目 id 是 registry 可控数据,install() 会把它拼进临时文件名(userData/clawhub-tmp/<id>-<ts>.zip):
+ * 含路径分隔符或前导点的 id 能借路径遍历逃出临时目录,把已验签的 zip 落到任意相对路径。
+ * 客户端在归一层 fail-closed 拒绝整份索引;首字符必须字母数字,天然排除 . 与 .. 两种目录段形态。
+ */
+const REGISTRY_ENTRY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
 export type ClawHubRegistryErrorCode =
   | 'registry_not_configured'
   | 'invalid_registry_url'
@@ -489,6 +497,14 @@ export function normalizeRegistryIndex(
         success: false,
         code: 'invalid_index',
         error: `skills[${index}] 缺少 id/name/version`,
+      }
+    }
+    // 【inc-193】id 会拼进安装临时文件名:拒绝安全模式之外的不安全形态,堵住路径遍历面
+    if (!REGISTRY_ENTRY_ID_PATTERN.test(id)) {
+      return {
+        success: false,
+        code: 'invalid_index',
+        error: `技能 id 不安全: ${JSON.stringify(id)} —— 只允许字母/数字开头 + 字母/数字/._-, 长度 ≤64`,
       }
     }
     if (ids.has(id)) {
