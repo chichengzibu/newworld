@@ -75,6 +75,8 @@ import { reactive, computed, ref, watch } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 import { WarningFilled } from '@element-plus/icons-vue';
 import { useCrashReports } from '@/composables/useCrashReports';
+import { useAppStore } from '@/stores/app';
+import { useFeedbackSubmit } from '@/composables/useFeedbackSubmit';
 
 interface FormData {
   type: string;
@@ -112,6 +114,9 @@ const {
   clearReports,
 } = useCrashReports();
 
+const appStore = useAppStore();
+const { submitFeedback } = useFeedbackSubmit();
+
 const listOpen = ref(false);
 
 watch(visible, async (open) => {
@@ -141,6 +146,17 @@ const CRASH_TYPE_LABELS: Record<string, string> = {
 
 function typeLabel(type: string): string {
   return CRASH_TYPE_LABELS[type] || type;
+}
+
+const FEEDBACK_TYPE_LABELS: Record<string, string> = {
+  bug: 'Bug 反馈',
+  feature: '功能需求',
+  improvement: '体验优化',
+  other: '其他',
+};
+
+function feedbackTypeLabel(type: string): string {
+  return FEEDBACK_TYPE_LABELS[type] || type;
 }
 
 function formatTime(iso: string): string {
@@ -173,13 +189,34 @@ function resetForm(): void {
   });
 }
 
-function handleSubmit(): void {
+// inc-170: 提交落地为剪贴板交接——本地优先无后端形态下，应用无法替用户把反馈送达
+// 任何服务器，诚实的最大能力是把反馈（含最近崩溃报告摘要）整理成完整文本复制到
+// 剪贴板，由用户粘贴至项目反馈渠道（README 载明的 GitHub Issues）提交。复制失败
+// 不谎报成功（保留表单可重试）；崩溃摘要仅在确有报告时附加并在提示中如实计数。
+async function handleSubmit(): Promise<void> {
   if (!formData.type || !formData.description) {
     ElMessage.warning('请填写反馈类型和问题描述');
     return;
   }
-
-  ElMessage.success('感谢您的反馈！我们会尽快处理');
+  // 附加崩溃摘要前确保报告已加载（count>0 而列表为空时回读一次，保证「已附加」如实）
+  if (count.value > 0 && reports.value.length === 0) {
+    await loadReports();
+  }
+  const result = await submitFeedback(
+    { type: formData.type, description: formData.description, contact: formData.contact },
+    {
+      typeLabel: feedbackTypeLabel(formData.type),
+      version: appStore.version,
+      platform: navigator.platform,
+      reports: reports.value,
+    }
+  );
+  if (!result.copied) {
+    ElMessage.error('复制失败，请重试或手动复制描述内容');
+    return;
+  }
+  const crashNote = reports.value.length > 0 ? `（已附加最近 ${reports.value.length} 条崩溃报告摘要）` : '';
+  ElMessage.success(`反馈内容已复制到剪贴板，可粘贴至项目 GitHub Issues 提交${crashNote}`);
   visible.value = false;
   resetForm();
 }
