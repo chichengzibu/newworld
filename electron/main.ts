@@ -36,6 +36,7 @@ import { McpManager } from './mcp/McpManager';
 import { PluginManager } from './plugin/PluginManager';
 import { TrendAlertMonitor } from './insight/TrendAlertMonitor';
 import { McpConfigStore } from './mcp/McpConfigStore';
+import { registerMcpToolsChangeBridge } from './mcp/mcpToolsChangeBridge';
 import { initChannels, shutdownChannels } from './channel/bootstrap';
 // 应用内浏览器面板 IPC（v4.16）—— 静态 import 让 SSR build inline，避免运行时 require 路径问题
 import { registerBrowserPanelIpc } from './browser/browserIpc';
@@ -590,6 +591,9 @@ app.whenReady().then(async () => {
     log.info('========== New World应用启动完成 ==========');
 
     // ============ M1: MCP 运行时启动 (auto-start enabled servers) ============
+    // 【inc-155】先接线 tools/list_changed → agent 工具表重同步桥(在 auto-start 之前,
+    // 确保任何 server 发出工具变更通知时桥已就位);桥幂等且非致命。
+    registerMcpToolsChangeBridge();
     // 不阻塞启动: 启动失败只 log, 不影响 app
     if (safeMode) {
       boot.pushBootLog('WARN', '安全模式：已跳过 MCP 自动启动', 'mcp');

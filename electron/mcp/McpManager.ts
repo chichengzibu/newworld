@@ -252,6 +252,9 @@ export class McpManager {
     Map<string, ((event: McpResourceUpdatedEvent) => void) | undefined>
   >();
   private progressSequence = 0;
+  // 【inc-155】tools/list_changed 触发的工具目录刷新:per-server 串行化 + 尾部合并,避免洪泛放大与交错写缓存
+  private toolRefreshInFlight = new Set<string>();
+  private toolRefreshPending = new Set<string>();
   private log = LogManager.getInstance();
 
   private constructor() {}
@@ -922,6 +925,10 @@ export class McpManager {
       void this.refreshResourceCatalog(server)
       return
     }
+    if (notification.method === 'notifications/tools/list_changed') {
+      void this.refreshToolCatalog(server)
+      return
+    }
     this.log.debug(`[McpManager] ignored MCP notification from ${server}`, {
       method: notification.method,
     })
@@ -1031,6 +1038,47 @@ export class McpManager {
       }
     } catch (error) {
       this.log.warn(`[McpManager] failed to refresh resources for ${server}: ${String(error)}`)
+    }
+  }
+
+  /**
+   * 【inc-155】server 运行期工具集变化(notifications/tools/list_changed)后刷新工具目录缓存。
+   *
+   * 与 refreshResourceCatalog 同构:重拉 tools/list 更新 inst.tools 缓存(可选模式——
+   * 传输/JSON-RPC 失败解析为 null,保留旧缓存,fail-soft 不因瞬时错误清空工具),
+   * 成功后经 EventBus 发 mcp:tools:changed 通知 agent 层重同步工具表。
+   *
+   * 【为什么串行化】工具表是 LLM 可调用面的真源,洪泛的 list_changed 若并发刷新会
+   * 交错写缓存(后发先至的旧快照可能覆盖新快照)。per-server 串行化 + 尾部合并:
+   * 刷新进行中的新通知只置 pending,当前刷新完成后若有 pending 再重跑一次,
+   * 既保证最终状态收敛到 server 最新工具集,又把并发收敛为串行(洪泛不放大)。
+   */
+  private async refreshToolCatalog(server: string): Promise<void> {
+    if (this.toolRefreshInFlight.has(server)) {
+      this.toolRefreshPending.add(server)
+      return
+    }
+    this.toolRefreshInFlight.add(server)
+    try {
+      const inst = this.servers.get(server)
+      if (!inst || !inst.transport.isReady()) return
+      const tools = await this.collectPaged<McpTool>(inst.transport, 'tools/list', 'tools', 100, true)
+      if (tools) {
+        inst.tools = tools
+        void EventBus.getInstance().publish(
+          'mcp:tools:changed',
+          { server, toolCount: tools.length, timestamp: Date.now() },
+          'McpManager',
+        )
+      }
+    } catch (error) {
+      this.log.warn(`[McpManager] failed to refresh tools for ${server}: ${String(error)}`)
+    } finally {
+      this.toolRefreshInFlight.delete(server)
+      if (this.toolRefreshPending.has(server)) {
+        this.toolRefreshPending.delete(server)
+        void this.refreshToolCatalog(server)
+      }
     }
   }
 
