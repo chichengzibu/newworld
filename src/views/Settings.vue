@@ -564,10 +564,17 @@
           <div class="tab-content">
             <div class="section-header">
               <span class="mcp-count">{{ mcpServers.length }} 个已配置</span>
-              <el-button type="primary" @click="openAddDialog">
-                <el-icon><Plus /></el-icon>
-                添加 MCP Server
-              </el-button>
+              <div class="mcp-header-actions">
+                <el-tooltip content="刷新配置与运行态" placement="top">
+                  <el-button text circle @click="loadMcpServers()">
+                    <el-icon><Refresh /></el-icon>
+                  </el-button>
+                </el-tooltip>
+                <el-button type="primary" @click="openAddDialog">
+                  <el-icon><Plus /></el-icon>
+                  添加 MCP Server
+                </el-button>
+              </div>
             </div>
 
             <el-empty v-if="mcpServers.length === 0" description="暂无 MCP Server 配置">
@@ -579,6 +586,7 @@
                 v-for="server in mcpServers"
                 :key="server.name"
                 :server="server"
+                :status="mcpStatusByName[server.name]"
                 @edit="openEditDialog(server)"
                 @delete="handleDeleteServer(server.name)"
                 @test="handleTestServer(server.name)"
@@ -1148,7 +1156,7 @@ import OfficeTemplatePanel from '@/components/settings/OfficeTemplatePanel.vue';
 import { useAppStore } from '@/stores/app';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useModelsStore } from '@/stores/models';
-import { Plus } from '@element-plus/icons-vue';
+import { Plus, Refresh } from '@element-plus/icons-vue';
 import { SETTINGS_LINKS } from '@/components/layout/nav-config';
 import { useBackupManager } from '@/composables/useBackupManager';
 import { useAutoUpdater } from '@/composables/useAutoUpdater';
@@ -1367,9 +1375,10 @@ const {
   embeddingProbeDetail,
 } = useEmbeddingConfig({ t });
 
-// MCP server 管理簇(useMcpServers):列表加载 / 新增-编辑对话框 / 保存 / 删除确认门 / 连接测试
+// MCP server 管理簇(useMcpServers):列表加载 / 新增-编辑对话框 / 保存 / 删除确认门 / 连接测试 / 运行态映射(inc-172)
 const {
   mcpServers,
+  mcpStatusByName,
   mcpDialogVisible,
   editingServer,
   loadMcpServers,

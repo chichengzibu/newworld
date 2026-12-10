@@ -3,7 +3,8 @@
  *
  * MCP server 管理簇的直接单测:列表加载与异常降级 / 新增-编辑对话框状态 /
  * 保存新增与更新双路径(含失败与异常提示) / 删除确认门(确认与取消静默) /
- * 连接测试三态。electronAPI.mcp 全替身,ElMessage/ElMessageBox 深路径桩。
+ * 连接测试三态 / 运行态加载(inc-172:mcp:list-servers 零消费者收口)。
+ * electronAPI.mcp 全替身,ElMessage/ElMessageBox 深路径桩。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
@@ -34,6 +35,7 @@ const mcpApi = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   test: vi.fn(),
+  listServers: vi.fn(),
 }))
 
 import { useMcpServers } from '../../src/composables/useMcpServers'
@@ -177,5 +179,89 @@ describe('useMcpServers: 删除与测试', () => {
     await m.handleTestServer('a')
     expect(ui.errors).toEqual(['连接测试失败'])
     expect(console.error).toHaveBeenCalled()
+  })
+})
+
+describe('useMcpServers: 运行态加载(inc-172)', () => {
+  function statusOf(name: string, over: Record<string, unknown> = {}) {
+    return {
+      name,
+      state: 'ready',
+      pid: 1234,
+      startedAt: Date.now(),
+      lastError: null,
+      toolCount: 3,
+      transport: 'stdio',
+      resourceCount: 0,
+      promptCount: 0,
+      capabilities: {},
+      ...over,
+    }
+  }
+
+  it('loadMcpServers 并行加载配置与运行态,状态按 name 映射', async () => {
+    mcpApi.list.mockResolvedValue({ success: true, data: [{ name: 'alpha' }, { name: 'beta' }] })
+    mcpApi.listServers.mockResolvedValue({
+      success: true,
+      data: [
+        statusOf('alpha'),
+        statusOf('beta', { state: 'crashed', lastError: 'boom', toolCount: 0 }),
+      ],
+    })
+    const m = setup()
+    await m.loadMcpServers()
+    expect(m.mcpServers.value).toHaveLength(2)
+    expect(m.mcpStatusByName.value.alpha?.state).toBe('ready')
+    expect(m.mcpStatusByName.value.beta?.state).toBe('crashed')
+    expect(m.mcpStatusByName.value.beta?.lastError).toBe('boom')
+  })
+
+  it('listServers API 缺失 → 配置照常加载,运行态映射为空(不谎报)', async () => {
+    ;(globalThis as any).window.electronAPI = { mcp: { list: vi.fn().mockResolvedValue({ success: true, data: [{ name: 'alpha' }] }) } }
+    const m = setup()
+    await m.loadMcpServers()
+    expect(m.mcpServers.value).toHaveLength(1)
+    expect(Object.keys(m.mcpStatusByName.value)).toHaveLength(0)
+  })
+
+  it('listServers success:false → 不抛错,映射保持为空', async () => {
+    mcpApi.list.mockResolvedValue({ success: true, data: [{ name: 'alpha' }] })
+    mcpApi.listServers.mockResolvedValue({ success: false, error: 'main crashed' })
+    const m = setup()
+    await expect(m.loadMcpServers()).resolves.toBeUndefined()
+    expect(m.mcpServers.value).toHaveLength(1)
+    expect(Object.keys(m.mcpStatusByName.value)).toHaveLength(0)
+  })
+
+  it('listServers 调用异常 → 降级不抛错,配置不受影响', async () => {
+    mcpApi.list.mockResolvedValue({ success: true, data: [{ name: 'alpha' }] })
+    mcpApi.listServers.mockRejectedValue(new Error('ipc down'))
+    const m = setup()
+    await expect(m.loadMcpServers()).resolves.toBeUndefined()
+    expect(m.mcpServers.value).toHaveLength(1)
+    expect(Object.keys(m.mcpStatusByName.value)).toHaveLength(0)
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it('二次加载整体覆盖映射:运行时消失的 server 如实移出', async () => {
+    mcpApi.list.mockResolvedValue({ success: true, data: [] })
+    mcpApi.listServers
+      .mockResolvedValueOnce({ success: true, data: [statusOf('alpha'), statusOf('beta')] })
+      .mockResolvedValueOnce({ success: true, data: [statusOf('alpha')] })
+    const m = setup()
+    await m.loadMcpServers()
+    expect(m.mcpStatusByName.value.beta).toBeDefined()
+    await m.loadMcpServers()
+    expect(m.mcpStatusByName.value.beta).toBeUndefined()
+    expect(m.mcpStatusByName.value.alpha?.state).toBe('ready')
+  })
+
+  it('配置加载失败不阻塞运行态(两路独立)', async () => {
+    mcpApi.list.mockResolvedValue({ success: false, error: 'config broken' })
+    mcpApi.listServers.mockResolvedValue({ success: true, data: [statusOf('alpha')] })
+    const m = setup()
+    await m.loadMcpServers()
+    expect(m.mcpServers.value).toHaveLength(0)
+    expect(m.mcpStatusByName.value.alpha?.state).toBe('ready')
   })
 })

@@ -11,6 +11,14 @@
         </div>
       </div>
       <div class="status-indicator">
+        <el-tag
+          v-if="status"
+          :type="runtimeTagType"
+          size="small"
+          effect="plain"
+        >
+          {{ runtimeStateLabel }}
+        </el-tag>
         <el-tag :type="server.enabled ? 'success' : 'info'" size="small" effect="plain">
           {{ server.enabled ? '已启用' : '已禁用' }}
         </el-tag>
@@ -43,6 +51,14 @@
           </el-tag>
         </span>
       </div>
+      <div class="meta-row" v-if="status">
+        <span class="meta-label">工具:</span>
+        <span class="meta-value">{{ status.toolCount }}</span>
+      </div>
+      <div class="meta-row" v-if="status && status.lastError">
+        <span class="meta-label">最近错误:</span>
+        <span class="meta-value meta-error" :title="status.lastError">{{ truncatedLastError }}</span>
+      </div>
     </div>
 
     <template #footer>
@@ -64,6 +80,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Connection } from '@element-plus/icons-vue';
+import type { McpServerRuntimeStatus } from '@/composables/useMcpServers';
 
 interface McpServer {
   name: string;
@@ -80,7 +97,11 @@ interface McpServer {
   };
 }
 
-const props = defineProps<{ server: McpServer }>();
+const props = defineProps<{
+  server: McpServer;
+  /** 运行态(inc-172);无运行实例或加载失败时为 undefined/null,卡片不呈现运行态 */
+  status?: McpServerRuntimeStatus | null;
+}>();
 
 const argsDisplay = computed<string>(() => {
   const args = props.server.args;
@@ -100,6 +121,40 @@ const clientCapabilityLabels = computed<string[]>(() => {
   if (props.server.clientCapabilities?.sampling?.enabled) labels.push('Sampling');
   if (props.server.clientCapabilities?.elicitation?.enabled) labels.push('Elicitation');
   return labels;
+});
+
+/** 运行态标签/类型映射(inc-172);未知状态值原样呈现(防御,后端枚举为闭合联合) */
+const RUNTIME_STATE_LABELS: Record<string, string> = {
+  ready: '运行中',
+  starting: '启动中',
+  stopped: '已停止',
+  crashed: '崩溃',
+  stopping: '停止中',
+};
+
+const RUNTIME_TAG_TYPES: Record<string, 'success' | 'info' | 'warning' | 'danger'> = {
+  ready: 'success',
+  starting: 'warning',
+  stopped: 'info',
+  crashed: 'danger',
+  stopping: 'warning',
+};
+
+const runtimeStateLabel = computed<string>(() => {
+  const state = props.status?.state;
+  if (!state) return '';
+  return RUNTIME_STATE_LABELS[state] ?? state;
+});
+
+const runtimeTagType = computed<'success' | 'info' | 'warning' | 'danger'>(() => {
+  const state = props.status?.state;
+  return (state && RUNTIME_TAG_TYPES[state]) || 'info';
+});
+
+const truncatedLastError = computed<string>(() => {
+  const e = props.status?.lastError;
+  if (!e) return '';
+  return e.length <= 80 ? e : e.substring(0, 80) + '...';
 });
 
 const emit = defineEmits<{
@@ -212,6 +267,10 @@ function handleTest(): void {
 .meta-value {
   color: var(--text-primary);
   word-break: break-all;
+}
+
+.meta-error {
+  color: var(--el-color-danger);
 }
 
 .capability-tags {
