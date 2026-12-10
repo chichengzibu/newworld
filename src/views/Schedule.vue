@@ -64,6 +64,9 @@
 </template>
         </el-table-column>
       </el-table>
+
+      <!-- inc-175: 任务执行历史面板(task:log:* 域渲染端入口,cancel/deleteBatch 延后) -->
+      <TaskHistoryPanel />
     </div>
 
     <!-- 创建/编辑对话框 -->
@@ -175,6 +178,7 @@ import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useI18n } from 'vue-i18n';
 import { Plus } from '@element-plus/icons-vue';
+import TaskHistoryPanel from '@/components/schedule/TaskHistoryPanel.vue';
 
 const { t } = useI18n();
 
