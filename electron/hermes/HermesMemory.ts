@@ -9,6 +9,7 @@ import * as path from 'path';
 import { LogManager } from '../core/LogManager';
 import { ConfigStore } from '../core/ConfigStore';
 import { writeFileAtomic } from '../core/atomicWrite';
+import { neutralizeUntrustedDelimiters } from '../agent/tools/untrustedContent';
 
 export interface MemoryItem {
   id: string;
@@ -455,9 +456,11 @@ export class HermesMemory {
       '|---|---|---|---|---|---|',
     ]
     entries.forEach((e, i) => {
+      // 【inc-190】标题经 extractTitle 来自记忆内容(模型可写向量):入索引前定界符中和;
+      // 本方法是索引模式与 ChatManager 召回路径的唯一咽喉点(中和家族见 untrustedContent.ts)
       const typeLabel = e.type === 'core' ? '画像' : e.type === 'experience' ? '经验' : '对话'
       lines.push(
-        `| ${i + 1} | ${typeLabel} | ${e.title.replace(/\|/g, '\\|')} | ${e.approxTokens} | ${e.when} | ${e.id} |`,
+        `| ${i + 1} | ${typeLabel} | ${neutralizeUntrustedDelimiters(e.title).replace(/\|/g, '\\|')} | ${e.approxTokens} | ${e.when} | ${e.id} |`,
       )
     })
     lines.push('')
@@ -492,7 +495,9 @@ export class HermesMemory {
     if (expBody) {
       const cap = Math.floor(budget * 0.4);
       const clipped = expBody.length > cap ? `…（更早的已省略）\n${expBody.slice(-cap)}` : expBody;
-      prompt += `## 经验记忆快照\n${clipped}\n\n`;
+      // 【inc-190】经验记忆是 agent 可写向量(addExperienceMemory 追加进 MEMORY.md),快照进每个 prompt:
+      // 定界符中和防内容伪造不可信内容块的块边界
+      prompt += `## 经验记忆快照\n${neutralizeUntrustedDelimiters(clipped)}\n\n`;
     }
 
     if (disclosure === 'index') {
@@ -506,7 +511,8 @@ export class HermesMemory {
       if (relevant.length > 0) {
         prompt += `## 相关历史记忆\n`;
         relevant.forEach((item, idx) => {
-          prompt += `${idx + 1}. ${item.content}\n`;
+          // 【inc-190】全文披露模式:条目内容同样定界符中和(与索引模式标题中和同族)
+          prompt += `${idx + 1}. ${neutralizeUntrustedDelimiters(item.content)}\n`;
         });
         prompt += '\n';
       }

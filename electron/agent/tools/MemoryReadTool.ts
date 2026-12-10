@@ -34,6 +34,7 @@ import { LogManager } from '../../core/LogManager'
 import { HermesMemory } from '../../hermes/HermesMemory'
 import { MemoryFeedback } from '../../hermes/MemoryFeedback'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
+import { neutralizeUntrustedDelimiters } from './untrustedContent'
 
 export const MemoryReadToolMetadata = {
   name: 'memory_read',
@@ -113,9 +114,11 @@ export class MemoryReadTool implements PiPiTool {
           m.type === 'core' ? '画像' : m.type === 'experience' ? '经验' : '对话'
         lines.push(`### [${typeLabel}] ${m.id}`)
         lines.push(`时间：${new Date(m.timestamp).toLocaleString('zh-CN')}`)
-        if (m.tags && m.tags.length > 0) lines.push(`标签：${m.tags.join(', ')}`)
+        // 【inc-190】memory_write 可由模型写入(记忆投毒面):回显前对内容/标签做定界符中和
+        // 记忆是助手自身持久上下文:只中和定界符,不做语义包装,避免误伤合法记忆内容
+        if (m.tags && m.tags.length > 0) lines.push(`标签：${neutralizeUntrustedDelimiters(m.tags.join(', '))}`)
         lines.push('')
-        lines.push(m.content.trim())
+        lines.push(neutralizeUntrustedDelimiters(m.content.trim()))
         lines.push('')
       }
 
