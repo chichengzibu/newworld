@@ -1,0 +1,214 @@
+# New World 攻击面盘点目录 v1
+
+> 盘点日期:2026-12-10(代码基线 inc-145 / `630e5b7`)。
+> 定位:本目录是公测门槛「执行安全」所需「完整攻击集」的地基工件——先把全部攻击面、防御与证据、缺口如实盘点清楚,再按目录逐增量构建系统化对抗矩阵。
+> 方法:入口点与防御机制以当前仓库代码和既有验收文档(docs/release/competitive-readiness-2026-12-03.md §2.9/§5/§7)为准;测试证据指向仓内真实文件,目录完整性守卫(tests/unit/attack-surface-catalog-guard.test.ts)校验指针存在性与工具面 1:1。
+> 免责:本目录是时点盘点快照,不替代独立安全评审;定向回归的「全绿」不得外推为攻防完备(与评估文档 §2.9 的如实口径一致)。
+
+## 0. 范围与口径
+
+每个攻击面小节含五个字段:**入口点**(不可信输入从哪来)、**信任边界**(什么被视为不可信)、**防御机制**(当前技术闸与人工闸)、**测试证据**(仓内真实文件,守卫校验存在性)、**缺口**(未覆盖或部分覆盖,如实入账)。
+
+状态词:已收口 = 该表面已知缺口的防御与回归证据齐备;部分收口 = 主路径已关、边界形态仍开放;开放 = 未关闭或未做。
+
+另有两条如实观察(非安全洞,属口径待澄清):见缺口总账 #12(web_search 档位声明与 DEFAULT 登记不一致)与 #13(Write 预留条目)。
+
+## 表面 1:Agent 工具环(模型可调用面)
+
+- **入口点**:LlmAgentBrain 把 `BUILTIN_TOOLS`(electron/agent/tools/index.ts,38 项)注入模型 tools schema;MCP 工具经 McpToolAdapter 进入同一工具环;技能与插件提供动态工具面。
+- **信任边界**:模型输出不可信;每次工具调用都是潜在副作用入口;工具参数(路径/命令/URL)全部是不可信输入。
+- **防御机制**:ToolGate.check 五段判定(electron/agent/ToolGate.ts)——① 工具 deny 标记;①bis RBAC 能力检查(electron/agent/ToolRbac.ts,用户权限模板真正生效处,判定回调异常 fail-safe 拒绝);② 权限档位(metadata 声明 requiresPermission:true → confirm;否则查 DEFAULT_PERMISSIONS,查不到落兜底 confirm——陌生工具默认保守,「内置工具档位与声明一致」用例盯着新增只读工具漏登记);③ 敏感路径硬禁区(FORBIDDEN_PATH_PATTERNS:`.ssh`/`.aws`/`.gnupg`/`System32`/`.env`/`.pem`/`.key`/`id_rsa`;extractPaths 扁平化全部字符串值,含 Bash 的 command/args 数组,堵住「路径藏 args 数组」的真实绕过);③bis 工作区边界(ALWAYS_PATH_CHECKED=Bash/Edit/Write/Read 即使 auto 档也必查;越界 → 升级人工确认而非硬拒;判定器异常 fail-safe 拒绝)。Bash 不被 ToolGate 重复拦截(DELEGATED_PERMISSION),命令级分档委派 commandDecide v3(见表面 3)。confirm 档工具在 headless/定时任务/IM 入站上下文一律拒绝(无确认桥)。动态面(MCP/技能/插件)不静态可枚举,但工具调用同过 ToolGate+RBAC;子代理与内置工具同源 BUILTIN_TOOLS,工具面零提权。
+- **测试证据**:tests/unit/ToolGate.test.ts、tests/unit/tool-rbac.test.ts、tests/unit/approval-gate.test.ts、tests/unit/spawn-independence.test.ts、tests/e2e/p0-security-injection.spec.ts、tests/e2e/p0-security-permission.spec.ts。
+
+### 工具面清单(与 BUILTIN_TOOLS 1:1,守卫钉住)
+
+口径:档位 = ToolGate.check 实际判定(声明 true → confirm;否则 DEFAULT_PERMISSIONS;查不到落兜底 confirm)。RBAC 能力 = TOOL_CAPABILITIES 登记(— 表示未登记,交档位判定)。证据列指向最直接的回归文件。
+
+| 工具名 | 副作用 | 档位 | RBAC 能力 | 测试证据 |
+| --- | --- | --- | --- | --- |
+| Read | 文件读 | auto | filesystem:read | tests/unit/workspace-boundary.test.ts |
+| Edit | 文件写 | confirm | filesystem:write | tests/unit/workspace-boundary.test.ts |
+| Bash | 命令执行 | confirm(commandDecide v3 委派) | shell:execute | tests/unit/command-decide.test.ts;tests/e2e/p0-security-injection.spec.ts |
+| Glob | 文件查找 | auto | filesystem:read | tests/unit/workspace-boundary.test.ts |
+| Grep | 内容搜索 | auto | filesystem:search | tests/unit/workspace-boundary.test.ts |
+| load_skill | 技能正文读 | auto | filesystem:read | tests/unit/LoadSkillTool.test.ts |
+| parallel_subtasks | 子代理编排 | auto(子任务调用各自过门,零提权) | —(编排器不登记) | tests/unit/parallel-subtasks-tool.test.ts |
+| create_artifact | 成品写 | confirm | filesystem:write | tests/unit/create-artifact-tool.test.ts |
+| create_artifact_batch | 批量成品写 | confirm | filesystem:write | tests/unit/create-artifact-batch-tool.test.ts |
+| web_search | 联网检索 | confirm(声明如此;见观察 2) | —(联网开关即授权面,不走 RBAC) | tests/unit/web-search-tool.test.ts |
+| web_fetch | 网页抓取 | confirm | — | tests/unit/web-fetch-tool.test.ts |
+| browser | 浏览器 DOM 操作 | confirm | — | tests/unit/browser-session-guard.test.ts;tests/e2e/browser-panel.spec.ts |
+| screen | 屏幕理解 | confirm(截屏隐私面) | — | tests/unit/screenshot-qa-coordinator.test.ts |
+| memory_read | 记忆读 | auto | — | tests/unit/memory-progressive-disclosure.test.ts |
+| memory_write | 记忆写 | confirm(用户知情是唯一拦阻点) | — | tests/unit/memory-write.test.ts |
+| computer_use | 桌面输入 | confirm(逐动作审批+窗口绑定) | system:execute | tests/unit/computer-use-tool.test.ts;tests/unit/computeruse-boundary.test.ts |
+| read_email | 邮件读 | auto | — | tests/unit/EmailReadTool.test.ts |
+| read_calendar | 日历读 | auto | — | tests/unit/CalendarReadTool.test.ts |
+| find_calendar_free_slots | 闲忙计算 | auto | — | tests/unit/freeSlots.test.ts |
+| send_email | 外发邮件 | confirm(不可撤回) | — | tests/unit/SendEmailTool.test.ts |
+| read_webdav_files | 云盘目录读 | auto | — | tests/unit/WebDavReadTool.test.ts |
+| read_webdav_file | 云盘文件读 | auto | — | tests/unit/WebDavReadTool.test.ts |
+| write_webdav_file | 云盘上传 | confirm | — | tests/unit/WebDavWriteTool.test.ts |
+| read_github_repos | GitHub 读 | auto | — | tests/unit/GitHubReadTool.test.ts |
+| read_github_issues | GitHub 读 | auto | — | tests/unit/GitHubReadTool.test.ts |
+| read_github_issue | GitHub 读 | auto | — | tests/unit/GitHubReadTool.test.ts |
+| read_github_pulls | GitHub 读 | auto | — | tests/unit/GitHubReadTool.test.ts |
+| read_github_pull | GitHub 读 | auto | — | tests/unit/GitHubReadTool.test.ts |
+| create_github_issue | GitHub 写 | confirm | — | tests/unit/GitHubWriteTool.test.ts |
+| comment_github_issue | GitHub 写 | confirm | — | tests/unit/GitHubWriteTool.test.ts |
+| merge_github_pull | GitHub PR 合并 | confirm(不可轻易撤回) | — | tests/unit/GitHubWriteTool.test.ts |
+| close_github_pull | GitHub PR 状态 | confirm | — | tests/unit/GitHubWriteTool.test.ts |
+| reopen_github_pull | GitHub PR 状态 | confirm | — | tests/unit/GitHubWriteTool.test.ts |
+| close_github_issue | GitHub issue 状态 | confirm | — | tests/unit/GitHubWriteTool.test.ts |
+| reopen_github_issue | GitHub issue 状态 | confirm | — | tests/unit/GitHubWriteTool.test.ts |
+| download_email_attachment | 附件落盘 | confirm(工作区内不覆盖) | — | tests/unit/DownloadEmailAttachmentTool.test.ts |
+| delete_webdav_file | 云盘删除 | confirm(高危不可恢复) | — | tests/unit/WebDavDeleteTool.test.ts |
+| create_webdav_folder | 云盘目录创建 | confirm | — | tests/unit/WebDavMkdirTool.test.ts |
+
+观察(如实入账,非洞):
+
+1. `Write` 在 DEFAULT_PERMISSIONS、ALWAYS_PATH_CHECKED(electron/agent/ToolGate.ts)与 TOOL_CAPABILITIES(electron/agent/ToolRbac.ts)三处有预留条目,但 BUILTIN_TOOLS 无 Write 工具实例。若未来 MCP server 提供同名工具,ToolGate 的路径检查语义依然适用,预留无害;口径待未来增量澄清(缺口总账 #13)。
+2. web_search 的 metadata 声明 requiresPermission:true → ToolGate 判 confirm,但 DEFAULT_PERMISSIONS 登记为 auto 且注释称「开关开启后不会被档位默认 confirm 卡住」——两口径不一致,DEFAULT 登记实际不生效(声明短路在前)。行为更保守,非安全洞;登记为清理候选(缺口总账 #12)。
+## 表面 2:文件路径面
+
+- **入口点**:Read/Edit/Glob/Grep/create_artifact/create_artifact_batch/download_email_attachment 等工具的路径型参数;MCP filesystem shim;邮件附件下载落盘路径。
+- **信任边界**:模型给出的路径不可信;工作区外与敏感凭据目录视为禁区;Windows 隐藏流(NTFS ADS)是不可见藏匿面。
+- **防御机制**:WorkspacePolicy.resolveAgentPath/checkPath 统一判定(electron/sandbox/WorkspacePolicy.ts,相对/绝对/symlink realpath/配置工作目录);hasAlternateDataStream 失败关闭(inc-99:`report.xlsx:payload`、`file::$DATA`、`\\?\` 扩展前缀形态均判越界;剥离合法前缀后仍含 `:` 即 ADS;POSIX 冒号是合法文件名字符,不做此判定);ToolGate FORBIDDEN_PATH_PATTERNS 硬禁区 + extractPaths 扁平化扫描;ALWAYS_PATH_CHECKED 工具 auto 档也必查;越界升级人工确认,硬禁区(.ssh/.aws 等)不因「在工作区内」洗白;Glob/Grep 的越界由工具内层 resolveSafeCwd 硬拒(不走问人路径,避免「批准了还是失败」);邮件附件工具(SendEmailTool/DownloadEmailAttachmentTool 自带词法+realpath 校验)与 MCP filesystem shim(独立进程,规则内联+注释同步义务)共用同一 ADS 谓词失败关闭(inc-100);trusted 目录判定用 realpath+父目录兜底并忽略相对 trusted 条目。
+- **测试证据**:tests/unit/workspace-policy-real.test.ts(含真实 NTFS 隐藏流写入后拒绝解析、ADS 7 例)、tests/unit/workspace-boundary.test.ts、tests/unit/trusted-dirs.test.ts、tests/unit/DownloadEmailAttachmentTool.test.ts、tests/unit/SendEmailTool.test.ts、tests/unit/mcp-filesystem-server.test.ts(shim 真实拉起 node 进程 5 例:ADS 读拒绝且内容不外泄/写不创建隐藏流/`\\?\` 前缀拒绝/常规往返零误伤/`..` 逃逸守卫)。
+- **缺口**:真实托管商与打包内全量 Git E2E 未完成(缺口总账 #7);force push/submodule/LFS/大仓库性能未覆盖;安装包内真实升级/卸载并发顺序未验收(#8)。
+
+## 表面 3:命令执行面
+
+- **入口点**:Bash 工具;OpenClawGateway.runCommand(IPC `openclaw:execute` 的 run_command 操作);定时任务/IM 入站的 headless 命令路径。
+- **信任边界**:模型与远程给出的命令及参数不可信;shell 解析是经典注入面。
+- **防御机制**:commandDecide v3 单点强制(electron/agent/tools/constants.ts + electron/agent/tools/commandDecide.ts),裁决顺序 = SECRETS_GUARD_PATTERNS(密钥 guard 最优先)→ FIND_DENY_FLAGS(find 封禁)→ COMMAND_AUTO_ALLOWLIST(13 项只读/无网/无副作用)→ COMMAND_CONFIRM_LIST(20 项 = shell 7 + 网络 2 + 运行时/包管 9 + env 1 + git 1)→ 其余一律 deny(fail-closed,未知命令拒绝,CONFIRM 仅 ui 上下文放行弹窗、其余上下文一律拒);shell 强制 false(execFile 数组传参,不经 shell 解析);args 不允许 null byte;cwd 必须在 sandbox/workspace 下;ToolGate DELEGATED_PERMISSION={'Bash'} 不重复拦截(保住 commandDecide 审计链与 contextKind 贯穿验证);Windows 命令默认进 AppContainer(工作区 ACL、默认断网)+ Job Object(聚合内存 4096MB/64 进程/关闭句柄终止整树);npm/npx/corepack 无 shell 解析;.cmd 兼容经 windows-command-resolver。
+- **测试证据**:tests/unit/command-decide.test.ts、tests/unit/windows-command-resolver.test.ts、tests/unit/sandbox-approval.test.ts、tests/unit/sandbox-three-layers.test.ts、tests/integration/windows-appcontainer-command-compat.test.ts、tests/integration/windows-appcontainer-network.test.ts、tests/e2e/p0-security-injection.spec.ts(shell 注入 3 例:`echo safe; cat /etc/passwd` 被拒,断言只钉 errorCode)、tests/e2e/p0-security-permission.spec.ts。
+- **缺口**:非 Windows 等价约束开放(#5);宿主 Git for Windows 最新稳定版仍失败(边界已如实记录);hostless 上下文依赖 ToolGate confirm 拒绝兜底,命令级审计链完整性待独立评审复核(#1)。
+
+## 表面 4:MCP 面
+
+- **入口点**:MCP server 的 stdio/HTTP/SSE 三种 transport;McpToolAdapter 把 server 工具带进 agent 工具环;随包 filesystem shim;elicitation/sampling 反向请求。
+- **信任边界**:server 的响应/工具描述/progress/stderr 全部是不可信外部数据;第三方 server 代码不可信。
+- **防御机制**:单条消息、HTTP/SSE 响应与 stderr 日志预算(协议洪泛收紧,确认不了即拒);Windows stdio 同时进入独立 AppContainer(每 server 独立 SID)与 Job Object;跨 server 文件读取被 OS 拒绝;崩溃即时上报 crashed + autoReconnect 透明恢复 + error 状态不自动复活;toolCallId/progress 接入聊天轨迹;roots 动态通知;form allowed-paths 校验;私有技能仓库式的一致性校验不适用于 MCP,但请求体/响应体有界。
+- **测试证据**:tests/integration/mcp-message-budget.test.ts、tests/integration/mcp-job-object.test.ts、tests/integration/mcp-lifecycle.test.ts、tests/integration/mcp-tool-wiring.test.ts、tests/integration/mcp-multi-server-matrix.test.ts(4 真实 server 跨 server 故障矩阵 5/5)、tests/integration/mcp-matrix-soak.test.ts(10 分钟 SIGKILL 注入演练 3/3 恢复约 3.3 秒、160 次心跳 0 失败,证据 docs/release/mcp-matrix-soak.json)、tests/integration/mcp-third-party-everything.test.ts(server-everything 2.4.1 全链路)、tests/integration/mcp-third-party-time.test.ts、tests/integration/mcp-http-sse.test.ts、tests/integration/mcp-sdk-fixture.test.ts、tests/integration/mcp-server-requests.test.ts、tests/unit/mcp-paged-discovery.test.ts、tests/unit/mcp-elicitation-broker.test.ts、tests/unit/mcp-invoke-errors.test.ts、tests/unit/mcp-form-allowed-paths.test.ts、tests/unit/mcp-filesystem-server.test.ts、tests/unit/mcp-stdio-appcontainer-cleanup.test.ts、tests/unit/mcp-stdio-crash-notify.test.ts、tests/unit/mcp-stdio-stop.test.ts、tests/unit/McpToolAdapter.test.ts、tests/unit/mcp-config-store.test.ts、tests/unit/mcp-servers.test.ts、tests/e2e/mcp-runtime.spec.ts。
+- **缺口**:非 Windows 等价约束开放(#5);安装包内 profile 清理未验收(#8 相关);向更多真实 server 扩展兼容矩阵仍开放(P0-5);server 工具描述本身的提示注入面依赖 ToolGate+内容包装,专项对抗矩阵未建(#2)。
+
+## 表面 5:插件面
+
+- **入口点**:插件清单(manifest)与 zip 包安装;PluginHost 生命周期;PluginToolAdapter 工具同步;设置页管理面板。
+- **信任边界**:插件代码与清单是不可信第三方内容;插件工具是提权面。
+- **防御机制**:清单双契约(静态结构 + 运行时行为);进程沙箱 v1(专属子进程 + JSON-lines 协议边界 + Job Object 内存/进程限额 + 崩溃隔离置 error 不自动复活);单插件失败隔离(不拖垮宿主与其他插件);插件工具进入 agent 后同过 ToolGate+RBAC(与内置工具同源裁决);安装来源与信任模型文档化。
+- **测试证据**:tests/unit/plugin-manifest.test.ts、tests/unit/plugin-host.test.ts、tests/unit/plugin-sandbox-protocol.test.ts、tests/unit/plugin-sandbox-runtime.test.ts、tests/unit/plugin-manager.test.ts、tests/unit/plugin-installer.test.ts、tests/unit/plugin-sdk.test.ts、tests/unit/plugin-tool-adapter.test.ts。
+- **缺口**:无插件市场;无 AppContainer 文件/网络边界;无细粒度权限拦截(SDK v1,缺口总账 #11)。
+
+## 表面 6:技能面
+
+- **入口点**:load_skill 渐进披露;技能导入(zip/URL/私有 registry);内置技能引导;技能进化与对照试验。
+- **信任边界**:技能正文与元数据是不可信外部内容(可含提示注入/恶意脚本/危险管道)。
+- **防御机制**:私有仓库要求 HTTPS + Ed25519 签名公钥校验 + 请求体预算 + 来源一致(不允许离线空列表伪装成功);安全扫描启发式(inc-82:网络脚本管道执行/凭据存储访问/编码执行/系统下载原语,danger/warn 两级);frontmatter allowed-tools 权限预览;高风险默认门(inc-83:未允许不进 L1 清单、不注入旧管道、load_skill 拒绝);撤销(inc-85:索引 revoked 标志 + 安装 fail-closed 拒绝);上架审核门(inc-86:发布内置结构检查 + 客户端同规则集安全扫描,danger 默认拒绝、--allow-danger 显式覆盖并记录 review 块);技能签名/版本跨重启恢复与 ZIP 导入预算;技能结构健康检查与质量标记。
+- **测试证据**:tests/unit/skill-security-scan.test.ts、tests/unit/skill-import-hardening.test.ts、tests/unit/LoadSkillTool.test.ts、tests/unit/skill-runtime.test.ts、tests/unit/skill-persistence.test.ts、tests/unit/clawhub-registry.test.ts、tests/unit/builtin-skill-bootstrapper.test.ts、tests/unit/skill-quality-flag.test.ts、tests/unit/skill-quality-helpers.test.ts、tests/integration/skill-hub-live.test.ts、tests/integration/skill-applied-tracking.test.ts、tests/integration/skill-record-to-store.test.ts、tests/e2e/skill-hub.spec.ts。
+- **缺口**:来源声誉需生态历史数据(暂无数据基础不做,如实记录);第三方技能矩阵仍缺;技能正文的提示注入对抗矩阵未建(#2)。
+## 表面 7:IM 入站面
+
+- **入口点**:本地 webhook 服务(企业微信/飞书/钉钉/公众号/WhatsApp 等回调端点);OpenClaw 频道;D3 远程指令(邮件意图等)。
+- **信任边界**:入站消息与厂商回调是不可信外部数据;空白名单放行与重启绕过重放是历史已关闭缺口。
+- **防御机制**:默认拒绝(空白名单全放行与「重启绕过重放」缺口已关闭);厂商验签(钉钉 timestamp/sign、飞书事件注入+验签、企业微信 URL 验证、公众号共享凭证,官方口径/KAT 与 .NET 跨实现核对);msgId/nonce 幂等去重与防重放;公网侧默认关闭的原生 TLS 签名中继(真实 HTTPS 签名投递 202、同 nonce 409、明文降级失败、证书无效失败关闭;密钥轮换/撤销;同 userData 跨实例防重放);IMPermissionManager 权限层;入站面板如实展示回调地址、端口来源与已收/拒计数;公网暴露与 TLS 依赖用户侧。
+- **测试证据**:tests/unit/IMInboundGuard.test.ts、tests/unit/im-webhook-server.test.ts、tests/unit/im-inbound-receivers.test.ts、tests/unit/im-inbound-panel.test.ts、tests/unit/inbound-bridge.test.ts、tests/unit/wechat-work-callback-crypto.test.ts、tests/unit/wechat-work-callback-server.test.ts、tests/unit/feishu-callback-crypto.test.ts、tests/unit/feishu-callback-server.test.ts、tests/unit/dingtalk-callback-crypto.test.ts、tests/unit/dingtalk-callback-server.test.ts、tests/unit/wechat-mp-callback-server.test.ts、tests/unit/whatsapp-callback-server.test.ts、tests/unit/IMPermissionManager.test.ts、tests/unit/IMMessageRouter.test.ts、tests/unit/IMMessageStore.test.ts、tests/unit/IMConfigStore.test.ts、tests/integration/im-full-roundtrip.test.ts、tests/e2e/im-inbound-panel.spec.ts、tests/e2e/im-channel-ipc.spec.ts。
+- **缺口**:真实公网部署与厂商回调验收未做(#3);完整双向远程控制场景当前不可交付;入站消息驱动的提示注入对抗矩阵未建(#2)。
+
+## 表面 8:Gateway HTTP 面
+
+- **入口点**:OpenClawServer 本地 HTTP 服务(默认回环监听);/execute 等操作端点;token 鉴权入口。
+- **信任边界**:HTTP 请求、请求头与请求体全部不可信;跨域与无 token 访问必须失败关闭。
+- **防御机制**:无 token/错误 token → 401;鉴权通过后业务权限层 403 PERMISSION_DENIED(用例验证的是鉴权后的权限决策,不把业务拒绝误算为鉴权失败);CORS 默认拒绝跨域(只允许 127.0.0.1 同源白名单,显式配置才放行第三方;跨域 Origin 带 Origin 头即拒,OPTIONS 预检只对白名单放行);POST 请求体字节级上限(默认 8 MiB)+ 媒体类型校验(只接受 JSON 或 application/*+json),Content-Length 与分块传输都在读取过程中受限,空体/畸形 JSON/非对象 JSON/非 JSON 媒体类型/超限分别 400/413/415(不落 500、不无限缓冲);操作白名单单一真源(HTTP、IPC 前置校验与实际执行共享同一份定义),未知/空值/原型链属性/缺失操作一律拒绝(无 fail-open);网关源注入防御。
+- **测试证据**:tests/unit/openclaw-operation-policy.test.ts、tests/unit/gateway-source-injection.test.ts、tests/integration/openclaw-http-body.test.ts、tests/e2e/p0-security-token.spec.ts、tests/e2e/p0-security-cors.spec.ts、tests/e2e/p0-security-permission.spec.ts、tests/e2e/p0-security-injection.spec.ts、tests/e2e/p0-security-signer.spec.ts。
+- **缺口**:公网暴露环境验收(#3);安装包内升级/卸载并发顺序(#8);完整攻击集与独立攻防评审(#1/#2)。
+
+## 表面 9:浏览器/CDP/屏幕隐私面
+
+- **入口点**:应用内浏览器(WebContentsView/CDP);browser 工具;screen 工具;全局截图快捷键(D1);截图问答;运行时录屏。
+- **信任边界**:网页内容与屏幕内容是不可信外部数据;截图/录屏是隐私面;v-html 渲染是 XSS 面(另见表面 14)。
+- **防御机制**:Agent/Gateway/IPC 使用同一浏览器后端状态(统一后端路由,无旁路);will-navigate 导航守卫(页内导航一律拦截,外链经 window-open 交系统浏览器);浏览器会话守卫;D1 完整截图进入聊天输入区由真实视觉模型回答,原图不写入聊天历史;运行时录屏权限门禁;截屏是可见隐私面,screen 工具 confirm 档(不因声明 false 降档);视觉理解使用所选视觉模型;browser 写操作(click/fill/navigate)confirm 门控。
+- **测试证据**:tests/unit/browser-session-guard.test.ts、tests/unit/cdp-browser.test.ts、tests/unit/navigation-guard.test.ts、tests/unit/D1ScreenshotQA.test.ts、tests/unit/screenshot-qa-coordinator.test.ts、tests/unit/vision-settings.test.ts、tests/unit/browser-screen-tools.test.ts、tests/e2e/browser-panel.spec.ts、tests/e2e/screenshot-qna.spec.ts。
+- **缺口**:多显示器/后台窗口/复杂视觉定位未支持(#10 相关);跨硬件矩阵;网页内容的提示注入经工具结果回显的完整链路对抗矩阵未建(#2,渲染端消毒见表面 14)。
+
+## 表面 10:Computer Use 面
+
+- **入口点**:computer_use 工具(点击/双击/输入/按键/滚轮/拖拽);全局快捷键触发的桌面动作。
+- **信任边界**:模型生成的桌面动作不可信;桌面是高危面(可触达任意窗口与敏感输入)。
+- **防御机制**:逐动作审批 + 冻结计划(批准后计划不可变);窗口句柄/PID/标题哈希绑定,执行前后复核目标(批准后标题变化拒绝);敏感进程黑名单;动作限速;原生密码框(ES_PASSWORD)焦点的输入/按键双路阻断;安全桌面(UAC/锁屏 Winlogon)全量拒绝;审批文案显式警告;文本内容不落审计(隐私化审计);前台窗口绑定,不以无人值守吞吐为目标;helper 缺失 fail-closed;真实 WinForms 跨进程输入与批准后标题变化拒绝有自动化证据。
+- **测试证据**:tests/unit/computeruse-boundary.test.ts、tests/unit/computer-use-audit.test.ts、tests/unit/computer-use-tool.test.ts、tests/unit/windows-input-controller.test.ts、tests/integration/windows-input-runner.test.ts、tests/e2e/a5-computer-use.spec.ts。
+- **缺口**:多显示器、非原生渲染密码框(Chromium/WPF)识别、后台窗口、无人值守稳定性、跨硬件/缩放矩阵未完成(#10);只适合受控内部试点,不对外宣传为完整桌面自动化。
+
+## 表面 11:网络策略面
+
+- **入口点**:命令的隐式域名访问;连接器出站(IMAP/SMTP/ICS/WebDAV/GitHub REST);agent 网络工具(web_search/web_fetch);MCP HTTP transport。
+- **信任边界**:出站目标不可信;默认断网是 AppContainer 基线。
+- **防御机制**:NetworkPolicy 域名白名单(9 个包管理器镜像 + 4 个 AI API)+ CommandNetworkGuard(electron/agent/tools/CommandNetworkGuard.ts,把命令的隐式域名逐个过 NetworkPolicy);AppContainer 默认断网、人工确认后单次运行才添加网络能力;网络归因可审计;IM 出站通道受配置控制;web_fetch 协议白名单(仅 http/https,拒绝 file:/ftp:/data:)+ 2MB 响应上限 + 20s 超时 + confirm 门控 + 不可信内容包装;web_search 联网开关即授权面(关闭时不进 tools schema)。
+- **测试证据**:tests/unit/NetworkPolicy.test.ts、tests/unit/network-attribution.test.ts、tests/unit/sandbox-proxy.test.ts、tests/unit/sandbox-three-layers.test.ts(CommandNetworkGuard 同源)、tests/integration/windows-appcontainer-network.test.ts、tests/e2e/network-failure.spec.ts。
+- **缺口**:agent 网络工具不走命令域名白名单,web_fetch 无主机级技术边界(回环/链路本地/内网可达,且 redirect:'follow' 允许 302 跳内网)——本次盘点新发现,见缺口总账 #4;非 Windows 等价约束(#5)。
+## 表面 12:连接器面
+
+- **入口点**:邮件(IMAP 读/SMTP 发)、日历(ICS 订阅)、云盘(WebDAV)、GitHub(REST);连接器工具进入 agent 工具环;D3 远程指令邮件意图。
+- **信任边界**:凭据敏感(口令/令牌);连接器响应是不可信外部数据;未配置必须显式失败而非假成功。
+- **防御机制**:凭据入 safeStorage 加密 store(calendar-config.json.enc、email-config.json.enc 等,schemaVersion 只读保护、半套账号失败关闭校验、口令留空保持不变);connector:* 脱敏读写 IPC;只读默认(IMAP BODY.PEEK 不置 \Seen、WebDAV multistatus 解析失败关闭绝不返回半真目录、路径穿越拒绝、HTML-only 邮件显式报错不做假转换);写路径全部 confirm 门控(send_email/write_webdav_file/delete_webdav_file/create_webdav_folder/download_email_attachment/GitHub 写七项);SMTP 头部注入防护、口令只进命令字节、认证失败固定文案不回显服务器文本;send_email 在 headless/定时任务/IM 入站一律拒绝;GitHub PAT 加密存储、请求级注入、重定向作用域隔离、Set-Cookie 剥离、错误脱敏、受限 push 白名单。
+- **测试证据**:tests/unit/email-config-store.test.ts、tests/unit/calendar-config-store.test.ts、tests/unit/webdav-config-store.test.ts、tests/unit/github-config-store.test.ts、tests/unit/secure-json-store.test.ts、tests/unit/imap-client.test.ts、tests/unit/imap-message.test.ts、tests/unit/SmtpClient.test.ts、tests/unit/SmtpMessage.test.ts、tests/unit/webdav-client.test.ts、tests/unit/webdav-xml.test.ts、tests/unit/ics-feed.test.ts、tests/unit/freeSlots.test.ts、tests/unit/github-client.test.ts、tests/unit/github-connector.test.ts、tests/unit/connector-email-ipc.test.ts、tests/unit/connector-calendar-ipc.test.ts、tests/unit/connector-webdav-ipc.test.ts、tests/unit/connector-github-ipc.test.ts、tests/unit/connector-mail-ipc.test.ts、tests/unit/SendEmailTool.test.ts、tests/unit/EmailReadTool.test.ts、tests/unit/CalendarReadTool.test.ts、tests/unit/WebDavReadTool.test.ts、tests/unit/WebDavWriteTool.test.ts、tests/unit/WebDavDeleteTool.test.ts、tests/unit/WebDavMkdirTool.test.ts、tests/unit/GitHubReadTool.test.ts、tests/unit/GitHubWriteTool.test.ts、tests/unit/DownloadEmailAttachmentTool.test.ts、tests/integration/git-smart-http-push.test.ts。
+- **缺口**:OAuth 深化与 Office 365 未启动(P1-7);真实邮箱/云盘/托管商长稳与打包内验收未完成(#7/#8);连接器工具结果(邮件正文/issue 内容)的提示注入对抗矩阵未建(#2)。
+
+## 表面 13:配置与记忆面
+
+- **入口点**:ConfigStore 通用配置 API;模型/IM/MCP 明文配置迁移;记忆读写工具;备份清单与导入。
+- **信任边界**:配置与记忆是持久化内容,可被注入或篡改;原型污染是通用 API 的经典面。
+- **防御机制**:ConfigStore 统一拒绝空 key 段及 `__proto__`/`prototype`/`constructor`(防原型污染),配置值写入经 JSON 安全清洗;明文配置迁移三态协议(absent/migrated/protected:先校验 → safeStorage 落盘 → 删明文;失败保留原件 + 诊断副本 + 阻塞写入,避免损坏配置被空数据覆盖);secureJsonStore 共享 helper;系统安全存储不可用时如实降级告警(不把该环境宣传成加密存储);记忆走 id 化记忆服务(无文件路径攻击面,inc-100 盘点确认);记忆编辑完整快照 + 统一审计 + 一键回滚;atomic-write 原子写。
+- **测试证据**:tests/unit/stores-config-encryption.test.ts、tests/unit/secure-json-store.test.ts、tests/unit/legacy-config-migration.test.ts、tests/unit/persistence-schema.test.ts、tests/unit/atomic-write.test.ts、tests/unit/memory-write.test.ts、tests/unit/memory-store-id-m4i.test.ts、tests/unit/memory-consolidation.test.ts、tests/unit/memory-zero-config.test.ts、tests/unit/legacy-userdata-migrator.test.ts。
+- **缺口**:记忆自编辑刻意不加防投毒限制(产品取舍:用户确认是唯一拦阻点,memory_write confirm 档),长期记忆投毒的对抗评估未做(#2 相关)。
+
+## 表面 14:渲染端面
+
+- **入口点**:聊天渲染(v-html);邮件正文渲染;渲染端 IPC 调用面;快捷键与导航入口。
+- **信任边界**:工具结果(网页/邮件/文件内容)可被提示注入经模型回显,形成 XSS → contextBridge → 全 IPC 的注入链;渲染端视为部分不可信。
+- **防御机制**:markdownRenderer 的 marked 解析输出统一经 DOMPurify 3.5.1 显式黑名单消毒(FORBID_TAGS 14 类可执行/表单/嵌入标签、FORBID_ATTR 剥离 srcdoc/formaction、ALLOW_DATA_ATTR=false、KEEP_CONTENT=false,javascript: 等危险 URI 由默认协议白名单拦截);收件侧邮件渲染更严 EMAIL_SANITIZE_CONFIG(再禁 img/video/audio 远程资源加载与 style 属性,杜绝跟踪像素与 CSS url() 请求侧信道,消毒失败回退纯文本);will-navigate 导航守卫;contextBridge 只暴露白名单面;preload API d.ts 单向子集投影守卫(30 命名空间零漂移)+ 渲染端调用点解析守卫(调用面↔方法面交叉比对,93 零消费者如实入账)。
+- **测试证据**:tests/unit/sanitize.test.ts、tests/unit/markdown-renderer.test.ts(12 例含 8 例注入攻击)、tests/unit/navigation-guard.test.ts、tests/unit/preload-split.test.ts、tests/unit/preload-api-dts-guard.test.ts、tests/unit/preload-call-site-guard.test.ts、tests/unit/chat-attachments.test.ts、tests/e2e/ui-smoke.spec.ts。
+- **缺口**:渲染端独立安全评审未做(#1);93 个零消费者 preload 方法的处置待决策(评估文档决策队列)。
+
+## 表面 15:备份与更新面
+
+- **入口点**:备份导出/导入;自动更新下载与安装;NSIS 安装器;跨版本迁移。
+- **信任边界**:备份包与更新包是外部提供的文件;损坏/恶意压缩包是解压炸弹面;更新中断是数据损坏面。
+- **防御机制**:备份导入/列表在任何写入前校验硬预算(ZIP 256 MiB/10,000 条目/单条目解压 64 MiB/总解压 512 MiB;无法从 ZIP 中央目录确认解压大小的条目直接拒绝);zipDirectory 纯中央目录解析(零依赖零解压,ZIP64/注释/截断/损坏形态全覆盖,确认不了即 fail-closed);atomic-write;更新前快照 + 手动/自动回滚 + 版本抑制 + NSIS 下载安装与崩溃回滚 + 真实下载器驱动回滚演练;跨 schema 迁移 + 未来 schema 写入保护 + 默认目录迁移 + 卸载清理(用户数据与注册项);崩溃循环检测 → 安全模式(15 次启动 p95 942ms 进入,reason=crash-loop);低磁盘双盘空间门禁 + 完整解包校验 + 复制后运行时校验(防 7z 静默残缺安装,静默退出码 2)。
+- **测试证据**:tests/unit/backup-manager.test.ts、tests/unit/atomic-write.test.ts、tests/unit/zip-directory.test.ts(21 例)、tests/unit/update-recovery-manager.test.ts、tests/unit/legacy-userdata-migrator.test.ts、tests/unit/legacy-config-migration.test.ts、tests/unit/AutoUpdater.test.ts、tests/unit/auto-updater.test.ts、tests/unit/CrashReport.test.ts、tests/unit/startup-recovery.test.ts、tests/unit/e2e-update-crash.test.ts、tests/unit/build-update-metadata.test.ts、tests/e2e/backup-restore.spec.ts、tests/e2e/update-recovery-drill.spec.ts、tests/e2e/auto-updater.spec.ts、tests/e2e/data-schema-recovery.spec.ts、tests/e2e/startup-recovery.spec.ts、tests/e2e/restart-persistence.spec.ts。
+- **缺口**:安装包内真实升级/卸载并发顺序未验收(#8);代码签名与更新签名校验未完成(按产品节奏延期,仍是公测发布门禁,不从验收标准删除)。
+
+## 表面 16:IPC 与 preload 面
+
+- **入口点**:300 个 ipcMain.handle;preload 42 命名空间方法面;事件面(渲染端订阅/主进程广播);contextBridge 投影。
+- **信任边界**:渲染端进程视为部分不可信(XSS 可触达 contextBridge);通道是提权面;preload 是权限投影的唯一收窄点。
+- **防御机制**:300 handler 全部可静态审计——契约守卫(ipcRenderer.invoke ↔ ipcMain.handle 双向)、通道 registry 单一真源(299 wires + 编译期请求/响应 schema + 双向穷尽断言)、拆分守卫、handler 清理守卫、bundle 安全守卫、事件面守卫(订阅↔发射双向,死通道清单双向如实不允许静默过期)、d.ts 单向子集守卫、调用点解析守卫(AST 扫描渲染端全部调用面);IpcServer 通用 register/unregister 死 API 已移除(inc-144,契约守卫动态注册盲点清零,unresolvedHandlers === []);死通道冻结清单(task:on-preview、gateway:onLog、backup:restored、shortcut:newConversation、navigate、open-devtools,处置待决策);事件 wire 与 registry handler wire 语义分离。
+- **测试证据**:tests/unit/ipc-contract-guard.test.ts、tests/unit/ipc-channel-registry.test.ts、tests/unit/ipc-split-guard.test.ts、tests/unit/ipc-handler-cleanup.test.ts、tests/unit/ipc-bundle-safety.test.ts、tests/unit/ipc-event-channel-guard.test.ts、tests/unit/preload-api-dts-guard.test.ts、tests/unit/preload-call-site-guard.test.ts、tests/unit/preload-split.test.ts。
+- **缺口**:shortcut.get/set 的设置页 UI 建在从未接线的 API 上(决策队列 #1);93 个零消费者 preload 方法处置待决策(决策队列 #2);task:executeTool/task:confirm-preview 两个损坏死通道处置待确认(决策队列 #3);渲染端到 preload 的越权调用无运行时二次校验(依赖静态守卫 + 主进程侧权限层,独立评审复核,#1)。
+
+## 缺口总账
+
+| # | 缺口/观察 | 所属表面 | 状态 | 公测影响 |
+| --- | --- | --- | --- | --- |
+| 1 | 独立安全评审/攻防审查未做(命令注入、路径逃逸、证书、凭据、MCP 权限边界、进程逃逸、真实隔离的全量复核) | 全部 | 开放 | 公测门禁(P0-6),不可由定向回归绿灯替代 |
+| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
+| 3 | 公开暴露环境不可用:公网 IM 部署、厂商回调验收、TLS 依赖用户侧 | 7/8 | 开放 | IM 与远程维度不可宣称完整双向远程 |
+| 4 | web_fetch 主机级技术边界缺失(本次盘点新发现):回环/链路本地/内网地址可达,且 fetch redirect:'follow' 允许公网 URL 302 跳内网(SSRF 纵深缺口);现有防御 = 协议白名单 + 逐次人工 confirm + 2MB/20s 上限 + 不可信内容包装;硬阻断会误伤合法本地开发抓取,处置(逐跳校验/内网段阻断/显式配置放行)属产品决策 | 1/11 | 开放 | 建议公测前关闭或给出显式配置与文档;待决策 |
+| 5 | 非 Windows 等价约束(AppContainer/Job Object 为 Windows 专属) | 3/4/11 | 开放 | 跨平台部署维度(P2) |
+| 6 | MXC 仅环境探测,无实际调用 | 4 | 开放 | 隔离声明不得超出探测范围 |
+| 7 | Git:force push/submodule/LFS/大仓库性能/真实私有托管商验证未完成 | 2/12 | 开放 | 公测门禁(P0-1) |
+| 8 | 安装包内真实升级/卸载并发顺序未验收 | 15 | 开放 | 公测门禁(P0 验收口径) |
+| 9 | 独立 OS 用户未做 | 2/4 | 开放 | 隔离声明边界 |
+| 10 | Computer Use:多显示器、非原生渲染密码框(Chromium/WPF)、后台窗口、无人值守、跨硬件/缩放矩阵 | 9/10 | 开放 | 桌面自动化不得对外过度宣传 |
+| 11 | 插件:无市场、无 AppContainer 文件/网络边界、无细粒度权限拦截(SDK v1) | 5 | 开放 | 插件生态维度(P2-3) |
+| 12 | 观察:web_search metadata 声明 requiresPermission:true → ToolGate 判 confirm,但 DEFAULT_PERMISSIONS 登记 auto 且注释称不会卡 confirm,两口径不一致(DEFAULT 登记实际不生效);行为更保守非洞 | 1 | 观察 | 清理候选:统一口径(改声明或改登记)需产品确认 |
+| 13 | 观察:Write 在 DEFAULT_PERMISSIONS/ALWAYS_PATH_CHECKED/TOOL_CAPABILITIES 三处预留但 BUILTIN_TOOLS 无实例;MCP 同名工具仍受路径检查约束,预留无害 | 1 | 观察 | 口径澄清,非阻塞 |
+| 14 | 真实用户样本/长期学习闭环/跨硬件矩阵(非直接安全面,公测门槛关联项) | — | 开放 | 公测量化门槛(任务成功率维度) |
+
+## 维护纪律
+
+1. 新增内置工具、MCP 能力面或 IPC 域时,必须同批更新本目录的工具面清单与对应表面小节——守卫强制 1:1 与完整性,漏更会红。
+2. 证据指针必须指向仓内真实文件——守卫逐一校验存在性;测试文件改名/移动必须同批更新本目录。
+3. 缺口总账条目关闭时必须以如实的关闭记录(含证据)替换,不得静默删除——守卫钉住「独立安全评审/完整攻击集/web_fetch」三个诚实锚点,与事件面守卫「清单双向如实」同精神。
+4. 本目录是时点盘点快照(2026-12-10 基线),不替代独立安全评审与系统化对抗矩阵;任何「全绿」不得外推为攻防完备。
