@@ -20,8 +20,11 @@
  * MCP 的 tool 名在不同 server 间可能重名(McpManager 已有 ambiguous 检测)。
  * 适配时统一加 `server__tool` 前缀 —— 用双下划线而非冒号,因为冒号在
  * 部分 provider 的 function name 校验里不合法。
+ * 【inc-147】server 名是 qualified name 的安全边界:禁含 `__`、保留插件命名空间,
+ * 策略与理由见 electron/mcp/serverNamePolicy.ts(配置/运行时入口 fail-closed 校验)。
  */
 import { LogManager } from '../core/LogManager'
+import { MCP_NAME_SEPARATOR } from '../mcp/serverNamePolicy'
 import { McpManager } from '../mcp/McpManager'
 import type { McpProgressEvent, McpTool } from '../mcp/types'
 import type {
@@ -33,8 +36,9 @@ import type {
 
 const log = LogManager.getInstance()
 
-/** MCP 工具名前缀分隔符 —— 双下划线,避开冒号在 function name 里的兼容问题 */
-export const MCP_NAME_SEPARATOR = '__'
+// 【inc-147】分隔符规范定义移至 mcp/serverNamePolicy.ts(与 server 名策略门共享),
+// 此处 re-export 保持既有引用方(LlmAgentBrain / 测试)兼容。
+export { MCP_NAME_SEPARATOR }
 
 /** 生成适配后的工具名:`server__tool` */
 export function mcpToolName(server: string, tool: string): string {
@@ -174,4 +178,25 @@ export function syncMcpTools(agentTools: Map<string, PiPiTool>, mcpTools: PiPiTo
     log.info(`McpToolAdapter: ${skipped.length} 个 MCP 工具与内置工具同名,已跳过(内置优先)`)
   }
   return { added, skipped }
+}
+
+/**
+ * 移除某 server 的全部 MCP 工具(纯函数;LlmAgentBrain.removeMcpToolsOfServer 在
+ * server 停用时调用)。
+ *
+ * 【为什么前缀匹配是精确的】serverNamePolicy 禁止 server 名含 `__` —— qualified
+ * name `server__tool` 的第一个 `__` 必然是分隔符,第一段唯一确定 server,因此
+ * `server__` 前缀只会命中该 server 的工具:内置名不含 `__` 永不误删,不同名的
+ * 其他 server 也不误删(不变量测试 tests/unit/mcp-tool-name-policy.test.ts)。
+ */
+export function removeMcpToolsOfServerFromMap(agentTools: Map<string, PiPiTool>, server: string): number {
+  const prefix = `${server}${MCP_NAME_SEPARATOR}`
+  let removed = 0
+  for (const name of Array.from(agentTools.keys())) {
+    if (name.startsWith(prefix)) {
+      agentTools.delete(name)
+      removed++
+    }
+  }
+  return removed
 }

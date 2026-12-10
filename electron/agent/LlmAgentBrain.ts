@@ -25,7 +25,7 @@ import { ToolGate, type ToolGateDecision } from './ToolGate'
 import { createToolRbacCheck } from './ToolRbac'
 import { WorkspacePolicy } from '../sandbox/WorkspacePolicy'
 import { isWebSearchEnabled } from '../llm/webSearchSettings'
-import { listMcpTools, syncMcpTools, MCP_NAME_SEPARATOR } from './McpToolAdapter'
+import { listMcpTools, syncMcpTools, removeMcpToolsOfServerFromMap } from './McpToolAdapter'
 import { syncPluginTools as syncPluginToolsIntoMap, PLUGIN_NAME_SEPARATOR as PLUGIN_TOOL_SEPARATOR } from '../plugin/PluginToolAdapter'
 import { LlmRetryRegistry } from './LlmRetryRegistry'
 import { SkillLoader } from '../skill/SkillLoader'
@@ -230,16 +230,9 @@ export class LlmAgentBrain implements AgentBrain {
     return res
   }
 
-  /** 移除某个 server 的全部 MCP 工具(server 停用时调用) */
+  /** 移除某个 server 的全部 MCP 工具(server 停用时调用);前缀精确性由 serverNamePolicy 保证(server 名不含 `__`) */
   public removeMcpToolsOfServer(server: string): number {
-    const prefix = `${server}${MCP_NAME_SEPARATOR}`
-    let removed = 0
-    for (const name of Array.from(this.tools.keys())) {
-      if (name.startsWith(prefix)) {
-        this.tools.delete(name)
-        removed++
-      }
-    }
+    const removed = removeMcpToolsOfServerFromMap(this.tools, server)
     if (removed > 0) this.log.info(`LlmAgentBrain: 已移除 server ${server} 的 ${removed} 个 MCP 工具`)
     return removed
   }

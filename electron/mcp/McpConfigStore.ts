@@ -11,6 +11,7 @@ import { ConfigStore } from '../core/ConfigStore'
 import { LogManager } from '../core/LogManager'
 import { getHost } from '../platform/runtime'
 import type { McpServerConfig } from './types'
+import { validateMcpServerName } from './serverNamePolicy'
 import {
   SECURE_STORE_SCHEMA_VERSION,
   healthForSecureRead,
@@ -55,6 +56,10 @@ export class McpConfigStore {
   }
 
   add(server: McpServerConfig & { id?: string }): StoredMcpServerConfig {
+    // 【inc-147】配置入口 fail-closed:禁 `__`(qualified name 分隔符)与保留插件
+    // 命名空间 —— server 名是 qualified name 的第一段,不受约束会造成命名空间歧义
+    // 与插件工具冒名(见 serverNamePolicy.ts)。
+    validateMcpServerName(server.name)
     if (this.servers.some(existing => existing.name === server.name)) {
       throw new Error(`MCP Server 名称已存在: ${server.name}`)
     }

@@ -89,9 +89,9 @@
 
 - **入口点**:MCP server 的 stdio/HTTP/SSE 三种 transport;McpToolAdapter 把 server 工具带进 agent 工具环;随包 filesystem shim;elicitation/sampling 反向请求。
 - **信任边界**:server 的响应/工具描述/progress/stderr 全部是不可信外部数据;第三方 server 代码不可信。
-- **防御机制**:单条消息、HTTP/SSE 响应与 stderr 日志预算(协议洪泛收紧,确认不了即拒);Windows stdio 同时进入独立 AppContainer(每 server 独立 SID)与 Job Object;跨 server 文件读取被 OS 拒绝;崩溃即时上报 crashed + autoReconnect 透明恢复 + error 状态不自动复活;toolCallId/progress 接入聊天轨迹;roots 动态通知;form allowed-paths 校验;私有技能仓库式的一致性校验不适用于 MCP,但请求体/响应体有界。
-- **测试证据**:tests/integration/mcp-message-budget.test.ts、tests/integration/mcp-job-object.test.ts、tests/integration/mcp-lifecycle.test.ts、tests/integration/mcp-tool-wiring.test.ts、tests/integration/mcp-multi-server-matrix.test.ts(4 真实 server 跨 server 故障矩阵 5/5)、tests/integration/mcp-matrix-soak.test.ts(10 分钟 SIGKILL 注入演练 3/3 恢复约 3.3 秒、160 次心跳 0 失败,证据 docs/release/mcp-matrix-soak.json)、tests/integration/mcp-third-party-everything.test.ts(server-everything 2.4.1 全链路)、tests/integration/mcp-third-party-time.test.ts、tests/integration/mcp-http-sse.test.ts、tests/integration/mcp-sdk-fixture.test.ts、tests/integration/mcp-server-requests.test.ts、tests/unit/mcp-paged-discovery.test.ts、tests/unit/mcp-elicitation-broker.test.ts、tests/unit/mcp-invoke-errors.test.ts、tests/unit/mcp-form-allowed-paths.test.ts、tests/unit/mcp-filesystem-server.test.ts、tests/unit/mcp-stdio-appcontainer-cleanup.test.ts、tests/unit/mcp-stdio-crash-notify.test.ts、tests/unit/mcp-stdio-stop.test.ts、tests/unit/McpToolAdapter.test.ts、tests/unit/mcp-config-store.test.ts、tests/unit/mcp-servers.test.ts、tests/e2e/mcp-runtime.spec.ts。
-- **缺口**:非 Windows 等价约束开放(#5);安装包内 profile 清理未验收(#8 相关);向更多真实 server 扩展兼容矩阵仍开放(P0-5);server 工具描述本身的提示注入面依赖 ToolGate+内容包装,专项对抗矩阵未建(#2)。
+- **防御机制**:单条消息、HTTP/SSE 响应与 stderr 日志预算(协议洪泛收紧,确认不了即拒);Windows stdio 同时进入独立 AppContainer(每 server 独立 SID)与 Job Object;跨 server 文件读取被 OS 拒绝;崩溃即时上报 crashed + autoReconnect 透明恢复 + error 状态不自动复活;toolCallId/progress 接入聊天轨迹;roots 动态通知;form allowed-paths 校验;私有技能仓库式的一致性校验不适用于 MCP,但请求体/响应体有界;【inc-147】工具名碰撞/影子化面已收口:server 名策略门(electron/mcp/serverNamePolicy.ts——名字非空、禁含 qualified name 分隔符 __、保留插件命名空间 plugin;McpConfigStore.add 与 McpManager.startServer/startServerOnce 两类入口 fail-closed)+ qualified name 内置优先同名跳过(syncMcpTools)+ MCP 工具一律 requiresPermission→confirm 档(headless 一律拒绝、确认桥缺失/异常 fail-safe 拒绝)+ 确认前 FORBIDDEN_PATH 敏感路径参数扫描;内置名不含 __(不变量测试钉住),内置工具精确影子化结构上不可能,parseMcpToolName 与按前缀移除在合法 server 名下精确。
+- **测试证据**:tests/integration/mcp-message-budget.test.ts、tests/integration/mcp-job-object.test.ts、tests/integration/mcp-lifecycle.test.ts、tests/integration/mcp-tool-wiring.test.ts、tests/integration/mcp-multi-server-matrix.test.ts(4 真实 server 跨 server 故障矩阵 5/5)、tests/integration/mcp-matrix-soak.test.ts(10 分钟 SIGKILL 注入演练 3/3 恢复约 3.3 秒、160 次心跳 0 失败,证据 docs/release/mcp-matrix-soak.json)、tests/integration/mcp-third-party-everything.test.ts(server-everything 2.4.1 全链路)、tests/integration/mcp-third-party-time.test.ts、tests/integration/mcp-http-sse.test.ts、tests/integration/mcp-sdk-fixture.test.ts、tests/integration/mcp-server-requests.test.ts、tests/unit/mcp-paged-discovery.test.ts、tests/unit/mcp-elicitation-broker.test.ts、tests/unit/mcp-invoke-errors.test.ts、tests/unit/mcp-form-allowed-paths.test.ts、tests/unit/mcp-filesystem-server.test.ts、tests/unit/mcp-stdio-appcontainer-cleanup.test.ts、tests/unit/mcp-stdio-crash-notify.test.ts、tests/unit/mcp-stdio-stop.test.ts、tests/unit/McpToolAdapter.test.ts、tests/unit/mcp-config-store.test.ts、tests/unit/mcp-servers.test.ts、tests/unit/mcp-tool-name-policy.test.ts(16 例 MCP 工具名碰撞/影子化对抗矩阵:名称策略、内置影子化结构不变量、配置/运行时入口门、ToolGate 人工门集成、前缀移除精确;变异自检 3 变异——删配置门/删运行时门/改分隔符——全部精准报红)、tests/e2e/mcp-runtime.spec.ts。
+- **缺口**:非 Windows 等价约束开放(#5);安装包内 profile 清理未验收(#8 相关);向更多真实 server 扩展兼容矩阵仍开放(P0-5);工具名碰撞/影子化对抗矩阵已建并在入口收口(inc-147,见缺口总账 #2 进展);仍开放:工具描述/结果本身的提示注入面(MCP 结果不经不可信内容包装,与 Bash 输出同类,执行有 confirm 门)、RBAC 能力集未覆盖第三方工具(safe/标准权限集不硬拒 MCP/插件工具,仅逐次人工 confirm,处置待产品决策,总账 #15)、tools/list_changed 通知被忽略致 agent 工具集新鲜度依赖重启(总账 #16)、FORBIDDEN_PATH 扫描仅覆盖已知路径参数名与 Bash command/args(MCP 任意 schema 参数名不命中扫描,观察,总账 #17)。
 
 ## 表面 5:插件面
 
@@ -192,7 +192,7 @@
 | # | 缺口/观察 | 所属表面 | 状态 | 公测影响 |
 | --- | --- | --- | --- | --- |
 | 1 | 独立安全评审/攻防审查未做(命令注入、路径逃逸、证书、凭据、MCP 权限边界、进程逃逸、真实隔离的全量复核) | 全部 | 开放 | 公测门禁(P0-6),不可由定向回归绿灯替代 |
-| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
+| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路);inc-147 进展:MCP 工具名碰撞/影子化矩阵已建并在入口收口(tests/unit/mcp-tool-name-policy.test.ts 16 例 + server 名策略门) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
 | 3 | 公开暴露环境不可用:公网 IM 部署、厂商回调验收、TLS 依赖用户侧 | 7/8 | 开放 | IM 与远程维度不可宣称完整双向远程 |
 | 4 | web_fetch 主机级技术边界缺失(本次盘点新发现):回环/链路本地/内网地址可达,且 fetch redirect:'follow' 允许公网 URL 302 跳内网(SSRF 纵深缺口);现有防御 = 协议白名单 + 逐次人工 confirm + 2MB/20s 上限 + 不可信内容包装;硬阻断会误伤合法本地开发抓取,处置(逐跳校验/内网段阻断/显式配置放行)属产品决策 | 1/11 | 开放 | 建议公测前关闭或给出显式配置与文档;待决策 |
 | 5 | 非 Windows 等价约束(AppContainer/Job Object 为 Windows 专属) | 3/4/11 | 开放 | 跨平台部署维度(P2) |
@@ -205,6 +205,9 @@
 | 12 | 观察:web_search metadata 声明 requiresPermission:true → ToolGate 判 confirm,但 DEFAULT_PERMISSIONS 登记 auto 且注释称不会卡 confirm,两口径不一致(DEFAULT 登记实际不生效);行为更保守非洞 | 1 | 观察 | 清理候选:统一口径(改声明或改登记)需产品确认 |
 | 13 | 观察:Write 在 DEFAULT_PERMISSIONS/ALWAYS_PATH_CHECKED/TOOL_CAPABILITIES 三处预留但 BUILTIN_TOOLS 无实例;MCP 同名工具仍受路径检查约束,预留无害 | 1 | 观察 | 口径澄清,非阻塞 |
 | 14 | 真实用户样本/长期学习闭环/跨硬件矩阵(非直接安全面,公测门槛关联项) | — | 开放 | 公测量化门槛(任务成功率维度) |
+| 15 | RBAC 能力集未覆盖第三方工具:MCP/插件 qualified name 不在 TOOL_CAPABILITIES → rbacCheck 返 null 交回档位判定,safe/标准权限集不在能力级硬拒第三方工具,仅逐次人工 confirm(headless 拒绝);受限角色下是否硬拒属产品决策(web_search 不入 RBAC 为有意先例) | 1/4/5 | 开放 | 待决策 |
+| 16 | MCP notifications/tools/list_changed 被忽略(McpManager.handleServerNotification 仅处理 progress/resources):server 运行期工具集变化后 agent 工具表不更新,新鲜度依赖重启 server;候选修复:接线通知→全量重同步(含移除过期工具) | 4 | 开放 | 工具集新鲜度与最小权限 |
+| 17 | 观察:FORBIDDEN_PATH 扫描仅覆盖已知路径参数名(file_path/path/filePath/target/dest/destination/command/args);MCP/插件工具可声明任意 schema 参数名,其中敏感串不命中扫描;第三方工具的真实边界是 confirm 门与 server 侧沙箱,全值扫描有误报风险(issue 正文等含 .ssh 字样) | 1/4/5 | 观察 | 口径澄清,非阻塞;如需收紧须评估误报 |
 
 ## 维护纪律
 

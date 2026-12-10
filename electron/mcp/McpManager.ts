@@ -27,6 +27,7 @@ import { LlmClient } from '../llm/LlmClient';
 import { mcpCallAudit, mcpServerRequestAudit } from '../agent/tools/commandDecide';
 import { deriveAppContainerName } from '../sandbox/WindowsJobObject';
 import { McpServerRequestHandler } from './McpServerRequestHandler';
+import { validateMcpServerName } from './serverNamePolicy';
 import { buildWindowsNodeEntryArgs } from './WindowsNodeEntryShim';
 import {
   mcpElicitationBroker,
@@ -274,6 +275,10 @@ export class McpManager {
    * 其它 server: 直接用 config.command / args
    */
   async startServer(config: McpServerConfig): Promise<McpServerStatus> {
+    // 【inc-147】server 名策略门(fail-closed):禁 `__`、保留插件命名空间,理由见
+    // serverNamePolicy.ts。置于最前:先于 in-flight 检查与任何 spawn ——
+    // IPC mcp:start-server 注入的任意配置同样过门。
+    validateMcpServerName(config.name)
     const inFlight = this.reconnectPromises.get(config.name)
     if (inFlight) {
       try {
@@ -306,6 +311,9 @@ export class McpManager {
   }
 
   private async startServerOnce(config: McpServerConfig): Promise<McpServerStatus> {
+    // 【inc-147】重连路径同过策略:历史遗留的含 `__` 配置在此明确失败,而不是进入
+    // 歧义 qualified name 命名空间(startServer 入口已门一次,此处为纵深防御)。
+    validateMcpServerName(config.name)
     if (this.servers.has(config.name)) {
       const existing = this.servers.get(config.name)!;
       if (existing.transport.isReady()) {
