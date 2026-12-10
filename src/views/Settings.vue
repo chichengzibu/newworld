@@ -321,6 +321,32 @@
               <div class="setting-row setting-row--column">
                 <div class="setting-row-head">
                   <div>
+                    <div class="setting-label">允许 web_fetch 访问内网地址</div>
+                    <div class="setting-desc">
+                      开启后,web_fetch 工具可抓取回环/内网/链路本地地址(本地开发调试等合法场景)。
+                      切换后立即生效,无需重启。
+                    </div>
+                  </div>
+                  <el-switch
+                    :model-value="allowPrivate"
+                    @change="(v: unknown) => handleWebFetchAllowPrivateChange(Boolean(v))"
+                  />
+                </div>
+
+                <!-- 安全放松开关的边界必须明示(同网络请求记录的能力边界纪律) -->
+                <div class="network-attr-note">
+                  <div class="network-attr-note__title">这个开关的实际边界</div>
+                  <ul class="network-attr-note__list">
+                    <li>开启后:web_fetch 可抓取回环/内网/链路本地地址(含云元数据端点)</li>
+                    <li>不变的:协议白名单仍只允许 http/https;确认门与不可信内容包装不受影响</li>
+                    <li>风险:开启时被提示注入的网页可诱导模型抓取内网管理端点——请确认了解风险再开启</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div class="setting-row setting-row--column">
+                <div class="setting-row-head">
+                  <div>
                     <div class="setting-label">工作目录</div>
                     <div class="setting-desc">
                       助手只能在这些文件夹内读写文件，越界会先问你。
@@ -1205,6 +1231,7 @@ import { useAppearanceSettings } from '@/composables/useAppearanceSettings';
 import { useWindowModeSettings } from '@/composables/useWindowModeSettings';
 import { useGatewayToken } from '@/composables/useGatewayToken';
 import { useAutostartSettings } from '@/composables/useAutostartSettings';
+import { useWebFetchNetworkPolicy } from '@/composables/useWebFetchNetworkPolicy';
 import { useSettingsNavigation } from '@/composables/useSettingsNavigation';
 
 const { t } = useI18n();
@@ -1284,6 +1311,13 @@ const {
   loadAutostart,
   handleAutostartChange,
 } = useAutostartSettings({ t });
+
+// web_fetch 内网放行开关簇(useWebFetchNetworkPolicy,inc-194):SSRF 守卫显式放行配置接线
+const {
+  allowPrivate,
+  loadWebFetchNetworkPolicy,
+  handleWebFetchAllowPrivateChange,
+} = useWebFetchNetworkPolicy();
 const showFeedbackModal = ref(false);
 
 // v4.4: setting-row 列表用
@@ -1461,6 +1495,7 @@ onMounted(async () => {
   loadEmbeddingConfig();
   void loadApprovalConfig();
   void loadNetworkAttribution();
+  void loadWebFetchNetworkPolicy();
   await Promise.all([
     modelsStore.fetchProviders(),
     modelsStore.fetchProviderTemplates()
