@@ -21,6 +21,11 @@ const stubs = {
     emits: ['update:model-value', 'change'],
     template: '<button class="el-switch-stub" @click="$emit(\'change\', !$props.modelValue)"><slot /></button>',
   },
+  'el-input': {
+    props: ['modelValue'],
+    emits: ['update:model-value'],
+    template: '<input class="el-input-stub" :value="modelValue" @input="$emit(\'update:model-value\', $event.target.value)" />',
+  },
   'el-input-number': {
     props: ['modelValue', 'min', 'max', 'step'],
     emits: ['update:model-value'],
@@ -228,6 +233,50 @@ function makeModelEvidenceView(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** inc-177 成本覆盖基报告(agent-runs summary,账本全量口径)。 */
+function makeCoverage(costOverrides: Record<string, unknown> = {}) {
+  return {
+    summary: {
+      source: 'agent_run_metrics',
+      sampleSize: 10,
+      sampleGate: 30,
+      sampleSufficient: false,
+      completedRuns: 8,
+      successRate: 0.8,
+      failedRuns: 2,
+      cancelledRuns: 0,
+      incompleteRuns: 0,
+      completionTime: { sampleSize: 8, p50Ms: 3000, p95Ms: 8000 },
+      approval: { runsWithRequest: 3, requested: 3, approved: 3, denied: 0, timedOut: 0 },
+      cost: {
+        totalTokens: 5000,
+        promptTokens: 4000,
+        completionTokens: 1000,
+        totalCostUsd: 0.02,
+        knownCostRuns: 6,
+        unpricedRuns: 4,
+        coverageRate: 0.6,
+        ...costOverrides,
+      },
+      toolCalls: 12,
+      toolFailures: 1,
+      bySource: [],
+      byToolCategory: [],
+      limitations: [],
+    },
+    recent: [],
+    persistence: null,
+  }
+}
+
+/** inc-177 定价表(默认表 + 用户自定义)。 */
+function makePricingList() {
+  return [
+    { model: 'gpt-4o', inputPer1kUsd: 0.005, outputPer1kUsd: 0.015, custom: false },
+    { model: 'my-proxy-model', inputPer1kUsd: 0.001, outputPer1kUsd: 0.002, custom: true },
+  ]
+}
+
 function installApi(insightOverrides: Record<string, unknown> = {}) {
   const insight = {
     agentRunsTrends: vi.fn().mockResolvedValue({ success: true, data: makeTrends() }),
@@ -247,6 +296,9 @@ function installApi(insightOverrides: Record<string, unknown> = {}) {
       data: { totalFailures: 0, attributed: 0, buckets: [], limitations: [] },
     }),
     userProfile: vi.fn().mockResolvedValue({ success: true, data: makeProfileView() }),
+    agentRuns: vi.fn().mockResolvedValue({ success: true, data: makeCoverage() }),
+    getPricing: vi.fn().mockResolvedValue({ success: true, data: makePricingList() }),
+    setPricing: vi.fn().mockResolvedValue({ success: true, data: { model: 'x', inputPer1kUsd: 0, outputPer1kUsd: 0 } }),
     ...insightOverrides,
   }
   ;(window as any).electronAPI = { insight }
@@ -677,5 +729,125 @@ describe('InsightsDashboard', () => {
     expect(section).toBeTruthy()
     expect(section!.text()).toContain('暂无达到样本门槛的 provider+模型 组合')
     expect(section!.text()).not.toContain('模型级下钻')
+  })
+})
+
+describe('inc-177: InsightsDashboard 成本覆盖与模型定价', () => {
+  function findPricingSection(wrapper: Awaited<ReturnType<typeof mountDashboard>>) {
+    return wrapper.findAll('.insights-section').find((s) => s.text().includes('成本覆盖与模型定价'))
+  }
+
+  it('渲染成本覆盖率与未定价提示', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    const section = findPricingSection(wrapper)
+    expect(section).toBeTruthy()
+    expect(section!.text()).toContain('成本覆盖率（账本全量）')
+    expect(section!.text()).toContain('60.0%')
+    expect(section!.text()).toContain('已定价 6 / 未定价 4 次运行')
+    expect(section!.text()).toContain('历史未定价运行不回溯')
+  })
+
+  it('无未定价运行时不显示未定价提示', async () => {
+    installApi({ agentRuns: vi.fn().mockResolvedValue({ success: true, data: makeCoverage({ unpricedRuns: 0, coverageRate: 1 }) }) })
+    const wrapper = await mountDashboard()
+    const section = findPricingSection(wrapper)
+    expect(section!.text()).toContain('100.0%')
+    expect(section!.text()).not.toContain('未定价运行所用模型')
+  })
+
+  it('coverageRate 缺失时如实显示暂无成本样本', async () => {
+    installApi({
+      agentRuns: vi.fn().mockResolvedValue({
+        success: true,
+        data: makeCoverage({ knownCostRuns: 0, unpricedRuns: 0, coverageRate: undefined }),
+      }),
+    })
+    const wrapper = await mountDashboard()
+    const section = findPricingSection(wrapper)
+    expect(section!.text()).toContain('暂无成本样本')
+  })
+
+  it('定价表渲染默认与自定义条目', async () => {
+    installApi()
+    const wrapper = await mountDashboard()
+    const section = findPricingSection(wrapper)
+    expect(section!.text()).toContain('gpt-4o')
+    expect(section!.text()).toContain('my-proxy-model')
+    expect(section!.text()).toContain('自定义')
+  })
+
+  it('保存定价:模型名为空时 warning 且不调用', async () => {
+    const api = installApi()
+    const wrapper = await mountDashboard()
+    const vm = wrapper.vm as any
+    vm.pricingForm.model = '   '
+    await vm.savePricing()
+    expect(message.warning).toHaveBeenCalled()
+    expect(api.setPricing).not.toHaveBeenCalled()
+  })
+
+  it('保存定价:单价为负时 warning 且不调用', async () => {
+    const api = installApi()
+    const wrapper = await mountDashboard()
+    const vm = wrapper.vm as any
+    vm.pricingForm.model = 'my-model'
+    vm.pricingForm.inputPer1kUsd = -1
+    vm.pricingForm.outputPer1kUsd = 0.002
+    await vm.savePricing()
+    expect(message.warning).toHaveBeenCalled()
+    expect(api.setPricing).not.toHaveBeenCalled()
+  })
+
+  it('保存定价:成功 → setPricing 调用、表单清空、定价表与覆盖率回读刷新', async () => {
+    const api = installApi()
+    const wrapper = await mountDashboard()
+    const vm = wrapper.vm as any
+    vm.pricingForm.model = ' my-proxy-model '
+    vm.pricingForm.inputPer1kUsd = 0.0011
+    vm.pricingForm.outputPer1kUsd = 0.0022
+    await vm.savePricing()
+    expect(api.setPricing).toHaveBeenCalledWith({ model: 'my-proxy-model', inputPer1kUsd: 0.0011, outputPer1kUsd: 0.0022 })
+    expect(message.success).toHaveBeenCalled()
+    expect(vm.pricingForm.model).toBe('')
+    // 初始加载 + 保存后回读:定价表与覆盖率各至少两次
+    expect(api.getPricing.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(api.agentRuns.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('保存定价:success:false 显式报错且表单保留', async () => {
+    const api = installApi({
+      setPricing: vi.fn().mockResolvedValue({ success: false, error: '单价必须是非负数(每 1k token 的美元价)' }),
+    })
+    const wrapper = await mountDashboard()
+    const vm = wrapper.vm as any
+    vm.pricingForm.model = 'my-model'
+    vm.pricingForm.inputPer1kUsd = 0.001
+    vm.pricingForm.outputPer1kUsd = 0.002
+    await vm.savePricing()
+    expect(message.error).toHaveBeenCalledWith('单价必须是非负数(每 1k token 的美元价)')
+    expect(message.success).not.toHaveBeenCalled()
+    expect(vm.pricingForm.model).toBe('my-model')
+  })
+
+  it('覆盖率或定价表单路失败时区块如实降级', async () => {
+    installApi({
+      agentRuns: vi.fn().mockResolvedValue({ success: false, error: 'boom' }),
+    })
+    const wrapper = await mountDashboard()
+    const section = findPricingSection(wrapper)
+    // 覆盖率失败但定价表成功:定价表仍呈现,覆盖率行不呈现
+    expect(section!.text()).toContain('gpt-4o')
+    expect(section!.text()).not.toContain('成本覆盖率（账本全量）')
+  })
+
+  it('两路同时失败时显示加载失败', async () => {
+    installApi({
+      agentRuns: vi.fn().mockRejectedValue(new Error('ipc down')),
+      getPricing: vi.fn().mockResolvedValue({ success: false, error: 'ipc down' }),
+    })
+    const wrapper = await mountDashboard()
+    const section = findPricingSection(wrapper)
+    expect(section!.text()).toContain('加载失败，请点击刷新重试')
   })
 })

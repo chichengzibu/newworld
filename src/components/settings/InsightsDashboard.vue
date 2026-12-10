@@ -7,11 +7,12 @@
  * 成功率按终态样本口径，p50/p95 只统计成功 run，样本不足与无对比基线
  * 都如实标注，不把只读聚合冒充完整可观测平台。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Download, Refresh } from '@element-plus/icons-vue'
 import type {
   AgentRunAnomaliesResult,
+  AgentRunMetricsReport,
   AgentRunRecordView,
   BudgetForecastResultView,
   FailureAttributionResult,
@@ -73,6 +74,14 @@ interface ThresholdForm {
   forecastThresholdUsd: number
 }
 
+/** inc-177 定价表条目视图(与主进程 CostTracker.listPricing 返回结构对齐;custom 标记用户自定义) */
+interface PricingEntryView {
+  model: string
+  inputPer1kUsd: number
+  outputPer1kUsd: number
+  custom?: boolean
+}
+
 /** 视图阈值 → 编辑草稿(p95 毫秒换秒) */
 function toThresholdForm(t: TrendAlertThresholdsView): ThresholdForm {
   return {
@@ -131,6 +140,16 @@ watch(alerts, (view) => {
 const profile = ref<UserProfileView | null>(null)
 const loadingProfile = ref(true)
 const profileFailed = ref(false)
+
+// inc-177 成本覆盖与模型定价(insight:agent-runs + insight:setPricing 转活)
+const coverage = ref<AgentRunMetricsReport | null>(null)
+const loadingCoverage = ref(true)
+const coverageFailed = ref(false)
+const pricingList = ref<PricingEntryView[]>([])
+const loadingPricing = ref(true)
+const pricingFailed = ref(false)
+const pricingForm = reactive({ model: '', inputPer1kUsd: 0, outputPer1kUsd: 0 })
+const pricingSaving = ref(false)
 
 const comparison = computed(() => trends.value?.comparison ?? null)
 
@@ -439,6 +458,89 @@ async function refreshUserProfile(): Promise<void> {
   }
 }
 
+/** inc-177 成本覆盖:账本全量口径的定价覆盖与未定价运行数(agent-runs 基报告 summary)。 */
+async function refreshCoverage(): Promise<void> {
+  loadingCoverage.value = true
+  try {
+    const result = await window.electronAPI?.insight?.agentRuns?.()
+    if (result?.success) {
+      coverage.value = result.data ?? null
+      coverageFailed.value = false
+    } else {
+      coverage.value = null
+      coverageFailed.value = true
+      if (result) console.warn('[Insights] 成本覆盖加载失败:', result.error)
+    }
+  } catch (error) {
+    coverage.value = null
+    coverageFailed.value = true
+    console.warn('[Insights] 成本覆盖加载异常:', error)
+  } finally {
+    loadingCoverage.value = false
+  }
+}
+
+/** inc-177 定价表:默认表 + 用户自定义(getPricing);条目防御性归一,坏行如实过滤。 */
+async function refreshPricing(): Promise<void> {
+  loadingPricing.value = true
+  try {
+    const result = await window.electronAPI?.insight?.getPricing?.()
+    if (result?.success && Array.isArray(result.data)) {
+      pricingList.value = (result.data as Array<Record<string, unknown>>)
+        .filter((row) => typeof row.model === 'string' && row.model.length > 0)
+        .map((row) => ({
+          model: row.model as string,
+          inputPer1kUsd: Number(row.inputPer1kUsd),
+          outputPer1kUsd: Number(row.outputPer1kUsd),
+          custom: row.custom === true,
+        }))
+      pricingFailed.value = false
+    } else {
+      pricingList.value = []
+      pricingFailed.value = true
+      if (result) console.warn('[Insights] 定价表加载失败:', result.error)
+    }
+  } catch (error) {
+    pricingList.value = []
+    pricingFailed.value = true
+    console.warn('[Insights] 定价表加载异常:', error)
+  } finally {
+    loadingPricing.value = false
+  }
+}
+
+/** inc-177 保存定价:模型名必填、单价非负(与主进程 setPricing 校验同口径);同名覆盖;成功后回读定价表并刷新覆盖率。 */
+async function savePricing(): Promise<void> {
+  if (pricingSaving.value) return
+  const model = pricingForm.model.trim()
+  const inputPer1kUsd = Number(pricingForm.inputPer1kUsd)
+  const outputPer1kUsd = Number(pricingForm.outputPer1kUsd)
+  if (!model) {
+    ElMessage.warning('模型名不能为空')
+    return
+  }
+  if (!Number.isFinite(inputPer1kUsd) || !Number.isFinite(outputPer1kUsd) || inputPer1kUsd < 0 || outputPer1kUsd < 0) {
+    ElMessage.warning('单价必须是非负数(每 1k token 的美元价)')
+    return
+  }
+  pricingSaving.value = true
+  try {
+    const result = await window.electronAPI?.insight?.setPricing?.({ model, inputPer1kUsd, outputPer1kUsd })
+    if (result?.success) {
+      ElMessage.success(`已保存 ${model} 的定价`)
+      Object.assign(pricingForm, { model: '', inputPer1kUsd: 0, outputPer1kUsd: 0 })
+      await refreshPricing()
+      void refreshCoverage()
+    } else {
+      ElMessage.error(result?.error ?? '定价保存失败')
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    pricingSaving.value = false
+  }
+}
+
 /** 开关变更走 IPC 持久化;成功后用返回视图替换本地状态,失败回读恢复真值。 */
 async function applyAlertConfig(
   payload: {
@@ -547,6 +649,8 @@ function refreshAll(): void {
   void refreshAttribution()
   void refreshAlerts()
   void refreshUserProfile()
+  void refreshCoverage()
+  void refreshPricing()
 }
 
 onMounted(refreshAll)
@@ -557,15 +661,15 @@ onMounted(refreshAll)
     <div class="insights-toolbar">
       <span class="insights-title">Agent 运行观测（最近 {{ trends?.days ?? 14 }} 天）</span>
       <div class="insights-actions">
-        <el-button size="small" :loading="exporting" @click="handleExport('json')">
+        <el-button :loading="exporting" @click="handleExport('json')">
           <el-icon><Download /></el-icon>
           导出 JSON
         </el-button>
-        <el-button size="small" :loading="exporting" @click="handleExport('csv')">
+        <el-button :loading="exporting" @click="handleExport('csv')">
           <el-icon><Download /></el-icon>
           导出 CSV
         </el-button>
-        <el-button size="small" @click="refreshAll">
+        <el-button @click="refreshAll">
           <el-icon><Refresh /></el-icon>
           刷新
         </el-button>
@@ -694,6 +798,53 @@ onMounted(refreshAll)
           <span class="insights-trend-row__meta">成功率 {{ fmtPct(bucket.successRate) }}</span>
           <span class="insights-trend-row__meta">p95 {{ fmtMs(bucket.p95Ms) }}</span>
           <span class="insights-trend-row__meta">{{ fmtMoney(bucket.costUsd) }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="insights-section">
+      <div class="insights-section__header"><span>成本覆盖与模型定价</span></div>
+      <div v-if="loadingCoverage || loadingPricing" class="insights-empty">加载中…</div>
+      <div v-else-if="coverageFailed && pricingFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div v-else class="insights-pricing">
+        <div v-if="coverage" class="insights-profile__row">
+          <span class="insights-profile__label">成本覆盖率（账本全量）</span>
+          <span class="insights-profile__value">
+            <template v-if="typeof coverage.summary.cost.coverageRate === 'number'">
+              {{ fmtPct(coverage.summary.cost.coverageRate) }}（已定价 {{ coverage.summary.cost.knownCostRuns }} / 未定价 {{ coverage.summary.cost.unpricedRuns }} 次运行）
+            </template>
+            <template v-else>暂无成本样本</template>
+          </span>
+        </div>
+        <p v-if="coverage && coverage.summary.cost.unpricedRuns > 0" class="insights-note">
+          未定价运行所用模型不在定价表中，其成本未计入上方「成本」统计；在下方表单配置对应模型单价后，新运行即可正确计费（历史未定价运行不回溯）。
+        </p>
+        <div v-if="pricingFailed" class="insights-empty">定价表加载失败，请点击刷新重试</div>
+        <div v-else-if="pricingList.length > 0" class="insights-pricing__table">
+          <div v-for="entry in pricingList" :key="entry.model" class="insights-profile__row">
+            <span class="insights-profile__label">{{ entry.model }}<span v-if="entry.custom" class="insights-pricing__custom">自定义</span></span>
+            <span class="insights-profile__value">输入 {{ entry.inputPer1kUsd }} / 输出 {{ entry.outputPer1kUsd }}（每 1k token）</span>
+          </div>
+        </div>
+        <div class="insights-pricing__form">
+          <div class="insights-pricing__form-header">
+            <span class="insights-pricing__form-title">配置定价（模型已存在时保存将覆盖其单价）</span>
+            <el-button :loading="pricingSaving" @click="savePricing">保存定价</el-button>
+          </div>
+          <div class="insights-pricing__grid">
+            <label class="insights-pricing__field insights-pricing__field-wide">
+              <span>模型名</span>
+              <el-input v-model="pricingForm.model" placeholder="与运行账本记录的模型名一致" />
+            </label>
+            <label class="insights-pricing__field">
+              <span>输入单价（$ / 1k token）</span>
+              <el-input-number v-model="pricingForm.inputPer1kUsd" :min="0" :step="0.001" controls-position="right" />
+            </label>
+            <label class="insights-pricing__field">
+              <span>输出单价（$ / 1k token）</span>
+              <el-input-number v-model="pricingForm.outputPer1kUsd" :min="0" :step="0.001" controls-position="right" />
+            </label>
+          </div>
         </div>
       </div>
     </div>
