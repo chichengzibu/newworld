@@ -341,7 +341,7 @@ type RoutingSchemaKeysMatchChannelKeys = [keyof RoutingChannelSchemas] extends [
 const routingSchemaKeysMatchChannelKeys: RoutingSchemaKeysMatchChannelKeys = true
 void routingSchemaKeysMatchChannelKeys
 
-/** crash 域通道清单:本地崩溃报告只读出口(clear 只清已读列表不删磁盘证据) */
+/** crash 域通道清单:本地崩溃报告出口(inc-167 口径修正:clear 为全删报告文件,UI 删除前必须显式确认) */
 export const crashChannels = {
   list: 'crash:list',
   get: 'crash:get',

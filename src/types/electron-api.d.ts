@@ -19,6 +19,19 @@ export interface IpcResponse<T> {
   error?: string
 }
 
+/** 崩溃报告数据(inc-167: electron/insight/CrashReport.ts CrashReportData 同形镜像,crash 域 list/get 投影载荷) */
+export interface CrashReportData {
+  timestamp: string
+  type: 'uncaughtException' | 'unhandledRejection' | 'render-process-gone'
+  error: { name: string; message: string; stack?: string }
+  context?: Record<string, unknown>
+  appVersion: string
+  platform: string
+  arch: string
+  nodeVersion: string
+  uptimeMs: number
+}
+
 export interface ProviderConfig {
   id: string
   name: string
@@ -1407,6 +1420,11 @@ export interface NWElectronAPI {
   }
 
   task: {
+    /** inc-167: 崩溃报告读取/清除(P5-T5.4 收集面;list 投影载荷含完整 CrashReportData,crashGet 为单条补查) */
+    crashList: () => Promise<IpcResponse<Array<{ id: string; data: CrashReportData }>>>
+    crashGet: (id: string) => Promise<IpcResponse<CrashReportData | null>>
+    crashClear: () => Promise<IpcResponse<{ cleared: number }>>
+    crashCount: () => Promise<IpcResponse<{ count: number }>>
     [key: string]: unknown
   }
 

@@ -6,7 +6,7 @@ import { ipcRenderer } from 'electron';
 
 import { IpcChannels } from '../channels';
 
-import type { IpcResponse, TaskResult, ExecutionMode, TaskLogEntry, TaskLogQuery, TaskLogStats, ToolDefinition } from '../types';
+import type { IpcResponse, TaskResult, ExecutionMode, TaskLogEntry, TaskLogQuery, TaskLogStats, ToolDefinition, CrashReportData } from '../types';
 
 // ========== 任务执行 ==========
 export const task = {
@@ -44,10 +44,10 @@ export const task = {
     cancel: (taskId: string): Promise<IpcResponse<boolean>> =>
       ipcRenderer.invoke(IpcChannels.TASK_LOG_CANCEL, taskId),
 
-    // P5-T5.4: CrashReport 收集器
-    crashList: (): Promise<IpcResponse<Array<{ id: string; data: any }>>> =>
+    // P5-T5.4: CrashReport 收集器(inc-167: any 收敛为镜像类型——list 投影载荷含完整 CrashReportData)
+    crashList: (): Promise<IpcResponse<Array<{ id: string; data: CrashReportData }>>> =>
       ipcRenderer.invoke(IpcChannels.CRASH_LIST),
-    crashGet: (id: string): Promise<IpcResponse<any>> =>
+    crashGet: (id: string): Promise<IpcResponse<CrashReportData | null>> =>
       ipcRenderer.invoke(IpcChannels.CRASH_GET, id),
     crashClear: (): Promise<IpcResponse<{ cleared: number }>> =>
       ipcRenderer.invoke(IpcChannels.CRASH_CLEAR),

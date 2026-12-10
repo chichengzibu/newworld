@@ -299,6 +299,19 @@ export interface TaskLogStats {
   byMode: Record<string, number>;
 }
 
+/** 崩溃报告数据镜像(electron/insight/CrashReport.ts CrashReportData 同形;crash 域 list/get 投影载荷,inc-167 收敛 any) */
+export interface CrashReportData {
+  timestamp: string;
+  type: 'uncaughtException' | 'unhandledRejection' | 'render-process-gone';
+  error: { name: string; message: string; stack?: string };
+  context?: Record<string, unknown>;
+  appVersion: string;
+  platform: string;
+  arch: string;
+  nodeVersion: string;
+  uptimeMs: number;
+}
+
 export interface ToolDefinition {
   name: string;
   description: string;
