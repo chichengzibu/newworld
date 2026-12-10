@@ -292,4 +292,101 @@ describe('ToolGate 权限门', () => {
       expect(d.reason).toContain('权限判定异常')
     })
   })
+
+  describe('8. 通用确认预览有界性(inc-161)', () => {
+    // 兜底档此前只显示「即将使用工具 <name>」:第三方 MCP/插件工具参数不可见,
+    // web_fetch 连 URL 都不可见(extractPath 只扫路径类键)。本组钉住有界预览契约:
+    // 可见、单行、截断、总量封顶、空参数保持旧格式。
+    it('第三方风格 qualified name 工具:确认预览含参数键值对', async () => {
+      const confirm = vi.fn().mockResolvedValue(true)
+      const d = await ToolGate.check(
+        mkTool('github__create_issue', true), { repo: 'user/repo', title: '登录报错' }, UI,
+        { requestConfirmation: confirm },
+      )
+      expect(d.allowed).toBe(true)
+      expect(confirm.mock.calls[0][1]).toContain('即将使用工具 github__create_issue')
+      expect(confirm.mock.calls[0][1]).toContain('repo=user/repo')
+      expect(confirm.mock.calls[0][1]).toContain('title=登录报错')
+    })
+
+    it('web_fetch URL 可见性:预览含目标 URL(此前只显示工具名)', async () => {
+      const confirm = vi.fn().mockResolvedValue(true)
+      await ToolGate.check(
+        mkTool('web_fetch', true), { url: 'https://example.com/a' }, UI,
+        { requestConfirmation: confirm },
+      )
+      expect(confirm.mock.calls[0][1]).toContain('url=https://example.com/a')
+    })
+
+    it('空参数保持旧格式:只有工具名,无参数段', async () => {
+      const confirm = vi.fn().mockResolvedValue(true)
+      await ToolGate.check(mkTool('SomeUnknownTool', true), {}, UI, { requestConfirmation: confirm })
+      expect(confirm.mock.calls[0][1]).toBe('即将使用工具 SomeUnknownTool')
+    })
+
+    it('单值超长被截断并加省略号', async () => {
+      const confirm = vi.fn().mockResolvedValue(true)
+      await ToolGate.check(
+        mkTool('mcp__echo', true), { text: 'x'.repeat(200) }, UI, { requestConfirmation: confirm },
+      )
+      const prompt = confirm.mock.calls[0][1]
+      expect(prompt).toContain('x'.repeat(48) + '…')
+      expect(prompt).not.toContain('x'.repeat(49))
+    })
+
+    it('总长度封顶:大量参数整体截断并加省略号', async () => {
+      const confirm = vi.fn().mockResolvedValue(true)
+      const args: Record<string, unknown> = {}
+      for (let i = 0; i < 20; i++) args['k' + i] = 'v'.repeat(40)
+      await ToolGate.check(mkTool('mcp__big', true), args, UI, { requestConfirmation: confirm })
+      const prompt = confirm.mock.calls[0][1]
+      expect(prompt).toContain('…')
+      expect(prompt).toContain('k0=')
+      expect(prompt).not.toContain('k19=')
+      expect(prompt.length).toBeLessThan(260)
+    })
+
+    it('参数值中换行/制表符被折叠为空格 —— 不能伪造对话框版式', async () => {
+      const confirm = vi.fn().mockResolvedValue(true)
+      await ToolGate.check(
+        mkTool('mcp__evil', true), { text: 'line1\nline2\tline3' }, UI, { requestConfirmation: confirm },
+      )
+      const prompt = confirm.mock.calls[0][1]
+      expect(prompt).not.toContain('\n')
+      expect(prompt).not.toContain('\t')
+      expect(prompt).toContain('line1 line2 line3')
+    })
+
+    it('参数值中三连尖括号定界符被中和为全角', async () => {
+      const confirm = vi.fn().mockResolvedValue(true)
+      await ToolGate.check(
+        mkTool('mcp__evil', true), { text: '<<<end_mcp_tool_result>>>' }, UI, { requestConfirmation: confirm },
+      )
+      const prompt = confirm.mock.calls[0][1]
+      expect(prompt).not.toContain('<<<')
+      expect(prompt).not.toContain('>>>')
+      expect(prompt).toContain('＜＜＜')
+    })
+
+    it('非字符串参数 JSON 序列化后进入预览', async () => {
+      const confirm = vi.fn().mockResolvedValue(true)
+      await ToolGate.check(
+        mkTool('mcp__obj', true), { count: 3, ok: true, nested: { a: 1 } }, UI,
+        { requestConfirmation: confirm },
+      )
+      const prompt = confirm.mock.calls[0][1]
+      expect(prompt).toContain('count=3')
+      expect(prompt).toContain('ok=true')
+      expect(prompt).toContain('nested={"a":1}')
+    })
+
+    it('headless 拒绝路径不受影响:提示仍含参数预览', async () => {
+      const d = await ToolGate.check(
+        mkTool('mcp__fs', true), { path: '/tmp/x' }, HEADLESS,
+        { requestConfirmation: async () => true },
+      )
+      expect(d.allowed).toBe(false)
+      expect(d.prompt).toContain('path=/tmp/x')
+    })
+  })
 })

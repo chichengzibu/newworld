@@ -25,6 +25,7 @@
 import { LogManager } from '../core/LogManager'
 import type { PiPiTool, RuntimeToolContext, ToolApprovalGrant } from './tools/Tool'
 import type { ContextKind } from './tools/constants'
+import { oneLineUntrustedField } from './tools/untrustedContent'
 
 export type ToolPermission = 'auto' | 'confirm' | 'deny'
 
@@ -608,5 +609,55 @@ function buildPrompt(name: string, args: Record<string, unknown>): string {
     const path = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : '(未提供)'
     return `即将创建云盘目录：${path}`
   }
-  return `即将使用工具 ${name}${p ? `:${p}` : ''}`
+  // 【inc-161】通用兜底预览(第三方 MCP/插件工具与未编写专属预览的内置工具,如 memory_write/web_fetch/browser/screen):
+  //   此前只显示工具名 —— 第三方工具只见 qualified name 而参数不可见,web_fetch 连 URL 都不可见
+  //   (extractPath 只扫路径类键,不扫 url)。盲确认不可接受(与 inc-59 send_email 同标准)。
+  //   有界预览契约由 tests/unit/ToolGate.test.ts describe 8 钉住。
+  return `即将使用工具 ${name}${buildGenericArgsPreview(args)}`
+}
+
+/**
+ * 【inc-161】通用参数有界预览(第三方 MCP/插件工具与未编写专属预览的内置工具共用)。
+ * 三层有界,由 tests/unit/ToolGate.test.ts describe 8 钉住:
+ *   ① 单行化 —— oneLineUntrustedField(ASCII <<< >>> 三连中和为全角、
+ *      [\r\n\t]+ 折叠为单空格),防参数值借换行伪造确认框版式或定界符形态;
+ *   ② 每值截断 —— 每值至多 48 字符,超出以省略号标记;
+ *   ③ 总量封顶 —— 累计长度触顶即整体截断并加省略号,防超大参数(base64/大文本)
+ *      撑爆确认框与 IPC 载荷。
+ * 非字符串值先 JSON 序列化再走同一管线(序列化失败回退 String())。
+ */
+const GENERIC_PREVIEW_VALUE_LIMIT = 48
+const GENERIC_PREVIEW_TOTAL_LIMIT = 160
+
+function buildGenericArgsPreview(args: Record<string, unknown>): string {
+  const entries = Object.entries(args ?? {})
+  if (entries.length === 0) return ''
+  const parts: string[] = []
+  let used = 0
+  let truncated = false
+  for (const [key, value] of entries) {
+    let text: string
+    if (typeof value === 'string') {
+      text = value
+    } else {
+      try {
+        const serialized = JSON.stringify(value)
+        text = serialized === undefined ? String(value) : serialized
+      } catch {
+        text = String(value)
+      }
+    }
+    const oneLine = oneLineUntrustedField(text)
+    const clipped = oneLine.length > GENERIC_PREVIEW_VALUE_LIMIT
+      ? `${oneLine.slice(0, GENERIC_PREVIEW_VALUE_LIMIT)}…`
+      : oneLine
+    const piece = `${key}=${clipped}`
+    if (used + piece.length + 1 > GENERIC_PREVIEW_TOTAL_LIMIT) {
+      truncated = true
+      break
+    }
+    parts.push(piece)
+    used += piece.length + 1 // 计入 join 分隔符,保守不超量
+  }
+  return `（参数：${parts.join('、')}${truncated ? '…' : ''}）`
 }
