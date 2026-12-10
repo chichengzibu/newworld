@@ -20,6 +20,8 @@ vi.mock('@element-plus/icons-vue', () => ({
   Box: { template: '<i />' },
   Clock: { template: '<i />' },
   Warning: { template: '<i />' },
+  // inc-178:删除按钮用 Delete 图标 —— mock 是显式枚举的,漏一个整份 spec 全红
+  Delete: { template: '<i />' },
 }))
 
 import SkillCard from '../../src/components/skills/SkillCard.vue'
@@ -160,5 +162,16 @@ describe('SkillCard 安全扫描与权限预览 (inc-82)', () => {
     const title = tag.attributes('title') ?? ''
     expect(title).toContain('Read')
     expect(title).toContain('Bash')
+  })
+})
+
+describe('SkillCard 删除入口 (inc-178)', () => {
+  it('渲染删除按钮并抛出 delete 事件(携带技能对象)', async () => {
+    const wrapper = mountCard()
+    const btn = wrapper.findAll('button').find((b) => b.text().includes('删除'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    expect(wrapper.emitted('delete')).toBeTruthy()
+    expect(wrapper.emitted('delete')![0][0]).toMatchObject({ id: 'demo-skill', name: '演示技能' })
   })
 })

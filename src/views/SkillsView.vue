@@ -18,6 +18,12 @@
           <el-icon><Download /></el-icon>
           导出技能
         </el-button>
+        <!-- inc-178:重新扫描 —— skills:list 只回内存缓存不重扫磁盘,
+             应用外往技能目录增删文件后此前只能重启;reload 真实重扫,无需重启。 -->
+        <el-button :loading="rescanning" title="重新扫描技能目录(应用外增删技能文件后无需重启)" @click="handleRescan">
+          <el-icon><Refresh /></el-icon>
+          重新扫描
+        </el-button>
         <!-- 【M4-X】原「浏览 ClawHub 市场」按钮已删:
              ① 它指向的本地模拟市场没了(那套是死的);
              ② 「开源技能库」卡片**就在本页**,按钮是多余的一跳;
@@ -74,6 +80,7 @@
           @toggle="handleToggleSkill"
           @manage="openSkillEvolution"
           @approve-security="handleApproveSecurity"
+          @delete="handleDeleteSkill"
         />
       </div>
 
@@ -1076,6 +1083,56 @@ const handleApproveSecurity = async (skillId: string, approved: boolean) => {
     console.error('安全授权失败', error);
   }
 };
+
+// inc-178 重新扫描技能目录(skills:reload 转活)
+// reload 真实重扫磁盘(loadAllSkills);响应数据为未富化的原始 SkillState,
+// 界面列表一律经 loadSkills() 走 list() 取富化视图(usageCount/successRate 为真实账本数据),不直接用响应。
+const rescanning = ref(false)
+const handleRescan = async (): Promise<void> => {
+  if (rescanning.value) return
+  rescanning.value = true
+  try {
+    const result = await (window as any).electronAPI?.skills?.reload?.()
+    if (result?.success) {
+      await loadSkills()
+      ElMessage.success(`已重新扫描,当前 ${skills.value.length} 个技能`)
+    } else {
+      ElMessage.error(result?.error || '重新扫描失败')
+    }
+  } catch (error) {
+    ElMessage.error('重新扫描失败:' + String(error))
+  } finally {
+    rescanning.value = false
+  }
+}
+
+// inc-178 删除技能(skills:remove 转活)
+// removeSkill 真实删除磁盘目录(后端 allowedRoots + 越界拒绝兜底);确认门先行,
+// 明示技能名、来源目录与不可恢复;仅停用请改用开关。
+const handleDeleteSkill = async (skill: any): Promise<void> => {
+  const name = skill?.name || skill?.id || '该技能'
+  const source = skill?.sourceDir || ''
+  try {
+    await ElMessageBox.confirm(
+      `将从磁盘删除技能「${name}」的文件夹${source ? `(${source})` : ''},操作不可恢复。如只是停用,请改用开关。`,
+      '确认删除技能',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  try {
+    const result = await (window as any).electronAPI?.skills?.remove?.(skill?.id)
+    if (result?.success) {
+      ElMessage.success(`技能「${name}」已删除`)
+      await loadSkills()
+    } else {
+      ElMessage.error(result?.error || '删除失败')
+    }
+  } catch (error) {
+    ElMessage.error('删除失败:' + String(error))
+  }
+}
 
 const openSkillEvolution = (skillId: string) => {
   evolutionSkill.value = skills.value.find((skill) => skill.id === skillId) ?? null;

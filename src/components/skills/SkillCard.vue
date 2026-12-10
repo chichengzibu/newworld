@@ -50,6 +50,17 @@
             <el-icon><Clock /></el-icon>
             版本
           </el-button>
+          <!-- inc-178:删除入口 —— 确认门在宿主视图(SkillsView),本卡片只抛事件 -->
+          <el-button
+            size="small"
+            text
+            type="danger"
+            title="从磁盘删除该技能(不可恢复)"
+            @click="handleDelete"
+          >
+            <el-icon><Delete /></el-icon>
+            删除
+          </el-button>
           <el-switch
             v-model="isEnabled"
             size="small"
@@ -96,7 +107,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { View, CircleCheck, Document, Box, Clock, Warning } from '@element-plus/icons-vue';
+import { View, CircleCheck, Document, Box, Clock, Warning, Delete } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 
 interface SkillProps {
@@ -136,7 +147,7 @@ const formatFileSize = (bytes: number): string => {
 };
 
 const props = defineProps<SkillProps>();
-const emit = defineEmits(['toggle', 'manage', 'approve-security']);
+const emit = defineEmits(['toggle', 'manage', 'approve-security', 'delete']);
 
 const isEnabled = ref(props.skill.enabled);
 
@@ -196,6 +207,11 @@ const handleToggle = (value: boolean) => {
 
 const handleManage = () => {
   emit('manage', props.skill.id);
+};
+
+// inc-178:删除入口 —— 确认门在宿主视图(SkillsView),本卡片只抛事件携带技能对象
+const handleDelete = () => {
+  emit('delete', props.skill);
 };
 </script>
 
