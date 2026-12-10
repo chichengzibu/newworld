@@ -47,6 +47,7 @@ const mcpApi = vi.hoisted(() => ({
   listPrompts: vi.fn(),
   listResources: vi.fn(),
   readResource: vi.fn(),
+  getPrompt: vi.fn(),
 }))
 
 import { useMcpServers } from '../../src/composables/useMcpServers'
@@ -597,6 +598,188 @@ describe('useMcpServers: 资源内容检阅(inc-183)', () => {
     release({ success: true, data: { success: true, data: { contents: [{ text: 'late' }] } } })
     await pending
     expect(s.inspectResourceDetail.value).toBeNull()
+  })
+})
+
+describe('useMcpServers: 提示词渲染(inc-184)', () => {
+
+  it('handleRenderPrompt → 详情落点,generated 初始 false,且互斥作废资源检阅', () => {
+    const s = setup()
+    s.inspectResourceDetail.value = { serverName: 'alpha', uri: 'u', title: 'T', loading: false, error: '', contents: [], truncated: false }
+    const prompt = { name: 'review_code', description: '评审', arguments: [{ name: 'pr', required: true }] }
+    s.handleRenderPrompt('alpha', prompt)
+    expect(s.inspectPromptDetail.value).not.toBeNull()
+    expect(s.inspectPromptDetail.value!.name).toBe('review_code')
+    expect(s.inspectPromptDetail.value!.description).toBe('评审')
+    expect(s.inspectPromptDetail.value!.arguments).toEqual([{ name: 'pr', required: true }])
+    expect(s.inspectPromptDetail.value!.generated).toBe(false)
+    expect(s.inspectPromptDetail.value!.loading).toBe(false)
+    expect(s.inspectResourceDetail.value).toBeNull()
+  })
+
+  it('生成文本成功 → 嵌套信封解包归一,generated 落点,description 呈现', async () => {
+    mcpApi.getPrompt.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { description: '评审提示', messages: [
+        { role: 'user', content: { type: 'text', text: '请评审 PR #42' } },
+        { role: 'assistant', content: { type: 'text', text: '好的' } },
+      ] } },
+    })
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'review_code', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', { pr: '42' })
+    expect(mcpApi.getPrompt).toHaveBeenCalledWith('alpha', 'review_code', { pr: '42' })
+    const d = s.inspectPromptDetail.value!
+    expect(d.generated).toBe(true)
+    expect(d.loading).toBe(false)
+    expect(d.description).toBe('评审提示')
+    expect(d.messages).toEqual([
+      { role: 'user', text: '请评审 PR #42', truncated: false },
+      { role: 'assistant', text: '好的', truncated: false },
+    ])
+  })
+
+  it('图像消息 → 仅呈 mimeType 占位,不携带 base64', async () => {
+    mcpApi.getPrompt.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { messages: [
+        { role: 'user', content: { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' } },
+      ] } },
+    })
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', {})
+    expect(s.inspectPromptDetail.value!.messages).toEqual([
+      { role: 'user', image: { mimeType: 'image/png' } },
+    ])
+  })
+
+  it('资源消息 → 含文本呈 uri+文本,无文本呈 uri 占位', async () => {
+    mcpApi.getPrompt.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { messages: [
+        { role: 'user', content: { type: 'resource', resource: { uri: 'file:///a.txt', text: '内容' } } },
+        { role: 'assistant', content: { type: 'resource', resource: { uri: 'db://x' } } },
+      ] } },
+    })
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', {})
+    expect(s.inspectPromptDetail.value!.messages).toEqual([
+      { role: 'user', resource: { uri: 'file:///a.txt', text: '内容' }, truncated: false },
+      { role: 'assistant', resource: { uri: 'db://x' } },
+    ])
+  })
+
+  it('超长文本 → 截断至上限并标注', async () => {
+    mcpApi.getPrompt.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { messages: [
+        { role: 'user', content: { type: 'text', text: 'x'.repeat(8001) } },
+      ] } },
+    })
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', {})
+    const d = s.inspectPromptDetail.value!
+    expect(d.messages[0]!.truncated).toBe(true)
+    expect(d.messages[0]!.text).toHaveLength(8000)
+  })
+
+  it('坏行过滤:空行/非对象/无内容行剔除', async () => {
+    mcpApi.getPrompt.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { messages: [
+        null, 'str', { role: 'user' }, { role: 'user', content: null },
+        { role: 'user', content: { type: 'text', text: 'ok' } },
+      ] } },
+    })
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', {})
+    expect(s.inspectPromptDetail.value!.messages).toEqual([
+      { role: 'user', text: 'ok', truncated: false },
+    ])
+  })
+
+  it('内层 op.success:false → 错误提示携带服务端错误', async () => {
+    mcpApi.getPrompt.mockResolvedValue({ success: true, data: { success: false, error: 'prompt 不存在' } })
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', {})
+    const d = s.inspectPromptDetail.value!
+    expect(d.generated).toBe(false)
+    expect(d.messages).toEqual([])
+    expect(d.error).toContain('提示词渲染失败')
+    expect(d.error).toContain('prompt 不存在')
+    expect(d.loading).toBe(false)
+  })
+
+  it('外层 success:false 且无信封 → 回退外层错误', async () => {
+    mcpApi.getPrompt.mockResolvedValue({ success: false, error: 'ipc down' })
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', {})
+    expect(s.inspectPromptDetail.value!.error).toBe('提示词渲染失败:ipc down')
+  })
+
+  it('调用异常 → console.error + 失败提示,不上抛', async () => {
+    mcpApi.getPrompt.mockRejectedValue(new Error('network'))
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', {})
+    expect(console.error).toHaveBeenCalled()
+    expect(s.inspectPromptDetail.value!.error).toBe('提示词渲染失败')
+    expect(s.inspectPromptDetail.value!.loading).toBe(false)
+  })
+
+  it('API 缺失 → 显式提示不支持,不调用', async () => {
+    ;(globalThis as any).window.electronAPI = { mcp: {} }
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    await s.handleGeneratePrompt('alpha', {})
+    expect(s.inspectPromptDetail.value!.error).toBe('当前环境不支持提示词渲染')
+    expect(s.inspectPromptDetail.value!.loading).toBe(false)
+    expect(mcpApi.getPrompt).not.toHaveBeenCalled()
+  })
+
+  it('无渲染详情时生成 → 直接返回,不调用', async () => {
+    const s = setup()
+    await s.handleGeneratePrompt('alpha', {})
+    expect(mcpApi.getPrompt).not.toHaveBeenCalled()
+    expect(s.inspectPromptDetail.value).toBeNull()
+  })
+
+  it('竞态安全:生成中关闭后返回的过期结果直接丢弃', async () => {
+    let release: (v: unknown) => void = () => {}
+    mcpApi.getPrompt.mockReturnValue(new Promise((r) => { release = r }))
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    const pending = s.handleGeneratePrompt('alpha', {})
+    expect(s.inspectPromptDetail.value!.loading).toBe(true)
+    s.closePromptDetail()
+    expect(s.inspectPromptDetail.value).toBeNull()
+    release({ success: true, data: { success: true, data: { messages: [{ role: 'user', content: { type: 'text', text: 'late' } }] } } })
+    await pending
+    expect(s.inspectPromptDetail.value).toBeNull()
+  })
+
+  it('竞态安全:重复生成时第一次的过期结果被丢弃', async () => {
+    let releaseFirst: (v: unknown) => void = () => {}
+    let releaseSecond: (v: unknown) => void = () => {}
+    let call = 0
+    mcpApi.getPrompt.mockImplementation(() => new Promise((r) => { if (call++ === 0) releaseFirst = r; else releaseSecond = r }))
+    const s = setup()
+    s.handleRenderPrompt('alpha', { name: 'p', description: '', arguments: [] })
+    const first = s.handleGeneratePrompt('alpha', { v: '1' })
+    const second = s.handleGeneratePrompt('alpha', { v: '2' })
+    releaseSecond({ success: true, data: { success: true, data: { messages: [{ role: 'user', content: { type: 'text', text: 'second' } }] } } })
+    await second
+    releaseFirst({ success: true, data: { success: true, data: { messages: [{ role: 'user', content: { type: 'text', text: 'first' } }] } } })
+    await first
+    expect(s.inspectPromptDetail.value!.messages).toEqual([
+      { role: 'user', text: 'second', truncated: false },
+    ])
   })
 })
 

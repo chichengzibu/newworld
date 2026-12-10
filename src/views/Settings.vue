@@ -1147,7 +1147,7 @@
       @save="handleSaveMcp"
     />
 
-    <!-- MCP 能力检视图对话框(inc-180 工具 + inc-182 提示词/资源 + inc-183 资源内容检阅) -->
+    <!-- MCP 能力检视图对话框(inc-180 工具 + inc-182 提示词/资源 + inc-183 资源内容检阅 + inc-184 提示词渲染) -->
     <McpToolsDialog
       v-model="mcpToolsDialogVisible"
       :server-name="inspectedServerName"
@@ -1156,8 +1156,12 @@
       :resources="inspectedResources"
       :loading="mcpToolsLoading"
       :detail="inspectResourceDetail"
+      :prompt-detail="inspectPromptDetail"
       @view-resource="handleViewResource(inspectedServerName, $event)"
       @close-detail="closeResourceDetail"
+      @render-prompt="handleRenderPrompt(inspectedServerName, $event)"
+      @generate-prompt="handleGeneratePrompt(inspectedServerName, $event)"
+      @close-prompt-detail="closePromptDetail"
     />
 
     <FeedbackModal v-model="showFeedbackModal" />
@@ -1432,6 +1436,10 @@ const {
   inspectResourceDetail,
   handleViewResource,
   closeResourceDetail,
+  inspectPromptDetail,
+  handleRenderPrompt,
+  handleGeneratePrompt,
+  closePromptDetail,
 } = useMcpServers();
 // 设置导航簇(useSettingsNavigation):activeTab/侧栏 navTabs/配置中心内嵌面板映射/
 // 路由同步与焦点切换 —— 模板绑定名不变;mcpServers 经参数注入同一实例

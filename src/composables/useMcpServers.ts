@@ -82,8 +82,73 @@ export interface McpResourceDetail {
   truncated: boolean;
 }
 
+/**
+ * MCP 提示词消息条目(inc-184:mcp:get-prompt 渲染)——McpPromptResult.messages 的渲染端消费面投影。
+ * 文本/图像/资源三类内容互斥呈现;图像与无文本资源呈占位不内联,文本超长截断标注(truncated 对
+ * 文本与资源内嵌文本同口径)。
+ */
+export interface McpPromptMessageItem {
+  role: 'user' | 'assistant';
+  text?: string;
+  truncated?: boolean;
+  image?: { mimeType: string };
+  resource?: { uri: string; text?: string };
+}
+
+/**
+ * MCP 提示词渲染详情(inc-184)。对话框据此呈参数表单与消息结果;返回即清空。
+ */
+export interface McpPromptDetail {
+  serverName: string;
+  name: string;
+  description: string;
+  arguments: Array<{ name: string; required: boolean }>;
+  loading: boolean;
+  error: string;
+  generated: boolean;
+  messages: McpPromptMessageItem[];
+}
+
 /** 资源内容文本截断上限(字符);超出截断呈现并标注,避免超长内容撑爆对话框。 */
 const RESOURCE_TEXT_LIMIT = 8000;
+
+/** 文本截断(inc-184,与 inc-183 同口径):超上限截断并标注。 */
+function capPromptText(text: string): { text: string; truncated: boolean } {
+  if (text.length <= RESOURCE_TEXT_LIMIT) return { text, truncated: false };
+  return { text: text.slice(0, RESOURCE_TEXT_LIMIT), truncated: true };
+}
+
+/**
+ * 提示词消息逐字段防御归一(inc-184):文本/图像/资源三类互斥;文本(含资源内嵌文本)超长截断标注,
+ * 图像仅呈 mimeType 占位(不携带 base64 体量),无文本资源呈 uri 占位;坏行过滤。
+ */
+function normalizePromptMessages(raw: unknown[]): McpPromptMessageItem[] {
+  const out: McpPromptMessageItem[] = [];
+  for (const m of raw) {
+    if (!m || typeof m !== 'object') continue;
+    const message = m as Record<string, unknown>;
+    const role = message.role === 'assistant' ? 'assistant' : 'user';
+    const content = message.content;
+    if (!content || typeof content !== 'object') continue;
+    const part = content as Record<string, unknown>;
+    if (typeof part.text === 'string') {
+      const capped = capPromptText(part.text);
+      out.push({ role, text: capped.text, truncated: capped.truncated });
+    } else if (part.type === 'image' && typeof part.data === 'string') {
+      out.push({ role, image: { mimeType: typeof part.mimeType === 'string' ? part.mimeType : '' } });
+    } else if (part.type === 'resource' && part.resource && typeof part.resource === 'object') {
+      const resource = part.resource as Record<string, unknown>;
+      const uri = typeof resource.uri === 'string' ? resource.uri : '';
+      if (typeof resource.text === 'string') {
+        const capped = capPromptText(resource.text);
+        out.push({ role, resource: { uri, text: capped.text }, truncated: capped.truncated });
+      } else {
+        out.push({ role, resource: { uri } });
+      }
+    }
+  }
+  return out;
+}
 
 export function useMcpServers() {
   const mcpServers = ref<any[]>([]);
@@ -104,6 +169,10 @@ export function useMcpServers() {
   const inspectResourceDetail = ref<McpResourceDetail | null>(null);
   // 检阅序号(竞态安全判定基准):ref 对对象值读出的是响应式代理,引用相等不可靠;关闭/切换即递增作废进行中检阅。
   let resourceInspectSeq = 0;
+  // 提示词渲染详情(inc-184:mcp:get-prompt 转活)。非空时对话框呈参数表单与消息结果。
+  const inspectPromptDetail = ref<McpPromptDetail | null>(null);
+  // 渲染序号(竞态安全判定基准,与资源检阅同理):生成/关闭/切换即递增作废进行中生成。
+  let promptRenderSeq = 0;
 
   async function loadMcpServers(): Promise<void> {
     // 配置与运行态独立加载(inc-172):任一失败不阻塞另一路;
@@ -462,6 +531,70 @@ export function useMcpServers() {
     inspectResourceDetail.value = null;
   }
 
+  /**
+   * 提示词渲染(inc-184:mcp:get-prompt 转活):打开某提示词的参数表单与消息结果视图。
+   * 只读发现(prompts/get 不涉工具执行);与资源检阅互斥,进入即作废进行中的资源检阅。
+   */
+  function handleRenderPrompt(serverName: string, prompt: McpPromptItem): void {
+    closeResourceDetail();
+    promptRenderSeq++;
+    inspectPromptDetail.value = {
+      serverName,
+      name: prompt.name,
+      description: prompt.description,
+      arguments: prompt.arguments,
+      loading: false,
+      error: '',
+      generated: false,
+      messages: [],
+    };
+  }
+
+  /**
+   * 生成提示词消息(inc-184):按表单参数调 get-prompt 渲染。响应为嵌套信封(IpcResponse.data 即
+   * McpOperationResult),逐字段防御归一在 normalizePromptMessages 完成。竞态安全:序号判定归属,
+   * 关闭/切换/重复生成后过期结果直接丢弃;结算一律整体赋值新对象。
+   */
+  async function handleGeneratePrompt(serverName: string, args: Record<string, string>): Promise<void> {
+    const current = inspectPromptDetail.value;
+    if (!current) return;
+    const seq = ++promptRenderSeq;
+    inspectPromptDetail.value = { ...current, loading: true, error: '', generated: false, messages: [] };
+    const api = (window as any).electronAPI?.mcp;
+    if (typeof api?.getPrompt !== 'function') {
+      inspectPromptDetail.value = { ...inspectPromptDetail.value!, loading: false, error: '当前环境不支持提示词渲染' };
+      return;
+    }
+    // 结算补丁:成功呈消息,失败呈显式错误;loading 在各结算分支统一收尾。
+    let patch: Partial<McpPromptDetail> = { loading: false };
+    try {
+      const result = await api.getPrompt(serverName, current.name, args);
+      if (promptRenderSeq !== seq) return; // 已关闭或已重新生成,丢弃过期结果
+      const op = result?.data; // McpOperationResult(嵌套信封)
+      if (result?.success && op?.success && op.data && Array.isArray(op.data.messages)) {
+        patch = {
+          loading: false,
+          generated: true,
+          description: typeof op.data.description === 'string' ? op.data.description : '',
+          messages: normalizePromptMessages(op.data.messages),
+        };
+      } else {
+        patch = { loading: false, error: '提示词渲染失败:' + (op?.error || result?.error || '未知错误') };
+      }
+    } catch (error) {
+      if (promptRenderSeq !== seq) return;
+      console.error('渲染提示词失败:', error);
+      patch = { loading: false, error: '提示词渲染失败' };
+    }
+    inspectPromptDetail.value = { ...inspectPromptDetail.value!, ...patch };
+  }
+
+  /** 关闭提示词渲染详情(回到能力目录页签);序号递增,使进行中的生成作废。 */
+  function closePromptDetail(): void {
+    promptRenderSeq++;
+    inspectPromptDetail.value = null;
+  }
+
   return {
     mcpServers,
     mcpStatusByName,
@@ -488,5 +621,9 @@ export function useMcpServers() {
     inspectResourceDetail,
     handleViewResource,
     closeResourceDetail,
+    inspectPromptDetail,
+    handleRenderPrompt,
+    handleGeneratePrompt,
+    closePromptDetail,
   };
 }
