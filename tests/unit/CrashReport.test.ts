@@ -138,4 +138,49 @@ describe('P5-T5.4: CrashReportCollector', () => {
     expect(data!.error.stack).toBeDefined()
     expect(data!.error.stack).toContain('with stack')
   })
+
+  describe('轮转(inc-171:仅保留最近 50 条,防无界累积)', () => {
+    it('record 超过上限时删除最旧报告,保留最近 50 条', async () => {
+      const collector = CrashReportCollector.getInstance()
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+      const ids: string[] = []
+      for (let i = 0; i < 55; i++) {
+        ids.push(collector.record('uncaughtException', new Error(`boom-${i}`)))
+        // 文件名时间戳为毫秒级,间隔 2ms 保证字典序=写入序(轮转删除顺序确定)
+        await sleep(2)
+      }
+      expect(collector.count()).toBe(50)
+      // 最旧 5 条已删除,第 50 与第 54 条保留
+      for (let i = 0; i < 5; i++) {
+        expect(collector.get(ids[i])).toBeNull()
+      }
+      expect(collector.get(ids[50])).not.toBeNull()
+      expect(collector.get(ids[54])).not.toBeNull()
+    })
+
+    it('record 未达上限时不删除任何报告', () => {
+      const collector = CrashReportCollector.getInstance()
+      for (let i = 0; i < 10; i++) {
+        collector.record('uncaughtException', new Error(`boom-${i}`))
+      }
+      expect(collector.count()).toBe(10)
+    })
+
+    it('install 启动时轮转历史遗留的超额报告', () => {
+      const collector = CrashReportCollector.getInstance()
+      fs.mkdirSync(REPORTS_DIR, { recursive: true })
+      // 预置 60 个固定宽度 13 位毫秒时间戳的假报告(字典序=时间序)
+      for (let i = 0; i < 60; i++) {
+        const name = `crash-${String(1700000000000 + i).padStart(13, '0')}-${i}.json`
+        fs.writeFileSync(path.join(REPORTS_DIR, name), '{}', 'utf-8')
+      }
+      expect(collector.count()).toBe(60)
+      // 与既有 install 用例同口径:不 mock process.on,真实注册(套件内无未捕获异常,无污染)
+      collector.install()
+      expect(collector.count()).toBe(50)
+      // 最旧 10 个已删除,最新保留
+      expect(fs.existsSync(path.join(REPORTS_DIR, 'crash-1700000000000-0.json'))).toBe(false)
+      expect(fs.existsSync(path.join(REPORTS_DIR, 'crash-1700000000059-59.json'))).toBe(true)
+    })
+  })
 })

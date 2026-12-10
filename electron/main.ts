@@ -32,6 +32,7 @@ import { OpenClawGateway } from './openclaw/OpenClawGateway';
 import { PermissionConfig } from './permissions/PermissionConfig';
 import { AutoUpdater } from './core/AutoUpdater';
 import { ErrorLedger } from './core/ErrorLedger';
+import { CrashReportCollector } from './insight/CrashReport';
 import { McpManager } from './mcp/McpManager';
 import { PluginManager } from './plugin/PluginManager';
 import { TrendAlertMonitor } from './insight/TrendAlertMonitor';
@@ -124,6 +125,19 @@ if (SENTRY_DSN) {
     } catch { /* swallow */ }
   });
 }
+
+// inc-171: 渲染进程消失的本地崩溃收集——不依赖 SENTRY_DSN(云端上报仍为 opt-in),
+//   本地必采:CrashReportData 已含 render-process-gone 类型,反馈弹窗按此类型
+//   展示「渲染进程崩溃」。与上方 Sentry 监听互补,独立 try/catch 互不影响。
+app.on('render-process-gone', (_e, _wc, details) => {
+  try {
+    CrashReportCollector.getInstance().record(
+      'render-process-gone',
+      new Error(`render-process-gone: ${details?.reason ?? 'unknown'}`),
+      { reason: details?.reason, exitCode: details?.exitCode },
+    );
+  } catch { /* 本地收集失败不影响主流程 */ }
+});
 
 const log = LogManager.getInstance();
 if (legacyUserDataMigration.status === 'migrated' || legacyUserDataMigration.status === 'merged') {
@@ -319,6 +333,13 @@ app.whenReady().then(async () => {
     //   (见 docs/adr/README.md — 可观测性台账, 纯本地零云端)
     errorLedger = new ErrorLedger();
     errorLedger.registerIpcHandlers();
+
+    // inc-171: 崩溃收集接线——CrashReportCollector.install() 此前从未被任何启动
+    //   路径调用(死安装),userData/crash-reports 在生产环境恒为空,反馈弹窗的
+    //   崩溃报告 UI 永远无内容;现接回启动链路。
+    //   与 ErrorLedger 兜底并存:错误台账(kind 分类摘要)与 crash 报告(完整堆栈
+    //   JSON)是两个独立存储/消费面,主进程崩溃时各自记录一次,如实并存。
+    CrashReportCollector.getInstance().install();
 
     // 【P0 工程规范】主进程兜底: 未捕获异常/未处理 rejection 不再静默 ——
     //   进 electron-log + 错误台账(main-uncaught / main-rejection 分类)。
@@ -758,6 +779,9 @@ async function enterRecoveryMode(error: unknown): Promise<void> {
       errorLedger = new ErrorLedger();
       errorLedger.registerIpcHandlers();
     }
+
+    // inc-171: 恢复模式同样接线崩溃收集(install 幂等,正常路径已装则无操作)
+    CrashReportCollector.getInstance().install();
 
     windowManager ??= WindowManager.getInstance();
     windowManager.setRevealGate(null);
