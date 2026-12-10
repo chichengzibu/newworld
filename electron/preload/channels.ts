@@ -209,6 +209,7 @@ export const IpcChannels = {
   // 文件操作
   FILE_PARSE: 'file:parse',
   FILE_PARSE_BATCH: 'file:parseBatch',
+  FILE_EXTRACT_OFFICE: 'file:extract-office',
   FILE_READ_CLIPBOARD_IMAGE: 'file:readClipboardImage',
   FILE_GET_INFO: 'file:getInfo',
   FILE_GET_ALLOWED_EXTENSIONS: 'file:getAllowedExtensions',

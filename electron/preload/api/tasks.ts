@@ -73,6 +73,10 @@ export const file = {
     parseBatch: (filePaths: string[]): Promise<IpcResponse<any[]>> =>
       ipcRenderer.invoke(IpcChannels.FILE_PARSE_BATCH, filePaths),
 
+    // inc-165: office 附件内容提取(.xlsx/.docx base64 → 主进程 exceljs/jszip 解析,零路径面)
+    extractOffice: (req: { ext: string; base64: string }): Promise<IpcResponse<{ text: string }>> =>
+      ipcRenderer.invoke(IpcChannels.FILE_EXTRACT_OFFICE, req),
+
     readClipboardImage: (): Promise<IpcResponse<{ base64?: string; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.FILE_READ_CLIPBOARD_IMAGE),
 

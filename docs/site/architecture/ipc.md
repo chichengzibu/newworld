@@ -239,15 +239,20 @@ inc-68 另有 download 通道（本域唯一写侧）：先取附件字节再失
 
 ---
 
-## Files (5)
+## Files (10)
 
 | Handler | 描述 |
 | --- | --- |
 | `file:parse` | 解析文件 |
 | `file:parseBatch` | 批量解析 |
+| `file:extract-office` | office 附件内容提取(.xlsx/.docx,base64 → 主进程 exceljs/jszip,inc-165) |
 | `file:readClipboardImage` | 读剪贴板图片 |
 | `file:getInfo` | 文件元数据 |
 | `file:getAllowedExtensions` | 允许的扩展名 |
+| `file:open` | 打开成品(主进程目录白名单校验) |
+| `file:showInFolder` | 在文件夹中显示成品(目录白名单) |
+| `file:upload-to-im` | 上传文件到 IM 平台 |
+| `file:list-supported-platforms` | 支持的 IM 平台清单 |
 
 ---
 

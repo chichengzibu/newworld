@@ -1363,6 +1363,8 @@ export interface NWElectronAPI {
   file: {
     open: (filePath: string) => Promise<IpcResponse<{ path: string }>>
     showInFolder: (filePath: string) => Promise<IpcResponse<{ path: string }>>
+    /** inc-165: office 附件内容提取(.xlsx/.docx base64 → 主进程解析,零 fs 访问) */
+    extractOffice: (req: { ext: string; base64: string }) => Promise<IpcResponse<{ text: string }>>
   }
 
   // ========== 对话导出 ==========

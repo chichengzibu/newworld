@@ -1,9 +1,9 @@
 /**
- * IPC 域：文件解析与产物打开（file:*，9 个）
+ * IPC 域：文件解析与产物打开（file:*，10 个）
  *
  * 【承载】parse / parseBatch / readClipboardImage / getInfo /
  * getAllowedExtensions / open / showInFolder / upload-to-im /
- * list-supported-platforms。
+ * list-supported-platforms / extract-office(inc-165:office 附件内容提取,主进程 exceljs/jszip 解析)。
  *
  * 【安全边界】open / showInFolder 走 resolveArtifact：真实路径解析 +
  * 目录白名单（userData/workspace、userData/sandbox、downloads）+ 文件类型校验。
@@ -20,6 +20,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { getHost } from '../platform/runtime'
 import { FileParser } from '../utils/FileParser'
+import { extractOfficeContent } from '../utils/officeContent'
 import { FileTransferManager } from '../channel/FileTransferManager'
 import { fileChannels } from './channelRegistry'
 import type { IpcContext } from './types'
@@ -156,6 +157,22 @@ export function registerFileIpc(ctx: IpcContext): void {
       } catch (error) {
         ctx.log.error('file:upload-to-im 失败', error)
         return { success: false, error: String(error) }
+      }
+    })
+
+    // inc-165: office 附件内容提取(渲染端送 base64,主进程 exceljs/jszip 解析)。
+    // 零 fs 访问、零路径面;格式/尺寸/解压预算失败关闭见 electron/utils/officeContent.ts。
+    ipcMain.handle(fileChannels.extractOffice, async (_, req: { ext?: string; base64?: string }) => {
+      try {
+        if (!req || typeof req.ext !== 'string' || typeof req.base64 !== 'string') {
+          return { success: false, error: '请求参数无效' };
+        }
+        const result = await extractOfficeContent({ ext: req.ext, base64: req.base64 });
+        if (!result.ok) return { success: false, error: result.error };
+        return { success: true, data: { text: result.text } };
+      } catch (error) {
+        ctx.log.error('file:extract-office 失败', error);
+        return { success: false, error: String(error) };
       }
     })
 

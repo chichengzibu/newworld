@@ -313,16 +313,16 @@ describe('IpcServer 拆分完整性', () => {
   })
 
   /**
-   * 第四轮：models / permissions / file（30 个 channel）。
+   * 第四轮：models / permissions / file（31 个 channel,inc-165 新增 file:extract-office）。
    *
    * 这轮最大的陷阱是**单复数同名**：
    *   models:*      模型配置管理   ≠ model:*      评分/用量统计（insight 域）
    *   permissions:* 权限集 CRUD     ≠ permission:* IM 用户授权（channel 域）
    * 如果按"前缀相似"合并，会把两个完全不同的域搅在一起。
    */
-  it('第四轮三域 channel 数守恒（models10 / permissions11 / file9）', () => {
+  it('第四轮三域 channel 数守恒（models10 / permissions11 / file10）', () => {
     const expectCount: Record<string, number> = {
-      'models.ts': 10, 'permissions.ts': 11, 'file.ts': 9,
+      'models.ts': 10, 'permissions.ts': 11, 'file.ts': 10,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))

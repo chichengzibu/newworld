@@ -1269,6 +1269,7 @@ export const fileChannels = {
   showInFolder: 'file:showInFolder',
   uploadToIm: 'file:upload-to-im',
   listSupportedPlatforms: 'file:list-supported-platforms',
+  extractOffice: 'file:extract-office',
 } as const
 
 export type FileChannelKey = keyof typeof fileChannels
@@ -1291,6 +1292,10 @@ export interface FileParseResponse {
  * 失败关闭,data 为解析后的真实路径;upload-to-im 的 platform 是 wire 字符串,
  * handler cast 透传、领域层 PLATFORM_LIMITS 检查失败关闭(UploadArgs 的
  * apiBaseUrl/onProgress 不经 IPC 边界,handler 不读取)。
+ *
+ * extract-office(inc-165):office 附件内容提取—.xlsx/.docx 经 base64 wire 送主进程
+ * (项目二进制 over IPC 既有约定,同 readClipboardImage),主进程零 fs 访问、零路径面,
+ * 只解析送来的字节;officeContent 多层预算(压缩尺寸/条目数/声明解压大小/提取文本)失败关闭。
  */
 export interface FileChannelSchemas {
   parse: {
@@ -1334,6 +1339,10 @@ export interface FileChannelSchemas {
   listSupportedPlatforms: {
     request: never
     response: SupportedUploadPlatform[]
+  }
+  extractOffice: {
+    request: { ext: string; base64: string }
+    response: { text: string } | undefined
   }
 }
 
