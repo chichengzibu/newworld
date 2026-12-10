@@ -360,8 +360,21 @@ export class OpenClawServer {
       return;
     }
 
-    // 解析URL
-    const parsedUrl = new URL(req.url || '', `http://${req.headers.host}`);
+    // 解析URL(畸形请求行/Host 头会让 new URL 抛 ERR_INVALID_URL:
+    // 未捕获异常会进全局 uncaughtException 通道 —— 生产环境弹错误框且污染错误台账,
+    // 任何本地进程单包即可触发;这里 fail-closed 回 400,不让畸形输入触达全局错误路径)
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(req.url || '', `http://${req.headers.host}`);
+    } catch {
+      this.sendResponse(res, 400, {
+        success: false,
+        error: '请求行或 Host 头无法解析',
+        errorCode: 'INVALID_REQUEST',
+        timestamp: Date.now()
+      });
+      return;
+    }
     const path = parsedUrl.pathname;
 
     // Token 鉴权: /health 放行(用于健康检查/监控),其他端点要求鉴权

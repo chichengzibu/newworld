@@ -19,7 +19,7 @@ vi.mock('electron', () => {
   const xor = (buf: Uint8Array) => new Uint8Array(buf.map((b, i) => b ^ KEY ^ i))
   const safeStorage = {
     isEncryptionAvailable: () => true,
-    encryptString: (plain: string) => xor(Buffer.from(plain, 'utf-8')) as Buffer,
+    encryptString: (plain: string) => Buffer.from(xor(Buffer.from(plain, 'utf-8'))),
     decryptString: (buf: Uint8Array) => Buffer.from(xor(buf)).toString('utf-8'),
   }
   return {
