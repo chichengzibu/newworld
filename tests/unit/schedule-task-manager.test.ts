@@ -4,6 +4,8 @@ const state = vi.hoisted(() => ({
   tasks: [] as any[],
   history: [] as any[],
   executeTask: vi.fn(),
+  cancelTask: vi.fn(),
+  completeTask: vi.fn(),
   sets: [] as Array<[string, unknown]>,
 }))
 
@@ -53,7 +55,8 @@ vi.mock('../../electron/task/TaskLog', () => ({
     getInstance: () => ({
       startTask: () => 'log_1',
       updateStep: vi.fn(),
-      completeTask: vi.fn(),
+      completeTask: state.completeTask,
+      cancelTask: state.cancelTask,
       logs: new Map(),
     }),
   },
@@ -143,5 +146,24 @@ describe('ScheduleTaskManager persistence and catch-up', () => {
 
     await new Promise(resolve => setTimeout(resolve, 1_200))
     expect(state.executeTask).toHaveBeenCalledTimes(1)
+  })
+
+  it('用户取消:执行器报告 cancelled → 落 CANCELLED、不重试、不计失败', async () => {
+    state.tasks = [task({ maxRetries: 2 })]
+    state.executeTask.mockResolvedValue({
+      success: false,
+      summary: '任务已取消',
+      result: { steps: [{ status: 'cancelled', error: 'Task cancelled by user' }] },
+      duration: 5,
+      cancelled: true,
+    })
+    manager = ScheduleTaskManager.getInstance()
+
+    await vi.waitFor(() => {
+      expect(state.executeTask).toHaveBeenCalledTimes(1)
+      expect(state.cancelTask).toHaveBeenCalledWith('log_1', '用户取消')
+      expect(state.completeTask).not.toHaveBeenCalled()
+      expect(state.tasks[0].lastStatus).toBe('cancelled')
+    }, { timeout: 2_000 })
   })
 })

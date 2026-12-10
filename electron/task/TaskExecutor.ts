@@ -45,6 +45,7 @@ export class TaskExecutor {
     error?: string;
     result?: { steps: Array<{ status: string; result?: any; error?: string }> };
     duration: number;
+    cancelled: boolean;
   }> {
     const startTime = Date.now();
     this.log.info(`[TaskExecutor] 开始执行任务: ${task.instruction} (source=${source})`);
@@ -145,7 +146,8 @@ export class TaskExecutor {
       success: allSuccess,
       summary,
       result: { steps: results },
-      duration
+      duration,
+      cancelled
     };
   }
 

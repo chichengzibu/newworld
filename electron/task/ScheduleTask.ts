@@ -39,7 +39,7 @@ export interface TaskExecutionHistory {
   taskId: string;
   taskName: string;
   instruction: string;
-  status: 'pending' | 'running' | 'success' | 'failed';
+  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled';
   startTime?: number;
   endTime?: number;
   duration?: number;
@@ -265,6 +265,7 @@ export class ScheduleTaskManager {
     }
 
     let success = false;
+    let cancelledByUser = false;
     let lastError: string | undefined;
 
     // 创建任务日志条目
@@ -360,6 +361,18 @@ export class ScheduleTaskManager {
           createdAt: Date.now()
         } as any, 'scheduler');
 
+        // inc-181 真实取消管线:用户取消经 task:cancel 中止执行器(步骤间退出),
+        // 此处落 CANCELLED 并退出——取消是用户意志,不计失败、不再重试。
+        if (execution.cancelled) {
+          cancelledByUser = true;
+          history.status = 'cancelled';
+          history.endTime = Date.now();
+          history.duration = history.startTime ? history.endTime - history.startTime : 0;
+          this.taskLog.cancelTask(logId, '用户取消');
+          this.log.info('[ScheduleTaskManager] 任务已取消:', { logId, taskId: task.id });
+          break;
+        }
+
         if (!execution.success) {
           const firstError = execution.result?.steps?.find((s) => s.status !== 'success')?.error;
           throw new Error(firstError || execution.error || execution.summary || '定时任务步骤执行失败');
@@ -401,7 +414,7 @@ export class ScheduleTaskManager {
     }
 
     task.lastRunTime = Date.now()
-    task.lastStatus = success ? 'success' : 'failed'
+    task.lastStatus = cancelledByUser ? 'cancelled' : success ? 'success' : 'failed'
     task.updatedAt = task.lastRunTime
 
     if (task.scheduleType === 'once') {
@@ -411,7 +424,9 @@ export class ScheduleTaskManager {
       task.nextRunTime = calculateNextRun(task)?.getTime()
     }
 
-    if (!success) {
+    if (cancelledByUser) {
+      this.showNotification(task.name, '已取消');
+    } else if (!success) {
       this.showNotification(task.name, `执行失败: ${lastError}`);
     }
 

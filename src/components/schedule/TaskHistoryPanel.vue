@@ -71,6 +71,16 @@
             <template v-if="scope?.row">
               <el-button size="small" text @click="openDetail(scope.row)">{{ t('taskHistory.detail') }}</el-button>
               <el-button
+                v-if="canCancel(scope.row)"
+                size="small"
+                text
+                type="warning"
+                :loading="isPending('cancel', scope.row.id)"
+                @click="handleCancel(scope.row)"
+              >
+                {{ t('taskHistory.cancel') }}
+              </el-button>
+              <el-button
                 v-if="canRetry(scope.row)"
                 size="small"
                 text
@@ -159,10 +169,11 @@
 /**
  * TaskHistoryPanel — 任务执行历史面板 (inc-175)
  *
- * task:log:* 域渲染端入口:get/query/delete/export/stats/retry 六通道转活
- * (cancel/deleteBatch 延后,理由见 useTaskLogs 头注)。执行记录由 ScheduleTask 写入,
+ * task:log:* 域渲染端入口:get/query/delete/export/stats/retry 六通道转活(inc-175);
+ * inc-181 增 cancel——运行中记录呈「取消」(真实中止 + 残留运行态如实标记,见 useTaskLogs 头注),
+ * deleteBatch 仍延后(无多选 UI)。执行记录由 ScheduleTask 写入,
  * 本面板为全局记录浏览:统计 + 状态/关键字过滤 + 列表 + 详情(步骤/权限检查)+ 导出预览。
- * task 命名空间缺失时呈「不支持」态(不臆造数据);重试/删除均确认门先行。
+ * task 命名空间缺失时呈「不支持」态(不臆造数据);重试/删除/取消均确认门先行。
  */
 import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -175,7 +186,7 @@ const {
   detail, detailVisible, actionPending,
   exportVisible, exportFormat, exportContent,
   refresh, loadLogs, openDetail, closeDetail,
-  handleRetry, handleDelete, openExport, setExportFormat, closeExport, copyExport,
+  handleRetry, handleDelete, handleCancel, openExport, setExportFormat, closeExport, copyExport,
 } = useTaskLogs({ t });
 
 onMounted(() => {
@@ -215,6 +226,11 @@ function modeLabel(mode: string): string {
 // 重试语义只对失败/被取消成立(后端 retry 不校验状态,UI 侧收敛呈现已知合理范围)。
 function canRetry(entry: TaskLogEntryMirror): boolean {
   return entry.status === 'failed' || entry.status === 'cancelled';
+}
+// 取消仅对 running 呈入口:pending 未开始无从中止,终态记录无需取消;
+// 残留 running 而执行器无账的清理语义在 composable 内复合 task:log:cancel 承载。
+function canCancel(entry: TaskLogEntryMirror): boolean {
+  return entry.status === 'running';
 }
 function isPending(action: string, id: string): boolean {
   return actionPending.value[`${action}_${id}`] === true;

@@ -29,6 +29,8 @@ const { taskApi } = vi.hoisted(() => {
     deleteLog: vi.fn(),
     exportLog: vi.fn(),
     retry: vi.fn(),
+    cancelExecution: vi.fn(),
+    cancel: vi.fn(),
   }
   ;(globalThis as any).window = (globalThis as any).window || {}
   ;(globalThis as any).window.electronAPI = { task: taskApi }
@@ -43,6 +45,7 @@ const FAILED_ENTRY = {
   summary: '', error: 'step failed', duration: 1500, createdAt: 1700000000000, retryCount: 0,
 }
 const SUCCESS_ENTRY = { ...FAILED_ENTRY, id: 'task-2', status: 'success', error: undefined, summary: 'done' }
+const RUNNING_ENTRY = { ...FAILED_ENTRY, id: 'task-3', status: 'running', error: undefined, summary: '' }
 const STATS = { total: 3, success: 1, failed: 1, cancelled: 1, byMode: { safe: 2, craft: 1 } }
 
 function makeStubs(rowFixture: any) {
@@ -108,6 +111,8 @@ beforeEach(() => {
   taskApi.deleteLog.mockResolvedValue({ success: true, data: true })
   taskApi.exportLog.mockResolvedValue({ success: true, data: '{"id":"task-1"}' })
   taskApi.retry.mockResolvedValue({ success: true, data: { status: 'success' } })
+  taskApi.cancelExecution.mockResolvedValue({ success: true, data: true })
+  taskApi.cancel.mockResolvedValue({ success: true, data: true })
   ElMessageBoxMock.confirm.mockResolvedValue('confirm')
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
@@ -256,5 +261,37 @@ describe('TaskHistoryPanel: 导出格式切换与复制', () => {
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith('{"id":"task-1"}')
     expect(ElMessageMock.success).toHaveBeenCalled()
+  })
+})
+
+describe('TaskHistoryPanel: 取消入口(inc-181)', () => {
+  it('running 记录 → 呈现取消按钮,不呈现重试', async () => {
+    const wrapper = await mountPanel(RUNNING_ENTRY)
+    expect(buttonsByText(wrapper, '取消').length).toBe(1)
+    expect(buttonsByText(wrapper, '重试').length).toBe(0)
+    expect(buttonsByText(wrapper, '详情').length).toBe(1)
+  })
+
+  it('failed 记录 → 不呈现取消(取消仅 running)', async () => {
+    const wrapper = await mountPanel(FAILED_ENTRY)
+    expect(buttonsByText(wrapper, '取消').length).toBe(0)
+  })
+
+  it('点击取消 → 确认门 + cancelExecution(id) 调用', async () => {
+    const wrapper = await mountPanel(RUNNING_ENTRY)
+    const cancelBtn = buttonsByText(wrapper, '取消')[0]
+    await cancelBtn.trigger('click')
+    await flushPromises()
+    expect(ElMessageBoxMock.confirm).toHaveBeenCalledTimes(1)
+    expect(taskApi.cancelExecution).toHaveBeenCalledWith('task-3')
+    expect(ElMessageMock.success).toHaveBeenCalled()
+  })
+
+  it('点击取消(残留运行态)→ 降级 task:log:cancel 标记', async () => {
+    taskApi.cancelExecution.mockResolvedValue({ success: true, data: false })
+    const wrapper = await mountPanel(RUNNING_ENTRY)
+    await buttonsByText(wrapper, '取消')[0].trigger('click')
+    await flushPromises()
+    expect(taskApi.cancel).toHaveBeenCalledWith('task-3')
   })
 })

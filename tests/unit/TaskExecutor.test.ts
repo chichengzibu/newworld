@@ -78,6 +78,7 @@ describe('TaskExecutor', () => {
     const result = await executor.executeTask(task)
     expect(result.success).toBe(true)
     expect(result.summary).toBe('任务执行完成')
+    expect(result.cancelled).toBe(false)
     expect(result.result?.steps?.length).toBe(1)
     expect(result.result?.steps?.[0].status).toBe('success')
   })
@@ -138,6 +139,7 @@ describe('TaskExecutor', () => {
 
     expect(result.success).toBe(false)
     expect(result.summary).toBe('任务已取消')
+    expect(result.cancelled).toBe(true)
     const lastStep = result.result?.steps?.[result.result.steps.length - 1]
     expect(lastStep?.status).toBe('cancelled')
     // 任务结束后,记录被清,再次 cancel 返回 false

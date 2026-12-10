@@ -264,14 +264,16 @@ const statusTagType: Record<string, string> = {
   success: 'success',
   failed: 'danger',
   running: 'warning',
-  pending: 'info'
+  pending: 'info',
+  cancelled: 'info'
 };
 
 const statusKey: Record<string, string> = {
   success: 'schedule.statusSuccess',
   failed: 'schedule.statusFailed',
   running: 'schedule.statusRunning',
-  pending: 'schedule.statusPending'
+  pending: 'schedule.statusPending',
+  cancelled: 'taskHistory.statusCancelled'
 };
 
 function getScheduleTypeLabel(type: string): string {

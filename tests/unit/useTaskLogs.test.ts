@@ -39,6 +39,8 @@ const taskApi = vi.hoisted(() => ({
   deleteLog: vi.fn(),
   exportLog: vi.fn(),
   retry: vi.fn(),
+  cancelExecution: vi.fn(),
+  cancel: vi.fn(),
 }))
 
 import { useTaskLogs } from '../../src/composables/useTaskLogs'
@@ -387,5 +389,78 @@ describe('useTaskLogs: 复制导出内容', () => {
     m.exportContent.value = 'payload'
     await m.copyExport()
     expect(ui.warnings).toContain('taskHistory.copyFailed')
+  })
+})
+
+describe('useTaskLogs: 取消运行中任务(inc-181 真实取消管线)', () => {
+  const RUNNING = { ...ENTRY, id: 'task-run', status: 'running' }
+
+  beforeEach(() => {
+    taskApi.cancelExecution.mockResolvedValue({ success: true, data: true })
+    taskApi.cancel.mockResolvedValue({ success: true, data: true })
+  })
+
+  it('确认门取消 → 不调用取消通道', async () => {
+    ui.confirmMode = 'cancel'
+    const m = setup()
+    await m.handleCancel(RUNNING as any)
+    expect(taskApi.cancelExecution).not.toHaveBeenCalled()
+    expect(taskApi.cancel).not.toHaveBeenCalled()
+    expect(ui.success).toEqual([])
+  })
+
+  it('真实中止:cancelExecution → data:true → 成功提示并刷新', async () => {
+    taskApi.queryLogs.mockResolvedValue({ success: true, data: [] })
+    taskApi.getStats.mockResolvedValue({ success: true, data: STATS })
+    const m = setup()
+    await m.handleCancel(RUNNING as any)
+    expect(taskApi.cancelExecution).toHaveBeenCalledTimes(1)
+    expect(taskApi.cancelExecution).toHaveBeenCalledWith('task-run')
+    expect(taskApi.cancel).not.toHaveBeenCalled()
+    expect(ui.success).toContain('taskHistory.cancelSuccess')
+    expect(taskApi.queryLogs).toHaveBeenCalledTimes(1)
+  })
+
+  it('残留运行态:cancelExecution → data:false → 降级 task:log:cancel 如实标记', async () => {
+    taskApi.cancelExecution.mockResolvedValue({ success: true, data: false })
+    taskApi.queryLogs.mockResolvedValue({ success: true, data: [] })
+    taskApi.getStats.mockResolvedValue({ success: true, data: STATS })
+    const m = setup()
+    await m.handleCancel(RUNNING as any)
+    expect(taskApi.cancelExecution).toHaveBeenCalledWith('task-run')
+    expect(taskApi.cancel).toHaveBeenCalledWith('task-run')
+    expect(ui.success).toContain('taskHistory.cancelStale')
+  })
+
+  it('残留标记失败 → 显式报错不谎报', async () => {
+    taskApi.cancelExecution.mockResolvedValue({ success: true, data: false })
+    taskApi.cancel.mockResolvedValue({ success: false, error: 'boom' })
+    const m = setup()
+    await m.handleCancel(RUNNING as any)
+    expect(ui.errors).toContain('boom')
+    expect(ui.success).toEqual([])
+  })
+
+  it('cancelExecution success:false → 报错且不降级标记', async () => {
+    taskApi.cancelExecution.mockResolvedValue({ success: false, error: 'ipc down' })
+    const m = setup()
+    await m.handleCancel(RUNNING as any)
+    expect(taskApi.cancel).not.toHaveBeenCalled()
+    expect(ui.errors).toContain('ipc down')
+  })
+
+  it('调用异常 → 显式报错', async () => {
+    taskApi.cancelExecution.mockRejectedValue(new Error('x'))
+    const m = setup()
+    await m.handleCancel(RUNNING as any)
+    expect(ui.errors).toContain('taskHistory.cancelFailed')
+  })
+
+  it('task 命名空间缺取消方法 → warning 不支持,不调用', async () => {
+    ;(globalThis as any).window.electronAPI = { task: { queryLogs: vi.fn(), getStats: vi.fn() } }
+    const m = setup()
+    await m.handleCancel(RUNNING as any)
+    expect(ui.warnings).toContain('taskHistory.notSupported')
+    expect(taskApi.cancelExecution).not.toHaveBeenCalled()
   })
 })

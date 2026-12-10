@@ -1,11 +1,12 @@
 /**
  * New World - 任务执行历史 composable (inc-175)
  *
- * task:log:* 域此前零消费者(8 通道,本批转活 6:get/query/delete/export/stats/retry;
- * cancel/deleteBatch 延后——cancel 后端为日志态标记(cancelTask 仅改记录状态,执行器
- * ScheduleTask 不检查取消标志,completeTask 完成时回写覆盖),运行中任务的「取消」会被
- * 立即冲销,无诚实产品入口,需先给执行器补真实取消管线(改执行路径,风险面大,另行评估);
- * deleteBatch 无多选 UI)。
+ * task:log:* 域此前零消费者(8 通道,inc-175 转活 6:get/query/delete/export/stats/retry;
+ * inc-181 转活 cancel——真实取消管线:TaskExecutor 早备 AbortController 步骤间中止
+ * (task:cancel 通道,chat 计划已消费),本批补 ScheduleTask 取消落账(cancelTask 写
+ * CANCELLED、不重试、不计失败)与面板入口;cancelExecution 返回 false(残留运行态,如
+ * 崩溃/重启遗留)时降级 task:log:cancel 如实标记,两通道复合不谎报。
+ * deleteBatch 延后——无多选 UI)。
  * 执行记录由 ScheduleTask 写入(TaskLog 单例,userData/task-logs 持久化,上限 1000 条/30 天
  * 清理),本 composable 为渲染端消费面:列表查询(状态/关键字过滤,后端排序+分页默认 100)/
  * 统计 / 详情(步骤+权限检查)/ 重试(TaskExecutor 真实重执行,确认门先行)/ 删除(确认门)/
@@ -231,6 +232,47 @@ export function useTaskLogs(options: UseTaskLogsOptions) {
     }
   }
 
+  /** 取消运行中任务(inc-181):先走 task:cancel 真实中止(执行器步骤间退出,ScheduleTask
+   * 落 CANCELLED);返回 false 即不在执行器中(残留运行态,如崩溃/重启遗留),降级
+   * task:log:cancel 如实标记——两通道复合,不谎报。确认门先行。 */
+  async function handleCancel(entry: TaskLogEntryMirror): Promise<void> {
+    const key = `cancel_${entry.id}`;
+    if (actionPending.value[key]) return;
+    const task = (window as any).electronAPI?.task;
+    if (!task || typeof task.cancelExecution !== 'function' || typeof task.cancel !== 'function') {
+      ElMessage.warning(t('taskHistory.notSupported'));
+      return;
+    }
+    actionPending.value[key] = true;
+    try {
+      const confirmed = await confirmAction(t('taskHistory.cancelConfirm'), t('taskHistory.cancelTitle'));
+      if (!confirmed) return;
+      const result = await task.cancelExecution(entry.id);
+      if (result?.success && result.data === true) {
+        // 真实中止:执行器在当前步骤完成后退出,ScheduleTask 落 CANCELLED;立即刷新一次,
+        // 步骤较长时行内仍暂呈 running,属步骤间粒度的如实呈现(用户可再刷新)。
+        ElMessage.success(t('taskHistory.cancelSuccess'));
+        await refresh();
+      } else if (result?.success && result.data === false) {
+        // 不在执行器中:残留运行态,如实标记取消(清理),不谎报已中止
+        const marked = await task.cancel(entry.id);
+        if (marked?.success) {
+          ElMessage.success(t('taskHistory.cancelStale'));
+          await refresh();
+        } else {
+          ElMessage.error(marked?.error || t('taskHistory.cancelFailed'));
+        }
+      } else {
+        ElMessage.error(result?.error || t('taskHistory.cancelFailed'));
+      }
+    } catch (error) {
+      console.error('取消任务失败:', error);
+      ElMessage.error(t('taskHistory.cancelFailed'));
+    } finally {
+      actionPending.value[key] = false;
+    }
+  }
+
   /** 导出预览:取 export 内容字符串,应用内预览+复制;不落盘。 */
   async function openExport(entry: TaskLogEntryMirror, format: 'json' | 'txt' = 'json'): Promise<void> {
     const task = (window as any).electronAPI?.task;
@@ -298,6 +340,6 @@ export function useTaskLogs(options: UseTaskLogsOptions) {
     exportVisible, exportTaskId, exportFormat, exportContent,
     // 动作
     refresh, loadLogs, loadStats, openDetail, closeDetail,
-    handleRetry, handleDelete, openExport, setExportFormat, closeExport, copyExport,
+    handleRetry, handleDelete, handleCancel, openExport, setExportFormat, closeExport, copyExport,
   };
 }
