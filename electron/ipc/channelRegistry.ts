@@ -16,7 +16,8 @@
  *     app(4)/config(3)/dialog(3)/backup(7)/demo(6)(inc-129),
  *     channel(7)/im-permission(5)(inc-130),
  *     sandbox(4)(inc-131),
- *     task(7)/task-log(8)(inc-132);其余域按此模式继续增量迁移。
+ *     task(7)/task-log(8)(inc-132),
+ *     connector(20)(inc-133);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -63,6 +64,12 @@ import type { DEFAULT_LIMITS } from '../sandbox/ProcessLimiter'
 import type { Task, ToolCallRequest, ToolCallResult } from '../task/TaskTypes'
 import type { TaskExecutor } from '../task/TaskExecutor'
 import type { TaskLog, TaskLogEntry, TaskLogQuery } from '../task/TaskLog'
+import type { CalendarConfig } from '../connector/CalendarConfigStore'
+import type { EmailConfig } from '../connector/EmailConfigStore'
+import type { WebDavConfig } from '../connector/WebDavConfigStore'
+import type { GitHubConfig } from '../connector/GitHubConfigStore'
+import type { ImapMessageSummary } from '../connector/imap/ImapClient'
+import type { EmailMessageView } from '../connector/imap/ImapMessage'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
 import type { PluginRecord } from '../plugin/PluginTypes'
@@ -2054,3 +2061,194 @@ type TaskLogSchemaKeysMatchChannelKeys = [keyof TaskLogChannelSchemas] extends [
   : false
 const taskLogSchemaKeysMatchChannelKeys: TaskLogSchemaKeysMatchChannelKeys = true
 void taskLogSchemaKeysMatchChannelKeys
+
+/** connector 域通道清单:连接器配置面(calendar/email/webdav/github 的读取/保存/连通测试/撤销授权,
+ *  connector-config.ts 承载 16 通道)+ 邮件查看面(list/search/read/download,connector-mail.ts
+ *  承载 4 通道),共 20 通道;两文件同承载 connector: 前缀,守卫以 srcs 逐文件核对 */
+export const connectorChannels = {
+  calendarGet: 'connector:calendar:get',
+  calendarSet: 'connector:calendar:set',
+  calendarTest: 'connector:calendar:test',
+  emailGet: 'connector:email:get',
+  emailSet: 'connector:email:set',
+  emailTest: 'connector:email:test',
+  emailList: 'connector:email:list',
+  emailSearch: 'connector:email:search',
+  emailRead: 'connector:email:read',
+  emailDownload: 'connector:email:download',
+  webdavGet: 'connector:webdav:get',
+  webdavSet: 'connector:webdav:set',
+  webdavTest: 'connector:webdav:test',
+  githubGet: 'connector:github:get',
+  githubSet: 'connector:github:set',
+  githubTest: 'connector:github:test',
+  calendarRevoke: 'connector:calendar:revoke',
+  emailRevoke: 'connector:email:revoke',
+  webdavRevoke: 'connector:webdav:revoke',
+  githubRevoke: 'connector:github:revoke',
+} as const
+
+export type ConnectorChannelKey = keyof typeof connectorChannels
+
+/** connector:calendar:get/set/revoke 的 data:与 handler 的 toViewSource 投影一致 ——
+ *  订阅源口令永不出主进程,只回 hasPassword 标志 */
+export type ConnectorCalendarView = {
+  enabled?: boolean
+  cacheTtlMs?: number
+  sources: Array<{ id?: string; url: string; label?: string; username?: string; hasPassword: boolean }>
+}
+
+/** connector:email:get/set/revoke 的 data:与 handler 的 toEmailView 投影一致 ——
+ *  口令永不出主进程,configured 由 isEmailConfigured 判定 */
+export type ConnectorEmailView = {
+  enabled?: boolean
+  host?: string
+  port?: number
+  username?: string
+  mailbox?: string
+  label?: string
+  smtpHost?: string
+  smtpPort?: number
+  hasPassword: boolean
+  configured: boolean
+}
+
+/** connector:webdav:get/set/revoke 的 data:与 handler 的 toWebDavView 投影一致 */
+export type ConnectorWebDavView = {
+  enabled?: boolean
+  serverUrl?: string
+  username?: string
+  label?: string
+  hasPassword: boolean
+  configured: boolean
+}
+
+/** connector:github:get/set/revoke 的 data:与 handler 的 toGitHubView 投影一致 ——
+ *  token 永不出主进程,只回 hasToken 标志 */
+export type ConnectorGitHubView = {
+  enabled?: boolean
+  label?: string
+  defaultOwner?: string
+  defaultRepo?: string
+  hasToken: boolean
+  configured: boolean
+}
+
+/** connector:email:list / email:search 的 data:与 EmailConnector 的 list_inbox/
+ *  search_messages 结果形状一致(mailbox 回显 + 头块摘要,search 与 list 同形状) */
+export type ConnectorMailListResult = {
+  mailbox: string
+  messages: ImapMessageSummary[]
+}
+
+/** connector:email:read 的 data:与 read_message 结果形状一致(uid 回显 + EmailMessageView) */
+export type ConnectorMailReadResult = { uid: string } & EmailMessageView
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * 凭据纪律:get/set/revoke 的响应一律是脱敏视图(password/token 永不出主进程,
+ * 只回 hasPassword/hasToken 标志);set 的留空保留合并语义 —— 口令留空按 url
+ * (日历)或 host/serverUrl 匹配保留已存凭据,无任何账号字段的纯开关保存完整保留
+ * 已存账号防误清;revoke 是用户主动清除凭据的唯一入口(与 set 的留空保留语义
+ * 相反),clear() 落盘失败如实回渲染端;test 只发一次最小拉取验证连通(日历
+ * parseIcs 计数、邮件 IMAP SELECT 后取 exists、云盘 listFolder 根目录计数、
+ * GitHub listRepos(10) 计数),口令缺省按 url/serverUrl 取已存凭据。
+ * set 请求复用领域单一真源(handler 本地 CalendarSetArgs/EmailSetArgs/
+ * WebDavSetArgs/GitHubSetArgs 与对应 Config 接口逐字段一致)。
+ * 邮件查看面:list/search 的 data 为 mailbox+messages;search 条件经类型过滤
+ * (from/subject/since 仅 string 透传、unseen 仅 true 透传)且 limit 钳制 1..50
+ * 缺省 20;read 缺 uid 失败关闭;html 字段是原始 HTML 正文,展示层渲染前必须
+ * 经 EMAIL_SANITIZE_CONFIG 消毒(消毒责任在消费边界,主进程不渲染不改写);
+ * 未配置账号时全 verb 显式失败「邮件未接入」,不伪造空列表。
+ * download 是查看面唯一写侧通道:先失败关闭取字节(未配置/UID 不存在/索引越界
+ * 在弹窗前失败关闭)、再保存对话框由用户显式选路径(取消即结束)、'wx' 落盘
+ * 永不覆盖(EEXIST 如实回错);附件字节仅主进程内流转,IPC 只回元数据。
+ */
+export interface ConnectorChannelSchemas {
+  calendarGet: {
+    request: never
+    response: ConnectorCalendarView
+  }
+  calendarSet: {
+    request: CalendarConfig
+    response: ConnectorCalendarView
+  }
+  calendarTest: {
+    request: { url: string; username?: string; password?: string }
+    response: { eventCount: number }
+  }
+  emailGet: {
+    request: never
+    response: ConnectorEmailView
+  }
+  emailSet: {
+    request: EmailConfig
+    response: ConnectorEmailView
+  }
+  emailTest: {
+    request: { host?: string; port?: number; username?: string; password?: string; mailbox?: string }
+    response: { messageCount: number }
+  }
+  emailList: {
+    request: { limit?: unknown } | undefined
+    response: ConnectorMailListResult
+  }
+  emailSearch: {
+    request: { from?: unknown; subject?: unknown; since?: unknown; unseen?: unknown; limit?: unknown } | undefined
+    response: ConnectorMailListResult
+  }
+  emailRead: {
+    request: { uid?: unknown } | undefined
+    response: ConnectorMailReadResult
+  }
+  emailDownload: {
+    request: { uid?: unknown; index?: unknown } | undefined
+    response: { canceled: true; filePath: null } | { canceled: false; filePath: string; filename?: string; size: number }
+  }
+  webdavGet: {
+    request: never
+    response: ConnectorWebDavView
+  }
+  webdavSet: {
+    request: WebDavConfig
+    response: ConnectorWebDavView
+  }
+  webdavTest: {
+    request: { serverUrl?: string; username?: string; password?: string }
+    response: { entryCount: number }
+  }
+  githubGet: {
+    request: never
+    response: ConnectorGitHubView
+  }
+  githubSet: {
+    request: GitHubConfig
+    response: ConnectorGitHubView
+  }
+  githubTest: {
+    request: { token?: string }
+    response: { repoCount: number }
+  }
+  calendarRevoke: {
+    request: never
+    response: ConnectorCalendarView
+  }
+  emailRevoke: {
+    request: never
+    response: ConnectorEmailView
+  }
+  webdavRevoke: {
+    request: never
+    response: ConnectorWebDavView
+  }
+  githubRevoke: {
+    request: never
+    response: ConnectorGitHubView
+  }
+}
+
+type ConnectorSchemaKeysMatchChannelKeys = [keyof ConnectorChannelSchemas] extends [ConnectorChannelKey]
+  ? ([ConnectorChannelKey] extends [keyof ConnectorChannelSchemas] ? true : false)
+  : false
+const connectorSchemaKeysMatchChannelKeys: ConnectorSchemaKeysMatchChannelKeys = true
+void connectorSchemaKeysMatchChannelKeys

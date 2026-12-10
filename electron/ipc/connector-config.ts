@@ -2,12 +2,14 @@
  * IPC 域：连接器配置（connector:*，inc-38 日历 / inc-39 邮件 / inc-45 云盘 / inc-49 GitHub）
  *
  * 【承载】日历订阅源、邮箱账号（IMAP 只读）、云盘账号（WebDAV 只读）与
- * GitHub 账号（只读）的读取 / 保存 / 连通测试。
+ * GitHub 账号（只读）的读取 / 保存 / 连通测试 / 撤销授权（inc-63）。
  * 【安全】订阅源 Basic Auth 口令存 CalendarConfigStore（加密 store）；
  *   get 回渲染端时口令脱敏（只回 hasPassword 标志，绝不回明文）；
  *   save 时口令只写主进程；test 只发一次最小拉取验证连通，不落日志、不回显口令。
  *
  * 【拆分来源】与 app-config / llm-config 同一模式（electron/ipc/* 单一域一文件）。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 connectorChannels(inc-133),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
@@ -19,6 +21,7 @@ import { WebDavConfigStore, isWebDavConfigured, type WebDavConfig } from '../con
 import { WebDavClient } from '../connector/webdav/WebDavClient'
 import { GitHubConfigStore, isGitHubConfigured, type GitHubConfig } from '../connector/GitHubConfigStore'
 import { GitHubClient } from '../connector/github/GitHubClient'
+import { connectorChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 /** 回渲染端的脱敏订阅源视图：去掉 password，附 hasPassword 标志 */
@@ -133,7 +136,7 @@ interface GitHubTestArgs {
 }
 
 export function registerConnectorConfigIpc(ctx: IpcContext): void {
-  ipcMain.handle('connector:calendar:get', async () => {
+  ipcMain.handle(connectorChannels.calendarGet, async () => {
     try {
       const cfg = CalendarConfigStore.getInstance().get()
       return {
@@ -146,7 +149,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:calendar:set', async (_: unknown, args: CalendarSetArgs) => {
+  ipcMain.handle(connectorChannels.calendarSet, async (_: unknown, args: CalendarSetArgs) => {
     try {
       const store = CalendarConfigStore.getInstance()
       const existing = store.get()
@@ -171,7 +174,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:calendar:test', async (_: unknown, args: { url: string; username?: string; password?: string }) => {
+  ipcMain.handle(connectorChannels.calendarTest, async (_: unknown, args: { url: string; username?: string; password?: string }) => {
     try {
       // 口令缺省时按 url 取已存口令（用于测试已保存的订阅源）
       let username = args.username
@@ -192,7 +195,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:email:get', async () => {
+  ipcMain.handle(connectorChannels.emailGet, async () => {
     try {
       const cfg = EmailConfigStore.getInstance().get()
       return { success: true, data: toEmailView(cfg) }
@@ -202,7 +205,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:email:set', async (_: unknown, args: EmailSetArgs) => {
+  ipcMain.handle(connectorChannels.emailSet, async (_: unknown, args: EmailSetArgs) => {
     try {
       const store = EmailConfigStore.getInstance()
       const existing = store.get()
@@ -233,7 +236,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:email:test', async (_: unknown, args: EmailTestArgs) => {
+  ipcMain.handle(connectorChannels.emailTest, async (_: unknown, args: EmailTestArgs) => {
     let session: ImapClient | null = null
     try {
       const existing = EmailConfigStore.getInstance().get()
@@ -260,7 +263,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:webdav:get', async () => {
+  ipcMain.handle(connectorChannels.webdavGet, async () => {
     try {
       const cfg = WebDavConfigStore.getInstance().get()
       return { success: true, data: toWebDavView(cfg) }
@@ -270,7 +273,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:webdav:set', async (_: unknown, args: WebDavSetArgs) => {
+  ipcMain.handle(connectorChannels.webdavSet, async (_: unknown, args: WebDavSetArgs) => {
     try {
       const store = WebDavConfigStore.getInstance()
       const existing = store.get()
@@ -297,7 +300,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:webdav:test', async (_: unknown, args: WebDavTestArgs) => {
+  ipcMain.handle(connectorChannels.webdavTest, async (_: unknown, args: WebDavTestArgs) => {
     try {
       const existing = WebDavConfigStore.getInstance().get()
       const serverUrl = args.serverUrl || existing.serverUrl
@@ -315,7 +318,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:github:get', async () => {
+  ipcMain.handle(connectorChannels.githubGet, async () => {
     try {
       const cfg = GitHubConfigStore.getInstance().get()
       return { success: true, data: toGitHubView(cfg) }
@@ -325,7 +328,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:github:set', async (_: unknown, args: GitHubSetArgs) => {
+  ipcMain.handle(connectorChannels.githubSet, async (_: unknown, args: GitHubSetArgs) => {
     try {
       const store = GitHubConfigStore.getInstance()
       const existing = store.get()
@@ -352,7 +355,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:github:test', async (_: unknown, args: GitHubTestArgs) => {
+  ipcMain.handle(connectorChannels.githubTest, async (_: unknown, args: GitHubTestArgs) => {
     try {
       const existing = GitHubConfigStore.getInstance().get()
       const token = args.token || existing.token
@@ -370,7 +373,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
 
   // 【inc-63 撤销授权】断开连接并彻底清除凭据 —— 与 set 的「留空保留已存凭据」合并语义相反，
   //   是用户主动清除账号凭据的唯一入口；clear() 落盘失败（被保护/写错误）时抛错，这里如实回渲染端。
-  ipcMain.handle('connector:calendar:revoke', async () => {
+  ipcMain.handle(connectorChannels.calendarRevoke, async () => {
     try {
       const store = CalendarConfigStore.getInstance()
       store.clear()
@@ -382,7 +385,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:email:revoke', async () => {
+  ipcMain.handle(connectorChannels.emailRevoke, async () => {
     try {
       const store = EmailConfigStore.getInstance()
       store.clear()
@@ -393,7 +396,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:webdav:revoke', async () => {
+  ipcMain.handle(connectorChannels.webdavRevoke, async () => {
     try {
       const store = WebDavConfigStore.getInstance()
       store.clear()
@@ -404,7 +407,7 @@ export function registerConnectorConfigIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:github:revoke', async () => {
+  ipcMain.handle(connectorChannels.githubRevoke, async () => {
     try {
       const store = GitHubConfigStore.getInstance()
       store.clear()

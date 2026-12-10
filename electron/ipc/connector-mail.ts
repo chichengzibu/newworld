@@ -17,10 +17,13 @@
  * 流转，IPC 只回 { canceled, filePath, filename, size } 元数据。
  *
  * 【拆分纪律】与 connector-config 同模式：单一域一文件，只做 handler 注册。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 connectorChannels(inc-133),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 import { ipcMain, dialog } from 'electron'
 import * as fs from 'node:fs/promises'
 import { EmailConnector } from '../connector/EmailConnector'
+import { connectorChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 /** 对话框默认文件名清洗：剥路径成分与非法字符（文件名来自邮件头，不信任；
@@ -49,7 +52,7 @@ function toListLimit(value: unknown): number {
 export function registerConnectorMailIpc(ctx: IpcContext): void {
   const email = new EmailConnector()
 
-  ipcMain.handle('connector:email:list', async (_: unknown, args?: { limit?: unknown }) => {
+  ipcMain.handle(connectorChannels.emailList, async (_: unknown, args?: { limit?: unknown }) => {
     try {
       const limit = toListLimit(args?.limit)
       const result = await email.execute({ verb: 'list_inbox', args: { limit } }, {})
@@ -63,7 +66,7 @@ export function registerConnectorMailIpc(ctx: IpcContext): void {
 
   // inc-67 邮箱搜索：复用 search_messages 只读纪律（IMAP UID SEARCH，不置已读）；
   // 条件语义校验全在连接器层（至少一个条件、类型失败关闭），本层只做透传与 limit 钳制。
-  ipcMain.handle('connector:email:search', async (_: unknown, args?: { from?: unknown; subject?: unknown; since?: unknown; unseen?: unknown; limit?: unknown }) => {
+  ipcMain.handle(connectorChannels.emailSearch, async (_: unknown, args?: { from?: unknown; subject?: unknown; since?: unknown; unseen?: unknown; limit?: unknown }) => {
     try {
       const intentArgs: Record<string, unknown> = { limit: toListLimit(args?.limit) }
       if (typeof args?.from === 'string') intentArgs.from = args.from
@@ -79,7 +82,7 @@ export function registerConnectorMailIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle('connector:email:read', async (_: unknown, args?: { uid?: unknown }) => {
+  ipcMain.handle(connectorChannels.emailRead, async (_: unknown, args?: { uid?: unknown }) => {
     try {
       const uid = typeof args?.uid === 'string' ? args.uid.trim() : ''
       if (!uid) return { success: false, error: 'connector:email:read 缺少 uid 参数' }
@@ -94,7 +97,7 @@ export function registerConnectorMailIpc(ctx: IpcContext): void {
 
   // inc-68 查看器附件下载：用户显式动作（保存对话框选路径），纪律是「先失败关闭、
   // 再弹窗、落盘永不覆盖」。字节仅主进程内流转，IPC 只回元数据。
-  ipcMain.handle('connector:email:download', async (_: unknown, args?: { uid?: unknown; index?: unknown }) => {
+  ipcMain.handle(connectorChannels.emailDownload, async (_: unknown, args?: { uid?: unknown; index?: unknown }) => {
     const uid = typeof args?.uid === 'string' ? args.uid.trim() : ''
     if (!uid) return { success: false, error: 'connector:email:download 缺少 uid 参数' }
     const index = args?.index
