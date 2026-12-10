@@ -376,9 +376,11 @@ describe('IpcServer 拆分完整性', () => {
    *      必须留下（属于 chat / 执行模式域）
    *   ③ learning:* 原来散在两处（397 附近 + 1299 附近），要收拢
    */
-  it('第五轮四域 channel 数守恒（task7 / tasklog8 / gateway8 / learning10）', () => {
+  it('第五轮四域 channel 数守恒（task5 / tasklog8 / gateway8 / learning10）', () => {
+    // inc-159 收口决策队列 #3:移除 task:executeTool/task:confirm-preview 两个损坏
+    // 死通道,task 域 7→5(第五轮时 task 域即为 5,「31 个 channel」注释口径恢复吻合)。
     const expectCount: Record<string, number> = {
-      'task.ts': 7, 'task-log.ts': 8, 'gateway.ts': 8, 'learning.ts': 10,
+      'task.ts': 5, 'task-log.ts': 8, 'gateway.ts': 8, 'learning.ts': 10,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))

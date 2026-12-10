@@ -67,7 +67,7 @@ import type { StoredMessage } from '../channel/IMMessageStore'
 import type { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import type { SandboxTier } from '../sandbox/ApprovalGate'
 import type { DEFAULT_LIMITS } from '../sandbox/ProcessLimiter'
-import type { Task, ToolCallRequest, ToolCallResult } from '../task/TaskTypes'
+import type { Task } from '../task/TaskTypes'
 import type { TaskExecutor } from '../task/TaskExecutor'
 import type { TaskLog, TaskLogEntry, TaskLogQuery } from '../task/TaskLog'
 import type { CalendarConfig } from '../connector/CalendarConfigStore'
@@ -1955,15 +1955,14 @@ type SandboxSchemaKeysMatchChannelKeys = [keyof SandboxChannelSchemas] extends [
 const sandboxSchemaKeysMatchChannelKeys: SandboxSchemaKeysMatchChannelKeys = true
 void sandboxSchemaKeysMatchChannelKeys
 
-/** task 域通道清单:任务执行(TaskExecutor 通路)7 个;task:log:* 子域由 task-log.ts 承载 */
+/** task 域通道清单:任务执行(TaskExecutor 通路)5 个;task:log:* 子域由 task-log.ts 承载。
+ * inc-159 收口决策队列 #3:移除 executeTool/confirmPreview 两个损坏死通道(详见下方 schema 注释)。 */
 export const taskChannels = {
   execute: 'task:execute',
   cancel: 'task:cancel',
-  executeTool: 'task:executeTool',
   toolsGet: 'task:toolsGet',
   gatewayCheck: 'task:gatewayCheck',
   trace: 'task:trace',
-  confirmPreview: 'task:confirm-preview',
 } as const
 
 export type TaskChannelKey = keyof typeof taskChannels
@@ -1994,11 +1993,12 @@ export type TaskLogStatsView = ReturnType<TaskLog['getStatistics']>
 
 /**
  * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
- * 如实记录两个损坏死通道:executeTool 经 as any 委托 TaskExecutor.executeToolCall、
- * confirmPreview 经 as any 委托 ChatManager.handleUserConfirmation —— 两方法在
- * 对应领域类上均不存在(全库仅此两处调用点),运行期必抛 TypeError 被 catch 为
- * success:false;渲染端亦无调用点(仅 preload api 声明与测试 mock),schema 按
- * preload 声明的 wire 契约记录,真实可达返回形状不存在。
+ * inc-159 收口决策队列 #3:曾有 executeTool/confirmPreview 两个损坏死通道——分别经
+ * as any 委托 TaskExecutor.executeToolCall 与 ChatManager.handleUserConfirmation,
+ * 两方法在对应领域类上均不存在(全库仅此两处调用点),运行期必抛 TypeError 被 catch
+ * 为 success:false,且渲染端零调用点;真实确认通路为工具级确认
+ * (chat:onToolConfirm / chat.confirmToolRequest)与 M1-D 计划确认,本簇属重复建设——
+ * 连同主进程从未发射的 task:on-preview 死事件与渲染端死预览对话框簇同批移除。
  * execute 的 handler 对请求与响应做 JSON 安全序列化往返(undefined 字段丢失),
  * source 由入口硬编码 'ui' 不经边界;trace 的 data 仅被日志记录,不消费字段。
  */
@@ -2011,10 +2011,6 @@ export interface TaskChannelSchemas {
     request: string
     response: boolean
   }
-  executeTool: {
-    request: ToolCallRequest
-    response: ToolCallResult
-  }
   toolsGet: {
     request: never
     response: TaskToolList
@@ -2026,10 +2022,6 @@ export interface TaskChannelSchemas {
   trace: {
     request: unknown
     response: void
-  }
-  confirmPreview: {
-    request: [taskId: string, confirmed: boolean, editedContent?: string]
-    response: unknown
   }
 }
 

@@ -60,7 +60,6 @@ const { api } = vi.hoisted(() => {
     execute: vi.fn(),
     cancel: vi.fn(),
     cancelExecution: vi.fn(),
-    executeTool: vi.fn(),
     getTools: vi.fn(),
     isGatewayRunning: vi.fn(),
   }

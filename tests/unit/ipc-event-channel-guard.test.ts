@@ -1,7 +1,7 @@
 /**
  * IPC 事件面桥接守卫(inc-141,P1-10 家族第三腿)。
  *
- * 分工:contract-guard 管请求/响应面(ipcRenderer.invoke ↔ ipcMain.handle,301 通道),
+ * 分工:contract-guard 管请求/响应面(ipcRenderer.invoke ↔ ipcMain.handle,299 通道),
  * channel-registry 管通道元数据一致性,本守卫管事件面——
  *   · 渲染端订阅:ipcRenderer.on/once ↔ 主进程 *.webContents.send 广播
  *   · 渲染端单向发送:ipcRenderer.send ↔ 主进程 ipcMain.on/once 监听
@@ -19,8 +19,10 @@ import * as ts from 'typescript'
 const root = resolve(__dirname, '../..')
 const electronRoot = join(root, 'electron')
 
-/** 渲染端订阅但主进程无发射端(待决策:删除订阅或补发射端,处置与死通道审计同批) */
-const KNOWN_DEAD_SUBSCRIPTIONS = ['task:on-preview', 'gateway:onLog']
+/** 渲染端订阅但主进程无发射端(待决策:删除订阅或补发射端,处置与死通道审计同批)
+ * (task:on-preview 曾在此列:inc-159 收口决策队列 #3——随损坏死通道簇整簇移除,
+ *  缺口消失,按双向如实纪律从清单移除) */
+const KNOWN_DEAD_SUBSCRIPTIONS = ['gateway:onLog']
 
 /**
  * 主进程广播但渲染端无消费者(待决策)。
@@ -264,9 +266,9 @@ describe('IPC 事件面桥接守卫', () => {
     const eventWires = new Set([...subscribes.keys(), ...rendererSends.keys(), ...emitters.keys()])
     const overlap = [...eventWires].filter((wire) => registryWires.has(wire)).sort()
     expect(overlap, `事件与 handler 共用 wire:${overlap.join(', ')}`).toEqual([])
-    // registry 通道总数金丝雀:299→301(inc-157 shortcut 域接线,新增 shortcut:get/set
-    // 两个请求通道)。通道集变化时须在此同步确认,防无声漂移。
-    expect(registryWires.size).toBe(301)
+    // registry 通道总数金丝雀:301→299(inc-159 收口决策队列 #3,移除 task:executeTool/
+    // task:confirm-preview 两个损坏死通道)。通道集变化时须在此同步确认,防无声漂移。
+    expect(registryWires.size).toBe(299)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

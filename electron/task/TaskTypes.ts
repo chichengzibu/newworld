@@ -270,28 +270,6 @@ export interface TaskResult {
 }
 
 /**
- * 工具调用请求（来自AI）
- */
-export interface ToolCallRequest {
-  /** 工具名称 */
-  name: string;
-  /** 工具参数 */
-  arguments: Record<string, any>;
-}
-
-/**
- * 工具调用结果
- */
-export interface ToolCallResult {
-  /** 是否成功 */
-  success: boolean;
-  /** 结果内容 */
-  content: string;
-  /** 错误信息 */
-  error?: string;
-}
-
-/**
  * 自然语言指令解析结果
  */
 export interface ParsedInstruction {

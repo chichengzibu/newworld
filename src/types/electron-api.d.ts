@@ -1403,7 +1403,6 @@ export interface NWElectronAPI {
   }
 
   task: {
-    onPreview: (callback: (data: any) => void) => (() => void) | void
     [key: string]: unknown
   }
 

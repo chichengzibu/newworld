@@ -52,7 +52,7 @@ const BRIDGE_TYPES = [
   'MessageRole', 'MessageStatus', 'ChatMessage', 'RecoverableRun', 'Conversation',
   'ConversationSearchHit', 'ChatSettings', 'IpcResponse', 'TaskStatus', 'StepStatus',
   'StepType', 'TaskStepParams', 'TaskStep', 'Task', 'TaskResult',
-  'ToolCallRequest', 'ToolCallResult', 'ExecutionMode', 'TaskLogStatus', 'TaskLogStep',
+  'ExecutionMode', 'TaskLogStatus', 'TaskLogStep',
   'TaskLogEntry', 'TaskLogQuery', 'TaskLogStats', 'ToolDefinition',
 ]
 

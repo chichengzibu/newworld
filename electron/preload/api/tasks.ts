@@ -6,7 +6,7 @@ import { ipcRenderer } from 'electron';
 
 import { IpcChannels } from '../channels';
 
-import type { IpcCallback, IpcResponse, Task, TaskResult, ToolCallRequest, ToolCallResult, ExecutionMode, TaskLogEntry, TaskLogQuery, TaskLogStats, ToolDefinition } from '../types';
+import type { IpcResponse, Task, TaskResult, ExecutionMode, TaskLogEntry, TaskLogQuery, TaskLogStats, ToolDefinition } from '../types';
 
 // ========== 任务执行 ==========
 export const task = {
@@ -15,9 +15,6 @@ export const task = {
 
     cancelExecution: (taskId: string): Promise<IpcResponse<boolean>> =>
       ipcRenderer.invoke(IpcChannels.TASK_CANCEL, taskId),
-
-    executeTool: (request: ToolCallRequest): Promise<IpcResponse<ToolCallResult>> =>
-      ipcRenderer.invoke(IpcChannels.TASK_EXECUTE_TOOL, request),
 
     getTools: (): Promise<IpcResponse<ToolDefinition[]>> =>
       ipcRenderer.invoke(IpcChannels.TASK_TOOLS_GET),
@@ -60,18 +57,9 @@ export const task = {
     crashCount: (): Promise<IpcResponse<{ count: number }>> =>
       ipcRenderer.invoke(IpcChannels.CRASH_COUNT),
 
-    // Phase 2: 任务追踪与预览
+    // Phase 2: 任务追踪
     trace: (data: any): Promise<IpcResponse<void>> =>
-      ipcRenderer.invoke(IpcChannels.TASK_TRACE, data),
-
-    confirmPreview: (taskId: string, confirmed: boolean, editedContent?: string): Promise<IpcResponse<any>> =>
-      ipcRenderer.invoke(IpcChannels.TASK_CONFIRM_PREVIEW, taskId, confirmed, editedContent),
-
-    onPreview: (callback: (previewData: any) => void) => {
-      const handler: IpcCallback = (_, previewData) => callback(previewData);
-      ipcRenderer.on(IpcChannels.TASK_ON_PREVIEW, handler);
-      return () => ipcRenderer.removeListener(IpcChannels.TASK_ON_PREVIEW, handler);
-    }
+      ipcRenderer.invoke(IpcChannels.TASK_TRACE, data)
 };
 
 // ========== 执行模式 ==========

@@ -174,7 +174,6 @@ export const IpcChannels = {
   // 任务执行
   TASK_EXECUTE: 'task:execute',
   TASK_CANCEL: 'task:cancel',
-  TASK_EXECUTE_TOOL: 'task:executeTool',
   TASK_TOOLS_GET: 'task:toolsGet',
   TASK_GATEWAY_CHECK: 'task:gatewayCheck',
 
@@ -243,10 +242,8 @@ export const IpcChannels = {
   LEARNING_RECORD_ACCEPTANCE: 'learning:recordAcceptance',
   LEARNING_GET_ACCEPTANCE: 'learning:getAcceptance',
 
-  // Phase 2: 任务预览与确认
+  // Phase 2: 任务追踪
   TASK_TRACE: 'task:trace',
-  TASK_CONFIRM_PREVIEW: 'task:confirm-preview',
-  TASK_ON_PREVIEW: 'task:on-preview',
   // 命令确认 (v3 #5 弹窗): 主进程→渲染 请求确认; 渲染→主进程 回执
   COMMAND_CONFIRM_REQUEST: 'command:confirm-request',
   COMMAND_CONFIRM_REPLY: 'command:confirm-reply',

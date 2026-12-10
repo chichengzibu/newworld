@@ -514,73 +514,6 @@
           </div>
         </template>
       </el-dialog>
-
-     <!-- Phase 2: 任务预览确认对话框 -->
-     <el-dialog
-       v-model="showPreviewDialog"
-       title="确认执行任务"
-       width="700px"
-       :close-on-click-modal="false"
-       :close-on-press-escape="false"
-     >
-       <div class="preview-content">
-         <div class="preview-instruction">
-           <div class="preview-label">执行指令：</div>
-           <div class="preview-text">{{ previewData?.originalInstruction }}</div>
-         </div>
-
-         <div class="preview-steps">
-           <div class="preview-label">执行计划：</div>
-           <div class="preview-steps-list">
-             <div
-               v-for="(step, index) in previewData?.steps"
-               :key="index"
-               class="preview-step-item"
-             >
-               <span class="preview-step-order">{{ step.order }}</span>
-               <span class="preview-step-desc">{{ step.description }}</span>
-             </div>
-           </div>
-         </div>
-
-         <div v-if="hasEditableContent" class="preview-content-edit">
-           <div class="preview-label">生成内容：</div>
-           <el-input
-             v-model="editedContent"
-             type="textarea"
-             :rows="10"
-             placeholder="AI生成的内容显示在此..."
-           />
-         </div>
-
-         <el-alert
-           type="info"
-           :closable="false"
-           class="preview-alert"
-         >
-           <template #title>
-             请确认上述操作和内容，您可以编辑内容或取消执行
-           </template>
-         </el-alert>
-       </div>
-
-       <template #footer>
-         <div class="preview-actions">
-           <el-button @click="handlePreviewCancel">
-             <el-icon><Close /></el-icon>
-             取消
-           </el-button>
-           <el-button
-             type="primary"
-             @click="handlePreviewConfirm"
-             :loading="chatStore.executingTask"
-           >
-             <el-icon><Promotion /></el-icon>
-             确认执行
-           </el-button>
-         </div>
-       </template>
-     </el-dialog>
    </div>
  </template>
 
@@ -589,7 +522,7 @@ import { ref, computed, reactive, onMounted, watch, nextTick, onUnmounted } from
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from "element-plus/es/components/message/index"
-import { Promotion, CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, User, CircleCheck } from '@element-plus/icons-vue';
+import { CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, User, CircleCheck } from '@element-plus/icons-vue';
 // P1-6: marked + highlight.js 改动态导入,避免 vendor-text 988KB 进首屏
 // (用户进入 Chat 页才会触发首条消息渲染,延迟加载 ≈0 感知)
 
@@ -615,7 +548,6 @@ import { ensureMarkdownLoaded, renderMarkdown } from '@/utils/markdownRenderer';
 import { useConversationActions } from '@/composables/useConversationActions';
 import { useChatAttachments } from '@/composables/useChatAttachments';
 import { useModelSelection } from '@/composables/useModelSelection';
-import { useTaskPreview } from '@/composables/useTaskPreview';
 import { useMessageActions } from '@/composables/useMessageActions';
 import { useChatScroll } from '@/composables/useChatScroll';
 import { useChatSidebarResize } from '@/composables/useChatSidebarResize';
@@ -682,17 +614,6 @@ watch(
 // 与 messagesContainer 模板 ref 口径不变;M4-K 等知识注释随代码迁入 composable。
 const { virtualizer, virtualRows, measureRow, handleScroll, scrollToBottom } = useChatScroll({ container: messagesContainer });
 
-// 任务预览确认对话框簇(useTaskPreview):主进程预览推送/可编辑首步/确认取消兑现等待 Promise
-const {
-  showPreviewDialog,
-  previewData,
-  editedContent,
-  hasEditableContent,
-  handlePreviewCancel,
-  handlePreviewConfirm,
-  listenForPreviewEvents,
-} = useTaskPreview();
-
 const localSettings = reactive({
   temperature: 0.7,
   maxTokens: 4096,
@@ -745,9 +666,6 @@ onMounted(async () => {
   if (currentConv?.providerId) {
     console.log('[Chat] 初始化模型选择:', currentConv.providerId, currentConv.modelId);
   }
-
-  // Phase 2: 启动预览事件监听
-  listenForPreviewEvents();
 
   // 处理从首页跳转过来的示例指令
   if (route.query.prompt) {

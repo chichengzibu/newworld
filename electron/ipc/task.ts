@@ -1,8 +1,13 @@
 /**
- * IPC 域：任务执行（task:*，7 个，不含 task:log:）
+ * IPC 域：任务执行（task:*，5 个，不含 task:log:）
  *
- * 【承载】execute / cancel / executeTool / toolsGet / gatewayCheck / trace /
- * confirm-preview。
+ * 【承载】execute / cancel / toolsGet / gatewayCheck / trace。
+ *
+ * 【inc-159】收口决策队列 #3:移除 executeTool/confirm-preview 两个损坏死通道——
+ * 二者原经 as any 委托 TaskExecutor.executeToolCall 与 ChatManager.handleUserConfirmation,
+ * 两方法在对应领域类上均不存在(运行期必抛 TypeError 被 catch 为 success:false),
+ * 且渲染端零调用点;真实确认通路为工具级确认(chat:onToolConfirm/chat.confirmToolRequest)
+ * 与 M1-D 计划确认,本簇属重复建设,连同主进程从未发射的 task:on-preview 死事件整簇移除。
  *
  * 【为什么 task:log:* 不在这个文件】任务日志是独立子域（8 个 channel，
  * 主要用 TaskLog），放在 task-log.ts。混在一起会让本文件依赖变重。
@@ -17,7 +22,6 @@
 
 import { ipcMain } from 'electron'
 import { TaskExecutor } from '../task/TaskExecutor'
-import { ChatManager } from '../chat/ChatManager'
 import { taskChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
@@ -58,17 +62,6 @@ export function registerTaskIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle(taskChannels.executeTool, async (_, request: any) => {
-      try {
-        const taskExecutor = TaskExecutor.getInstance();
-        const result = await (taskExecutor as any).executeToolCall(request);
-        return { success: true, data: result };
-      } catch (error) {
-        ctx.log.error('task:executeTool 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
-
     ipcMain.handle(taskChannels.toolsGet, () => {
       try {
         const taskExecutor = TaskExecutor.getInstance();
@@ -91,7 +84,7 @@ export function registerTaskIpc(ctx: IpcContext): void {
       }
     });
 
-    // ========== Phase 2: 任务预览与确认 ==========
+    // ========== Phase 2: 任务追踪 ==========
 
     ipcMain.handle(taskChannels.trace, (_, data: any) => {
       try {
@@ -103,15 +96,4 @@ export function registerTaskIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle(taskChannels.confirmPreview, async (_, taskId: string, confirmed: boolean, editedContent?: string) => {
-      try {
-        ctx.log.info('[IpcServer] 收到用户确认', { taskId, confirmed, hasEditedContent: !!editedContent });
-        const chatManager = ChatManager.getInstance();
-        const result = await (chatManager as any).handleUserConfirmation(taskId, confirmed, editedContent);
-        return { success: true, data: result };
-      } catch (error) {
-        ctx.log.error('task:confirm-preview 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
 }

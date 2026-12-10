@@ -249,7 +249,8 @@ const domains = [
     name: 'task',
     mapName: 'taskChannels',
     channels: taskChannels,
-    expectedCount: 7,
+    // inc-159 收口决策队列 #3:移除 executeTool/confirm-preview 两个损坏死通道,7→5
+    expectedCount: 5,
     excludePrefixes: ['task:log'],
     src: readFileSync(join(root, 'electron/ipc/task.ts'), 'utf8'),
   },

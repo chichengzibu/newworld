@@ -235,17 +235,6 @@ export interface TaskResult {
   duration: number;
 }
 
-export interface ToolCallRequest {
-  name: string;
-  arguments: Record<string, any>;
-}
-
-export interface ToolCallResult {
-  success: boolean;
-  content: string;
-  error?: string;
-}
-
 // ========== 执行模式类型 ==========
 
 /** 【v4.6】两档收敛：'plan' 已并入 'craft'（历史值由主进程归一化） */

@@ -216,11 +216,9 @@ inc-68 另有 download 通道（本域唯一写侧）：先取附件字节再失
 | --- | --- |
 | `task:execute` | 启动任务 |
 | `task:cancel` | 取消 |
-| `task:executeTool` | 单工具执行 |
 | `task:toolsGet` | 列出可用工具 |
 | `task:gatewayCheck` | 检查 gateway |
 | `task:trace` | 记录 trace |
-| `task:confirm-preview` | 用户确认执行计划 |
 | `task:log:get` | 拉单任务日志 |
 | `task:log:query` | 多条件查询 |
 | `task:log:delete` | 删除单条 |
