@@ -46,6 +46,7 @@ const mcpApi = vi.hoisted(() => ({
   listTools: vi.fn(),
   listPrompts: vi.fn(),
   listResources: vi.fn(),
+  readResource: vi.fn(),
 }))
 
 import { useMcpServers } from '../../src/composables/useMcpServers'
@@ -482,6 +483,120 @@ describe('useMcpServers: 能力检视图(inc-180 工具 + inc-182 提示词/资�
     expect(ui.errors.some((e) => e.includes('提示词列表读取失败'))).toBe(true)
     expect(console.error).toHaveBeenCalled()
     expect(s.mcpToolsLoading.value).toBe(false)
+  })
+})
+
+describe('useMcpServers: 资源内容检阅(inc-183)', () => {
+  const RESOURCE = { uri: 'file:///a.txt', name: 'A', description: '文件 A', mimeType: 'text/plain' }
+
+  it('文本成功 → 嵌套信封解包归一,标题落点,加载收尾', async () => {
+    mcpApi.readResource.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { contents: [{ text: 'hello', mimeType: 'text/plain' }] } },
+    })
+    const s = setup()
+    await s.handleViewResource('alpha', RESOURCE)
+    expect(mcpApi.readResource).toHaveBeenCalledWith('alpha', 'file:///a.txt')
+    expect(s.inspectResourceDetail.value).not.toBeNull()
+    expect(s.inspectResourceDetail.value!.title).toBe('A')
+    expect(s.inspectResourceDetail.value!.contents).toEqual([{ text: 'hello', mimeType: 'text/plain' }])
+    expect(s.inspectResourceDetail.value!.truncated).toBe(false)
+    expect(s.inspectResourceDetail.value!.loading).toBe(false)
+  })
+
+  it('名称缺失 → 标题回退 uri;无 mimeType 文本行归一为空串', async () => {
+    mcpApi.readResource.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { contents: [{ text: 'x' }] } },
+    })
+    const s = setup()
+    await s.handleViewResource('alpha', { ...RESOURCE, name: '' })
+    expect(s.inspectResourceDetail.value!.title).toBe('file:///a.txt')
+    expect(s.inspectResourceDetail.value!.contents).toEqual([{ text: 'x', mimeType: '' }])
+  })
+
+  it('二进制内容 → blob 占位呈现,不内联', async () => {
+    mcpApi.readResource.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { contents: [{ blob: 'iVBORw0KGgo=', mimeType: 'image/png' }] } },
+    })
+    const s = setup()
+    await s.handleViewResource('alpha', RESOURCE)
+    expect(s.inspectResourceDetail.value!.contents).toEqual([{ blob: 'iVBORw0KGgo=', mimeType: 'image/png' }])
+  })
+
+  it('超长文本 → 截断至上限并标注', async () => {
+    mcpApi.readResource.mockResolvedValue({
+      success: true,
+      data: { success: true, data: { contents: [{ text: 'x'.repeat(8001), mimeType: 'text/plain' }] } },
+    })
+    const s = setup()
+    await s.handleViewResource('alpha', RESOURCE)
+    const d = s.inspectResourceDetail.value!
+    expect(d.truncated).toBe(true)
+    expect(d.contents[0]!.text).toHaveLength(8000)
+  })
+
+  it('坏行过滤:空行/非对象/既无文本也无 blob 的行剔除', async () => {
+    mcpApi.readResource.mockResolvedValue({
+      success: true,
+      data: {
+        success: true,
+        data: { contents: [null, 'str', { mimeType: 'text/plain' }, { text: 'ok', mimeType: 'text/plain' }] },
+      },
+    })
+    const s = setup()
+    await s.handleViewResource('alpha', RESOURCE)
+    expect(s.inspectResourceDetail.value!.contents).toEqual([{ text: 'ok', mimeType: 'text/plain' }])
+  })
+
+  it('内层 op.success:false → 错误提示携带服务端错误', async () => {
+    mcpApi.readResource.mockResolvedValue({ success: true, data: { success: false, error: 'server 未就绪' } })
+    const s = setup()
+    await s.handleViewResource('alpha', RESOURCE)
+    const d = s.inspectResourceDetail.value!
+    expect(d.contents).toEqual([])
+    expect(d.error).toContain('资源内容读取失败')
+    expect(d.error).toContain('server 未就绪')
+    expect(d.loading).toBe(false)
+  })
+
+  it('外层 success:false 且无信封 → 回退外层错误', async () => {
+    mcpApi.readResource.mockResolvedValue({ success: false, error: 'ipc down' })
+    const s = setup()
+    await s.handleViewResource('alpha', RESOURCE)
+    expect(s.inspectResourceDetail.value!.error).toBe('资源内容读取失败:ipc down')
+  })
+
+  it('调用异常 → console.error + 失败提示,不上抛', async () => {
+    mcpApi.readResource.mockRejectedValue(new Error('network'))
+    const s = setup()
+    await s.handleViewResource('alpha', RESOURCE)
+    expect(console.error).toHaveBeenCalled()
+    expect(s.inspectResourceDetail.value!.error).toBe('资源内容读取失败')
+    expect(s.inspectResourceDetail.value!.loading).toBe(false)
+  })
+
+  it('API 缺失 → 显式提示不支持,不调用', async () => {
+    ;(globalThis as any).window.electronAPI = { mcp: {} }
+    const s = setup()
+    await s.handleViewResource('alpha', RESOURCE)
+    expect(s.inspectResourceDetail.value!.error).toBe('当前环境不支持资源内容读取')
+    expect(s.inspectResourceDetail.value!.loading).toBe(false)
+    expect(mcpApi.readResource).not.toHaveBeenCalled()
+  })
+
+  it('竞态安全:详情已关闭后返回的过期结果直接丢弃', async () => {
+    let release: (v: unknown) => void = () => {}
+    mcpApi.readResource.mockReturnValue(new Promise((r) => { release = r }))
+    const s = setup()
+    const pending = s.handleViewResource('alpha', RESOURCE)
+    expect(s.inspectResourceDetail.value!.loading).toBe(true)
+    s.closeResourceDetail()
+    expect(s.inspectResourceDetail.value).toBeNull()
+    release({ success: true, data: { success: true, data: { contents: [{ text: 'late' }] } } })
+    await pending
+    expect(s.inspectResourceDetail.value).toBeNull()
   })
 })
 

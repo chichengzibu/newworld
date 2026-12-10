@@ -1,5 +1,5 @@
 /**
- * New World - McpToolsDialog 单测(inc-180 工具 + inc-182 提示词/资源能力检视图)
+ * New World - McpToolsDialog 单测(inc-180 工具 + inc-182 提示词/资源 + inc-183 资源内容检阅)
  *
  * 能力检视图:标题含 server 名/三页签齐备(工具/提示词/资源)/工具逐项与必填防御归一/
  * 提示词逐项与参数(必填带 *)/资源逐项(uri/mimeType/描述)/各页签空态/加载态/
@@ -44,10 +44,10 @@ const RESOURCES = [
 ]
 
 function baseProps(overrides: Record<string, unknown> = {}) {
-  return { modelValue: true, serverName: 'alpha', tools: [], prompts: [], resources: [], loading: false, ...overrides }
+  return { modelValue: true, serverName: 'alpha', tools: [], prompts: [], resources: [], loading: false, detail: null, ...overrides }
 }
 
-describe('McpToolsDialog(inc-180 工具 + inc-182 提示词/资源能力检视图)', () => {
+describe('McpToolsDialog(inc-180 工具 + inc-182 提示词/资源 + inc-183 资源内容检阅)', () => {
   it('打开 → 标题含 server 名,三页签齐备', () => {
     const w = mountDialog(baseProps({ tools: TOOLS, prompts: PROMPTS, resources: RESOURCES }))
     expect(w.text()).toContain('MCP 能力 — alpha')
@@ -104,5 +104,60 @@ describe('McpToolsDialog(inc-180 工具 + inc-182 提示词/资源能力检视�
   it('modelValue false → 不渲染内容(el-dialog 桩尊重 modelValue)', () => {
     const w = mountDialog(baseProps({ modelValue: false, tools: TOOLS }))
     expect(w.find('.el-dialog-stub').exists()).toBe(false)
+  })
+
+  // —— inc-183 资源内容检阅(详情模式)——
+  const DETAIL_TEXT = {
+    serverName: 'alpha',
+    uri: 'file:///docs/readme.md',
+    title: 'README',
+    loading: false,
+    error: '',
+    contents: [{ text: '# 项目说明', mimeType: 'text/markdown' }],
+    truncated: false,
+  }
+
+  it('详情模式 → 标题与文本内容呈现,页签目录不渲染', () => {
+    const w = mountDialog(baseProps({ tools: TOOLS, resources: RESOURCES, detail: DETAIL_TEXT }))
+    expect(w.find('.mcp-tools__detail-title').text()).toBe('README')
+    expect(w.find('.mcp-tools__content-text').text()).toBe('# 项目说明')
+    expect(w.find('.mcp-tools__content-mime').text()).toBe('text/markdown')
+    expect(w.find('.el-tabs-stub').exists()).toBe(false)
+    expect(w.text()).not.toContain('create_issue')
+  })
+
+  it('详情模式二进制占位;截断标注呈现', () => {
+    const w = mountDialog(baseProps({
+      detail: { ...DETAIL_TEXT, contents: [{ blob: 'iVBORw0KGgo=', mimeType: 'image/png' }], truncated: true },
+    }))
+    expect(w.text()).toContain('二进制内容(image/png,未内联预览)')
+    expect(w.text()).toContain('内容过长,已截断呈现')
+  })
+
+  it('详情模式加载态/错误态/空态', () => {
+    const loading = mountDialog(baseProps({ detail: { ...DETAIL_TEXT, loading: true, contents: [] } }))
+    expect(loading.text()).toContain('读取内容…')
+    const error = mountDialog(baseProps({ detail: { ...DETAIL_TEXT, error: '资源内容读取失败:超时' } }))
+    expect(error.text()).toContain('资源内容读取失败:超时')
+    expect(error.find('.mcp-tools__state--error').exists()).toBe(true)
+    const empty = mountDialog(baseProps({ detail: { ...DETAIL_TEXT, contents: [] } }))
+    expect(empty.text()).toContain('该资源未返回可呈现内容')
+  })
+
+  it('详情模式返回按钮 → emit close-detail;关闭按钮仅在列表模式', async () => {
+    const w = mountDialog(baseProps({ detail: DETAIL_TEXT }))
+    const back = w.findAll('button').find((b) => b.text().trim() === '返回')
+    expect(back?.exists()).toBe(true)
+    expect(w.findAll('button').some((b) => b.text().trim() === '关闭')).toBe(false)
+    await back!.trigger('click')
+    expect(w.emitted('close-detail')).toHaveLength(1)
+  })
+
+  it('资源项「查看内容」按钮 → emit view-resource 携带该资源', async () => {
+    const w = mountDialog(baseProps({ resources: RESOURCES }))
+    const viewBtns = w.findAll('.mcp-tools__view')
+    expect(viewBtns).toHaveLength(RESOURCES.length)
+    await viewBtns[0]!.trigger('click')
+    expect(w.emitted('view-resource')).toEqual([[RESOURCES[0]]])
   })
 })

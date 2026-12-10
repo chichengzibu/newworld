@@ -59,6 +59,32 @@ export interface McpResourceItem {
   mimeType: string;
 }
 
+/**
+ * MCP 资源内容条目(inc-183:mcp:read-resource 检阅)——McpResourceContents 的渲染端消费面投影。
+ * 文本与二进制互斥呈现;逐字段防御归一在 handleViewResource 完成。
+ */
+export interface McpResourceContentItem {
+  text?: string;
+  blob?: string;
+  mimeType: string;
+}
+
+/**
+ * 资源内容检阅详情(inc-183)。对话框据此呈详情视图(替代三页签目录),返回即清空。
+ */
+export interface McpResourceDetail {
+  serverName: string;
+  uri: string;
+  title: string;
+  loading: boolean;
+  error: string;
+  contents: McpResourceContentItem[];
+  truncated: boolean;
+}
+
+/** 资源内容文本截断上限(字符);超出截断呈现并标注,避免超长内容撑爆对话框。 */
+const RESOURCE_TEXT_LIMIT = 8000;
+
 export function useMcpServers() {
   const mcpServers = ref<any[]>([]);
   const mcpDialogVisible = ref(false);
@@ -74,6 +100,10 @@ export function useMcpServers() {
   const inspectedPrompts = ref<McpPromptItem[]>([]);
   const inspectedResources = ref<McpResourceItem[]>([]);
   const mcpToolsLoading = ref(false);
+  // 资源内容检阅详情(inc-183:mcp:read-resource 转活)。非空时对话框呈详情视图替代页签目录。
+  const inspectResourceDetail = ref<McpResourceDetail | null>(null);
+  // 检阅序号(竞态安全判定基准):ref 对对象值读出的是响应式代理,引用相等不可靠;关闭/切换即递增作废进行中检阅。
+  let resourceInspectSeq = 0;
 
   async function loadMcpServers(): Promise<void> {
     // 配置与运行态独立加载(inc-172):任一失败不阻塞另一路;
@@ -365,6 +395,73 @@ export function useMcpServers() {
     mcpToolsLoading.value = false;
   }
 
+  /**
+   * 资源内容检阅(inc-183:mcp:read-resource 转活):读取并呈现某资源的内容。
+   * 只读发现(读取资源内容不涉工具执行);响应为嵌套信封(IpcResponse.data 即 McpOperationResult),
+   * 逐字段防御归一:文本超长按 RESOURCE_TEXT_LIMIT 截断并标注,二进制呈占位不内联,坏行过滤。
+   * 竞态安全:以单调序号判定详情归属,关闭/切换后过期结果直接丢弃,不污染新详情;结算一律整体赋值新对象
+   * (ref 对对象值读出的是响应式代理,直接变更原对象既绕过代理触发,引用比对亦不可靠)。
+   */
+  async function handleViewResource(serverName: string, resource: McpResourceItem): Promise<void> {
+    const seq = ++resourceInspectSeq;
+    let detail: McpResourceDetail = {
+      serverName,
+      uri: resource.uri,
+      title: resource.name || resource.uri,
+      loading: true,
+      error: '',
+      contents: [],
+      truncated: false,
+    };
+    inspectResourceDetail.value = detail;
+    const api = (window as any).electronAPI?.mcp;
+    if (typeof api?.readResource !== 'function') {
+      detail = { ...detail, loading: false, error: '当前环境不支持资源内容读取' };
+      inspectResourceDetail.value = detail;
+      return;
+    }
+    // 结算补丁:成功呈内容,失败呈显式错误;loading 在各结算分支统一收尾。
+    let patch: Partial<McpResourceDetail> = { loading: false };
+    try {
+      const result = await api.readResource(serverName, resource.uri);
+      if (resourceInspectSeq !== seq) return; // 已关闭或已切换详情,丢弃过期结果
+      const op = result?.data; // McpOperationResult(嵌套信封)
+      if (result?.success && op?.success && Array.isArray(op.data?.contents)) {
+        let truncated = false;
+        const contents: McpResourceContentItem[] = [];
+        for (const c of op.data.contents) {
+          if (!c || typeof c !== 'object') continue;
+          const mimeType = typeof c.mimeType === 'string' ? c.mimeType : '';
+          if (typeof c.text === 'string') {
+            let text = c.text;
+            if (text.length > RESOURCE_TEXT_LIMIT) {
+              text = text.slice(0, RESOURCE_TEXT_LIMIT);
+              truncated = true;
+            }
+            contents.push({ text, mimeType });
+          } else if (typeof c.blob === 'string') {
+            contents.push({ blob: c.blob, mimeType });
+          }
+        }
+        patch = { loading: false, contents, truncated };
+      } else {
+        patch = { loading: false, error: '资源内容读取失败:' + (op?.error || result?.error || '未知错误') };
+      }
+    } catch (error) {
+      if (resourceInspectSeq !== seq) return;
+      console.error('读取资源内容失败:', error);
+      patch = { loading: false, error: '资源内容读取失败' };
+    }
+    detail = { ...detail, ...patch };
+    inspectResourceDetail.value = detail;
+  }
+
+  /** 关闭资源内容检阅详情(回到能力目录页签);序号递增,使进行中的检阅作废。 */
+  function closeResourceDetail(): void {
+    resourceInspectSeq++;
+    inspectResourceDetail.value = null;
+  }
+
   return {
     mcpServers,
     mcpStatusByName,
@@ -388,5 +485,8 @@ export function useMcpServers() {
     inspectedResources,
     mcpToolsLoading,
     handleInspectServer,
+    inspectResourceDetail,
+    handleViewResource,
+    closeResourceDetail,
   };
 }

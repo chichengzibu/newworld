@@ -5,75 +5,111 @@
     width="560px"
     @update:model-value="handleVisibleChange"
   >
-    <div v-if="loading" class="mcp-tools__state">加载能力目录…</div>
-    <el-tabs v-else v-model="activeTab" class="mcp-tools__tabs">
-      <el-tab-pane label="工具" name="tools">
-        <div v-if="tools.length === 0" class="mcp-tools__state">
-          该服务器当前未运行或未提供工具
-        </div>
-        <div v-else class="mcp-tools__list">
-          <article v-for="tool in tools" :key="tool.name" class="mcp-tools__item">
-            <div class="mcp-tools__item-head">
-              <code class="mcp-tools__name">{{ tool.name }}</code>
-              <span v-if="requiredOf(tool).length > 0" class="mcp-tools__required">
-                必填:{{ requiredOf(tool).join('、') }}
-              </span>
-            </div>
-            <p v-if="tool.description" class="mcp-tools__desc">{{ tool.description }}</p>
-          </article>
-        </div>
-      </el-tab-pane>
-      <el-tab-pane label="提示词" name="prompts">
-        <div v-if="prompts.length === 0" class="mcp-tools__state">
-          该服务器当前未运行或未提供提示词
-        </div>
-        <div v-else class="mcp-tools__list">
-          <article v-for="prompt in prompts" :key="prompt.name" class="mcp-tools__item">
-            <div class="mcp-tools__item-head">
-              <code class="mcp-tools__name">{{ prompt.name }}</code>
-              <span v-if="promptArgsOf(prompt).length > 0" class="mcp-tools__required">
-                参数:{{ promptArgsOf(prompt).join('、') }}
-              </span>
-            </div>
-            <p v-if="prompt.description" class="mcp-tools__desc">{{ prompt.description }}</p>
-          </article>
-        </div>
-      </el-tab-pane>
-      <el-tab-pane label="资源" name="resources">
-        <div v-if="resources.length === 0" class="mcp-tools__state">
-          该服务器当前未运行或未提供资源
-        </div>
-        <div v-else class="mcp-tools__list">
-          <article v-for="resource in resources" :key="resource.uri || resource.name" class="mcp-tools__item">
-            <div class="mcp-tools__item-head">
-              <code class="mcp-tools__name">{{ resource.name || resource.uri }}</code>
-              <span v-if="resource.mimeType" class="mcp-tools__required">{{ resource.mimeType }}</span>
-            </div>
-            <p v-if="resource.uri" class="mcp-tools__uri">{{ resource.uri }}</p>
-            <p v-if="resource.description" class="mcp-tools__desc">{{ resource.description }}</p>
-          </article>
-        </div>
-      </el-tab-pane>
-    </el-tabs>
+    <!-- 详情模式(inc-183):资源内容检阅,替代三页签目录 -->
+    <template v-if="detail">
+      <div class="mcp-tools__detail-head">
+        <span class="mcp-tools__detail-title" :title="detail.uri">{{ detail.title }}</span>
+      </div>
+      <div v-if="detail.loading" class="mcp-tools__state">读取内容…</div>
+      <div v-else-if="detail.error" class="mcp-tools__state mcp-tools__state--error">{{ detail.error }}</div>
+      <div v-else-if="detail.contents.length === 0" class="mcp-tools__state">该资源未返回可呈现内容</div>
+      <div v-else class="mcp-tools__content-list">
+        <section v-for="(content, index) in detail.contents" :key="index" class="mcp-tools__content">
+          <div v-if="content.mimeType" class="mcp-tools__content-mime">{{ content.mimeType }}</div>
+          <pre v-if="content.text" class="mcp-tools__content-text">{{ content.text }}</pre>
+          <div v-else-if="content.blob" class="mcp-tools__state">二进制内容({{ content.mimeType || '未知类型' }},未内联预览)</div>
+        </section>
+        <p v-if="detail.truncated" class="mcp-tools__state">内容过长,已截断呈现</p>
+      </div>
+    </template>
+    <!-- 列表模式:三页签能力目录 -->
+    <template v-else>
+      <div v-if="loading" class="mcp-tools__state">加载能力目录…</div>
+      <el-tabs v-else v-model="activeTab" class="mcp-tools__tabs">
+        <el-tab-pane label="工具" name="tools">
+          <div v-if="tools.length === 0" class="mcp-tools__state">
+            该服务器当前未运行或未提供工具
+          </div>
+          <div v-else class="mcp-tools__list">
+            <article v-for="tool in tools" :key="tool.name" class="mcp-tools__item">
+              <div class="mcp-tools__item-head">
+                <code class="mcp-tools__name">{{ tool.name }}</code>
+                <span v-if="requiredOf(tool).length > 0" class="mcp-tools__required">
+                  必填:{{ requiredOf(tool).join('、') }}
+                </span>
+              </div>
+              <p v-if="tool.description" class="mcp-tools__desc">{{ tool.description }}</p>
+            </article>
+          </div>
+        </el-tab-pane>
+        <el-tab-pane label="提示词" name="prompts">
+          <div v-if="prompts.length === 0" class="mcp-tools__state">
+            该服务器当前未运行或未提供提示词
+          </div>
+          <div v-else class="mcp-tools__list">
+            <article v-for="prompt in prompts" :key="prompt.name" class="mcp-tools__item">
+              <div class="mcp-tools__item-head">
+                <code class="mcp-tools__name">{{ prompt.name }}</code>
+                <span v-if="promptArgsOf(prompt).length > 0" class="mcp-tools__required">
+                  参数:{{ promptArgsOf(prompt).join('、') }}
+                </span>
+              </div>
+              <p v-if="prompt.description" class="mcp-tools__desc">{{ prompt.description }}</p>
+            </article>
+          </div>
+        </el-tab-pane>
+        <el-tab-pane label="资源" name="resources">
+          <div v-if="resources.length === 0" class="mcp-tools__state">
+            该服务器当前未运行或未提供资源
+          </div>
+          <div v-else class="mcp-tools__list">
+            <article v-for="resource in resources" :key="resource.uri || resource.name" class="mcp-tools__item">
+              <div class="mcp-tools__item-head">
+                <code class="mcp-tools__name">{{ resource.name || resource.uri }}</code>
+                <span v-if="resource.mimeType" class="mcp-tools__required">{{ resource.mimeType }}</span>
+              </div>
+              <p v-if="resource.uri" class="mcp-tools__uri">{{ resource.uri }}</p>
+              <p v-if="resource.description" class="mcp-tools__desc">{{ resource.description }}</p>
+              <el-button
+                size="small"
+                text
+                type="primary"
+                class="mcp-tools__view"
+                @click="emit('view-resource', resource)"
+              >
+                查看内容
+              </el-button>
+            </article>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
     <template #footer>
-      <el-button @click="handleVisibleChange(false)">关闭</el-button>
+      <el-button v-if="detail" @click="emit('close-detail')">返回</el-button>
+      <el-button v-else @click="handleVisibleChange(false)">关闭</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { McpToolItem, McpPromptItem, McpResourceItem } from '@/composables/useMcpServers';
+import type {
+  McpToolItem,
+  McpPromptItem,
+  McpResourceItem,
+  McpResourceDetail,
+} from '@/composables/useMcpServers';
 
 /**
- * MCP 能力检视图(inc-180 工具 + inc-182 提示词/资源)。
+ * MCP 能力检视图(inc-180 工具 + inc-182 提示词/资源 + inc-183 资源内容检阅)。
  *
- * McpManager 的发现链(tools/list、prompts/list、resources/list → listAll* → IPC → preload 投影)
- * 早已齐备,但渲染端零消费者——卡片只呈现「工具:N」一个数字,用户装了 MCP server 却看不到它到底
- * 提供哪些工具/提示词/资源。本检视图补齐这一透明性缺口:按 server 分三页签列出工具(名/描述/必填参数)、
- * 提示词(名/描述/参数)、资源(uri/名/描述/mimeType),均为只读发现,不涉工具执行(invoke 仍属审批边界),
- * 资源内容读取与提示词渲染后续切片。数据由 useMcpServers.handleInspectServer 三目录并行预取并经 props
- * 注入(卡片保持呈现式,不在卡片内取数);逐字段防御归一在 composable 完成。文案硬编码中文,与 MCP 管理簇一致。
+ * McpManager 的发现链(tools/list、prompts/list、resources/list、resources/read → listAll* → IPC →
+ * preload 投影)早已齐备,但渲染端零消费者——卡片只呈现「工具:N」一个数字,用户装了 MCP server 却看不到
+ * 它到底提供哪些工具/提示词/资源,更看不到资源内容。本检视图补齐透明性缺口:列表模式按 server 分三页签
+ * 列出工具(名/描述/必填参数)、提示词(名/描述/参数)、资源(uri/名/描述/mimeType);资源经「查看内容」
+ * 进入详情模式呈内容(文本截断、二进制占位)。均为只读发现,不涉工具执行(invoke 仍属审批边界),
+ * 提示词渲染(get-prompt)后续切片。数据由 useMcpServers 预取并经 props 注入(卡片保持呈现式);
+ * 逐字段防御归一在 composable 完成。文案硬编码中文,与 MCP 管理簇一致。
  */
 const props = defineProps<{
   modelValue: boolean;
@@ -82,9 +118,14 @@ const props = defineProps<{
   prompts: McpPromptItem[];
   resources: McpResourceItem[];
   loading: boolean;
+  detail: McpResourceDetail | null;
 }>();
 
-const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: boolean): void;
+  (e: 'view-resource', resource: McpResourceItem): void;
+  (e: 'close-detail'): void;
+}>();
 
 const activeTab = ref('tools');
 
@@ -115,6 +156,59 @@ function handleVisibleChange(value: boolean): void {
   min-height: 72px;
   color: var(--fg-tertiary);
   font-size: 12px;
+}
+
+.mcp-tools__state--error {
+  color: var(--danger-color);
+}
+
+.mcp-tools__detail-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.mcp-tools__detail-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mcp-tools__content-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.mcp-tools__content {
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.mcp-tools__content-mime {
+  margin-bottom: 6px;
+  color: var(--fg-tertiary);
+  font-size: 11px;
+}
+
+.mcp-tools__content-text {
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  color: var(--fg-secondary);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .mcp-tools__list {
@@ -160,6 +254,10 @@ function handleVisibleChange(value: boolean): void {
   color: var(--fg-tertiary);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.mcp-tools__view {
+  margin-top: 6px;
 }
 
 .mcp-tools__desc {
