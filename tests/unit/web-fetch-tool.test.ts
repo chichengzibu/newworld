@@ -11,6 +11,9 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest'
 
+/** inc-158：SSRF 守卫的 DNS 解析注入点 —— 单测绝不打真实 DNS(与 globalThis.fetch mock 同理)；对任意域名返回公网地址。 */
+const publicResolver = async () => [{ address: '93.184.216.34', family: 4 }]
+
 describe('① extractText 启发式提取', () => {
   it('剥离 script/style 并保留正文', async () => {
     const { extractText } = await import('../../electron/agent/tools/WebFetchTool')
@@ -70,7 +73,7 @@ describe('② 协议白名单', () => {
   let tool: any
   beforeEach(async () => {
     const { WebFetchTool } = await import('../../electron/agent/tools/WebFetchTool')
-    tool = new WebFetchTool()
+    tool = new WebFetchTool({ resolveHostname: publicResolver })
   })
 
   it('file:// 被拒绝（防读本地文件）', async () => {
@@ -108,7 +111,7 @@ describe('③ HTTP 抓取', () => {
   let tool: any
   beforeEach(async () => {
     const { WebFetchTool } = await import('../../electron/agent/tools/WebFetchTool')
-    tool = new WebFetchTool()
+    tool = new WebFetchTool({ resolveHostname: publicResolver })
   })
 
   it('正常抓取 HTML 并返回包装后的正文', async () => {
@@ -183,7 +186,7 @@ describe('③ HTTP 抓取', () => {
 describe('⑤ 长文截断', () => {
   it('超过 max_chars 截断并标注', async () => {
     const { WebFetchTool } = await import('../../electron/agent/tools/WebFetchTool')
-    const tool = new WebFetchTool()
+    const tool = new WebFetchTool({ resolveHostname: publicResolver })
     const longText = Array.from({ length: 3000 }, (_, i) => `<p>行${i}内容</p>`).join('')
     globalThis.fetch = (async () => ({
       ok: true, status: 200,
@@ -199,7 +202,7 @@ describe('⑤ 长文截断', () => {
 
   it('max_chars 上限 50000（防撑爆上下文）', async () => {
     const { WebFetchTool } = await import('../../electron/agent/tools/WebFetchTool')
-    const tool = new WebFetchTool()
+    const tool = new WebFetchTool({ resolveHostname: publicResolver })
     const huge = '<p>' + 'x'.repeat(100000) + '</p>'
     globalThis.fetch = (async () => ({
       ok: true, status: 200,
@@ -261,7 +264,7 @@ describe('⑦ GitHub 仓库页：附加 raw 内容（v4.13）', () => {
 
   it('抓 GitHub 仓库页时附加 raw README 内容', async () => {
     const { WebFetchTool } = await import('../../electron/agent/tools/WebFetchTool')
-    const tool = new WebFetchTool()
+    const tool = new WebFetchTool({ resolveHostname: publicResolver })
 
     const calls: string[] = []
     globalThis.fetch = (async (input: any) => {
@@ -302,7 +305,7 @@ describe('⑦ GitHub 仓库页：附加 raw 内容（v4.13）', () => {
 
   it('raw 全部取不到时给出说明（不假装有内容，也不判任务失败）', async () => {
     const { WebFetchTool } = await import('../../electron/agent/tools/WebFetchTool')
-    const tool = new WebFetchTool()
+    const tool = new WebFetchTool({ resolveHostname: publicResolver })
 
     globalThis.fetch = (async (input: any) => {
       const u = String(input)
@@ -327,7 +330,7 @@ describe('⑦ GitHub 仓库页：附加 raw 内容（v4.13）', () => {
 
   it('非 GitHub 站点不触发 raw 附加', async () => {
     const { WebFetchTool } = await import('../../electron/agent/tools/WebFetchTool')
-    const tool = new WebFetchTool()
+    const tool = new WebFetchTool({ resolveHostname: publicResolver })
 
     let hitRaw = false
     globalThis.fetch = (async (input: any) => {

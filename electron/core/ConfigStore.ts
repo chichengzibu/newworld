@@ -233,6 +233,11 @@ export class ConfigStore {
         isMaximized: false
       },
 
+      // 网络抓取(inc-158):web_fetch SSRF 显式放行开关;默认 false = 拒绝回环/内网/链路本地等非公网地址
+      network: {
+        webFetchAllowPrivateNetwork: false
+      },
+
       // 网关设置（预留）
       gateway: {
         port: 18789,

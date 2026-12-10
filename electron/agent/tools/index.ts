@@ -93,6 +93,7 @@ import { DownloadEmailAttachmentTool } from './DownloadEmailAttachmentTool'
 import { WebDavDeleteTool } from './WebDavDeleteTool'
 import { WebDavMkdirTool } from './WebDavMkdirTool'
 import type { PiPiTool } from './Tool'
+import { ConfigStore } from '../../core/ConfigStore'
 
 /** 内置工具实例数组 — LlmAgentBrain / ToolRegistry 用
  *  (M4-A: load_skill 渐进披露; P3: parallel_subtasks 多 agent 编排入口;
@@ -124,7 +125,9 @@ export const BUILTIN_TOOLS: PiPiTool[] = [
   new CreateArtifactTool(),
   new CreateArtifactBatchTool(),
   new WebSearchTool(),
-  new WebFetchTool(),
+  // inc-158: web_fetch 显式配置放行内网抓取(默认 false = 拒绝回环/内网/链路本地;
+  //  主机级 SSRF 边界见 electron/agent/tools/ssrfGuard.ts)
+  new WebFetchTool({ allowPrivateNetwork: () => ConfigStore.getInstance().get('network.webFetchAllowPrivateNetwork') === true }),
   new BrowserTool(),
   new ScreenTool(),
   new MemoryReadTool(),
