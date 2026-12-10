@@ -1387,6 +1387,8 @@ export interface NWElectronAPI {
     showMini: () => Promise<void>
     hideToTray: () => Promise<void>
     onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void
+    /** inc-143: 命令palette「打开开发者工具」(主进程 ipcMain.on('open-devtools') 监听,fire-and-forget 无回执) */
+    openDevTools: () => void
   }
 
   // ========== 任务执行预览（Chat.vue 消费） ==========

@@ -30,8 +30,12 @@ const KNOWN_DEAD_SUBSCRIPTIONS = ['task:on-preview', 'gateway:onLog']
  */
 const KNOWN_DEAD_EMITTERS = ['backup:restored', 'navigate']
 
-/** 主进程监听但渲染端无发送者(open-devtools 为调试预留入口,当前无发送方,待决策) */
-const KNOWN_DEAD_LISTENERS = ['open-devtools']
+/**
+ * 主进程监听但渲染端无发送者(待决策,如实入账)。
+ * (open-devtools 曾在此列: inc-143 修复——命令palette「打开开发者工具」经 preload window.openDevTools
+ *  发送 IpcChannels.OPEN_DEVTOOLS,缺口消失,按双向如实纪律从清单移除;机制保留供后续死监听入账)
+ */
+const KNOWN_DEAD_LISTENERS: string[] = []
 
 /** 动态 send 白名单:包装方法参数 channel 由调用点以常量传入,调用点在下方案例逐一点检 */
 const DYNAMIC_SEND_ALLOWLIST: Record<string, string> = {

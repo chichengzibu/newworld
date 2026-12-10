@@ -82,13 +82,13 @@ watch(visible, async (open) => {
 
 async function loadCrashReports(): Promise<void> {
   try {
-    const api = (window as unknown as { electronAPI?: { taskLog?: { crashCount?: () => Promise<{ success: boolean; data?: number }> } } }).electronAPI
-    if (!api?.taskLog?.crashCount) {
+    const api = (window as unknown as { electronAPI?: { task?: { crashCount?: () => Promise<{ success: boolean; data?: { count?: number } }> } } }).electronAPI
+    if (!api?.task?.crashCount) {
       attachedCrashCount.value = 0
       return
     }
-    const res = await api.taskLog.crashCount()
-    attachedCrashCount.value = res?.data ?? 0
+    const res = await api.task.crashCount()
+    attachedCrashCount.value = res?.data?.count ?? 0
   } catch {
     attachedCrashCount.value = 0
   }

@@ -32,6 +32,10 @@ export const window = {
       const handler: IpcCallback = (_, isMaximized: boolean) => callback(isMaximized);
       ipcRenderer.on(IpcChannels.WINDOW_ON_MAXIMIZE_CHANGE, handler);
       return () => ipcRenderer.removeListener(IpcChannels.WINDOW_ON_MAXIMIZE_CHANGE, handler);
+    },
+    // inc-143: 命令palette「打开开发者工具」发送端(主进程 main.ts ipcMain.on('open-devtools') 监听;此前渲染端无此方法,命令静默零效果)
+    openDevTools: () => {
+      ipcRenderer.send(IpcChannels.OPEN_DEVTOOLS);
     }
 };
 
