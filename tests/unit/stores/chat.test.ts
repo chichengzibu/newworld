@@ -96,6 +96,9 @@ const { api } = vi.hoisted(() => {
     onStatusChange: vi.fn(() => () => {}),
     onLog: vi.fn(() => () => {}),
   }
+  api.shortcut = {
+    onNewConversation: vi.fn(() => () => {}),
+  }
   ;(globalThis as any).window = (globalThis as any).window || {}
   ;(globalThis as any).window.electronAPI = api
   return { api }
@@ -542,6 +545,24 @@ describe('useChatStore', () => {
     expect(api.chat.onConversationUpdate).toHaveBeenCalledTimes(1)
     expect(api.chat.onStreamUpdate).toHaveBeenCalledTimes(1)
     expect(api.chat.onToolConfirm).toHaveBeenCalledTimes(1)
+  })
+
+  it('inc-142: shortcut:newConversation 事件接线 createConversation(托盘/加速键零效果缺陷修复)', async () => {
+    const store = useChatStore()
+    let onNewConversationCb: any = null
+    api.shortcut.onNewConversation.mockImplementation((cb: any) => {
+      onNewConversationCb = cb
+      return () => {}
+    })
+    api.chat.createConversation.mockResolvedValue({ success: true, data: makeConv({ id: 'conv-new', providerId: 'p', modelId: 'm' }) })
+    store.initialize()
+    expect(api.shortcut.onNewConversation).toHaveBeenCalledTimes(1)
+    expect(onNewConversationCb).not.toBeNull()
+    onNewConversationCb()
+    await vi.waitFor(() => {
+      expect(api.chat.createConversation).toHaveBeenCalledTimes(1)
+    })
+    expect(store.currentConversationId).toBe('conv-new')
   })
 
   it('ToolConfirm 事件只展示当前会话，并回传允许/拒绝结果', async () => {

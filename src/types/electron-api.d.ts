@@ -1469,6 +1469,11 @@ export interface NWElectronAPI {
     onNavigated: (cb: (info: { url: string; title: string }) => void) => () => void
   }
 
+  // ========== 全局快捷键事件(inc-142: 托盘「新建会话」+ Ctrl+Alt+N 默认加速键) ==========
+  shortcut: {
+    onNewConversation: (callback: () => void) => () => void
+  }
+
   // ========== 渐进迁移兜底: 其余 11 个命名空间(permissions/execution/openclaw/agent/d5/channelConfig/llmConfig/webcontainer/nova/schedule/command) ==========
   // 未精确收编前保持 any-ish 调用可用; 收编一个就把签名挪进上面的接口。
   [key: string]: unknown

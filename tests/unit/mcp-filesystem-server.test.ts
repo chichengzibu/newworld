@@ -16,6 +16,10 @@ import { spawn } from 'node:child_process'
 import { TEST_USER_DATA } from './test-host'
 
 const SHIM = path.join(process.cwd(), 'electron', 'mcp', 'bin', 'filesystem-server.mjs')
+// TEST_USER_DATA 的 pid 目录由 setup beforeEach 或 TestHost.getPath() 创建;本行是模块顶层(import 期),
+// 若本文件恰好是所在 worker 首个触碰该目录的文件,worker 调度不定会让 mkdtemp ENOENT
+// (inc-142 全量复跑实测遇到)——先显式建父目录,消除 worker 顺序依赖
+fs.mkdirSync(TEST_USER_DATA, { recursive: true })
 const ROOT = fs.mkdtempSync(path.join(TEST_USER_DATA, 'fs-shim-'))
 
 afterAll(() => {

@@ -2,7 +2,7 @@
  * P1-10 preload 拆分守卫:入口组合 + 模块边界。
  *
  * 拆分后 preload.ts 只负责组合与暴露。本测试钉死:
- * 1. 入口 electronAPI 组合字面量 = 原 41 个命名空间,顺序不变(防丢失/新增/错位);
+ * 1. 入口 electronAPI 组合字面量 = 42 个命名空间(原 41 + inc-142 追加 shortcut),顺序不变(防丢失/新增/错位);
  * 2. 每个命名空间从约定的 preload/api/* 模块导出,入口从该模块 import(防回流巨型入口);
  * 3. 通道常量表唯一来源是 preload/channels.ts;桥类型唯一来源是 preload/types.ts。
  */
@@ -27,10 +27,11 @@ const EXPECTED_NAMESPACES = [
   'plugin', 'officeTemplate',
   'd5', 'channelConfig', 'channelWebhook', 'demo', 'llmConfig', 'webcontainer',
   'nova', 'autoUpdater', 'schedule', 'command', 'browser',
+  'shortcut', // inc-142 追加: 全局快捷键事件(托盘「新建会话」+ Ctrl+Alt+N 默认加速键)
 ]
 
 const MODULE_OF: Record<string, string> = {
-  dialog: 'appShell', window: 'appShell', app: 'appShell', errors: 'appShell',
+  dialog: 'appShell', window: 'appShell', app: 'appShell', errors: 'appShell', shortcut: 'appShell',
   config: 'configBackup', connectorCalendar: 'configBackup', connectorEmail: 'configBackup', connectorWebDav: 'configBackup', connectorGitHub: 'configBackup', gitCredentials: 'configBackup', backup: 'configBackup',
   gateway: 'gatewayModels', models: 'gatewayModels', permissions: 'gatewayModels',
   chat: 'chat',
@@ -74,7 +75,7 @@ function compositionKeys(src: string): string[] {
 }
 
 describe('P1-10 preload 模块拆分', () => {
-  it('入口组合字面量恰为 41 个命名空间且保持原顺序', () => {
+  it('入口组合字面量恰为 42 个命名空间且保持原顺序', () => {
     expect(compositionKeys(entrySrc)).toEqual(EXPECTED_NAMESPACES)
   })
 

@@ -1575,6 +1575,8 @@ export const useChatStore = defineStore('chat', () => {
   let unsubscribeAgentEvent: (() => void) | null = null;
   /** confirm 级工具执行确认 */
   let unsubscribeToolConfirm: (() => void) | null = null;
+  /** inc-142: 全局快捷键新建会话事件(托盘「新建会话」+ Ctrl+Alt+N 默认加速键,此前无消费者零效果) */
+  let unsubscribeShortcut: (() => void) | null = null;
 
   /**
    * 初始化 Store
@@ -1612,6 +1614,10 @@ export const useChatStore = defineStore('chat', () => {
     if (unsubscribeToolConfirm) {
       unsubscribeToolConfirm();
       unsubscribeToolConfirm = null;
+    }
+    if (unsubscribeShortcut) {
+      unsubscribeShortcut();
+      unsubscribeShortcut = null;
     }
 
     // 注册 IPC 事件监听
@@ -1800,6 +1806,13 @@ export const useChatStore = defineStore('chat', () => {
       }
       pendingToolConfirmation.value = data;
       showToolConfirmDialog.value = true;
+    }) || null;
+
+    // ===== inc-142: 全局快捷键新建会话事件(托盘「新建会话」+ Ctrl+Alt+N 默认加速键) =====
+    // 主进程只向聚焦窗口发送;复用 createConversation(继承全局最后使用模型并自动选中新会话)。
+    unsubscribeShortcut = electronAPI?.shortcut?.onNewConversation?.(() => {
+      console.log('[ChatStore] 收到 shortcut:newConversation 事件,创建新会话');
+      void createConversation();
     }) || null;
 
     console.log('[ChatStore] 初始化完成，监听器已注册');

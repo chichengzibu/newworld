@@ -23,11 +23,12 @@ const electronRoot = join(root, 'electron')
 const KNOWN_DEAD_SUBSCRIPTIONS = ['task:on-preview', 'gateway:onLog']
 
 /**
- * 主进程广播但渲染端无消费者(待决策)。shortcut:newConversation 是真实用户可见缺陷:
- * Ctrl+Alt+N 默认加速键与托盘「新建会话」菜单都发往该通道,渲染端无监听;
+ * 主进程广播但渲染端无消费者(待决策)。
  * backup:restored 是 registry 如实记录的多窗口广播预留; navigate 是托盘「设置」菜单。
+ * (shortcut:newConversation 曾在此列: inc-142 修复零效果缺陷——preload shortcut 命名空间
+ * 订阅 + chat store 接线 createConversation,缺口消失,按双向如实纪律从清单移除)
  */
-const KNOWN_DEAD_EMITTERS = ['backup:restored', 'shortcut:newConversation', 'navigate']
+const KNOWN_DEAD_EMITTERS = ['backup:restored', 'navigate']
 
 /** 主进程监听但渲染端无发送者(open-devtools 为调试预留入口,当前无发送方,待决策) */
 const KNOWN_DEAD_LISTENERS = ['open-devtools']

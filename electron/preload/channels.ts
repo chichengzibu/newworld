@@ -448,5 +448,8 @@ export const IpcChannels = {
   SCHEDULE_UPDATE: 'schedule:update',
   SCHEDULE_REMOVE: 'schedule:remove',
   SCHEDULE_SET_ENABLED: 'schedule:setEnabled',
-  SCHEDULE_HISTORY: 'schedule:history'
+  SCHEDULE_HISTORY: 'schedule:history',
+
+  // ========== 全局快捷键事件(inc-142: 托盘「新建会话」与 Ctrl+Alt+N 默认加速键,此前渲染端无消费者,零效果) ==========
+  SHORTCUT_NEW_CONVERSATION: 'shortcut:newConversation'
 } as const;

@@ -50,3 +50,12 @@ export const errors = {
       ipcRenderer.invoke(IpcChannels.ERROR_REPORT, record),
     summary: () => ipcRenderer.invoke(IpcChannels.ERROR_SUMMARY)
 };
+
+// ========== 全局快捷键事件(inc-142: 托盘「新建会话」+ Ctrl+Alt+N 默认加速键;此前渲染端无消费者,零效果) ==========
+export const shortcut = {
+    onNewConversation: (callback: () => void) => {
+      const handler = () => callback();
+      ipcRenderer.on(IpcChannels.SHORTCUT_NEW_CONVERSATION, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.SHORTCUT_NEW_CONVERSATION, handler);
+    },
+};

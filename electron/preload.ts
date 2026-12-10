@@ -14,7 +14,7 @@ import { contextBridge } from 'electron';
 // Sentry 渲染↔主进程桥接:必须在 preload 顶部引入,使渲染端事件能转发到主进程上报。
 import '@sentry/electron/preload';
 
-import { dialog, window, app, errors } from './preload/api/appShell';
+import { dialog, window, app, errors, shortcut } from './preload/api/appShell';
 import { config, gitCredentials, backup, connectorCalendar, connectorEmail, connectorWebDav, connectorGitHub } from './preload/api/configBackup';
 import { gateway, models, permissions } from './preload/api/gatewayModels';
 import { chat } from './preload/api/chat';
@@ -116,6 +116,8 @@ const electronAPI = {
   command,
   // ========== 应用内浏览器面板 (v4.16) ==========
   browser,
+  // ========== 全局快捷键事件(inc-142: 托盘「新建会话」+ Ctrl+Alt+N 默认加速键) ==========
+  shortcut,
 };
 
 // ========== 暴露API ==========
