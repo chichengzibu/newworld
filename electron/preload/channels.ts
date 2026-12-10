@@ -8,7 +8,7 @@
 export const IpcChannels = {
   // ========== NOVA #003-C · M2 — BootDirector handshake(第②笔, 纯追加) ==========
   //   命名空间 nova:* 与既有 webcontainer:* / runtime:* 不冲突
-  //   交叉引用: IpcServer.ts 的 nova:renderer-ready handler
+  //   交叉引用: nova.ts 的 nova:renderer-ready handler
   //   splash.html 在 window.electronAPI.nova 下消费 onBootEvent 真实日志流
   NOVA_RENDERER_READY: 'nova:renderer-ready',
   NOVA_BOOT_EVENT: 'nova:boot-event',
@@ -438,6 +438,9 @@ export const IpcChannels = {
   AUTO_UPDATER_ON_UPDATE_AVAILABLE: 'autoUpdater:onUpdateAvailable',
   AUTO_UPDATER_ON_UPDATE_DOWNLOADED: 'autoUpdater:onUpdateDownloaded',
   AUTO_UPDATER_ON_ERROR: 'autoUpdater:onError',
+
+  // ========== W13: WebContainerRunner renderer-ready ack (inc-134: 原 imIntegration.ts 内联字面量,收拢进常量表) ==========
+  WEBCONTAINER_RENDERER_READY: 'webcontainer:renderer-ready',
 
   // ========== 定时任务 Schedule ==========
   SCHEDULE_LIST: 'schedule:list',

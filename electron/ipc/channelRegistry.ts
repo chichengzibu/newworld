@@ -17,7 +17,8 @@
  *     channel(7)/im-permission(5)(inc-130),
  *     sandbox(4)(inc-131),
  *     task(7)/task-log(8)(inc-132),
- *     connector(20)(inc-133);其余域按此模式继续增量迁移。
+ *     connector(20)(inc-133),
+ *     error(2)/autoUpdater(4)/conversation(1)/agent(1)/llm(1)/webcontainer(1)(inc-134);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -70,6 +71,9 @@ import type { WebDavConfig } from '../connector/WebDavConfigStore'
 import type { GitHubConfig } from '../connector/GitHubConfigStore'
 import type { ImapMessageSummary } from '../connector/imap/ImapClient'
 import type { EmailMessageView } from '../connector/imap/ImapMessage'
+import type { ErrorLedger, ErrorRecord } from '../core/ErrorLedger'
+import type { Conversation } from '../chat/ChatTypes'
+import type { CapabilityRegistry } from '../contracts/CapabilityRegistry'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
 import type { PluginRecord } from '../plugin/PluginTypes'
@@ -2252,3 +2256,194 @@ type ConnectorSchemaKeysMatchChannelKeys = [keyof ConnectorChannelSchemas] exten
   : false
 const connectorSchemaKeysMatchChannelKeys: ConnectorSchemaKeysMatchChannelKeys = true
 void connectorSchemaKeysMatchChannelKeys
+
+/** error 域通道清单:本地错误台账(ErrorLedger.ts 承载,electron/core);
+ *  渲染端三处错误钩子经 preload errors.report() 上报,500 条 FIFO、同 message 5s 去重 */
+export const errorChannels = {
+  report: 'error:report',
+  summary: 'error:summary',
+} as const
+
+export type ErrorChannelKey = keyof typeof errorChannels
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * report 的请求是 Partial<ErrorRecord>(handler 对 kind/message/source/stack 逐字段
+ * String 归一并截断:kind 40、message 300、source 40、stack 2000 字符),响应无 data;
+ * 台账自身失败不升级(捕获后回 success:false)。summary 的响应是 getSummary() 返回
+ * 形状(total/counts/recent 最近 20 条),经 ReturnType 钉住单一真源。
+ * 两个 handler 注册前都先 removeHandler(main.ts 早期重复注册安全)。
+ */
+export interface ErrorChannelSchemas {
+  report: {
+    request: Partial<ErrorRecord>
+    response: void
+  }
+  summary: {
+    request: never
+    response: ReturnType<ErrorLedger['getSummary']>
+  }
+}
+
+type ErrorSchemaKeysMatchChannelKeys = [keyof ErrorChannelSchemas] extends [ErrorChannelKey]
+  ? ([ErrorChannelKey] extends [keyof ErrorChannelSchemas] ? true : false)
+  : false
+const errorSchemaKeysMatchChannelKeys: ErrorSchemaKeysMatchChannelKeys = true
+void errorSchemaKeysMatchChannelKeys
+
+/** autoUpdater 域通道清单:自动更新(AutoUpdater.ts 承载,electron/core);
+ *  3 个 :on* 事件通道(onUpdateAvailable/onUpdateDownloaded/onError)按约定不入 registry */
+export const autoUpdaterChannels = {
+  check: 'autoUpdater:check',
+  download: 'autoUpdater:download',
+  install: 'autoUpdater:install',
+  getVersion: 'autoUpdater:getVersion',
+} as const
+
+export type AutoUpdaterChannelKey = keyof typeof autoUpdaterChannels
+
+/** autoUpdater:check 的 data:正常回 { version }(无更新时 null),
+ *  版本因回滚被抑制时回 { version: null, suppressedVersion } */
+export type AutoUpdaterCheckResult = { version: string | null; suppressedVersion?: string }
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * check 的 data 两态如实建模(见 AutoUpdaterCheckResult);download/install 无 data
+ * (void):download 对被抑制版本失败关闭并等待下载完成,install 走安全安装
+ * (打包构建下版本缺失/unknown 或恢复管理器未初始化均失败关闭,quitAndInstall
+ * 静默安装 + 快照恢复守护首次启动)。getVersion 回 app.getVersion() 字符串。
+ * 四个 handler 注册前都先 removeHandler(NOVA #004-C 双调崩溃修复,覆盖语义)。
+ */
+export interface AutoUpdaterChannelSchemas {
+  check: {
+    request: never
+    response: AutoUpdaterCheckResult
+  }
+  download: {
+    request: never
+    response: void
+  }
+  install: {
+    request: never
+    response: void
+  }
+  getVersion: {
+    request: never
+    response: string
+  }
+}
+
+type AutoUpdaterSchemaKeysMatchChannelKeys = [keyof AutoUpdaterChannelSchemas] extends [AutoUpdaterChannelKey]
+  ? ([AutoUpdaterChannelKey] extends [keyof AutoUpdaterChannelSchemas] ? true : false)
+  : false
+const autoUpdaterSchemaKeysMatchChannelKeys: AutoUpdaterSchemaKeysMatchChannelKeys = true
+void autoUpdaterSchemaKeysMatchChannelKeys
+
+/** conversation 域通道清单:IpcServer.ts 遗留残留;
+ *  渲染端当前无调用点(仅 preload api/tasks.ts 的 conversation.export 声明,inc-134 审计) */
+export const conversationChannels = {
+  export: 'conversation:export',
+} as const
+
+export type ConversationChannelKey = keyof typeof conversationChannels
+
+/** conversation:export 的信封非标准:除 { success, data, error } 外还携 guidance
+ *  (导出受阻时的用户指引文案,来自 ExportResult.guidance);data 是 ExportResult 的
+ *  投影(filePath/actualFormat/degraded —— 降级时 filePath 是真实的 .html 路径不谎报);
+ *  catch 分支无 data 键。请求的 conversation 载荷 handler 注记 any,领域层真签名是
+ *  Conversation(跨边界的是渲染端会话对象的 JSON 副本)。 */
+export interface ConversationExportWire {
+  success: boolean
+  data?: { filePath?: string; actualFormat?: 'markdown' | 'docx' | 'pdf' | 'html'; degraded?: boolean }
+  error?: string
+  guidance?: string
+}
+
+export interface ConversationChannelSchemas {
+  export: {
+    request: [conversation: Conversation, format: 'markdown' | 'pdf' | 'word', outputPath?: string]
+    response: ConversationExportWire
+  }
+}
+
+type ConversationSchemaKeysMatchChannelKeys = [keyof ConversationChannelSchemas] extends [ConversationChannelKey]
+  ? ([ConversationChannelKey] extends [keyof ConversationChannelSchemas] ? true : false)
+  : false
+const conversationSchemaKeysMatchChannelKeys: ConversationSchemaKeysMatchChannelKeys = true
+void conversationSchemaKeysMatchChannelKeys
+
+/** agent 域通道清单:IpcServer.ts 遗留残留(agent:think/spawn 假决策 stub 已删除的先例
+ *  在 IpcServer.ts 文件头注释);渲染端当前无调用点(仅 preload api/agentRuntime.ts 的
+ *  agent.list 声明,inc-134 审计);agent:onEvent 事件通道按 :on* 约定不入 registry */
+export const agentChannels = {
+  list: 'agent:list',
+} as const
+
+export type AgentChannelKey = keyof typeof agentChannels
+
+/** agent:list 的响应是 listDomains() 的 readonly Domain[](经 IPC 结构化克隆后是普通数组) */
+export interface AgentChannelSchemas {
+  list: {
+    request: never
+    response: ReturnType<CapabilityRegistry['listDomains']>
+  }
+}
+
+type AgentSchemaKeysMatchChannelKeys = [keyof AgentChannelSchemas] extends [AgentChannelKey]
+  ? ([AgentChannelKey] extends [keyof AgentChannelSchemas] ? true : false)
+  : false
+const agentSchemaKeysMatchChannelKeys: AgentSchemaKeysMatchChannelKeys = true
+void agentSchemaKeysMatchChannelKeys
+
+/** llm 域通道清单:IpcServer.ts 遗留残留(与 llm-config 域的 llm-config:* 是两套前缀);
+ *  渲染端当前无调用点(仅 preload api/imIntegration.ts 的 llmConfig.chat 声明,inc-134 审计) */
+export const llmChannels = {
+  chat: 'llm:chat',
+} as const
+
+export type LlmChannelKey = keyof typeof llmChannels
+
+/** llm:chat 的信封 success/error 镜像 LlmResponse.ok/error,data 是完整 LlmResponse
+ *  (含 ok/error 字段,信封与载荷双份如实回显) */
+export interface LlmChannelSchemas {
+  chat: {
+    request: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }
+    response: LlmResponse
+  }
+}
+
+type LlmSchemaKeysMatchChannelKeys = [keyof LlmChannelSchemas] extends [LlmChannelKey]
+  ? ([LlmChannelKey] extends [keyof LlmChannelSchemas] ? true : false)
+  : false
+const llmSchemaKeysMatchChannelKeys: LlmSchemaKeysMatchChannelKeys = true
+void llmSchemaKeysMatchChannelKeys
+
+/** webcontainer 域通道清单:WebContainerRunner 渲染端就绪 ack(IpcServer.ts 遗留);
+ *  原为 preload api/imIntegration.ts 内联字面量、channels.ts 常量表缺失(与 sandbox
+ *  同类问题),inc-134 补 WEBCONTAINER_RENDERER_READY 常量并改引常量;渲染端当前无
+ *  调用点(inc-134 审计) */
+export const webcontainerChannels = {
+  rendererReady: 'webcontainer:renderer-ready',
+} as const
+
+export type WebcontainerChannelKey = keyof typeof webcontainerChannels
+
+/** webcontainer:renderer-ready 的信封非标准:回 { ok } 而非 { success, data };
+ *  handler 只发 EventBus 事件 webcontainer:renderer-acknowledged,不回业务数据 */
+export interface WebcontainerReadyWire {
+  ok: boolean
+  error?: string
+}
+
+export interface WebcontainerChannelSchemas {
+  rendererReady: {
+    request: never
+    response: WebcontainerReadyWire
+  }
+}
+
+type WebcontainerSchemaKeysMatchChannelKeys = [keyof WebcontainerChannelSchemas] extends [WebcontainerChannelKey]
+  ? ([WebcontainerChannelKey] extends [keyof WebcontainerChannelSchemas] ? true : false)
+  : false
+const webcontainerSchemaKeysMatchChannelKeys: WebcontainerSchemaKeysMatchChannelKeys = true
+void webcontainerSchemaKeysMatchChannelKeys

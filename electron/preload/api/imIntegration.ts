@@ -72,5 +72,5 @@ export const llmConfig = {
 
 // ========== W13: WebContainerRunner renderer bridge ==========
 export const webcontainer = {
-    notifyRendererReady: () => ipcRenderer.invoke('webcontainer:renderer-ready')
+    notifyRendererReady: () => ipcRenderer.invoke(IpcChannels.WEBCONTAINER_RENDERER_READY)
 };

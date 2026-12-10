@@ -1,5 +1,9 @@
 /**
  * New World - IPC服务器
+ * 【P1-10】残留通道(conversation:export / agent:list / llm:chat /
+ *   webcontainer:renderer-ready)的字符串收拢到 ../ipc/channelRegistry 的
+ *   conversationChannels/agentChannels/llmChannels/webcontainerChannels(inc-134),
+ *   本文件 handler 一律引用常量;契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron';
@@ -55,6 +59,7 @@ import { registerGitCredentialIpc } from '../ipc/git';
 import { registerConnectorConfigIpc } from '../ipc/connector-config';
 import { registerConnectorMailIpc } from '../ipc/connector-mail';
 import { registerDemoIpc } from '../ipc/demo';
+import { conversationChannels, agentChannels, llmChannels, webcontainerChannels } from '../ipc/channelRegistry';
 import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
@@ -283,7 +288,7 @@ export class IpcServer {
 
     // ========== 对话导出 ==========
 
-    ipcMain.handle('conversation:export', async (_, conversation: any, format: 'markdown' | 'pdf' | 'word', outputPath?: string) => {
+    ipcMain.handle(conversationChannels.export, async (_, conversation: any, format: 'markdown' | 'pdf' | 'word', outputPath?: string) => {
       try {
         const exporter = ConversationExporter.getInstance();
         const result = await exporter.exportConversation(conversation, {
@@ -349,7 +354,7 @@ export class IpcServer {
     // ========== Agent 能力域 (W3 新增) ==========
     // 注：agent:think / agent:spawn 曾在这里返回 stub:true 假决策，零消费者，已删除。
     // 真实 agent 决策走 LlmAgentBrain / SubtaskOrchestrator（不经 IPC）。
-    ipcMain.handle('agent:list', async () => {
+    ipcMain.handle(agentChannels.list, async () => {
       try {
         const reg = CapabilityRegistry.getInstance();
         return { success: true, data: reg.listDomains() };
@@ -413,7 +418,7 @@ export class IpcServer {
 
 
 
-    ipcMain.handle('llm:chat', async (_: any, args: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }) => {
+    ipcMain.handle(llmChannels.chat, async (_: any, args: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }) => {
       try {
         const result = await LlmClient.getInstance().chat({
           model: args.model ?? '',
@@ -429,7 +434,7 @@ export class IpcServer {
     })
 
     // ============ W13: WebContainerRunner renderer-ready 接收(renderer 加载 @webcontainer/api 后回 ack) ============
-    ipcMain.handle('webcontainer:renderer-ready', async () => {
+    ipcMain.handle(webcontainerChannels.rendererReady, async () => {
       try {
         void EventBus.getInstance().publish('webcontainer:renderer-acknowledged', { ts: Date.now() })
         return { ok: true }

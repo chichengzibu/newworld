@@ -3,8 +3,10 @@
  *
  * 职责:
  *   1. 包装 electron-updater 的 autoUpdater,接收事件 -> webContents.send
- *   2. 注册 IPC handler (autoUpdater:check / download / install)
+ *   2. 注册 IPC handler (autoUpdater:check / download / install / getVersion)
  *   3. 可选 5 秒后自动 check 一次 (NW_SKIP_UPDATE_CHECK=1 可关闭)
+ * 【P1-10】channel 字符串收拢到 ../ipc/channelRegistry 的 autoUpdaterChannels(inc-134),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
@@ -13,6 +15,7 @@ import * as path from 'node:path';
 import { LogManager } from './LogManager';
 import { isOhos } from '../platform/detect';
 import { UpdateRecoveryManager } from './UpdateRecoveryManager';
+import { autoUpdaterChannels } from '../ipc/channelRegistry';
 
 export class AutoUpdater {
   private log = LogManager.getInstance();
@@ -124,14 +127,14 @@ export class AutoUpdater {
    */
   registerIpcHandlers(): void {
     // NOVA #004-C: main.ts:133 (P1-T1.3 早期注册) 与 main.ts:229 (initialize 内 :73) 同进程双调 →
-    //   第二次 ipcMain.handle('autoUpdater:check') 同名崩 "Attempted to register a second handler"。
+    //   第二次以同名通道('autoUpdater:check')再注册崩 "Attempted to register a second handler"。
     //   改用 Electron 官方"覆盖"语义: 每次 handle 前先 removeHandler 清旧 handler 再挂新, 不抛错。
     //   typeof 检查 = 测试 mock 兼容性(AutoUpdater.test.ts 的 vi.mock 未 stub ipcMain.removeHandler),
     //   生产环境 Electron 真实 ipcMain 一定有 removeHandler, 调用等价 Electron 官方文档推荐写法。
-    for (const ch of ['autoUpdater:check', 'autoUpdater:download', 'autoUpdater:install', 'autoUpdater:getVersion']) {
+    for (const ch of [autoUpdaterChannels.check, autoUpdaterChannels.download, autoUpdaterChannels.install, autoUpdaterChannels.getVersion]) {
       if (typeof ipcMain.removeHandler === 'function') ipcMain.removeHandler(ch);
     }
-    ipcMain.handle('autoUpdater:check', async () => {
+    ipcMain.handle(autoUpdaterChannels.check, async () => {
       try {
         const result = await autoUpdater.checkForUpdates();
         const updateInfo = (result && (result as any).updateInfo) || null;
@@ -152,7 +155,7 @@ export class AutoUpdater {
       }
     });
 
-    ipcMain.handle('autoUpdater:download', async () => {
+    ipcMain.handle(autoUpdaterChannels.download, async () => {
       try {
         if (this.availableVersion && this.isVersionSuppressed(this.availableVersion)) {
           throw new Error(`版本 ${this.availableVersion} 已因回滚被暂时抑制`)
@@ -168,7 +171,7 @@ export class AutoUpdater {
       }
     });
 
-    ipcMain.handle('autoUpdater:install', async () => {
+    ipcMain.handle(autoUpdaterChannels.install, async () => {
       try {
         await this.installUpdate(this.downloadedVersion ?? undefined);
         return { success: true };
@@ -178,7 +181,7 @@ export class AutoUpdater {
       }
     });
 
-    ipcMain.handle('autoUpdater:getVersion', () => {
+    ipcMain.handle(autoUpdaterChannels.getVersion, () => {
       return { success: true, data: app.getVersion() };
     });
   }
