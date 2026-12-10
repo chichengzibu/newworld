@@ -179,6 +179,34 @@
 </button>
                 </div>
               </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">{{ t('settings.windowAlwaysOnTopLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.windowAlwaysOnTopDesc') }}</div>
+                </div>
+                <button
+                  class="toggle"
+                  :class="{ on: alwaysOnTop }"
+                  :aria-pressed="alwaysOnTop"
+                  :aria-label="t('settings.windowAlwaysOnTopLabel')"
+                  @click="handleAlwaysOnTopChange(!alwaysOnTop)"
+                />
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">{{ t('settings.windowEdgeHideLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.windowEdgeHideDesc') }}</div>
+                </div>
+                <button
+                  class="toggle"
+                  :class="{ on: edgeHide }"
+                  :aria-pressed="edgeHide"
+                  :aria-label="t('settings.windowEdgeHideLabel')"
+                  @click="handleEdgeHideChange(!edgeHide)"
+                />
+              </div>
             </section>
 
             <!-- M4.9 Codex 式双闸门：沙箱档位 + 自动审查 -->
@@ -1097,6 +1125,7 @@ import { useShortcutConfig } from '@/composables/useShortcutConfig';
 import { useCoreMemory } from '@/composables/useCoreMemory';
 import { useCostBudgetPanel } from '@/composables/useCostBudgetPanel';
 import { useAppearanceSettings } from '@/composables/useAppearanceSettings';
+import { useWindowModeSettings } from '@/composables/useWindowModeSettings';
 import { useSettingsNavigation } from '@/composables/useSettingsNavigation';
 
 const { t } = useI18n();
@@ -1145,6 +1174,15 @@ const {
   handleThemeChange,
   handleLanguageChange,
 } = useAppearanceSettings({ t });
+// 窗口模式簇(useWindowModeSettings):窗口置顶/贴边隐藏开关(inc-166:主进程设置+持久化+启动应用
+// 链路此前齐备,渲染端零调用点致窗口模式不可改)
+const {
+  alwaysOnTop,
+  edgeHide,
+  loadWindowMode,
+  handleAlwaysOnTopChange,
+  handleEdgeHideChange,
+} = useWindowModeSettings({ t });
 const showFeedbackModal = ref(false);
 
 // v4.4: setting-row 列表用
@@ -1296,6 +1334,7 @@ const {
 
 onMounted(async () => {
   loadShortcutConfig();
+  void loadWindowMode();
   hermesMemoryStore.fetchMemories();
   loadEmbeddingConfig();
   void loadApprovalConfig();

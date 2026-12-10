@@ -1205,8 +1205,8 @@ export type WindowChannelKey = keyof typeof windowChannels
  * 请求/响应 schema,口径同既有域。
  * 动作类通道成功响应无 data 字段,按口径建模为 void;查询类(is*)响应为裸布尔。
  * 两处如实注记:window:maximize 的 wire 名为 maximize,实际行为调用
- * WindowManager.toggleMaximize(切换);三个查询类通道的失败路径降级返回 false
- * 且仍为 success:true(窗口状态读取失败不阻塞 UI)。
+ * WindowManager.toggleMaximize(切换);三个查询类通道的失败路径降级返回裸 false
+ * (窗口状态读取失败不阻塞 UI;inc-166 handler 与 schema 对齐,旧版 { success, data } 信封口径作废)。
  * 事件通道 window:onMaximizeChange 按 :on* 约定自动排除,不在本清单。
  */
 export interface WindowChannelSchemas {

@@ -1382,9 +1382,11 @@ export interface NWElectronAPI {
     maximize: () => Promise<void>
     close: () => Promise<void>
     isMaximized: () => Promise<boolean>
-    setAlwaysOnTop: (value: boolean) => Promise<void>
+    /** inc-166: 动作类 { success, error? } 信封口径(与主进程 handler 及 registry 动作类对齐,同 inc-157 shortcut.set 先例) */
+    setAlwaysOnTop: (value: boolean) => Promise<{ success: boolean; error?: string }>
     isAlwaysOnTop: () => Promise<boolean>
-    setEdgeHide: (value: boolean) => Promise<void>
+    /** inc-166: 同上信封口径 */
+    setEdgeHide: (value: boolean) => Promise<{ success: boolean; error?: string }>
     isEdgeHide: () => Promise<boolean>
     showMini: () => Promise<void>
     hideToTray: () => Promise<void>

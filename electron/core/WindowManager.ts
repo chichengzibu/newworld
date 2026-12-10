@@ -48,6 +48,8 @@ export class WindowManager {
   private edgeHideEnabled = false;
   private alwaysOnTop = false;
   private hideTimer: NodeJS.Timeout | null = null;
+  /** inc-166: move 监听器只注册一次(setupEdgeHide 幂等);启停由 edgeHideEnabled 逐次 move 时判定 */
+  private edgeHideListenerRegistered = false;
 
   private constructor() {
     this.configStore = ConfigStore.getInstance();
@@ -285,6 +287,10 @@ export class WindowManager {
 
   public setupEdgeHide(): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    // inc-166: 幂等——启动应用(main.ts)与设置页开关(每次启用)都会调用本方法,
+    // 旧版每次调用叠加一个 move 监听器;监听器内部已按 edgeHideEnabled 逐次判定,
+    // 注册一次即可,重复注册只会累积闭包。
+    if (this.edgeHideListenerRegistered) return;
 
     const EDGE_THRESHOLD = 10;
 
@@ -329,6 +335,7 @@ export class WindowManager {
         }
       }, 100);
     });
+    this.edgeHideListenerRegistered = true;
   }
 
   public destroy(): void {
