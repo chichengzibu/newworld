@@ -20,7 +20,8 @@
  *     connector(20)(inc-133),
  *     error(2)/autoUpdater(4)/conversation(1)/agent(1)/llm(1)/webcontainer(1)(inc-134),
  *     skills(31)(inc-135),
- *     mcp(20)(inc-136);其余域按此模式继续增量迁移。
+ *     mcp(20)(inc-136),
+ *     chat(18)(inc-137);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -74,7 +75,7 @@ import type { GitHubConfig } from '../connector/GitHubConfigStore'
 import type { ImapMessageSummary } from '../connector/imap/ImapClient'
 import type { EmailMessageView } from '../connector/imap/ImapMessage'
 import type { ErrorLedger, ErrorRecord } from '../core/ErrorLedger'
-import type { Conversation } from '../chat/ChatTypes'
+import type { Conversation, ChatMessage, ChatSettings } from '../chat/ChatTypes'
 import type { CapabilityRegistry } from '../contracts/CapabilityRegistry'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
@@ -116,6 +117,8 @@ import type {
   McpResource, McpResourceTemplate, McpPrompt, McpPromptResult,
   McpResourceReadResult, McpOperationResult,
 } from '../mcp/types'
+import type { ConversationSearchHit, ConversationSearchOptions } from '../chat/ConversationSearch'
+import type { RecoverableRun } from '../agent/RunCheckpointManager'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -2852,3 +2855,132 @@ type McpSchemaKeysMatchChannelKeys = [keyof McpChannelSchemas] extends [McpChann
   : false
 const mcpSchemaKeysMatchChannelKeys: McpSchemaKeysMatchChannelKeys = true
 void mcpSchemaKeysMatchChannelKeys
+
+/**
+ * chat 域通道清单:会话与消息(electron/ipc/chat.ts 承载,inc-137 迁移)。
+ * chat:screenshot:captured / chat:streamUpdate / chat:usage 是 main→渲染端
+ * 的事件推送(webContents.send),不走 ipcMain.handle,不属本清单;守卫以
+ * eventChannels 显式排除(chat:on* 命名的按约定自动排除)。
+ */
+export const chatChannels = {
+  conversations: 'chat:conversations',
+  conversationGet: 'chat:conversation:get',
+  conversationCreate: 'chat:conversation:create',
+  conversationUpdate: 'chat:conversation:update',
+  conversationDelete: 'chat:conversation:delete',
+  conversationArchive: 'chat:conversation:archive',
+  conversationPin: 'chat:conversation:pin',
+  conversationSearch: 'chat:conversation:search',
+  messageSend: 'chat:message:send',
+  screenshotAsk: 'chat:screenshot:ask',
+  messageStop: 'chat:message:stop',
+  messageContinue: 'chat:message:continue',
+  checkpointList: 'chat:checkpoint:list',
+  checkpointAbandon: 'chat:checkpoint:abandon',
+  lastModelGet: 'chat:lastModel:get',
+  settingsGet: 'chat:settings:get',
+  settingsUpdate: 'chat:settings:update',
+  taskConfirm: 'chat:task:confirm',
+} as const
+
+export type ChatChannelKey = keyof typeof chatChannels
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * conversation:create/update 与 settings:update 的 wire 声明是 any,按领域
+ * 真签名建模(createConversation 的 data 为 { title?; providerId?; modelId? }、
+ * updateConversation 的 updates 为 Partial<Conversation>、updateSettings 为
+ * Partial<ChatSettings>)。conversation:get/archive/pin/update 的 data 可能
+ * 是 null/undefined(会话不存在),如实建模。
+ * message:send 的第 5 参 settings 由 handler 硬编码 undefined 不经边界;
+ * clientMessageId 是幂等重试契约(重试传同一 id,用户消息原地更新)。
+ * screenshot:ask 缺 conversationId 或 imageDataUrl 失败关闭(参数不完整),
+ * 不猜不兜底。checkpoint:abandon 成功时 data 恒为 true,checkpoint 不存在/
+ * 已结束/仍由活跃任务持有则 success:false 无 data。task:confirm 响应无
+ * data(仅 { success }),未知 planId 一律失败(fail-safe)。
+ * lastModel:get 的 handler 经 as any 触及 ChatManager 私有 config 字段
+ * (getLastProvider/getLastModel 可选调用),取不到时回 null 不编造。
+ */
+export interface ChatChannelSchemas {
+  conversations: {
+    request: never
+    response: Conversation[]
+  }
+  conversationGet: {
+    request: string
+    response: Conversation | undefined
+  }
+  conversationCreate: {
+    request: { title?: string; providerId?: string; modelId?: string } | undefined
+    response: Conversation
+  }
+  conversationUpdate: {
+    request: [id: string, updates: Partial<Conversation>]
+    response: Conversation | null
+  }
+  conversationDelete: {
+    request: string
+    response: boolean
+  }
+  conversationArchive: {
+    request: string
+    response: Conversation | null
+  }
+  conversationPin: {
+    request: [id: string, pinned: boolean]
+    response: Conversation | null
+  }
+  conversationSearch: {
+    request: [query: string, options?: ConversationSearchOptions]
+    response: ConversationSearchHit[]
+  }
+  messageSend: {
+    request: [conversationId: string, content: string, providerId?: string, modelId?: string, clientMessageId?: string]
+    response: ChatMessage
+  }
+  screenshotAsk: {
+    request: [
+      conversationId: string,
+      payload: { question?: string; imageDataUrl?: string; providerId?: string; modelId?: string; clientMessageId?: string },
+    ]
+    response: ChatMessage
+  }
+  messageStop: {
+    request: string
+    response: void
+  }
+  messageContinue: {
+    request: string
+    response: void
+  }
+  checkpointList: {
+    request: string | undefined
+    response: RecoverableRun[]
+  }
+  checkpointAbandon: {
+    request: [conversationId: string, runId: string]
+    response: boolean
+  }
+  lastModelGet: {
+    request: never
+    response: { providerId: string | null; modelId: string | null }
+  }
+  settingsGet: {
+    request: never
+    response: ChatSettings
+  }
+  settingsUpdate: {
+    request: Partial<ChatSettings>
+    response: ChatSettings
+  }
+  taskConfirm: {
+    request: { planId: string; confirmed: boolean }
+    response: void
+  }
+}
+
+type ChatSchemaKeysMatchChannelKeys = [keyof ChatChannelSchemas] extends [ChatChannelKey]
+  ? ([ChatChannelKey] extends [keyof ChatChannelSchemas] ? true : false)
+  : false
+const chatSchemaKeysMatchChannelKeys: ChatSchemaKeysMatchChannelKeys = true
+void chatSchemaKeysMatchChannelKeys
