@@ -21,7 +21,8 @@
  *     error(2)/autoUpdater(4)/conversation(1)/agent(1)/llm(1)/webcontainer(1)(inc-134),
  *     skills(31)(inc-135),
  *     mcp(20)(inc-136),
- *     chat(18)(inc-137);其余域按此模式继续增量迁移。
+ *     chat(18)(inc-137),
+ *     browser(6)(inc-138);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -119,6 +120,8 @@ import type {
 } from '../mcp/types'
 import type { ConversationSearchHit, ConversationSearchOptions } from '../chat/ConversationSearch'
 import type { RecoverableRun } from '../agent/RunCheckpointManager'
+import type { BrowserActionResult, BrowserPanelRect } from '../browser/BrowserSession'
+import type { BrowserSessionRouter } from '../browser/BrowserSessionRouter'
 
 /** insight 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const insightChannels = {
@@ -2984,3 +2987,64 @@ type ChatSchemaKeysMatchChannelKeys = [keyof ChatChannelSchemas] extends [ChatCh
   : false
 const chatSchemaKeysMatchChannelKeys: ChatSchemaKeysMatchChannelKeys = true
 void chatSchemaKeysMatchChannelKeys
+
+/**
+ * browser 域通道清单:内置浏览器面板(electron/browser/browserIpc.ts 承载,
+ * inc-138 迁移)。原 browserIpc.ts 本地 CH.* 常量表与 preload channels.ts 的
+ * BROWSER_PANEL_* 重复(四地问题的又一体现),收拢后 registry 为唯一真源。
+ * browser:panel:show/hide/navigated 是 main→渲染端的事件推送
+ * (webContents.send,preload browser.onShow/onHide/onNavigated 订阅),
+ * 不走 ipcMain.handle,不属本清单;守卫以 eventChannels 显式排除。
+ */
+export const browserChannels = {
+  setBounds: 'browser:panel:set-bounds',
+  state: 'browser:panel:state',
+  go: 'browser:panel:go',
+  close: 'browser:panel:close',
+  connectCdp: 'browser:panel:connect-cdp',
+  disconnectCdp: 'browser:panel:disconnect-cdp',
+} as const
+
+export type BrowserChannelKey = keyof typeof browserChannels
+
+/**
+ * 请求/响应 schema。注意 browser 域信封非标准 —— handler 直接回 BrowserSessionRouter
+ * 的路由结果(BrowserActionResult:ok=true 携带 action/snapshot?/message、
+ * ok=false 携带 action/error),不是 { success, data };catch 分支回
+ * { ok:false, action, error } 亦在该联合内。state 无 try/catch,回面板状态
+ * 投影(open/url/title/backend),经 ReturnType<BrowserSessionRouter['getPanelState']>
+ * 钉住;connectCdp 的 data 经 Awaited 剥 Promise(运行期与 catch 分支同为
+ * BrowserActionResult)。CDP 接管仅限 127.0.0.1(领域层纪律)。
+ */
+export interface BrowserChannelSchemas {
+  setBounds: {
+    request: BrowserPanelRect
+    response: BrowserActionResult
+  }
+  state: {
+    request: never
+    response: ReturnType<BrowserSessionRouter['getPanelState']>
+  }
+  go: {
+    request: string
+    response: BrowserActionResult
+  }
+  close: {
+    request: never
+    response: BrowserActionResult
+  }
+  connectCdp: {
+    request: string
+    response: Awaited<ReturnType<BrowserSessionRouter['connectCdp']>>
+  }
+  disconnectCdp: {
+    request: never
+    response: ReturnType<BrowserSessionRouter['disconnectCdp']>
+  }
+}
+
+type BrowserSchemaKeysMatchChannelKeys = [keyof BrowserChannelSchemas] extends [BrowserChannelKey]
+  ? ([BrowserChannelKey] extends [keyof BrowserChannelSchemas] ? true : false)
+  : false
+const browserSchemaKeysMatchChannelKeys: BrowserSchemaKeysMatchChannelKeys = true
+void browserSchemaKeysMatchChannelKeys

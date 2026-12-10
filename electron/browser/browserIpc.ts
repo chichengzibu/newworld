@@ -5,19 +5,14 @@
  * 由 router 按当前后端（webcontents / cdp）路由到对应实现。
  * 渲染端只负责：显示占位 div → 测 rect → setBounds；地址栏 go/state/close；
  * CDP 模式额外提供 connect / disconnect / status。
+ * 【P1-10】channel 字符串收拢到 ../ipc/channelRegistry 的 browserChannels(inc-138),
+ *   原本地 CH 常量表删除(与 preload channels.ts 的 BROWSER_PANEL_* 重复),
+ *   本文件 handler 一律引用 registry 常量;请求/响应契约见 registry 的 schema。
  */
 import { ipcMain } from 'electron'
 import { BrowserSessionRouter } from './BrowserSessionRouter'
 import { LogManager } from '../core/LogManager'
-
-const CH = {
-  SET_BOUNDS: 'browser:panel:set-bounds',
-  STATE: 'browser:panel:state',
-  GO: 'browser:panel:go',
-  CLOSE: 'browser:panel:close',
-  CONNECT_CDP: 'browser:panel:connect-cdp',
-  DISCONNECT_CDP: 'browser:panel:disconnect-cdp',
-} as const
+import { browserChannels } from '../ipc/channelRegistry'
 
 let registered = false
 
@@ -27,24 +22,24 @@ export function registerBrowserPanelIpc(): void {
   const log = LogManager.getInstance()
   const session = BrowserSessionRouter.getInstance()
 
-  ipcMain.handle(CH.SET_BOUNDS, async (_e, rect) => {
+  ipcMain.handle(browserChannels.setBounds, async (_e, rect) => {
     try { return session.setPanelBounds(rect) }
     catch (e) { return { ok: false, action: 'set_bounds', error: (e as Error).message } }
   })
 
-  ipcMain.handle(CH.STATE, async () => session.getPanelState())
+  ipcMain.handle(browserChannels.state, async () => session.getPanelState())
 
-  ipcMain.handle(CH.GO, async (_e, url: string) => {
+  ipcMain.handle(browserChannels.go, async (_e, url: string) => {
     try { return await session.navigateFromUser(String(url ?? '')) }
     catch (e) { return { ok: false, action: 'go', error: (e as Error).message } }
   })
 
-  ipcMain.handle(CH.CLOSE, async () => {
+  ipcMain.handle(browserChannels.close, async () => {
     log.info('browser panel closed by user')
     return session.close()
   })
 
-  ipcMain.handle(CH.CONNECT_CDP, async (_e, endpoint: string) => {
+  ipcMain.handle(browserChannels.connectCdp, async (_e, endpoint: string) => {
     try {
       const res = await session.connectCdp(String(endpoint ?? ''))
       if (res.ok) log.info('[browser] CDP 接管已建立')
@@ -52,7 +47,7 @@ export function registerBrowserPanelIpc(): void {
     } catch (e) { return { ok: false, action: 'connect_cdp', error: (e as Error).message } }
   })
 
-  ipcMain.handle(CH.DISCONNECT_CDP, async () => {
+  ipcMain.handle(browserChannels.disconnectCdp, async () => {
     log.info('[browser] CDP 接管已断开')
     return session.disconnectCdp()
   })
