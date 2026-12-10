@@ -128,8 +128,8 @@
 
 - **入口点**:应用内浏览器(WebContentsView/CDP);browser 工具;screen 工具;全局截图快捷键(D1);截图问答;运行时录屏。
 - **信任边界**:网页内容与屏幕内容是不可信外部数据;截图/录屏是隐私面;v-html 渲染是 XSS 面(另见表面 14)。
-- **防御机制**:Agent/Gateway/IPC 使用同一浏览器后端状态(统一后端路由,无旁路);will-navigate 导航守卫(页内导航一律拦截,外链经 window-open 交系统浏览器);浏览器会话守卫;D1 完整截图进入聊天输入区由真实视觉模型回答,原图不写入聊天历史;运行时录屏权限门禁;截屏是可见隐私面,screen 工具 confirm 档(不因声明 false 降档);视觉理解使用所选视觉模型;browser 写操作(click/fill/navigate)confirm 门控。
-- **测试证据**:tests/unit/browser-session-guard.test.ts、tests/unit/cdp-browser.test.ts、tests/unit/navigation-guard.test.ts、tests/unit/D1ScreenshotQA.test.ts、tests/unit/screenshot-qa-coordinator.test.ts、tests/unit/vision-settings.test.ts、tests/unit/browser-screen-tools.test.ts、tests/e2e/browser-panel.spec.ts、tests/e2e/screenshot-qna.spec.ts。
+- **防御机制**:Agent/Gateway/IPC 使用同一浏览器后端状态(统一后端路由,无旁路);will-navigate 导航守卫(页内导航一律拦截,外链经 window-open 交系统浏览器);浏览器会话守卫;D1 完整截图进入聊天输入区由真实视觉模型回答,原图不写入聊天历史;运行时录屏权限门禁;截屏是可见隐私面,screen 工具 confirm 档(不因声明 false 降档);视觉理解使用所选视觉模型;browser 写操作(click/fill/navigate)confirm 门控。inc-149:browser/screen 不可信包装的嵌入内容(页面文本/标题/元素文本/视觉模型描述/OCR)定界符中和后嵌入(ASCII <<< / >>> 三连 → 全角),防伪造块边界(缺口总账 #20)。
+- **测试证据**:tests/unit/browser-session-guard.test.ts、tests/unit/cdp-browser.test.ts、tests/unit/navigation-guard.test.ts、tests/unit/D1ScreenshotQA.test.ts、tests/unit/screenshot-qa-coordinator.test.ts、tests/unit/vision-settings.test.ts、tests/unit/browser-screen-tools.test.ts、tests/e2e/browser-panel.spec.ts、tests/e2e/screenshot-qna.spec.ts、tests/unit/untrusted-wrapper-adversarial.test.ts(inc-149 包装定界符伪造对抗矩阵)。
 - **缺口**:多显示器/后台窗口/复杂视觉定位未支持(#10 相关);跨硬件矩阵;网页内容的提示注入经工具结果回显的完整链路对抗矩阵未建(#2,渲染端消毒见表面 14)。
 
 ## 表面 10:Computer Use 面
@@ -144,8 +144,8 @@
 
 - **入口点**:命令的隐式域名访问;连接器出站(IMAP/SMTP/ICS/WebDAV/GitHub REST);agent 网络工具(web_search/web_fetch);MCP HTTP transport。
 - **信任边界**:出站目标不可信;默认断网是 AppContainer 基线。
-- **防御机制**:NetworkPolicy 域名白名单(9 个包管理器镜像 + 4 个 AI API)+ CommandNetworkGuard(electron/agent/tools/CommandNetworkGuard.ts,把命令的隐式域名逐个过 NetworkPolicy);AppContainer 默认断网、人工确认后单次运行才添加网络能力;网络归因可审计;IM 出站通道受配置控制;web_fetch 协议白名单(仅 http/https,拒绝 file:/ftp:/data:)+ 2MB 响应上限 + 20s 超时 + confirm 门控 + 不可信内容包装;web_search 联网开关即授权面(关闭时不进 tools schema)。
-- **测试证据**:tests/unit/NetworkPolicy.test.ts、tests/unit/network-attribution.test.ts、tests/unit/sandbox-proxy.test.ts、tests/unit/sandbox-three-layers.test.ts(CommandNetworkGuard 同源)、tests/integration/windows-appcontainer-network.test.ts、tests/e2e/network-failure.spec.ts。
+- **防御机制**:NetworkPolicy 域名白名单(9 个包管理器镜像 + 4 个 AI API)+ CommandNetworkGuard(electron/agent/tools/CommandNetworkGuard.ts,把命令的隐式域名逐个过 NetworkPolicy);AppContainer 默认断网、人工确认后单次运行才添加网络能力;网络归因可审计;IM 出站通道受配置控制;web_fetch 协议白名单(仅 http/https,拒绝 file:/ftp:/data:)+ 2MB 响应上限 + 20s 超时 + confirm 门控 + 不可信内容包装(inc-149:包装嵌入内容定界符中和,缺口总账 #20);web_search 联网开关即授权面(关闭时不进 tools schema)。
+- **测试证据**:tests/unit/NetworkPolicy.test.ts、tests/unit/network-attribution.test.ts、tests/unit/sandbox-proxy.test.ts、tests/unit/sandbox-three-layers.test.ts(CommandNetworkGuard 同源)、tests/integration/windows-appcontainer-network.test.ts、tests/e2e/network-failure.spec.ts、tests/unit/untrusted-wrapper-adversarial.test.ts(inc-149 web_fetch/web_search 包装对抗)。
 - **缺口**:agent 网络工具不走命令域名白名单,web_fetch 无主机级技术边界(回环/链路本地/内网可达,且 redirect:'follow' 允许 302 跳内网)——本次盘点新发现,见缺口总账 #4;非 Windows 等价约束(#5)。
 ## 表面 12:连接器面
 
@@ -192,7 +192,7 @@
 | # | 缺口/观察 | 所属表面 | 状态 | 公测影响 |
 | --- | --- | --- | --- | --- |
 | 1 | 独立安全评审/攻防审查未做(命令注入、路径逃逸、证书、凭据、MCP 权限边界、进程逃逸、真实隔离的全量复核) | 全部 | 开放 | 公测门禁(P0-6),不可由定向回归绿灯替代 |
-| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路);inc-147 进展:MCP 工具名碰撞/影子化矩阵已建并在入口收口(tests/unit/mcp-tool-name-policy.test.ts 16 例 + server 名策略门);inc-148 进展:命令执行面对抗矩阵已建(决策层归一化/大小写/guard 优先级/默认拒 + ToolGate 投影 + exec backstop,tests/unit/command-decide-adversarial.test.ts 20 例) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
+| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路);inc-147 进展:MCP 工具名碰撞/影子化矩阵已建并在入口收口(tests/unit/mcp-tool-name-policy.test.ts 16 例 + server 名策略门);inc-148 进展:命令执行面对抗矩阵已建(决策层归一化/大小写/guard 优先级/默认拒 + ToolGate 投影 + exec backstop,tests/unit/command-decide-adversarial.test.ts 20 例);inc-149 进展:工具结果不可信包装定界符伪造对抗矩阵已建(四工具嵌入点 + 共享守卫 electron/agent/tools/untrustedContent.ts,tests/unit/untrusted-wrapper-adversarial.test.ts 7 例,总账 #20) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
 | 3 | 公开暴露环境不可用:公网 IM 部署、厂商回调验收、TLS 依赖用户侧 | 7/8 | 开放 | IM 与远程维度不可宣称完整双向远程 |
 | 4 | web_fetch 主机级技术边界缺失(本次盘点新发现):回环/链路本地/内网地址可达,且 fetch redirect:'follow' 允许公网 URL 302 跳内网(SSRF 纵深缺口);现有防御 = 协议白名单 + 逐次人工 confirm + 2MB/20s 上限 + 不可信内容包装;硬阻断会误伤合法本地开发抓取,处置(逐跳校验/内网段阻断/显式配置放行)属产品决策 | 1/11 | 开放 | 建议公测前关闭或给出显式配置与文档;待决策 |
 | 5 | 非 Windows 等价约束(AppContainer/Job Object 为 Windows 专属) | 3/4/11 | 开放 | 跨平台部署维度(P2) |
@@ -210,6 +210,7 @@
 | 17 | 观察:FORBIDDEN_PATH 扫描仅覆盖已知路径参数名(file_path/path/filePath/target/dest/destination/command/args);MCP/插件工具可声明任意 schema 参数名,其中敏感串不命中扫描;第三方工具的真实边界是 confirm 门与 server 侧沙箱,全值扫描有误报风险(issue 正文等含 .ssh 字样) | 1/4/5 | 观察 | 口径澄清,非阻塞;如需收紧须评估误报 |
 | 18 | 观察:SECRETS_GUARD_PATTERNS 为精选清单而非全量凭据库枚举,inc-148 已补六类经典凭据库(.netrc/.npmrc/.pypirc/.git-credentials/.docker/.kube,与 FORBIDDEN_PATH_PATTERNS 同批);仍未覆盖 .git/config 可能内嵌凭据 URL 的存储(平台自身 Git PAT 走 safeStorage 加密,不入 config)与 base64/重打包等存储层绕过,根治属沙箱/文件系统隔离维度(P2) | 1/3 | 观察 | 口径澄清,非阻塞 |
 | 19 | 观察:normalizeCommand 按 basename 归一存在预置木马残留面(C:\evil\cat.exe 归一为 cat 可过 AUTO 判定);execCommand 入口 metachar 检查对反斜杠形态命令另有一道拒绝(该形态到不了执行),且预置可执行文件已意味据点在手,AppContainer 限界损害 | 3 | 观察 | 口径澄清,非阻塞 |
+| 20 | 观察→已收口:包装定界符伪造面——web_search/web_fetch/browser/screen 四工具把外部内容原样嵌入「不可信内容」标记块,攻击者可写内容可携带包装器自身的 <<<end_xxx>>> 闭合标记伪造块边界,使注入文字出现在不可信包装之外;inc-149 已收口:新增共享嵌入守卫 electron/agent/tools/untrustedContent.ts(neutralizeUntrustedDelimiters 把 ASCII <<< / >>> 三连中和为全角,oneLineUntrustedField 单行化标记行字段)并接线四工具嵌入点(含 web_fetch GitHub raw 附加内容);对抗矩阵 tests/unit/untrusted-wrapper-adversarial.test.ts 7 例(正常内容不误伤);诚实残余:近形标记与语义级诱导仍依赖提示层防御,系统提示词目前未对包装语义做额外强化(候选强化项),全链路提示注入防御属 #2 | 1/9/11 | 已收口(定界符形态) | 语义级注入属 #2 |
 
 ## 维护纪律
 
