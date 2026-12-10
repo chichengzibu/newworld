@@ -11,11 +11,12 @@ import { useVoiceStore } from '../../../src/stores/voice'
 
 const report = vi.fn(async () => ({ success: true }))
 
-function stubApi(voiceApi: Record<string, unknown> = {}): void {
+/** inc-163: stub 形态对齐 preload 真实投影——nova 顶层 getSettings/setSettings。 */
+function stubApi(novaApi: Record<string, unknown> = {}): void {
   vi.stubGlobal('window', {
     electronAPI: {
       errors: { report },
-      nova: { voice: voiceApi },
+      nova: novaApi,
     },
   })
 }
