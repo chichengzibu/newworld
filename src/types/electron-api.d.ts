@@ -8,7 +8,7 @@
  *   - 新代码: 直接 window.electronAPI.models.list() 拿到完整类型
  *   - 旧代码: (window as any) 的写法仍可用, 迁移一个删一个
  *
- * 【同步纪律】preload.ts 改签名时同步本文件 —— 由 PR 模板"涉及 IPC 的改动"项提醒。
+ * 【同步纪律】preload.ts 改签名时同步本文件 —— 自动化守卫 tests/unit/preload-api-dts-guard.test.ts(单向子集:d.ts 命名空间的方法/属性名必须在 preload 导出中真实存在);PR 模板"涉及 IPC 的改动"项继续提醒。
  *   类型来源: electron/preload.ts(真源), 本文件是其渲染端投影。
  */
 
@@ -1469,7 +1469,7 @@ export interface NWElectronAPI {
     onNavigated: (cb: (info: { url: string; title: string }) => void) => () => void
   }
 
-  // ========== 渐进迁移兜底: 其余命名空间(skills/channel/gateway/nova/hermes/mcp/...) ==========
+  // ========== 渐进迁移兜底: 其余 11 个命名空间(permissions/execution/openclaw/agent/d5/channelConfig/llmConfig/webcontainer/nova/schedule/command) ==========
   // 未精确收编前保持 any-ish 调用可用; 收编一个就把签名挪进上面的接口。
   [key: string]: unknown
 }
