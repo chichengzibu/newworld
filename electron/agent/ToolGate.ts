@@ -226,6 +226,16 @@ const FORBIDDEN_PATH_PATTERNS: ReadonlyArray<RegExp> = [
   /\.pem$/i,
   /\.key$/i,
   /id_rsa/i,
+  // 【inc-148 对抗矩阵】经典凭据库 —— 与 SECRETS_GUARD_PATTERNS(constants.ts)同类的
+  // 本层投影:.netrc/.npmrc/.pypirc/.git-credentials 为文件形态,.docker/.kube 为目录
+  // 形态;段匹配,my.npmrc/.dockerignore 等近似名不误伤。工作区内的凭据库文件同样拦截
+  // (.env 既有先例:工作区内 .env 不因"在工作区内"洗白)。
+  /(^|[\\/])\.netrc([\\/]|$)/i,
+  /(^|[\\/])\.npmrc([\\/]|$)/i,
+  /(^|[\\/])\.pypirc([\\/]|$)/i,
+  /(^|[\\/])\.git-credentials([\\/]|$)/i,
+  /(^|[\\/])\.docker([\\/]|$)/i,
+  /(^|[\\/])\.kube([\\/]|$)/i,
 ]
 
 /**

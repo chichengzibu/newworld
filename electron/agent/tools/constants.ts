@@ -47,6 +47,16 @@ export const SECRETS_GUARD_PATTERNS: ReadonlyArray<string> = [
   'id_ed25519',
   '.aws',                          // /home/user/.aws/credentials
   '.gnupg',                        // GPG 密钥目录
+  // 【inc-148 对抗矩阵】经典凭据库 —— 与 .ssh/.aws 同类:token/口令的明文或 base64
+  // 直读存储,命令层必须硬拒(段相等匹配,my.npmrc/.dockerignore 等近似名不误伤)。
+  // 数据表追加机制(裁决 #2b)正为此类扩展设计:只改数据,不改 decideCommand。
+  // .docker/.kube 与 IsolationHardening.SENSITIVE_DIRS 的既有敏感目录分类对齐。
+  '.netrc',                        // ~/.netrc: FTP/HTTP basic auth 凭据(curl/wget 也会读)
+  '.npmrc',                        // ~/.npmrc: npm registry token(常为明文 //host/:_authToken=)
+  '.pypirc',                       // ~/.pypirc: PyPI 上传 token
+  '.git-credentials',              // ~/.git-credentials: git credential.helper store 明文
+  '.docker',                       // ~/.docker/config.json: docker registry auth(常为 base64 明文)
+  '.kube',                         // ~/.kube/config: k8s 集群凭据(证书/token)
 ]
 
 /**

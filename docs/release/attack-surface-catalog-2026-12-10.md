@@ -17,7 +17,7 @@
 
 - **入口点**:LlmAgentBrain 把 `BUILTIN_TOOLS`(electron/agent/tools/index.ts,38 项)注入模型 tools schema;MCP 工具经 McpToolAdapter 进入同一工具环;技能与插件提供动态工具面。
 - **信任边界**:模型输出不可信;每次工具调用都是潜在副作用入口;工具参数(路径/命令/URL)全部是不可信输入。
-- **防御机制**:ToolGate.check 五段判定(electron/agent/ToolGate.ts)——① 工具 deny 标记;①bis RBAC 能力检查(electron/agent/ToolRbac.ts,用户权限模板真正生效处,判定回调异常 fail-safe 拒绝);② 权限档位(metadata 声明 requiresPermission:true → confirm;否则查 DEFAULT_PERMISSIONS,查不到落兜底 confirm——陌生工具默认保守,「内置工具档位与声明一致」用例盯着新增只读工具漏登记);③ 敏感路径硬禁区(FORBIDDEN_PATH_PATTERNS:`.ssh`/`.aws`/`.gnupg`/`System32`/`.env`/`.pem`/`.key`/`id_rsa`;extractPaths 扁平化全部字符串值,含 Bash 的 command/args 数组,堵住「路径藏 args 数组」的真实绕过);③bis 工作区边界(ALWAYS_PATH_CHECKED=Bash/Edit/Write/Read 即使 auto 档也必查;越界 → 升级人工确认而非硬拒;判定器异常 fail-safe 拒绝)。Bash 不被 ToolGate 重复拦截(DELEGATED_PERMISSION),命令级分档委派 commandDecide v3(见表面 3)。confirm 档工具在 headless/定时任务/IM 入站上下文一律拒绝(无确认桥)。动态面(MCP/技能/插件)不静态可枚举,但工具调用同过 ToolGate+RBAC;子代理与内置工具同源 BUILTIN_TOOLS,工具面零提权。
+- **防御机制**:ToolGate.check 五段判定(electron/agent/ToolGate.ts)——① 工具 deny 标记;①bis RBAC 能力检查(electron/agent/ToolRbac.ts,用户权限模板真正生效处,判定回调异常 fail-safe 拒绝);② 权限档位(metadata 声明 requiresPermission:true → confirm;否则查 DEFAULT_PERMISSIONS,查不到落兜底 confirm——陌生工具默认保守,「内置工具档位与声明一致」用例盯着新增只读工具漏登记);③ 敏感路径硬禁区(FORBIDDEN_PATH_PATTERNS:`.ssh`/`.aws`/`.gnupg`/`System32`/`.env`/`.pem`/`.key`/`id_rsa`;inc-148 追加经典凭据库 `.netrc`/`.npmrc`/`.pypirc`/`.git-credentials`/`.docker`/`.kube`(段边界匹配,近似名 my.npmrc/.dockerignore 不误伤,工作区内凭据库不洗白,.env 先例同语义);extractPaths 扁平化全部字符串值,含 Bash 的 command/args 数组,堵住「路径藏 args 数组」的真实绕过);③bis 工作区边界(ALWAYS_PATH_CHECKED=Bash/Edit/Write/Read 即使 auto 档也必查;越界 → 升级人工确认而非硬拒;判定器异常 fail-safe 拒绝)。Bash 不被 ToolGate 重复拦截(DELEGATED_PERMISSION),命令级分档委派 commandDecide v3(见表面 3)。confirm 档工具在 headless/定时任务/IM 入站上下文一律拒绝(无确认桥)。动态面(MCP/技能/插件)不静态可枚举,但工具调用同过 ToolGate+RBAC;子代理与内置工具同源 BUILTIN_TOOLS,工具面零提权。
 - **测试证据**:tests/unit/ToolGate.test.ts、tests/unit/tool-rbac.test.ts、tests/unit/approval-gate.test.ts、tests/unit/spawn-independence.test.ts、tests/e2e/p0-security-injection.spec.ts、tests/e2e/p0-security-permission.spec.ts。
 
 ### 工具面清单(与 BUILTIN_TOOLS 1:1,守卫钉住)
@@ -81,9 +81,9 @@
 
 - **入口点**:Bash 工具;OpenClawGateway.runCommand(IPC `openclaw:execute` 的 run_command 操作);定时任务/IM 入站的 headless 命令路径。
 - **信任边界**:模型与远程给出的命令及参数不可信;shell 解析是经典注入面。
-- **防御机制**:commandDecide v3 单点强制(electron/agent/tools/constants.ts + electron/agent/tools/commandDecide.ts),裁决顺序 = SECRETS_GUARD_PATTERNS(密钥 guard 最优先)→ FIND_DENY_FLAGS(find 封禁)→ COMMAND_AUTO_ALLOWLIST(13 项只读/无网/无副作用)→ COMMAND_CONFIRM_LIST(20 项 = shell 7 + 网络 2 + 运行时/包管 9 + env 1 + git 1)→ 其余一律 deny(fail-closed,未知命令拒绝,CONFIRM 仅 ui 上下文放行弹窗、其余上下文一律拒);shell 强制 false(execFile 数组传参,不经 shell 解析);args 不允许 null byte;cwd 必须在 sandbox/workspace 下;ToolGate DELEGATED_PERMISSION={'Bash'} 不重复拦截(保住 commandDecide 审计链与 contextKind 贯穿验证);Windows 命令默认进 AppContainer(工作区 ACL、默认断网)+ Job Object(聚合内存 4096MB/64 进程/关闭句柄终止整树);npm/npx/corepack 无 shell 解析;.cmd 兼容经 windows-command-resolver。
-- **测试证据**:tests/unit/command-decide.test.ts、tests/unit/windows-command-resolver.test.ts、tests/unit/sandbox-approval.test.ts、tests/unit/sandbox-three-layers.test.ts、tests/integration/windows-appcontainer-command-compat.test.ts、tests/integration/windows-appcontainer-network.test.ts、tests/e2e/p0-security-injection.spec.ts(shell 注入 3 例:`echo safe; cat /etc/passwd` 被拒,断言只钉 errorCode)、tests/e2e/p0-security-permission.spec.ts。
-- **缺口**:非 Windows 等价约束开放(#5);宿主 Git for Windows 最新稳定版仍失败(边界已如实记录);hostless 上下文依赖 ToolGate confirm 拒绝兜底,命令级审计链完整性待独立评审复核(#1)。
+- **防御机制**:commandDecide v3 单点强制(electron/agent/tools/constants.ts + electron/agent/tools/commandDecide.ts),裁决顺序 = SECRETS_GUARD_PATTERNS(密钥 guard 最优先)→ FIND_DENY_FLAGS(find 封禁)→ COMMAND_AUTO_ALLOWLIST(13 项只读/无网/无副作用)→ COMMAND_CONFIRM_LIST(20 项 = shell 7 + 网络 2 + 运行时/包管 9 + env 1 + git 1)→ 其余一律 deny(fail-closed,未知命令拒绝,CONFIRM 仅 ui 上下文放行弹窗、其余上下文一律拒);shell 强制 false(execFile 数组传参,不经 shell 解析);args 不允许 null byte;cwd 必须在 sandbox/workspace 下;ToolGate DELEGATED_PERMISSION={'Bash'} 不重复拦截(保住 commandDecide 审计链与 contextKind 贯穿验证);Windows 命令默认进 AppContainer(工作区 ACL、默认断网)+ Job Object(聚合内存 4096MB/64 进程/关闭句柄终止整树);npm/npx/corepack 无 shell 解析;.cmd 兼容经 windows-command-resolver。inc-148 对抗矩阵扩展:SECRETS_GUARD_PATTERNS 与 ToolGate FORBIDDEN_PATH_PATTERNS 同批追加 .netrc/.npmrc/.pypirc/.git-credentials/.docker/.kube 六类经典凭据库(命令层与工具路径层同语义硬拒);对抗面如实钉住:大小写/混合分隔符戏法仍命中、归一化怪形态(双后缀/null 命令/空命令/全角/零宽)一律 fail-closed 拒、名单外命令默认拒、secrets guard 先于 confirm(外渗尝试在审批前即拒)、execCommand 入口 metachar 检查拒反斜杠形态命令(Windows 路径形态命令到不了执行,决策层 basename 归一只影响名单判定)。
+- **测试证据**:tests/unit/command-decide.test.ts、tests/unit/windows-command-resolver.test.ts、tests/unit/sandbox-approval.test.ts、tests/unit/sandbox-three-layers.test.ts、tests/integration/windows-appcontainer-command-compat.test.ts、tests/integration/windows-appcontainer-network.test.ts、tests/e2e/p0-security-injection.spec.ts(shell 注入 3 例:`echo safe; cat /etc/passwd` 被拒,断言只钉 errorCode)、tests/e2e/p0-security-permission.spec.ts、tests/unit/command-decide-adversarial.test.ts(inc-148 对抗矩阵 20 例:归一化/大小写 fail-closed、凭据库 guard 扩展、默认拒绝矩阵、ToolGate FORBIDDEN 投影、参数形态强转/null byte)。
+- **缺口**:非 Windows 等价约束开放(#5);宿主 Git for Windows 最新稳定版仍失败(边界已如实记录);hostless 上下文依赖 ToolGate confirm 拒绝兜底,命令级审计链完整性待独立评审复核(#1);inc-148 两条新观察入账(#18 guard 精选清单未覆盖 .git/config 凭据 URL 与存储层绕过、#19 basename 归一的预置木马残留面——exec 层 metachar 另拒反斜杠形态)。
 
 ## 表面 4:MCP 面
 
@@ -192,7 +192,7 @@
 | # | 缺口/观察 | 所属表面 | 状态 | 公测影响 |
 | --- | --- | --- | --- | --- |
 | 1 | 独立安全评审/攻防审查未做(命令注入、路径逃逸、证书、凭据、MCP 权限边界、进程逃逸、真实隔离的全量复核) | 全部 | 开放 | 公测门禁(P0-6),不可由定向回归绿灯替代 |
-| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路);inc-147 进展:MCP 工具名碰撞/影子化矩阵已建并在入口收口(tests/unit/mcp-tool-name-policy.test.ts 16 例 + server 名策略门) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
+| 2 | 完整攻击集系统化未建:本目录是地基,按表面构建对抗用例矩阵仍开放(含工具结果提示注入全链路);inc-147 进展:MCP 工具名碰撞/影子化矩阵已建并在入口收口(tests/unit/mcp-tool-name-policy.test.ts 16 例 + server 名策略门);inc-148 进展:命令执行面对抗矩阵已建(决策层归一化/大小写/guard 优先级/默认拒 + ToolGate 投影 + exec backstop,tests/unit/command-decide-adversarial.test.ts 20 例) | 全部 | 开放 | 公测门禁「执行安全」未过的主因 |
 | 3 | 公开暴露环境不可用:公网 IM 部署、厂商回调验收、TLS 依赖用户侧 | 7/8 | 开放 | IM 与远程维度不可宣称完整双向远程 |
 | 4 | web_fetch 主机级技术边界缺失(本次盘点新发现):回环/链路本地/内网地址可达,且 fetch redirect:'follow' 允许公网 URL 302 跳内网(SSRF 纵深缺口);现有防御 = 协议白名单 + 逐次人工 confirm + 2MB/20s 上限 + 不可信内容包装;硬阻断会误伤合法本地开发抓取,处置(逐跳校验/内网段阻断/显式配置放行)属产品决策 | 1/11 | 开放 | 建议公测前关闭或给出显式配置与文档;待决策 |
 | 5 | 非 Windows 等价约束(AppContainer/Job Object 为 Windows 专属) | 3/4/11 | 开放 | 跨平台部署维度(P2) |
@@ -208,6 +208,8 @@
 | 15 | RBAC 能力集未覆盖第三方工具:MCP/插件 qualified name 不在 TOOL_CAPABILITIES → rbacCheck 返 null 交回档位判定,safe/标准权限集不在能力级硬拒第三方工具,仅逐次人工 confirm(headless 拒绝);受限角色下是否硬拒属产品决策(web_search 不入 RBAC 为有意先例) | 1/4/5 | 开放 | 待决策 |
 | 16 | MCP notifications/tools/list_changed 被忽略(McpManager.handleServerNotification 仅处理 progress/resources):server 运行期工具集变化后 agent 工具表不更新,新鲜度依赖重启 server;候选修复:接线通知→全量重同步(含移除过期工具) | 4 | 开放 | 工具集新鲜度与最小权限 |
 | 17 | 观察:FORBIDDEN_PATH 扫描仅覆盖已知路径参数名(file_path/path/filePath/target/dest/destination/command/args);MCP/插件工具可声明任意 schema 参数名,其中敏感串不命中扫描;第三方工具的真实边界是 confirm 门与 server 侧沙箱,全值扫描有误报风险(issue 正文等含 .ssh 字样) | 1/4/5 | 观察 | 口径澄清,非阻塞;如需收紧须评估误报 |
+| 18 | 观察:SECRETS_GUARD_PATTERNS 为精选清单而非全量凭据库枚举,inc-148 已补六类经典凭据库(.netrc/.npmrc/.pypirc/.git-credentials/.docker/.kube,与 FORBIDDEN_PATH_PATTERNS 同批);仍未覆盖 .git/config 可能内嵌凭据 URL 的存储(平台自身 Git PAT 走 safeStorage 加密,不入 config)与 base64/重打包等存储层绕过,根治属沙箱/文件系统隔离维度(P2) | 1/3 | 观察 | 口径澄清,非阻塞 |
+| 19 | 观察:normalizeCommand 按 basename 归一存在预置木马残留面(C:\evil\cat.exe 归一为 cat 可过 AUTO 判定);execCommand 入口 metachar 检查对反斜杠形态命令另有一道拒绝(该形态到不了执行),且预置可执行文件已意味据点在手,AppContainer 限界损害 | 3 | 观察 | 口径澄清,非阻塞 |
 
 ## 维护纪律
 
