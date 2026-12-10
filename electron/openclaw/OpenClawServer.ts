@@ -387,7 +387,7 @@ export class OpenClawServer {
           success: false,
           error: authErr.message,
           errorCode: 'UNAUTHORIZED',
-          guidance: '请在请求头加 Authorization: Bearer <token>(token 在 userData/openclaw-token.json)',
+          guidance: '请在请求头加 Authorization: Bearer <token>(token 可在应用设置「基础设置→网关访问令牌」查看;token 文件在系统加密存储下为密文,直接读取无效)',
           timestamp: Date.now()
         });
         return;

@@ -207,6 +207,42 @@
                   @click="handleEdgeHideChange(!edgeHide)"
                 />
               </div>
+
+              <!-- inc-168: 网关访问令牌 —— 外部工具经本机网关(OpenClaw HTTP)接入时的鉴权凭据。
+                   gateway:auth-token IPC 面此前齐备但产品端零消费,401 guidance 又指向磁盘
+                   密文文件,外部集成方无从取得令牌;此处给一条诚实可达路径(默认掩码/显式显示/显式复制)。 -->
+              <div class="setting-row setting-row--column gateway-token-row">
+                <div class="setting-row-head">
+                  <div>
+                    <div class="setting-label">{{ t('settings.gatewayTokenLabel') }}</div>
+                    <div class="setting-desc">{{ t('settings.gatewayTokenDesc') }}</div>
+                  </div>
+                  <div v-if="gatewayTokenStatus === 'ready'" class="gateway-token-actions">
+                    <button
+                      type="button"
+                      class="btn-secondary"
+                      :aria-pressed="gatewayTokenRevealed"
+                      @click="toggleGatewayTokenReveal"
+                    >
+                      {{ gatewayTokenRevealed ? t('settings.gatewayTokenHide') : t('settings.gatewayTokenShow') }}
+                    </button>
+                    <button type="button" class="btn-secondary" @click="handleCopyGatewayToken">
+                      {{ gatewayTokenCopied ? t('settings.gatewayTokenCopied') : t('settings.gatewayTokenCopy') }}
+                    </button>
+                  </div>
+                </div>
+                <div v-if="gatewayTokenStatus === 'ready'" class="gateway-token-value">
+                  <code>{{ gatewayTokenRevealed ? gatewayTokenValue : gatewayTokenMasked }}</code>
+                </div>
+                <div v-else-if="gatewayTokenStatus === 'disabled'" class="setting-desc">
+                  {{ t('settings.gatewayTokenDisabled') }}
+                </div>
+                <div v-else-if="gatewayTokenStatus === 'error'" class="setting-desc gateway-token-error">
+                  {{ gatewayTokenErrorMessage || t('settings.gatewayTokenLoadFailed') }}
+                </div>
+                <div v-else class="setting-desc">{{ t('settings.gatewayTokenLoading') }}</div>
+                <div class="gateway-token-note">{{ t('settings.gatewayTokenSecurityNote') }}</div>
+              </div>
             </section>
 
             <!-- M4.9 Codex 式双闸门：沙箱档位 + 自动审查 -->
@@ -1126,6 +1162,7 @@ import { useCoreMemory } from '@/composables/useCoreMemory';
 import { useCostBudgetPanel } from '@/composables/useCostBudgetPanel';
 import { useAppearanceSettings } from '@/composables/useAppearanceSettings';
 import { useWindowModeSettings } from '@/composables/useWindowModeSettings';
+import { useGatewayToken } from '@/composables/useGatewayToken';
 import { useSettingsNavigation } from '@/composables/useSettingsNavigation';
 
 const { t } = useI18n();
@@ -1183,6 +1220,19 @@ const {
   handleAlwaysOnTopChange,
   handleEdgeHideChange,
 } = useWindowModeSettings({ t });
+// 网关访问令牌簇(useGatewayToken):inc-168 —— gateway:auth-token IPC 面此前齐备但
+// 产品端零消费,外部集成方无从取得令牌(401 guidance 指向磁盘密文文件亦误导)
+const {
+  token: gatewayTokenValue,
+  status: gatewayTokenStatus,
+  errorMessage: gatewayTokenErrorMessage,
+  revealed: gatewayTokenRevealed,
+  copied: gatewayTokenCopied,
+  maskedValue: gatewayTokenMasked,
+  loadGatewayToken,
+  toggleReveal: toggleGatewayTokenReveal,
+  copyGatewayToken: handleCopyGatewayToken,
+} = useGatewayToken({ t });
 const showFeedbackModal = ref(false);
 
 // v4.4: setting-row 列表用
@@ -1335,6 +1385,7 @@ const {
 onMounted(async () => {
   loadShortcutConfig();
   void loadWindowMode();
+  void loadGatewayToken();
   hermesMemoryStore.fetchMemories();
   loadEmbeddingConfig();
   void loadApprovalConfig();

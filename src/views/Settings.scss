@@ -321,6 +321,41 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+/* inc-168: 网关访问令牌行(setting-row--column 布局:head + 令牌值 + 安全说明) */
+.gateway-token-row {
+  .gateway-token-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
+
+  .gateway-token-value {
+    code {
+      display: inline-block;
+      max-width: 100%;
+      padding: 4px 8px;
+      font-family: var(--font-family-mono, monospace);
+      font-size: var(--font-size-caption-1);
+      color: var(--fg-secondary);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-base);
+      border-radius: var(--radius-sm);
+      word-break: break-all;
+    }
+  }
+
+  .gateway-token-error {
+    color: var(--danger, #c25d5d);
+  }
+
+  .gateway-token-note {
+    font-size: var(--font-size-caption-1);
+    color: var(--fg-tertiary);
+    border-left: 2px solid var(--border-base);
+    padding-left: var(--space-3);
+  }
+}
 
 /* v4.4 重做: 自定义 toggle 36×20 */
 .toggle {
