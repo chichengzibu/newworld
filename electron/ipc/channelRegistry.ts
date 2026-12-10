@@ -1447,12 +1447,15 @@ type PermissionsSchemaKeysMatchChannelKeys = [keyof PermissionsChannelSchemas] e
 const permissionsSchemaKeysMatchChannelKeys: PermissionsSchemaKeysMatchChannelKeys = true
 void permissionsSchemaKeysMatchChannelKeys
 
-/** app 域通道清单:应用版本、运行时信息与启动/更新恢复动作 */
+/** app 域通道清单:应用版本、运行时信息、启动/更新恢复动作与开机自启(inc-169) */
 export const appChannels = {
   version: 'app:version',
   runtimeInfo: 'app:runtime-info',
   recoveryRestartNormal: 'app:recovery:restart-normal',
   recoveryRollbackUpdate: 'app:recovery:rollback-update',
+  // inc-169: 设置页「开机自启」开关接线(OS 登录项为真源;此前为纯装饰开关,零消费者)
+  isAutoLaunch: 'app:isAutoLaunch',
+  setAutoLaunch: 'app:setAutoLaunch',
 } as const
 
 export type AppChannelKey = keyof typeof appChannels
@@ -1499,6 +1502,16 @@ export interface AppChannelSchemas {
   recoveryRollbackUpdate: {
     request: never
     response: { targetVersion: string }
+  }
+  // inc-169: 开机自启——isAutoLaunch 信封 data 为 OS 真实状态布尔;
+  // setAutoLaunch 动作信封 { success, error? }(无 data 载荷,同 window 域 set* 口径)
+  isAutoLaunch: {
+    request: never
+    response: boolean
+  }
+  setAutoLaunch: {
+    request: boolean
+    response: void
   }
 }
 

@@ -147,8 +147,9 @@
                 <div class="message-content">
                   <!-- P1-4: thinking 可视化改用 ThinkingBlock (替代原 inline 实现) -->
                   <!-- 【P2】reasoningTokens 来自 provider 真实 usage,未回传时组件不显示计数 -->
+                  <!-- inc-169: 设置页「显示思维链」开关为渲染门(appStore.showThinking,持久化共享) -->
                   <ThinkingBlock
-                    v-if="row.message.thinking"
+                    v-if="row.message.thinking && appStore.showThinking"
                     :reasoning="row.message.thinking"
                     :streaming="row.message.status === 'streaming'"
                     :reasoning-tokens="row.message.thinkingTokens"
@@ -542,6 +543,7 @@ import { useExecutionModeStore } from '@/stores/executionMode';
 import { useModelRouterStore } from '@/stores/modelRouter';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useGatewayStore } from '@/stores/gateway';
+import { useAppStore } from '@/stores/app';
 import { usePermissionsStore } from '@/stores/permissions';
 import { useOrbStore } from '@/stores/orb';
 import { ensureMarkdownLoaded, renderMarkdown } from '@/utils/markdownRenderer';
@@ -560,6 +562,7 @@ const executionModeStore = useExecutionModeStore();
 const modelRouterStore = useModelRouterStore();
 const hermesMemoryStore = useHermesMemoryStore();
 const gatewayStore = useGatewayStore();
+const appStore = useAppStore();
 const permissionsStore = usePermissionsStore();
 // NOVA #002: Orb 状态机 (M4 预留 listening/speaking; 本版 Chat 只驱动 thinking/idle)
 const orbStore = useOrbStore();

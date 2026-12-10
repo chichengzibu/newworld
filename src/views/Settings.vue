@@ -96,10 +96,10 @@
                 </div>
                 <button
                   class="toggle"
-                  :class="{ on: autostartEnabled }"
-                  :aria-pressed="autostartEnabled"
+                  :class="{ on: autostart }"
+                  :aria-pressed="autostart"
                   :aria-label="t('settings.autostartLabel')"
-                  @click="autostartEnabled = !autostartEnabled"
+                  @click="handleAutostartChange(!autostart)"
                 />
               </div>
 
@@ -110,10 +110,10 @@
                 </div>
                 <button
                   class="toggle"
-                  :class="{ on: showThinkingBlock }"
-                  :aria-pressed="showThinkingBlock"
+                  :class="{ on: showThinking }"
+                  :aria-pressed="showThinking"
                   :aria-label="t('settings.showThinkingLabel')"
-                  @click="showThinkingBlock = !showThinkingBlock"
+                  @click="handleShowThinkingChange(!showThinking)"
                 />
               </div>
 
@@ -1163,6 +1163,7 @@ import { useCostBudgetPanel } from '@/composables/useCostBudgetPanel';
 import { useAppearanceSettings } from '@/composables/useAppearanceSettings';
 import { useWindowModeSettings } from '@/composables/useWindowModeSettings';
 import { useGatewayToken } from '@/composables/useGatewayToken';
+import { useAutostartSettings } from '@/composables/useAutostartSettings';
 import { useSettingsNavigation } from '@/composables/useSettingsNavigation';
 
 const { t } = useI18n();
@@ -1208,8 +1209,10 @@ const {
   themeOptions,
   languageOptions,
   currentLocale,
+  showThinking,
   handleThemeChange,
   handleLanguageChange,
+  handleShowThinkingChange,
 } = useAppearanceSettings({ t });
 // 窗口模式簇(useWindowModeSettings):窗口置顶/贴边隐藏开关(inc-166:主进程设置+持久化+启动应用
 // 链路此前齐备,渲染端零调用点致窗口模式不可改)
@@ -1233,11 +1236,16 @@ const {
   toggleReveal: toggleGatewayTokenReveal,
   copyGatewayToken: handleCopyGatewayToken,
 } = useGatewayToken({ t });
+// 开机自启簇(useAutostartSettings):inc-169 —— 此前为纯装饰开关(局部 ref 翻转,无持久化无主进程消费);
+// 现接 app:isAutoLaunch/app:setAutoLaunch(OS 登录项为真源,非打包环境失败关闭)
+const {
+  autostart,
+  loadAutostart,
+  handleAutostartChange,
+} = useAutostartSettings({ t });
 const showFeedbackModal = ref(false);
 
 // v4.4: setting-row 列表用
-const autostartEnabled = ref<boolean>(false);
-const showThinkingBlock = ref<boolean>(true);
 const defaultModelId = ref<string>('');
 // 执行安全与审批簇(useSandboxApproval):沙箱档位/自动审查/工作目录/网络归因
 const {
@@ -1385,6 +1393,7 @@ const {
 onMounted(async () => {
   loadShortcutConfig();
   void loadWindowMode();
+  void loadAutostart();
   void loadGatewayToken();
   hermesMemoryStore.fetchMemories();
   loadEmbeddingConfig();

@@ -2,7 +2,8 @@
  * IPC 域：应用信息 + 通用配置读写
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
- * 承载 app:version / app:runtime-info / app:recovery:* 与 config:get / config:set / config:getAll。
+ * 承载 app:version / app:runtime-info / app:recovery:* / app:isAutoLaunch / app:setAutoLaunch
+ * 与 config:get / config:set / config:getAll。
  *
  * 【注意】config:* 是**通用键值**通道（不等于设置页的各个专用域）。
  * 设置页的 models / permissions 等另有专用 handler，
@@ -115,6 +116,34 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       } catch (error) {
         recovery?.enterSafeMode(error);
         ctx.log.error('app:recovery:rollback-update 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    // ========== 开机自启(inc-169: 设置页「开机自启」开关接线;OS 登录项为真源) ==========
+
+    ipcMain.handle(appChannels.isAutoLaunch, async () => {
+      try {
+        // getLoginItemSettings 读 OS 真实状态(非打包环境也如实只读)
+        const settings = app.getLoginItemSettings();
+        return { success: true, data: settings.openAtLogin === true };
+      } catch (error) {
+        ctx.log.error('app:isAutoLaunch 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle(appChannels.setAutoLaunch, async (_, enabled: boolean) => {
+      try {
+        // 非打包环境失败关闭:dev 下当前可执行文件是 electron 外壳,
+        // 注册它会在 OS 留下指向错误目标的启动项;打包应用才可注册正确路径
+        if (!app.isPackaged) {
+          return { success: false, error: '开机自启仅在打包后的应用中支持(开发环境不注册启动项)' };
+        }
+        app.setLoginItemSettings({ openAtLogin: enabled === true });
+        return { success: true };
+      } catch (error) {
+        ctx.log.error('app:setAutoLaunch 失败', error);
         return { success: false, error: String(error) };
       }
     });

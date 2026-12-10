@@ -46,6 +46,10 @@ export const app = {
     getRuntimeInfo: () => ipcRenderer.invoke(IpcChannels.APP_RUNTIME_INFO),
     restartNormal: () => ipcRenderer.invoke(IpcChannels.APP_RECOVERY_RESTART_NORMAL),
     rollbackUpdate: () => ipcRenderer.invoke(IpcChannels.APP_RECOVERY_ROLLBACK_UPDATE),
+    // inc-169: 设置页「开机自启」开关接线(此前为纯装饰开关,零消费者);
+    // OS 登录项为真源,非打包环境 setAutoLaunch 失败关闭(见 electron/ipc/app-config.ts)
+    isAutoLaunch: () => ipcRenderer.invoke(IpcChannels.APP_IS_AUTO_LAUNCH),
+    setAutoLaunch: (enabled: boolean) => ipcRenderer.invoke(IpcChannels.APP_SET_AUTO_LAUNCH, enabled),
 };
 
 // ========== 错误台账(渲染端错误上报, P0 工程规范可观测性) ==========

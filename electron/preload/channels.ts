@@ -166,6 +166,8 @@ export const IpcChannels = {
   APP_RUNTIME_INFO: 'app:runtime-info',
   APP_RECOVERY_RESTART_NORMAL: 'app:recovery:restart-normal',
   APP_RECOVERY_ROLLBACK_UPDATE: 'app:recovery:rollback-update',
+  APP_IS_AUTO_LAUNCH: 'app:isAutoLaunch',
+  APP_SET_AUTO_LAUNCH: 'app:setAutoLaunch',
 
   // 错误台账(渲染端 → 主进程, 见 electron/core/ErrorLedger.ts)
   ERROR_REPORT: 'error:report',

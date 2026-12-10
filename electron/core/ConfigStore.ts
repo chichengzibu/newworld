@@ -221,7 +221,10 @@ export class ConfigStore {
         theme: 'dark',
         language: 'zh-CN',
         startMinimized: false,
-        autoLaunch: false
+        // autoLaunch 仍为预留键无消费方——开机自启以 OS 登录项为真源(inc-169),不落 ConfigStore 避免双真源
+        autoLaunch: false,
+        // inc-169: 设置页「显示思维链」开关(ThinkingBlock 渲染门)
+        showThinking: true
       },
 
       // 窗口设置

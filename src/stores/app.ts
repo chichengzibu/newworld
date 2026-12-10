@@ -28,6 +28,9 @@ export const useAppStore = defineStore('app', () => {
   /** 主题模式(用户设置) */
   const themeMode = ref<ThemeMode>('system');
 
+  /** 显示思维链(inc-169):ThinkingBlock 渲染门;持久化于 config 'app.showThinking',与 Chat.vue 共享 */
+  const showThinking = ref<boolean>(true);
+
   /** 当前实际主题(从 mode + system 解析得出) */
   const currentTheme = computed<'light' | 'dark'>(() => {
     if (themeMode.value === 'system') {
@@ -110,6 +113,12 @@ export const useAppStore = defineStore('app', () => {
           }
         }
 
+        // 读取「显示思维链」设置(inc-169;仅接受布尔,缺失/坏形状保持默认 true)
+        const savedShowThinkingResult = await window.electronAPI.config.get('app.showThinking');
+        if (savedShowThinkingResult?.success && typeof savedShowThinkingResult.data === 'boolean') {
+          showThinking.value = savedShowThinkingResult.data;
+        }
+
         // 监听系统主题变化(仅当 mode = system 时生效)
         if (window.matchMedia) {
           const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -156,6 +165,30 @@ export const useAppStore = defineStore('app', () => {
       window.electronAPI.config.set('app.theme', mode).catch((err) => {
         console.error('保存主题配置失败:', err);
       });
+    }
+  }
+
+  /**
+   * 设置「显示思维链」(inc-169)
+   * 持久化成功才更新 ref(不乐观翻转);API 缺失/失败信封/异常均落账并返回 false,
+   * 由调用方显式提示(同 inc-166 窗口模式口径)
+   */
+  async function setShowThinking(value: boolean): Promise<boolean> {
+    if (!window.electronAPI) {
+      console.error('electronAPI 不可用,无法保存显示思维链设置');
+      return false;
+    }
+    try {
+      const res = await window.electronAPI.config.set('app.showThinking', value);
+      if (res?.success) {
+        showThinking.value = value;
+        return true;
+      }
+      console.error('保存显示思维链设置失败:', res?.error);
+      return false;
+    } catch (error) {
+      console.error('保存显示思维链设置失败:', error);
+      return false;
     }
   }
 
@@ -236,6 +269,7 @@ export const useAppStore = defineStore('app', () => {
     platform,
     themeMode,
     currentTheme,
+    showThinking,
     language,
     initialized,
     initStatus,
@@ -246,6 +280,7 @@ export const useAppStore = defineStore('app', () => {
     initialize,
     toggleTheme,
     setTheme,
+    setShowThinking,
     applyTheme,
     setLanguage,
     markFirstLaunchComplete,

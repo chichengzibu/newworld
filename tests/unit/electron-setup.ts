@@ -28,6 +28,10 @@ vi.mock('electron', () => {
       getVersion: vi.fn(() => '4.3.0'),
       getPlatform: vi.fn(() => 'linux'),
       getAppPath: vi.fn(() => '/tmp/newworld-test-app'),
+      // inc-169: app 域开机自启 handler 测试面(isPackaged 为可变属性,测试自改并在 beforeEach 复位)
+      isPackaged: false,
+      getLoginItemSettings: vi.fn(() => ({ openAtLogin: false })),
+      setLoginItemSettings: vi.fn(),
     },
     safeStorage,
     ipcMain: {

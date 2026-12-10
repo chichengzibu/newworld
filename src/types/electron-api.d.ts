@@ -990,6 +990,9 @@ export interface NWElectronAPI {
     getRuntimeInfo: () => Promise<IpcResponse<AppRuntimeInfo>>
     restartNormal: () => Promise<IpcResponse<boolean>>
     rollbackUpdate: () => Promise<IpcResponse<{ targetVersion: string }>>
+    /** inc-169: 设置页「开机自启」——isAutoLaunch 读 OS 真实状态;setAutoLaunch 动作信封(非打包环境失败关闭) */
+    isAutoLaunch: () => Promise<IpcResponse<boolean>>
+    setAutoLaunch: (enabled: boolean) => Promise<IpcResponse<void>>
   }
 
   // ========== IM 通道(v4.13: 收编入站状态，供 IM 管理页展示真实连通性) ==========
