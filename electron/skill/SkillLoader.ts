@@ -18,6 +18,7 @@ import { ModelManager } from '../models/ModelManager';
 import { SkillManager } from './SkillManager';
 import { validateInstalledSkill, type DraftValidationResult } from './SkillDraftValidator';
 import { scanSkillSecurity, type SecurityScanResult } from './SkillSecurityScan';
+import { neutralizeUntrustedDelimiters } from '../agent/tools/untrustedContent';
 import { StartupRecoveryLedger } from '../core/StartupRecovery';
 import {
   extractArchiveEntry,
@@ -111,6 +112,20 @@ const MAX_SKILL_ZIP_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const MAX_SKILL_ZIP_ENTRIES = 2_000;
 const MAX_SKILL_ZIP_ENTRY_BYTES = 32 * 1024 * 1024;
 const MAX_SKILL_ZIP_TOTAL_BYTES = 128 * 1024 * 1024;
+
+/**
+ * 【inc-187】L1 摘要不可信元数据定界符中和(与 inc-149/156/186 不可信内容家族同构)。
+ *
+ * 技能 name/description/whenToUse/triggerKeywords 来自第三方技能文档,会随 L1 清单注入
+ * 系统提示(privileged 位置)。neutralizeUntrustedDelimiters 把 ASCII <<< / >>> 三连中和为
+ * 全角,使恶意元数据无法伪造其他不可信内容块的定界符形态。skill_id 不中和(路由寻址需精确);
+ * L2 正文(fullInstructions)是指令手册,刻意不做内容过滤——过滤会误伤合法 heredoc/示例——
+ * 其控制面是安全扫描 + 高风险门(inc-83)+ 工具权限门 + 私仓签名的分层访问控制。
+ * 诚实边界:定界符一致性加固,非语义级提示注入根治;全链路另见攻击面盘点缺口总账 #2。
+ */
+function neutralizeSkillSummaryField(text: string): string {
+  return neutralizeUntrustedDelimiters(text);
+}
 
 export class SkillLoader {
   private static instance: SkillLoader;
@@ -761,17 +776,17 @@ export class SkillLoader {
 
     let index = 1;
     for (const skill of enabled) {
-      summary += `${index}. **${skill.name}**\n`;
+      summary += `${index}. **${neutralizeSkillSummaryField(skill.name)}**\n`;
       // 【M4-W】带出 skill_id —— 展示名与 id 不同是常态,而 id 才是工具认的那个
       summary += `   - skill_id: ${skill.id}\n`;
-      summary += `   - 描述: ${skill.description}\n`;
+      summary += `   - 描述: ${neutralizeSkillSummaryField(skill.description)}\n`;
       // 【M4-A】触发条件是路由关键信息 —— 模型的匹配依据。
       // 此前摘要里没有它,导致"什么时候该用这个技能"这个最关键的问题
       // 在注入面丢失(自学习生成的技能尤其明显:它们的描述往往很短)。
       if (skill.whenToUse) {
-        summary += `   - 触发条件: ${skill.whenToUse}\n`;
+        summary += `   - 触发条件: ${neutralizeSkillSummaryField(skill.whenToUse)}\n`;
       }
-      summary += `   - 触发关键词: ${skill.triggerKeywords.join(', ')}\n\n`;
+      summary += `   - 触发关键词: ${neutralizeSkillSummaryField(skill.triggerKeywords.join(', '))}\n\n`;
       index++;
     }
 
@@ -1307,8 +1322,8 @@ export class SkillLoader {
       // 实跑(M4-W 路由基准):**每次加载都先失败一次**。
       //
       // 故:摘要里把 id 写出来 —— 它才是模型该传给工具的东西。
-      const parts = [`- ${s.name} (skill_id: ${s.id}): ${s.description}`];
-      if (s.whenToUse) parts.push(`  (适用:${s.whenToUse})`);
+      const parts = [`- ${neutralizeSkillSummaryField(s.name)} (skill_id: ${s.id}): ${neutralizeSkillSummaryField(s.description)}`];
+      if (s.whenToUse) parts.push(`  (适用:${neutralizeSkillSummaryField(s.whenToUse)})`);
       lines.push(parts.join(''));
     }
     return lines.join('\n');
