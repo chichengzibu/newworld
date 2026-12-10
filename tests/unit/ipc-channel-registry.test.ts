@@ -1,6 +1,6 @@
 /**
  * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
- * 共 29 域,inc-131,P1-10)。
+ * 共 31 域,inc-132,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -9,12 +9,14 @@
  *
  * 【多域】domains 表是守卫的唯一登记处:后续域迁移进 registry 时
  * 追加一行,四组核对项自动生效,无需复制粘贴测试体。多前缀域
- * (如 demo)用 prefixes 字段登记全部 wire 前缀,核对按前缀逐一执行。
+ * (如 demo)用 prefixes 字段登记全部 wire 前缀,核对按前缀逐一执行;
+ * 交叠子域前缀(如 task: 前缀下的 task:log:* 归 task-log 域)用
+ * excludePrefixes 字段在双向核对收集 preload 通道集时排除。
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, llmConfigChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels, taskChannels, taskLogChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -239,6 +241,26 @@ const domains = [
     expectedCount: 4,
     src: readFileSync(join(root, 'electron/ipc/sandbox.ts'), 'utf8'),
   },
+  {
+    // task.ts 承载任务执行域;task:log:* 子域由 task-log.ts 承载,
+    // wire 前缀 task: 与 task:log: 交叠,双向核对用 excludePrefixes 排除后者
+    name: 'task',
+    mapName: 'taskChannels',
+    channels: taskChannels,
+    expectedCount: 7,
+    excludePrefixes: ['task:log'],
+    src: readFileSync(join(root, 'electron/ipc/task.ts'), 'utf8'),
+  },
+  {
+    // task-log:wire 前缀是 task:log:(域名的连字符与 wire 名的冒号不同形,
+    // 同 im-permission 之于 permission: 的先例),核对按 prefixes 登记的前缀执行
+    name: 'task-log',
+    mapName: 'taskLogChannels',
+    channels: taskLogChannels,
+    expectedCount: 8,
+    prefixes: ['task:log'],
+    src: readFileSync(join(root, 'electron/ipc/task-log.ts'), 'utf8'),
+  },
 ]
 
 describe('IPC channel registry(多域三方一致性)', () => {
@@ -282,6 +304,7 @@ describe('IPC channel registry(多域三方一致性)', () => {
         // 存在于 preload(防陈旧条目);事件通道是否入 registry 另行设计。
         const prefixes = domain.prefixes ?? [domain.name]
         const listedEvents = domain.eventChannels ?? []
+        const excludedPrefixes = domain.excludePrefixes ?? []
         const preloadChannels = new Set<string>()
         for (const p of prefixes) {
           const lineRe = new RegExp(`^\\s*[A-Z0-9_]+:\\s*'(${p}:[^']+)'`, 'gm')
@@ -290,6 +313,8 @@ describe('IPC channel registry(多域三方一致性)', () => {
           while ((m = lineRe.exec(preloadSrc)) !== null) {
             if (eventRe.test(m[1])) continue
             if (listedEvents.includes(m[1])) continue
+            // 交叠子域前缀排除:task:log:* 归 task-log 域,不计入 task 域通道集
+            if (excludedPrefixes.some((ep) => m[1].startsWith(`${ep}:`))) continue
             preloadChannels.add(m[1])
           }
         }

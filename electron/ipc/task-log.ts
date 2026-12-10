@@ -8,18 +8,21 @@
  * 合并会让改动日志格式时误触执行逻辑。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 taskLogChannels(inc-132),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { TaskLog } from '../task/TaskLog'
 import { TaskExecutor } from '../task/TaskExecutor'
 import type { TaskStep, StepType, TaskStatus, StepStatus } from '../task/TaskTypes'
+import { taskLogChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerTaskLogIpc(ctx: IpcContext): void {
     // ========== 任务日志 ==========
 
-    ipcMain.handle('task:log:get', (_, taskId: string) => {
+    ipcMain.handle(taskLogChannels.get, (_, taskId: string) => {
       try {
         const taskLog = TaskLog.getInstance();
         const entry = taskLog.getLog(taskId);
@@ -30,7 +33,7 @@ export function registerTaskLogIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:log:query', (_, query: any) => {
+    ipcMain.handle(taskLogChannels.query, (_, query: any) => {
       try {
         const taskLog = TaskLog.getInstance();
         const entries = taskLog.queryLogs(query);
@@ -41,7 +44,7 @@ export function registerTaskLogIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:log:delete', (_, taskId: string) => {
+    ipcMain.handle(taskLogChannels.delete, (_, taskId: string) => {
       try {
         const taskLog = TaskLog.getInstance();
         const deleted = taskLog.deleteLog(taskId);
@@ -52,7 +55,7 @@ export function registerTaskLogIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:log:deleteBatch', (_, taskIds: string[]) => {
+    ipcMain.handle(taskLogChannels.deleteBatch, (_, taskIds: string[]) => {
       try {
         const taskLog = TaskLog.getInstance();
         const count = taskLog.deleteLogs(taskIds);
@@ -63,7 +66,7 @@ export function registerTaskLogIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:log:export', (_, taskId: string, format: 'json' | 'txt') => {
+    ipcMain.handle(taskLogChannels.export, (_, taskId: string, format: 'json' | 'txt') => {
       try {
         const taskLog = TaskLog.getInstance();
         const content = taskLog.exportLog(taskId, { format, includeSteps: true });
@@ -74,7 +77,7 @@ export function registerTaskLogIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:log:stats', () => {
+    ipcMain.handle(taskLogChannels.stats, () => {
       try {
         const taskLog = TaskLog.getInstance();
         const stats = taskLog.getStatistics();
@@ -85,7 +88,7 @@ export function registerTaskLogIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:log:retry', async (_, taskId: string) => {
+    ipcMain.handle(taskLogChannels.retry, async (_, taskId: string) => {
       try {
         const taskLog = TaskLog.getInstance();
         const entry = taskLog.getLog(taskId);
@@ -119,7 +122,7 @@ export function registerTaskLogIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:log:cancel', (_, taskId: string) => {
+    ipcMain.handle(taskLogChannels.cancel, (_, taskId: string) => {
       try {
         const taskLog = TaskLog.getInstance();
         taskLog.cancelTask(taskId, '用户取消');

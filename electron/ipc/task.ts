@@ -11,17 +11,20 @@
  * 但它们分别属于 chat 域与执行模式域，不在本文件。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 taskChannels(inc-132),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { TaskExecutor } from '../task/TaskExecutor'
 import { ChatManager } from '../chat/ChatManager'
+import { taskChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerTaskIpc(ctx: IpcContext): void {
     // ========== 任务执行 ==========
 
-    ipcMain.handle('task:execute', async (_, task: any) => {
+    ipcMain.handle(taskChannels.execute, async (_, task: any) => {
       try {
         ctx.log.info('[IpcServer] 收到任务执行请求');
 
@@ -43,7 +46,7 @@ export function registerTaskIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:cancel', async (_, taskId: string) => {
+    ipcMain.handle(taskChannels.cancel, async (_, taskId: string) => {
       try {
         ctx.log.info(`[IpcServer] 收到任务取消请求: ${taskId}`);
         const taskExecutor = TaskExecutor.getInstance();
@@ -55,7 +58,7 @@ export function registerTaskIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:executeTool', async (_, request: any) => {
+    ipcMain.handle(taskChannels.executeTool, async (_, request: any) => {
       try {
         const taskExecutor = TaskExecutor.getInstance();
         const result = await (taskExecutor as any).executeToolCall(request);
@@ -66,7 +69,7 @@ export function registerTaskIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:toolsGet', () => {
+    ipcMain.handle(taskChannels.toolsGet, () => {
       try {
         const taskExecutor = TaskExecutor.getInstance();
         const tools = taskExecutor.getAvailableTools();
@@ -77,7 +80,7 @@ export function registerTaskIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:gatewayCheck', () => {
+    ipcMain.handle(taskChannels.gatewayCheck, () => {
       try {
         const taskExecutor = TaskExecutor.getInstance();
         const isRunning = taskExecutor.isGatewayRunning();
@@ -90,7 +93,7 @@ export function registerTaskIpc(ctx: IpcContext): void {
 
     // ========== Phase 2: 任务预览与确认 ==========
 
-    ipcMain.handle('task:trace', (_, data: any) => {
+    ipcMain.handle(taskChannels.trace, (_, data: any) => {
       try {
         ctx.log.info('[IpcServer] 任务追踪事件', data);
         return { success: true };
@@ -100,7 +103,7 @@ export function registerTaskIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('task:confirm-preview', async (_, taskId: string, confirmed: boolean, editedContent?: string) => {
+    ipcMain.handle(taskChannels.confirmPreview, async (_, taskId: string, confirmed: boolean, editedContent?: string) => {
       try {
         ctx.log.info('[IpcServer] 收到用户确认', { taskId, confirmed, hasEditedContent: !!editedContent });
         const chatManager = ChatManager.getInstance();

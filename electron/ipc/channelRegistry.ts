@@ -15,7 +15,8 @@
  *     models(10)/window(10)/file(9)/permissions(11)(后四者 inc-128),
  *     app(4)/config(3)/dialog(3)/backup(7)/demo(6)(inc-129),
  *     channel(7)/im-permission(5)(inc-130),
- *     sandbox(4)(inc-131);其余域按此模式继续增量迁移。
+ *     sandbox(4)(inc-131),
+ *     task(7)/task-log(8)(inc-132);其余域按此模式继续增量迁移。
  *   · 请求/响应 schema 是 **TS 编译期契约**(接口 + 穷尽断言),运行时
  *     校验仍留在各 handler 内(如 setConfig 的 fail-closed 校验);不在
  *     registry 层做运行时拦截,避免双份校验口径分叉。
@@ -59,6 +60,9 @@ import type { StoredMessage } from '../channel/IMMessageStore'
 import type { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import type { SandboxTier } from '../sandbox/ApprovalGate'
 import type { DEFAULT_LIMITS } from '../sandbox/ProcessLimiter'
+import type { Task, ToolCallRequest, ToolCallResult } from '../task/TaskTypes'
+import type { TaskExecutor } from '../task/TaskExecutor'
+import type { TaskLog, TaskLogEntry, TaskLogQuery } from '../task/TaskLog'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
 import type { PluginRecord } from '../plugin/PluginTypes'
@@ -1917,3 +1921,136 @@ type SandboxSchemaKeysMatchChannelKeys = [keyof SandboxChannelSchemas] extends [
   : false
 const sandboxSchemaKeysMatchChannelKeys: SandboxSchemaKeysMatchChannelKeys = true
 void sandboxSchemaKeysMatchChannelKeys
+
+/** task 域通道清单:任务执行(TaskExecutor 通路)7 个;task:log:* 子域由 task-log.ts 承载 */
+export const taskChannels = {
+  execute: 'task:execute',
+  cancel: 'task:cancel',
+  executeTool: 'task:executeTool',
+  toolsGet: 'task:toolsGet',
+  gatewayCheck: 'task:gatewayCheck',
+  trace: 'task:trace',
+  confirmPreview: 'task:confirm-preview',
+} as const
+
+export type TaskChannelKey = keyof typeof taskChannels
+
+/** task-log 域通道清单:任务日志(TaskLog 通路)8 个;wire 前缀 task:log: 与 task: 交叠,两域分别登记分别核对 */
+export const taskLogChannels = {
+  get: 'task:log:get',
+  query: 'task:log:query',
+  delete: 'task:log:delete',
+  deleteBatch: 'task:log:deleteBatch',
+  export: 'task:log:export',
+  stats: 'task:log:stats',
+  retry: 'task:log:retry',
+  cancel: 'task:log:cancel',
+} as const
+
+export type TaskLogChannelKey = keyof typeof taskLogChannels
+
+/**
+ * 领域层匿名内联返回类型:类方法经索引访问 + ReturnType(异步再 Awaited)
+ * 钉住单一真源(GoalRunner 的 LlmAgentBrain['run'] 先例)。
+ * TaskExecuteResultView 是 task:execute / task:log:retry 的 data;
+ * TaskToolList 是 task:toolsGet 的 data;TaskLogStatsView 是 task:log:stats 的 data。
+ */
+export type TaskExecuteResultView = Awaited<ReturnType<TaskExecutor['executeTask']>>
+export type TaskToolList = ReturnType<TaskExecutor['getAvailableTools']>
+export type TaskLogStatsView = ReturnType<TaskLog['getStatistics']>
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * 如实记录两个损坏死通道:executeTool 经 as any 委托 TaskExecutor.executeToolCall、
+ * confirmPreview 经 as any 委托 ChatManager.handleUserConfirmation —— 两方法在
+ * 对应领域类上均不存在(全库仅此两处调用点),运行期必抛 TypeError 被 catch 为
+ * success:false;渲染端亦无调用点(仅 preload api 声明与测试 mock),schema 按
+ * preload 声明的 wire 契约记录,真实可达返回形状不存在。
+ * execute 的 handler 对请求与响应做 JSON 安全序列化往返(undefined 字段丢失),
+ * source 由入口硬编码 'ui' 不经边界;trace 的 data 仅被日志记录,不消费字段。
+ */
+export interface TaskChannelSchemas {
+  execute: {
+    request: Task
+    response: TaskExecuteResultView
+  }
+  cancel: {
+    request: string
+    response: boolean
+  }
+  executeTool: {
+    request: ToolCallRequest
+    response: ToolCallResult
+  }
+  toolsGet: {
+    request: never
+    response: TaskToolList
+  }
+  gatewayCheck: {
+    request: never
+    response: boolean
+  }
+  trace: {
+    request: unknown
+    response: void
+  }
+  confirmPreview: {
+    request: [taskId: string, confirmed: boolean, editedContent?: string]
+    response: unknown
+  }
+}
+
+type TaskSchemaKeysMatchChannelKeys = [keyof TaskChannelSchemas] extends [TaskChannelKey]
+  ? ([TaskChannelKey] extends [keyof TaskChannelSchemas] ? true : false)
+  : false
+const taskSchemaKeysMatchChannelKeys: TaskSchemaKeysMatchChannelKeys = true
+void taskSchemaKeysMatchChannelKeys
+
+/**
+ * 请求/响应 schema,口径同既有域(响应 = data 载荷)。
+ * retry 从日志条目重建 Task(id 为 retry_<taskId>_<timestamp>、steps 由日志
+ * steps 映射、messageId 为空串)以 source 'ui' 执行;条目不存在返回
+ * success:false '任务不存在'(无 data)。export 的 includeSteps 在 handler 硬编码
+ * true、cancel 的 reason 在 handler 硬编码 '用户取消',均不经边界;cancel 响应
+ * 无 data(void)。
+ */
+export interface TaskLogChannelSchemas {
+  get: {
+    request: string
+    response: TaskLogEntry | null
+  }
+  query: {
+    request: TaskLogQuery
+    response: TaskLogEntry[]
+  }
+  delete: {
+    request: string
+    response: boolean
+  }
+  deleteBatch: {
+    request: string[]
+    response: number
+  }
+  export: {
+    request: [taskId: string, format: 'json' | 'txt']
+    response: string
+  }
+  stats: {
+    request: never
+    response: TaskLogStatsView
+  }
+  retry: {
+    request: string
+    response: TaskExecuteResultView
+  }
+  cancel: {
+    request: string
+    response: void
+  }
+}
+
+type TaskLogSchemaKeysMatchChannelKeys = [keyof TaskLogChannelSchemas] extends [TaskLogChannelKey]
+  ? ([TaskLogChannelKey] extends [keyof TaskLogChannelSchemas] ? true : false)
+  : false
+const taskLogSchemaKeysMatchChannelKeys: TaskLogSchemaKeysMatchChannelKeys = true
+void taskLogSchemaKeysMatchChannelKeys
