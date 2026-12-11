@@ -11,6 +11,8 @@ import type { ConflictExistingInput } from './MemoryConflict'
 import { planReflection } from './MemoryReflection'
 import { TemporalFactStore } from './TemporalFactStore'
 import { createFact, isStateFact, temporalAdjustmentOf, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
+import { EntityGraphStore } from './EntityGraphStore'
+import { GRAPH_MIN_NEW_FACTS, GRAPH_BATCH_CAP, GRAPH_QUERY_BOOST } from './EntityGraph'
 import { LogManager } from '../core/LogManager'
 import { ConfigStore } from '../core/ConfigStore'
 import type { HermesMemory as HermesMemoryInterface, Memory, RecallOptions, CuratorReport, EvolutionReport } from '../contracts/types'
@@ -29,6 +31,22 @@ export interface ReflectionReport {
   topics: number
   /** 合成写入的记忆条数 */
   synthesized: number
+}
+
+/** 图谱构建报告(inc-209) —— MemoryCuratorScheduler 的增量阶段产物。 */
+export interface GraphBuildReport {
+  ran: boolean
+  reason: string
+  /** 本轮新增实体数 */
+  entities: number
+  /** 本轮命中既有实体(计数/溯源更新)数 */
+  mergedEntities: number
+  /** 本轮新增关系数 */
+  relations: number
+  /** 本轮更新既有关系(溯源/置信度)数 */
+  updatedRelations: number
+  /** 本轮审过的事实条数(已审事实不重复审) */
+  factsProcessed: number
 }
 
 /**
@@ -118,6 +136,8 @@ export class HermesAdapter implements HermesMemoryInterface {
   private distiller = MemoryDistiller.getInstance()
   /** 双时间轴事实库(inc-208): supersede 失效 + 召回时效调整 */
   private temporalStore = TemporalFactStore.getInstance()
+  /** 实体关系图谱存储(inc-209): LLM 抽取 + 查询实体命中加成 */
+  private entityGraphStore = EntityGraphStore.getInstance()
 
   private constructor() {}
 
@@ -285,6 +305,34 @@ export class HermesAdapter implements HermesMemoryInterface {
     } catch {
       /* 时效调整异常 → 回退融合原排序 */
     }
+
+    /**
+     * 【inc-209】图谱调整(乘性) —— Graphiti 混合检索(语义+关键词+图遍历)的召回侧融合。
+     *
+     * 查询词命中实体名 → 记忆溯源(sourceIds)含该实体 → ×1.2。
+     * 空图谱/无命中 → 零成本穿速; 异常回退前一步排序。
+     */
+    try {
+      const queryEntities = this.entityGraphStore.queryEntityIds(query)
+      if (queryEntities.length > 0) {
+        const memIdx = this.entityGraphStore.memoryIndex()
+        let anyHit = false
+        for (const m of merged) {
+          const ents = memIdx.get(m.id)
+          if (!ents) continue
+          for (const q of queryEntities) {
+            if (ents.has(q)) {
+              m._score *= GRAPH_QUERY_BOOST
+              anyHit = true
+              break
+            }
+          }
+        }
+        if (anyHit) merged.sort((a, b) => b._score - a._score)
+      }
+    } catch {
+      /* 图谱调整异常 → 回退前一步排序 */
+    }
     const results = merged
       .slice(0, topK)
       .map(m => ({ id: m.id, content: m.content, score: m.score, createdAt: m.createdAt }))
@@ -372,6 +420,73 @@ export class HermesAdapter implements HermesMemoryInterface {
       }))
     } catch (e) {
       this.log.warn('[HermesAdapter] 时序事实派生异常(不影响写入主链)', e)
+    }
+  }
+  /**
+   * 实体关系图谱构建(inc-209, Graphiti 式空闲窗抽取)。
+   *
+   * 材料 = 时序事实层(inc-208)中尚未审过的当前有效事实; 批量上限受 GRAPH_BATCH_CAP 约束,
+   * 已审事实在存储层不重复审(有界防重)。实体溯源采用提及式回填:
+   * 抽取出的实体名出现在哪条事实文本里, 就溯源到那条事实的来源记忆 ——
+   * 与 Graphiti 的 episodes/provenance 同精神(每个实体可回溯到原始数据)。
+   * 失败只记日志不抛(红线同 reflect)。
+   */
+  async buildEntityGraph(): Promise<GraphBuildReport> {
+    const noRun = (reason: string): GraphBuildReport => ({
+      ran: false,
+      reason,
+      entities: 0,
+      mergedEntities: 0,
+      relations: 0,
+      updatedRelations: 0,
+      factsProcessed: 0,
+    })
+    try {
+      const all = this.temporalStore.snapshot()
+      const pending = all.filter(
+        (f) => f.validUntil === null && f.invalidatedAt === null && !this.entityGraphStore.isFactProcessed(f.id),
+      )
+      if (pending.length < GRAPH_MIN_NEW_FACTS) return noRun(`新事实不足(${pending.length}/${GRAPH_MIN_NEW_FACTS})`)
+      const batch = pending.slice(0, GRAPH_BATCH_CAP)
+      const extraction = await this.distiller.extractGraphFacts(batch.map((f) => ({ id: f.id, value: f.value })))
+      if (!extraction) return noRun('无 LLM 或抽取失败')
+      // 溯源回填: 实体名出现在批次事实文本中 → 链接该事实的来源记忆(首个命中即止, 溯源有界)
+      const sourceLinks: Array<{ entityName: string; memoryId: string }> = []
+      for (const e of extraction.entities) {
+        for (const f of batch) {
+          if ((f.value ?? '').includes(e.name)) {
+            sourceLinks.push({ entityName: e.name, memoryId: f.sourceId })
+            break
+          }
+        }
+      }
+      const now = Date.now()
+      const report = this.entityGraphStore.applyExtraction(extraction, {
+        now,
+        factIdForIndex: (idx) => (idx !== null && idx >= 0 && idx < batch.length ? batch[idx].id : null),
+        factValidFromForIndex: (idx) => (idx !== null && idx >= 0 && idx < batch.length ? batch[idx].validFrom ?? now : now),
+        sourceLinks,
+      })
+      this.entityGraphStore.markFactsProcessed(batch.map((f) => f.id))
+      this.log.info('[HermesAdapter] 图谱构建', {
+        entities: report.addedEntities,
+        mergedEntities: report.mergedEntities,
+        relations: report.addedRelations,
+        updatedRelations: report.updatedRelations,
+        factsProcessed: batch.length,
+      })
+      return {
+        ran: true,
+        reason: 'ok',
+        entities: report.addedEntities,
+        mergedEntities: report.mergedEntities,
+        relations: report.addedRelations,
+        updatedRelations: report.updatedRelations,
+        factsProcessed: batch.length,
+      }
+    } catch (e) {
+      this.log.warn('[HermesAdapter] 图谱构建异常(不影响本轮策展)', e)
+      return noRun('异常: ' + String(e))
     }
   }
 

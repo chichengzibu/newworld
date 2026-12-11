@@ -74,6 +74,8 @@
 | `MemoryConsolidation.ts` | 语义归并纯函数 (长期记忆闭环 v2: 余弦相似度检出换措辞重复 + 贪心归并方案; stub 伪向量下由 HermesAdapter 跳过) |
 | `TemporalGraph.ts` | 双时间轴事实层纯函数 (inc-208, Zep/Graphiti 式: 知识时间轴 [validFrom, validUntil) + 系统时间轴, 失效而非删除, as-of 回放, 乘性时效调整) |
 | `TemporalFactStore.ts` | 事实存储 (inc-208, N1-N3 纪律同款, 容量 500, 淘汰先失效后新鲜; userData/hermes-memory/temporal-facts.json) |
+| `EntityGraph.ts` | 实体关系图谱纯函数 (inc-209, Graphiti 式: 确定性实体 id, 归一化名精确匹配, 关系双时间轴有效性, 提及式溯源, 查询词边界匹配) |
+| `EntityGraphStore.ts` | 图谱存储 (inc-209, N1-N3 纪律同款, 实体 300/关系 1000/已审 2000 容量, 提及最少先走/最老先走; userData/hermes-memory/entity-graph.json) |
 
 ## 容量遗忘 (B.2)
 

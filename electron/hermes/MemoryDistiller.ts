@@ -37,6 +37,8 @@ import { ChatConfig } from '../chat/ChatConfig'
 import type { LlmProvider } from '../llm/types'
 import { parseConflictVerdict } from './MemoryConflict'
 import type { ConflictPlan } from './MemoryConflict'
+import { parseGraphExtraction } from './EntityGraph'
+import type { GraphExtraction } from './EntityGraph'
 
 /** 提炼出的记忆（LLM 输出的结构化结果） */
 export interface DistilledMemory {
@@ -93,6 +95,25 @@ const CONFLICT_SYSTEM_PROMPT = `
 `
 
 /** 反思合成提示词(inc-207, Generative Agents 的 reflection)。 */
+/** 图谱抽取超时(inc-209) —— 空闲窗口驱动, 比冲突裁决宽一些(输出长度更大) */
+const GRAPH_EXTRACT_TIMEOUT_MS = 15_000
+
+const GRAPH_EXTRACT_SYSTEM_PROMPT = `
+你是知识图谱抽取器。从编号事实记忆中抽取实体与关系。
+
+只输出一个 JSON 对象, 不要任何其他文字:
+{"entities":[{"name":"实体名","kind":"类别"}],"relations":[{"from":"实体A名","to":"实体B名","label":"关系","confidence":0.9,"factIndex":0}]}
+
+规则:
+- kind 只能是: person(人员)/tool(工具)/project(项目)/place(地点)/org(组织)/concept(概念)/other(其他)
+- 实体名是短名词(≤ 12 字), 必须在事实文本中出现或明显指代, 不要虚构
+- 关系是短动词短语(≤ 8 字), 如: 使用/位于/负责/拥有/偏爱/属于
+- from/to 必须是本次 entities 中出现的名字(字面一致)
+- factIndex = 该关系溯源的事实编号(从 0 开始)
+- confidence ∈ [0,1], 不确定时给 0.5
+- 只抽取稳定信息: 一次性任务的临时细节不抽
+- 没有可抽实体或关系时返回 {"entities":[],"relations":[]}
+`
 const REFLECTION_SYSTEM_PROMPT = `
 你是记忆反思器。下面是一组关于用户的同主题记忆, 请合成更高阶的洞察 —— 单条记忆之上, 被多条记忆共同支持的模式, 偏好或结论。
 
@@ -310,6 +331,42 @@ export class MemoryDistiller {
     }
   }
 
+  /**
+   * 实体关系图谱抽取(inc-209, Graphiti 式 NER+RE 的融合取舍)。
+   *
+   * 从一批时序事实(数字编号)中抽取实体与关系; 严格 JSON 契约 + parseGraphExtraction 防御。
+   * LLM 不可用/超时/解析失败一律 null —— 图谱不更新, 绝不拖垂策展(红线同 adjudicateConflict)。
+   */
+  async extractGraphFacts(facts: ReadonlyArray<{ id: string; value: string }>): Promise<GraphExtraction | null> {
+    const resolved = this.resolveModel()
+    if (!resolved || facts.length === 0) return null
+    if (this.inFlight >= MemoryDistiller.MAX_CONCURRENT) return null
+    this.inFlight += 1
+    try {
+      const lines = facts.map((f, i) => i + '. ' + (f.value ?? '').trim().slice(0, 200))
+      const res = await this.withTimeout(
+        LlmClient.getInstance().chat({
+          model: resolved.model,
+          messages: [
+            { role: 'system', content: GRAPH_EXTRACT_SYSTEM_PROMPT },
+            { role: 'user', content: lines.join('\n') },
+          ],
+          temperature: 0,
+          maxTokens: 500,
+          ...(resolved.inline ? { config: resolved.inline } : {}),
+          ...(resolved.provider ? { provider: resolved.provider } : {}),
+        }),
+        GRAPH_EXTRACT_TIMEOUT_MS,
+      )
+      if (!res.ok || !res.content) return null
+      return parseGraphExtraction(res.content)
+    } catch (e) {
+      this.log.warn('[MemoryDistiller] 图谱抽取失败(图谱不更新, 不影响策展)', e)
+      return null
+    } finally {
+      this.inFlight -= 1
+    }
+  }
   private resolveModel(): { model: string; provider?: LlmProvider; inline?: { provider: LlmProvider; apiKey?: string; apiBaseUrl?: string } } | null {
     try {
       const chatConfig = ChatConfig.getInstance()
