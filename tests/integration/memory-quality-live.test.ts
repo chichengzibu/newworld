@@ -12,6 +12,8 @@
 // 基线不是门禁, 不设质量阈值断言(阈值属后续自动门禁批次, 见调研报告 §五)。
 // 产物:  docs/release/memory-quality-baseline-v1.json(入库, 随评测再生)。
 //        inc-215 追加 v2 产物: 关系语义裁决维度(memory-quality-baseline-v2.json)。
+//        inc-216 起: golden 集 v2(用户锚点/忠实标签/更新关系/否定纪律) → v3 产物(memory-quality-baseline-v3.json)。
+//        v1/v2 产物为 golden v1 时代历史基线, 冻结在库不再再生。
 
 import { describe, it, expect, beforeAll } from 'vitest'
 import { vi } from 'vitest'
@@ -75,7 +77,7 @@ interface ScenarioAnnotations {
   }
 }
 const annotations = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '..', '..', 'benchmarks', 'memory-quality', 'v1', 'annotations.json'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '..', '..', 'benchmarks', 'memory-quality', 'v2', 'annotations.json'), 'utf8'),
 ) as { version: number; scenarios: ScenarioAnnotations[] }
 
 // ── 运行期状态(文件内串行, 声明序即执行序) ──
@@ -117,7 +119,7 @@ const semantics: SemanticRecord[] = []
 const round4 = (x: number): number => Math.round(x * 10000) / 10000
 const avg = (xs: number[]): number => (xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length)
 
-describe('记忆质量真实评测基线(inc-213, 门禁 NW_MEMORY_QUALITY=1)', () => {
+describe('记忆质量真实评测基线(golden v2, 门禁 NW_MEMORY_QUALITY=1)', () => {
   beforeAll(async () => {
     if (!ENABLED) return
     // 门禁已开 → host 可达性硬断言(连不上就大声失败, 与 ollama-real-link 同语义)
@@ -241,74 +243,7 @@ describe('记忆质量真实评测基线(inc-213, 门禁 NW_MEMORY_QUALITY=1)', 
     }, 240000)
   }
 
-  it('真实评测: 写出基线产物 docs/release/memory-quality-baseline-v1.json', async (ctx) => {
-    if (!ENABLED) return ctx.skip('[SKIP] NW_MEMORY_QUALITY!=1 — 真实评测门禁未开')
-    if (!MODEL_PRESENT) return ctx.skip(`[SKIP] Ollama 缺模型 ${MODEL}`)
-    expect(OLLAMA_UP).toBe(true)
-    expect(records.length).toBe(annotations.scenarios.length)
-
-    const baseline = {
-      version: 1,
-      artifact: 'memory-quality-baseline-v1',
-      generatedAt: new Date().toISOString(),
-      generator: 'tests/integration/memory-quality-live.test.ts (NW_MEMORY_QUALITY=1)',
-      goldenSet: 'benchmarks/memory-quality/v1/annotations.json version ' + annotations.version,
-      model: MODEL,
-      modelSelection:
-        '2026-12-12 本机探针从 qwen3.5:9b / qwen3.8-27b-q4km / qwen3.8 中选定: qwen3.5:9b 抽取 ~10s / 摘要 ~3s,' +
-        '是唯一落在生产超时预算内(GRAPH_EXTRACT_TIMEOUT_MS 15s / COMMUNITY_SUMMARY_TIMEOUT_MS 20s)的模型,' +
-        '且关系 F1 为三者最高; 27b 变体实体抽取更稳但耗时 46-63s 在生产管线必然超时。' +
-        '可用 NW_MQ_MODEL 覆盖复测; 探针数据与选型论证见 docs/release/research-live-memory-baseline-2026-12-12.md。',
-      runtime: {
-        provider: 'ollama-native (LlmClient → OllamaAdapter, 与生产链路同型)',
-        think: false,
-        numCtx: 8192,
-        temperature: 0,
-      },
-      scenarios: records,
-      overall: {
-        entityPrecisionAvg: round4(avg(records.map((r) => r.extraction.entities.precision))),
-        entityRecallAvg: round4(avg(records.map((r) => r.extraction.entities.recall))),
-        entityF1Avg: round4(avg(records.map((r) => r.extraction.entities.f1))),
-        kindAccuracyAvg: round4(avg(records.filter((r) => r.extraction.entities.kindAccuracy !== null).map((r) => r.extraction.entities.kindAccuracy as number))),
-        relationPrecisionAvg: round4(avg(records.map((r) => r.extraction.relations.precision))),
-        relationRecallAvg: round4(avg(records.map((r) => r.extraction.relations.recall))),
-        relationF1Avg: round4(avg(records.map((r) => r.extraction.relations.f1))),
-        communityScoreAvg: round4(avg(records.map((r) => r.community.score.score))),
-        communityCoverageAvg: round4(avg(records.map((r) => r.community.score.coverage))),
-        communityGroundingAvg: round4(avg(records.map((r) => r.community.score.grounding))),
-        extractContractHoldRate: round4(records.filter((r) => r.extraction.contractHeld).length / records.length),
-        summaryContractHoldRate: round4(records.filter((r) => r.community.contractHeld).length / records.length),
-      },
-      notes: [
-        ...QUALITY_NOTES,
-        '无重试纪律: JSON 契约失败计 0 并原样记录(rawOutput 在场), 不靠重试抬分。',
-        '社区摘要输入 = golden 成员实体 + 内部关系 —— 单独度量摘要质量; 聚类质量不在本基线范围。',
-        '关系匹配为严格归一化三元组口径: 标签词表变体(使用 vs 技术栈)计 missed+spurious; 语义别名匹配在 backlog。',
-        'coverage/grounding 为词汇启发式, 非语义忠实度; LLM judge 在 backlog。',
-        '本文件为基线非门禁: 不设质量阈值断言; 自动质量门禁阈值在 backlog。',
-      ],
-    }
-
-    const outPath = path.join(__dirname, '..', '..', 'docs', 'release', 'memory-quality-baseline-v1.json')
-    fs.writeFileSync(outPath, JSON.stringify(baseline, null, 2) + '\n', 'utf8')
-
-    // 回读结构断言(数字合理性, 非质量阈值)
-    const back = JSON.parse(fs.readFileSync(outPath, 'utf8')) as typeof baseline
-    expect(back.scenarios.length).toBe(annotations.scenarios.length)
-    expect(back.model).toBe(MODEL)
-    expect(back.generatedAt).toBeTruthy()
-    for (const s of back.scenarios) {
-      for (const v of [s.extraction.entities.f1, s.extraction.relations.f1, s.community.score.score, s.community.score.coverage, s.community.score.grounding]) {
-        expect(v).toBeGreaterThanOrEqual(0)
-        expect(v).toBeLessThanOrEqual(1)
-      }
-      expect(s.extraction.rawOutput.length).toBeGreaterThan(0)
-      expect(s.community.rawOutput.length).toBeGreaterThan(0)
-    }
-    console.log('  基线产物已写出: ' + outPath)
-  }, 30000)
-  it('真实评测: 写出基线 v2 产物(含关系语义裁决维度)', async (ctx) => {
+  it('真实评测: 写出基线 v3 产物(golden v2 + 关系语义裁决)', async (ctx) => {
     if (!ENABLED) return ctx.skip('[SKIP] NW_MEMORY_QUALITY!=1 — 真实评测门禁未开')
     if (!MODEL_PRESENT) return ctx.skip(`[SKIP] Ollama 缺模型 ${MODEL}`)
     expect(OLLAMA_UP).toBe(true)
@@ -319,17 +254,17 @@ describe('记忆质量真实评测基线(inc-213, 门禁 NW_MEMORY_QUALITY=1)', 
       xs.length === 0 ? 0 : Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10000) / 10000
     const semanticPicks = (pick: (s: SemanticRelationScore) => number): number =>
       semanticRound(semantics.filter((r) => r.semantic !== null).map((r) => pick(r.semantic as SemanticRelationScore)))
-    const baselineV2 = {
-      version: 2,
-      artifact: 'memory-quality-baseline-v2',
+    const baselineV3 = {
+      version: 3,
+      artifact: 'memory-quality-baseline-v3',
       generatedAt: new Date().toISOString(),
       generator: 'tests/integration/memory-quality-live.test.ts (NW_MEMORY_QUALITY=1)',
-      goldenSet: 'benchmarks/memory-quality/v1/annotations.json version ' + annotations.version,
+      goldenSet: 'benchmarks/memory-quality/v2/annotations.json version ' + annotations.version,
       model: MODEL,
       judge: {
         method: 'LLM-as-judge (RELATION_JUDGE_SYSTEM_PROMPT, temperature 0, 一对一分配)',
         reference: 'MT-Bench 2306.05685 裁决纪律; rubric 伪影警惕 2609.02942',
-        note: '语义天花板与严格地板(MemoryQuality)并列记录 —— 不替代严格分; v1 产物为 inc-213 历史原样在库',
+        note: '语义天花板与严格地板(MemoryQuality)并列记录 —— 不替代严格分; v1/v2 产物为 golden v1 时代历史基线冻结在库',
       },
       runtime: { provider: 'ollama-native (LlmClient → OllamaAdapter, 与生产链路同型)', think: false, numCtx: 8192, temperature: 0 },
       scenarios: records.map((r, i) => ({
@@ -355,27 +290,35 @@ describe('记忆质量真实评测基线(inc-213, 门禁 NW_MEMORY_QUALITY=1)', 
       notes: [
         ...QUALITY_NOTES,
         '无重试纪律: JSON 契约失败计 0 并原样记录(rawOutput 在场), 不靠重试抬分。',
-        '语义分依赖模型: 不同裁决模型对同一 golden 集可能给出不同结果 —— 与严格分并列记录, 不混用。',
+        '语义分依赖模型且裁决分配不稳定(9b 实测: 完美匹配对可能在分配中丢失, 跨上下文裁决不一致) —— 与严格分并列记录, 不混用; 裁决加固(两步裁决/交叉验证)在 backlog。',
         '抽取契约未保持(parsed=null)时语义维度记 null(无物可判), 不计 0。',
-        'v1(memory-quality-baseline-v1.json)形状冻结于 inc-213, 随评测再生(实测分数可复现, 仅时间戳/时长随运行变化); v2 在同一次运行上追加关系语义裁决维度。',
+        'golden v2(inc-216): 用户锚点事实 + 忠实标签(所有者→拥有) + 更新关系(新账本) + 否定纪律 —— v1 标注对这三类事实欠采, 严格/语义分在 v2 上重新度量。',
+        'v1/v2 产物为 golden v1 时代历史基线(冻结在库); v3 起随 golden v2 再生。',
       ],
     }
 
-    const outPath = path.join(__dirname, '..', '..', 'docs', 'release', 'memory-quality-baseline-v2.json')
-    fs.writeFileSync(outPath, JSON.stringify(baselineV2, null, 2) + '\n', 'utf8')
+    const outPath = path.join(__dirname, '..', '..', 'docs', 'release', 'memory-quality-baseline-v3.json')
+    fs.writeFileSync(outPath, JSON.stringify(baselineV3, null, 2) + '\n', 'utf8')
 
     // 回读结构断言(数字合理性, 非质量阈值)
-    const back = JSON.parse(fs.readFileSync(outPath, 'utf8')) as typeof baselineV2
-    expect(back.version).toBe(2)
+    const back = JSON.parse(fs.readFileSync(outPath, 'utf8')) as typeof baselineV3
+    expect(back.version).toBe(3)
     expect(back.scenarios.length).toBe(annotations.scenarios.length)
     expect(back.model).toBe(MODEL)
+    expect(back.generatedAt).toBeTruthy()
     for (const s of back.scenarios) {
+      for (const v of [s.extraction.entities.f1, s.extraction.relations.f1, s.community.score.score, s.community.score.coverage, s.community.score.grounding]) {
+        expect(v).toBeGreaterThanOrEqual(0)
+        expect(v).toBeLessThanOrEqual(1)
+      }
+      expect(s.extraction.rawOutput.length).toBeGreaterThan(0)
+      expect(s.community.rawOutput.length).toBeGreaterThan(0)
       const sem = s.extraction.relationsSemantic
       if (sem !== null) {
         expect(sem.f1).toBeGreaterThanOrEqual(0)
         expect(sem.f1).toBeLessThanOrEqual(1)
       }
     }
-    console.log('  v2 产物已写出: ' + outPath)
+    console.log('  v3 产物已写出: ' + outPath)
   }, 30000)
 })

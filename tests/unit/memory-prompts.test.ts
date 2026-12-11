@@ -86,6 +86,34 @@ describe('MemoryPrompts: system 提示词契约标记', () => {
   })
 })
 
+describe('MemoryPrompts: 图谱抽取契约 v2(inc-216 规则标记在场)', () => {
+  it('第一人称锚点: 代词解析为「用户」实体', () => {
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('「我/本人/me」一律解析为实体「用户」')
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('代词本身不作为实体名')
+  })
+
+  it('谓词规范原则: 简洁规范 + 句面压缩 + 同批同标签', () => {
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('谓词简洁规范')
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('压缩句面形式')
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('同一关系在本批内用同一标签')
+  })
+
+  it('否定纪律: 不再/没有/从不 不抽正向关系', () => {
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('否定不抽')
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('不再/没有/从不')
+  })
+
+  it('状态更新: 新状态关系 + 原状态同句断言一并抽出 + 不互相覆盖', () => {
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('改为/换成/迁移到')
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('抽新状态关系')
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('不互相覆盖')
+  })
+
+  it('JSON 契约形状不变(inc-213 红线: 解析侧 parseGraphExtraction 零改动)', () => {
+    expect(GRAPH_EXTRACT_SYSTEM_PROMPT).toContain('{"entities":[{"name":"实体名","kind":"类别"}],"relations":[{"from":"实体A名","to":"实体B名","label":"关系","confidence":0.9,"factIndex":0}]}')
+  })
+})
+
 describe('MemoryPrompts: 防漂移源码检查(inc-213 重构边界)', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'hermes', 'MemoryDistiller.ts'), 'utf8')
 

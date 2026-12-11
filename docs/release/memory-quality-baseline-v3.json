@@ -1,0 +1,513 @@
+{
+  "version": 3,
+  "artifact": "memory-quality-baseline-v3",
+  "generatedAt": "2026-12-11T18:21:52.107Z",
+  "generator": "tests/integration/memory-quality-live.test.ts (NW_MEMORY_QUALITY=1)",
+  "goldenSet": "benchmarks/memory-quality/v2/annotations.json version 2",
+  "model": "qwen3.5:9b",
+  "judge": {
+    "method": "LLM-as-judge (RELATION_JUDGE_SYSTEM_PROMPT, temperature 0, 一对一分配)",
+    "reference": "MT-Bench 2306.05685 裁决纪律; rubric 伪影警惕 2609.02942",
+    "note": "语义天花板与严格地板(MemoryQuality)并列记录 —— 不替代严格分; v1/v2 产物为 golden v1 时代历史基线冻结在库"
+  },
+  "runtime": {
+    "provider": "ollama-native (LlmClient → OllamaAdapter, 与生产链路同型)",
+    "think": false,
+    "numCtx": 8192,
+    "temperature": 0
+  },
+  "scenarios": [
+    {
+      "id": "mixed-entities",
+      "name": "中英混合多实体关系",
+      "extraction": {
+        "durationMs": 4248,
+        "usage": {
+          "promptTokens": 506,
+          "completionTokens": 372
+        },
+        "contractHeld": true,
+        "rawOutput": "{\n\"entities\": [\n{\"name\": \"用户\", \"kind\": \"person\"},\n{\"name\": \"Alice\", \"kind\": \"person\"},\n{\"name\": \"Electron\", \"kind\": \"tool\"},\n{\"name\": \"Vue3\", \"kind\": \"tool\"},\n{\"name\": \"pnpm\", \"kind\": \"tool\"},\n{\"name\": \"Webpack\", \"kind\": \"tool\"},\n{\"name\": \"Vite\", \"kind\": \"tool\"},\n{\"name\": \"New World\", \"kind\": \"project\"}\n],\n\"relations\": [\n{\"from\": \"用户\", \"to\": \"Electron\", \"label\": \"使用\", \"confidence\": 0.9, \"factIndex\": 0},\n{\"from\": \"用户\", \"to\": \"Vue3\", \"label\": \"使用\", \"confidence\": 0.9, \"factIndex\": 0},\n{\"from\": \"用户\", \"to\": \"New World\", \"label\": \"负责\", \"confidence\": 0.9, \"factIndex\": 0},\n{\"from\": \"用户\", \"to\": \"pnpm\", \"label\": \"使用\", \"confidence\": 0.9, \"factIndex\": 1},\n{\"from\": \"Alice\", \"to\": \"New World\", \"label\": \"负责\", \"confidence\": 0.9, \"factIndex\": 1},\n{\"from\": \"用户\", \"to\": \"Vite\", \"label\": \"使用\", \"confidence\": 0.9, \"factIndex\": 2},\n{\"from\": \"用户\", \"to\": \"Webpack\", \"label\": \"不再使用\", \"confidence\": 0.5, \"factIndex\": 2}\n]\n}",
+        "parsed": {
+          "entities": [
+            {
+              "name": "用户",
+              "kind": "person"
+            },
+            {
+              "name": "alice",
+              "kind": "person"
+            },
+            {
+              "name": "electron",
+              "kind": "tool"
+            },
+            {
+              "name": "vue3",
+              "kind": "tool"
+            },
+            {
+              "name": "pnpm",
+              "kind": "tool"
+            },
+            {
+              "name": "webpack",
+              "kind": "tool"
+            },
+            {
+              "name": "vite",
+              "kind": "tool"
+            },
+            {
+              "name": "new world",
+              "kind": "project"
+            }
+          ],
+          "relations": [
+            {
+              "from": "用户",
+              "to": "electron",
+              "label": "使用",
+              "confidence": 0.9,
+              "factIndex": 0
+            },
+            {
+              "from": "用户",
+              "to": "vue3",
+              "label": "使用",
+              "confidence": 0.9,
+              "factIndex": 0
+            },
+            {
+              "from": "用户",
+              "to": "new world",
+              "label": "负责",
+              "confidence": 0.9,
+              "factIndex": 0
+            },
+            {
+              "from": "用户",
+              "to": "pnpm",
+              "label": "使用",
+              "confidence": 0.9,
+              "factIndex": 1
+            },
+            {
+              "from": "alice",
+              "to": "new world",
+              "label": "负责",
+              "confidence": 0.9,
+              "factIndex": 1
+            },
+            {
+              "from": "用户",
+              "to": "vite",
+              "label": "使用",
+              "confidence": 0.9,
+              "factIndex": 2
+            },
+            {
+              "from": "用户",
+              "to": "webpack",
+              "label": "不再使用",
+              "confidence": 0.5,
+              "factIndex": 2
+            }
+          ]
+        },
+        "entities": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "matched": [
+            "alice",
+            "electron",
+            "new world",
+            "pnpm",
+            "vite",
+            "vue3",
+            "webpack",
+            "用户"
+          ],
+          "missed": [],
+          "spurious": [],
+          "kindAccuracy": 1
+        },
+        "relations": {
+          "precision": 0.42857142857142855,
+          "recall": 0.375,
+          "f1": 0.39999999999999997,
+          "matched": [
+            "alice --负责--> new world",
+            "用户 --使用--> electron",
+            "用户 --使用--> vue3"
+          ],
+          "missed": [
+            "new world --技术栈--> electron",
+            "new world --技术栈--> vue3",
+            "new world --构建--> pnpm",
+            "new world --构建--> vite",
+            "用户 --参与--> new world"
+          ],
+          "spurious": [
+            "用户 --不再使用--> webpack",
+            "用户 --使用--> pnpm",
+            "用户 --使用--> vite",
+            "用户 --负责--> new world"
+          ]
+        },
+        "relationsSemantic": {
+          "precision": 0.42857142857142855,
+          "recall": 0.375,
+          "f1": 0.39999999999999997,
+          "matched": [
+            {
+              "extracted": 0,
+              "golden": 5
+            },
+            {
+              "extracted": 1,
+              "golden": 6
+            },
+            {
+              "extracted": 2,
+              "golden": 7
+            }
+          ],
+          "missedGolden": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "spuriousExtracted": [
+            3,
+            4,
+            5,
+            6
+          ]
+        },
+        "relationsSemanticRaw": "{\"matches\":[{\"extracted\":0,\"golden\":5},{\"extracted\":1,\"golden\":6},{\"extracted\":2,\"golden\":7},{\"extracted\":3,\"golden\":null},{\"extracted\":4,\"golden\":null},{\"extracted\":5,\"golden\":null},{\"extracted\":6,\"golden\":null}]}",
+        "relationsSemanticContract": true
+      },
+      "community": {
+        "durationMs": 712,
+        "usage": {
+          "promptTokens": 283,
+          "completionTokens": 73
+        },
+        "contractHeld": true,
+        "rawOutput": "{\n\"title\": \"New World 项目社区\",\n\"summary\": \"该社区围绕 New World 项目展开，由 Alice 负责。项目采用 Electron 和 Vue3 作为技术栈，并使用 pnpm 和 Vite 进行构建。用户参与项目开发并实际使用 Electron 与 Vue3 相关技术。\"\n}",
+        "parsed": {
+          "title": "New World 项目社区",
+          "summary": "该社区围绕 New World 项目展开，由 Alice 负责。项目采用 Electron 和 Vue3 作为技术栈，并使用 pnpm 和 Vite 进行构建。用户参与项目开发并实际使用 Electron 与 Vue3 相关技术。"
+        },
+        "score": {
+          "coverage": 1,
+          "grounding": 0.3877551020408163,
+          "score": 0.7551020408163265
+        }
+      }
+    },
+    {
+      "id": "english-memory",
+      "name": "纯英文语料与拉丁词 grounding",
+      "extraction": {
+        "durationMs": 896,
+        "usage": {
+          "promptTokens": 504,
+          "completionTokens": 85
+        },
+        "contractHeld": true,
+        "rawOutput": "{\"entities\":[{\"name\":\"Project Phoenix\",\"kind\":\"project\"},{\"name\":\"PostgreSQL\",\"kind\":\"tool\"},{\"name\":\"MySQL\",\"kind\":\"tool\"}],\"relations\":[{\"from\":\"Project Phoenix\",\"to\":\"PostgreSQL\",\"label\":\"技术栈\",\"confidence\":0.9,\"factIndex\":0},{\"from\":\"Project Phoenix\",\"to\":\"MySQL\",\"label\":\"不再使用\",\"confidence\":0.9,\"factIndex\":1}]}",
+        "parsed": {
+          "entities": [
+            {
+              "name": "project phoenix",
+              "kind": "project"
+            },
+            {
+              "name": "postgresql",
+              "kind": "tool"
+            },
+            {
+              "name": "mysql",
+              "kind": "tool"
+            }
+          ],
+          "relations": [
+            {
+              "from": "project phoenix",
+              "to": "postgresql",
+              "label": "技术栈",
+              "confidence": 0.9,
+              "factIndex": 0
+            },
+            {
+              "from": "project phoenix",
+              "to": "mysql",
+              "label": "不再使用",
+              "confidence": 0.9,
+              "factIndex": 1
+            }
+          ]
+        },
+        "entities": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "matched": [
+            "mysql",
+            "postgresql",
+            "project phoenix"
+          ],
+          "missed": [],
+          "spurious": [],
+          "kindAccuracy": 1
+        },
+        "relations": {
+          "precision": 0,
+          "recall": 0,
+          "f1": 0,
+          "matched": [],
+          "missed": [
+            "project phoenix --replaced--> mysql",
+            "project phoenix --uses--> postgresql"
+          ],
+          "spurious": [
+            "project phoenix --不再使用--> mysql",
+            "project phoenix --技术栈--> postgresql"
+          ]
+        },
+        "relationsSemantic": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "matched": [
+            {
+              "extracted": 0,
+              "golden": 0
+            },
+            {
+              "extracted": 1,
+              "golden": 1
+            }
+          ],
+          "missedGolden": [],
+          "spuriousExtracted": []
+        },
+        "relationsSemanticRaw": "{\"matches\":[{\"extracted\":0,\"golden\":0},{\"extracted\":1,\"golden\":1}]}",
+        "relationsSemanticContract": true
+      },
+      "community": {
+        "durationMs": 654,
+        "usage": {
+          "promptTokens": 214,
+          "completionTokens": 66
+        },
+        "contractHeld": true,
+        "rawOutput": "{\n\"title\": \"Phoenix 数据库迁移\",\n\"summary\": \"该社区围绕 Project Phoenix 项目展开，主要涉及对 MySQL 和 PostgreSQL 两种数据库工具的使用。项目中明确记录了从 MySQL 向 PostgreSQL 的替换关系，并指出该项目使用了 PostgreSQL 作为其技术基础。\"\n}",
+        "parsed": {
+          "title": "Phoenix 数据库迁移",
+          "summary": "该社区围绕 Project Phoenix 项目展开，主要涉及对 MySQL 和 PostgreSQL 两种数据库工具的使用。项目中明确记录了从 MySQL 向 PostgreSQL 的替换关系，并指出该项目使用了 PostgreSQL 作为其技术基础。"
+        },
+        "score": {
+          "coverage": 1,
+          "grounding": 0.13793103448275862,
+          "score": 0.6551724137931034
+        }
+      }
+    },
+    {
+      "id": "multi-session-merge",
+      "name": "跨会话同实体合并与链式关系",
+      "extraction": {
+        "durationMs": 2875,
+        "usage": {
+          "promptTokens": 499,
+          "completionTokens": 316
+        },
+        "contractHeld": true,
+        "rawOutput": "{\n\"entities\": [\n{\"name\": \"平台团队\", \"kind\": \"org\"},\n{\"name\": \"用户\", \"kind\": \"person\"},\n{\"name\": \"Alice\", \"kind\": \"person\"},\n{\"name\": \"计费服务\", \"kind\": \"project\"},\n{\"name\": \"账本服务\", \"kind\": \"project\"},\n{\"name\": \"新账本\", \"kind\": \"project\"}\n],\n\"relations\": [\n{\"from\": \"用户\", \"to\": \"平台团队\", \"label\": \"成员\", \"confidence\": 0.9, \"factIndex\": 0},\n{\"from\": \"Alice\", \"to\": \"平台团队\", \"label\": \"成员\", \"confidence\": 0.9, \"factIndex\": 0},\n{\"from\": \"用户\", \"to\": \"计费服务\", \"label\": \"使用\", \"confidence\": 0.9, \"factIndex\": 1},\n{\"from\": \"Alice\", \"to\": \"计费服务\", \"label\": \"拥有\", \"confidence\": 0.9, \"factIndex\": 1},\n{\"from\": \"计费服务\", \"to\": \"账本服务\", \"label\": \"依赖\", \"confidence\": 0.5, \"factIndex\": 2},\n{\"from\": \"计费服务\", \"to\": \"新账本\", \"label\": \"依赖\", \"confidence\": 0.9, \"factIndex\": 2}\n]\n}",
+        "parsed": {
+          "entities": [
+            {
+              "name": "平台团队",
+              "kind": "org"
+            },
+            {
+              "name": "用户",
+              "kind": "person"
+            },
+            {
+              "name": "alice",
+              "kind": "person"
+            },
+            {
+              "name": "计费服务",
+              "kind": "project"
+            },
+            {
+              "name": "账本服务",
+              "kind": "project"
+            },
+            {
+              "name": "新账本",
+              "kind": "project"
+            }
+          ],
+          "relations": [
+            {
+              "from": "用户",
+              "to": "平台团队",
+              "label": "成员",
+              "confidence": 0.9,
+              "factIndex": 0
+            },
+            {
+              "from": "alice",
+              "to": "平台团队",
+              "label": "成员",
+              "confidence": 0.9,
+              "factIndex": 0
+            },
+            {
+              "from": "用户",
+              "to": "计费服务",
+              "label": "使用",
+              "confidence": 0.9,
+              "factIndex": 1
+            },
+            {
+              "from": "alice",
+              "to": "计费服务",
+              "label": "拥有",
+              "confidence": 0.9,
+              "factIndex": 1
+            },
+            {
+              "from": "计费服务",
+              "to": "账本服务",
+              "label": "依赖",
+              "confidence": 0.5,
+              "factIndex": 2
+            },
+            {
+              "from": "计费服务",
+              "to": "新账本",
+              "label": "依赖",
+              "confidence": 0.9,
+              "factIndex": 2
+            }
+          ]
+        },
+        "entities": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "matched": [
+            "alice",
+            "平台团队",
+            "新账本",
+            "用户",
+            "计费服务",
+            "账本服务"
+          ],
+          "missed": [],
+          "spurious": [],
+          "kindAccuracy": 0.5
+        },
+        "relations": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "matched": [
+            "alice --成员--> 平台团队",
+            "alice --拥有--> 计费服务",
+            "用户 --使用--> 计费服务",
+            "用户 --成员--> 平台团队",
+            "计费服务 --依赖--> 新账本",
+            "计费服务 --依赖--> 账本服务"
+          ],
+          "missed": [],
+          "spurious": []
+        },
+        "relationsSemantic": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "matched": [
+            {
+              "extracted": 0,
+              "golden": 4
+            },
+            {
+              "extracted": 1,
+              "golden": 0
+            },
+            {
+              "extracted": 2,
+              "golden": 5
+            },
+            {
+              "extracted": 3,
+              "golden": 1
+            },
+            {
+              "extracted": 4,
+              "golden": 2
+            },
+            {
+              "extracted": 5,
+              "golden": 3
+            }
+          ],
+          "missedGolden": [],
+          "spuriousExtracted": []
+        },
+        "relationsSemanticRaw": "{\"matches\":[{\"extracted\":0,\"golden\":4},{\"extracted\":1,\"golden\":0},{\"extracted\":2,\"golden\":5},{\"extracted\":3,\"golden\":1},{\"extracted\":4,\"golden\":2},{\"extracted\":5,\"golden\":3}]}",
+        "relationsSemanticContract": true
+      },
+      "community": {
+        "durationMs": 603,
+        "usage": {
+          "promptTokens": 264,
+          "completionTokens": 61
+        },
+        "contractHeld": true,
+        "rawOutput": "{\"title\":\"平台团队与计费系统\",\"summary\":\"该社区围绕平台团队及其成员 Alice 和用户展开。Alice 作为团队成员拥有计费服务，而用户也属于该平台团队并使用此服务。在技术架构上，计费服务依赖账本服务及新账本进行运作。\"}",
+        "parsed": {
+          "title": "平台团队与计费系统",
+          "summary": "该社区围绕平台团队及其成员 Alice 和用户展开。Alice 作为团队成员拥有计费服务，而用户也属于该平台团队并使用此服务。在技术架构上，计费服务依赖账本服务及新账本进行运作。"
+        },
+        "score": {
+          "coverage": 1,
+          "grounding": 0.37333333333333335,
+          "score": 0.7493333333333333
+        }
+      }
+    }
+  ],
+  "overall": {
+    "entityF1Avg": 1,
+    "relationF1Avg": 0.4667,
+    "relationF1SemanticAvg": 0.8,
+    "relationPrecisionSemanticAvg": 0.8095,
+    "relationRecallSemanticAvg": 0.7917,
+    "relationSemanticContractRate": 1,
+    "communityScoreAvg": 0.7199,
+    "extractContractHoldRate": 1,
+    "summaryContractHoldRate": 1
+  },
+  "notes": [
+    "实体/关系匹配为归一化后精确匹配, 语义级别名不匹配(模糊消歧未做)",
+    "摘要 grounding 为词汇启发式(拉丁词 + CJK 二元组), 非语义忠实度, 仅能排除凭空编造",
+    "摘要综合分权重: coverage 0.6 / grounding 0.4",
+    "无重试纪律: JSON 契约失败计 0 并原样记录(rawOutput 在场), 不靠重试抬分。",
+    "语义分依赖模型且裁决分配不稳定(9b 实测: 完美匹配对可能在分配中丢失, 跨上下文裁决不一致) —— 与严格分并列记录, 不混用; 裁决加固(两步裁决/交叉验证)在 backlog。",
+    "抽取契约未保持(parsed=null)时语义维度记 null(无物可判), 不计 0。",
+    "golden v2(inc-216): 用户锚点事实 + 忠实标签(所有者→拥有) + 更新关系(新账本) + 否定纪律 —— v1 标注对这三类事实欠采, 严格/语义分在 v2 上重新度量。",
+    "v1/v2 产物为 golden v1 时代历史基线(冻结在库); v3 起随 golden v2 再生。"
+  ]
+}

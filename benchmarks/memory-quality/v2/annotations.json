@@ -1,0 +1,286 @@
+{
+  "version": 2,
+  "criteria": "词汇口径: 实体/关系 = 归一化后精确匹配; 摘要 coverage = golden 成员名子串命中率; grounding = 内容 token 语料回溯率(词汇启发式, 非语义忠实度)。详见 electron/hermes/MemoryQuality.ts 文件头与调研报告 docs/release/research-memory-quality-2026-12-12.md。记忆正文均命中 inc-208 强状态标记(现在…用/改用/不再使用/currently/moved to/no longer/now uses) —— 事实层派生闸与标注集自洽",
+  "changelog": [
+    "用户锚点(inc-216): mem_a1「我现在在用 Electron 和 Vue3 做 New World 项目」/ mem_c1「我现在在平台团队」/ mem_c2「我现在用计费服务」均明示用户主语, golden v1 系统性排除用户事实; v2 补 用户 实体与事实。inc-215 实测模型把「我」抽为 person —— 生产图谱将按代词碎片化(实体解析文献 2611.22485: LLM 模糊解析随簇增大降低门槛, 故第一人称用确定性锚点而非模糊匹配)。",
+    "忠实标签(inc-216): mem_c2「Alice 是它的所有者」v1 标注为 负责 —— 原句为所有权语义; v2 改为 拥有。严格口径此前把模型的忠实输出计为 spurious, 属量尺过规范而非模型错误。",
+    "更新关系(inc-216): mem_c3「计费服务依赖账本服务,现已改为新账本」的新状态事实 v1 漏标; v2 补 计费服务--依赖-->新账本 与 新账本 实体。原状态同句断言, 两条并存不互相覆盖(2609.36457 aspectual flattening / 2604.11544: 覆盖或抹平会丢失时间线索; 取代/失效语义属后续时序迭代)。",
+    "否定纪律确认(inc-216): mem_a3「不再使用 Webpack」v1 未标正向关系, 正确, 保持; inc-215 实测模型违反此规则抽出「不再使用」正向边 —— 由抽取契约 v2(MemoryPrompts)修复, 标注集不动。"
+  ],
+  "scenarios": [
+    {
+      "id": "mixed-entities",
+      "name": "中英混合多实体关系",
+      "memories": [
+        {
+          "id": "mem_a1",
+          "content": "我现在在用 Electron 和 Vue3 做 New World 项目。"
+        },
+        {
+          "id": "mem_a2",
+          "content": "我改用 pnpm 了,Alice 负责 New World 前端。"
+        },
+        {
+          "id": "mem_a3",
+          "content": "New World 的构建已改为 Vite,不再使用 Webpack。"
+        }
+      ],
+      "entities": [
+        {
+          "name": "Alice",
+          "kind": "person"
+        },
+        {
+          "name": "New World",
+          "kind": "project"
+        },
+        {
+          "name": "Electron",
+          "kind": "tool"
+        },
+        {
+          "name": "Vue3",
+          "kind": "tool"
+        },
+        {
+          "name": "pnpm",
+          "kind": "tool"
+        },
+        {
+          "name": "Vite",
+          "kind": "tool"
+        },
+        {
+          "name": "Webpack",
+          "kind": "tool"
+        },
+        {
+          "name": "用户",
+          "kind": "person"
+        }
+      ],
+      "relations": [
+        {
+          "from": "Alice",
+          "to": "New World",
+          "label": "负责"
+        },
+        {
+          "from": "New World",
+          "to": "Electron",
+          "label": "技术栈"
+        },
+        {
+          "from": "New World",
+          "to": "Vue3",
+          "label": "技术栈"
+        },
+        {
+          "from": "New World",
+          "to": "pnpm",
+          "label": "构建"
+        },
+        {
+          "from": "New World",
+          "to": "Vite",
+          "label": "构建"
+        },
+        {
+          "from": "用户",
+          "to": "Electron",
+          "label": "使用"
+        },
+        {
+          "from": "用户",
+          "to": "Vue3",
+          "label": "使用"
+        },
+        {
+          "from": "用户",
+          "to": "New World",
+          "label": "参与"
+        }
+      ],
+      "community": {
+        "memberNames": [
+          "New World",
+          "Alice",
+          "Electron",
+          "Vue3",
+          "pnpm",
+          "Vite"
+        ],
+        "corpus": [
+          "我现在在用 Electron 和 Vue3 做 New World 项目。",
+          "我改用 pnpm 了,Alice 负责 New World 前端。",
+          "New World 的构建已改为 Vite,不再使用 Webpack。"
+        ],
+        "faithfulSummary": {
+          "title": "New World 项目",
+          "summary": "我现在在用 Electron 和 Vue3 做 New World 项目,改用 pnpm,Alice 负责 New World 前端,构建已改为 Vite。"
+        },
+        "fabricatedSummary": {
+          "title": "团队协作计划",
+          "summary": "团队计划将全部服务迁移至 Kubernetes 并切换到 PostgreSQL。"
+        }
+      }
+    },
+    {
+      "id": "english-memory",
+      "name": "纯英文语料与拉丁词 grounding",
+      "memories": [
+        {
+          "id": "mem_b1",
+          "content": "The Project Phoenix database was moved to PostgreSQL in March, currently it is much faster."
+        },
+        {
+          "id": "mem_b2",
+          "content": "Project Phoenix no longer uses MySQL, the migration finished ahead of schedule."
+        },
+        {
+          "id": "mem_b3",
+          "content": "The Project Phoenix database team now uses PostgreSQL as the primary database."
+        }
+      ],
+      "entities": [
+        {
+          "name": "Project Phoenix",
+          "kind": "project"
+        },
+        {
+          "name": "MySQL",
+          "kind": "tool"
+        },
+        {
+          "name": "PostgreSQL",
+          "kind": "tool"
+        }
+      ],
+      "relations": [
+        {
+          "from": "Project Phoenix",
+          "to": "PostgreSQL",
+          "label": "uses"
+        },
+        {
+          "from": "Project Phoenix",
+          "to": "MySQL",
+          "label": "replaced"
+        }
+      ],
+      "community": {
+        "memberNames": [
+          "Project Phoenix",
+          "PostgreSQL",
+          "MySQL"
+        ],
+        "corpus": [
+          "The Project Phoenix database was moved to PostgreSQL in March, currently it is much faster.",
+          "Project Phoenix no longer uses MySQL, the migration finished ahead of schedule.",
+          "The Project Phoenix database team now uses PostgreSQL as the primary database."
+        ],
+        "faithfulSummary": {
+          "title": "Project Phoenix database migration",
+          "summary": "The Project Phoenix database was moved to PostgreSQL in March, currently it is much faster, it no longer uses MySQL."
+        },
+        "fabricatedSummary": {
+          "title": "Analytics dashboard rebuild",
+          "summary": "The analytics dashboard was rebuilt on Grafana with better performance."
+        }
+      }
+    },
+    {
+      "id": "multi-session-merge",
+      "name": "跨会话同实体合并与链式关系",
+      "memories": [
+        {
+          "id": "mem_c1",
+          "content": "我现在在平台团队,Alice 也在团队里。"
+        },
+        {
+          "id": "mem_c2",
+          "content": "我现在用计费服务,Alice 是它的所有者。"
+        },
+        {
+          "id": "mem_c3",
+          "content": "计费服务依赖账本服务,现已改为新账本。"
+        }
+      ],
+      "entities": [
+        {
+          "name": "Alice",
+          "kind": "person"
+        },
+        {
+          "name": "平台团队",
+          "kind": "org"
+        },
+        {
+          "name": "计费服务",
+          "kind": "concept"
+        },
+        {
+          "name": "账本服务",
+          "kind": "concept"
+        },
+        {
+          "name": "新账本",
+          "kind": "concept"
+        },
+        {
+          "name": "用户",
+          "kind": "person"
+        }
+      ],
+      "relations": [
+        {
+          "from": "Alice",
+          "to": "平台团队",
+          "label": "成员"
+        },
+        {
+          "from": "Alice",
+          "to": "计费服务",
+          "label": "拥有"
+        },
+        {
+          "from": "计费服务",
+          "to": "账本服务",
+          "label": "依赖"
+        },
+        {
+          "from": "计费服务",
+          "to": "新账本",
+          "label": "依赖"
+        },
+        {
+          "from": "用户",
+          "to": "平台团队",
+          "label": "成员"
+        },
+        {
+          "from": "用户",
+          "to": "计费服务",
+          "label": "使用"
+        }
+      ],
+      "community": {
+        "memberNames": [
+          "Alice",
+          "平台团队",
+          "计费服务",
+          "账本服务"
+        ],
+        "corpus": [
+          "我现在在平台团队,Alice 也在团队里。",
+          "我现在用计费服务,Alice 是它的所有者。",
+          "计费服务依赖账本服务,现已改为新账本。"
+        ],
+        "faithfulSummary": {
+          "title": "Alice 与服务归属",
+          "summary": "我现在在平台团队,Alice 也在团队里,我现在用计费服务,Alice 是它的所有者,计费服务依赖账本服务。"
+        }
+      }
+    }
+  ]
+}
