@@ -64,6 +64,8 @@ export interface CuratorRunReport {
   semanticMerged?: number
   /** 反思合成阶段（v2 接线, inc-207）：话题数与合成条数；未触发或失败时缺省 */
   reflection?: { topics: number; synthesized: number }
+  /** 图谱抽取阶段（inc-209）：新增实体与新增关系数；未触发或失败时缺省 */
+  graph?: { entities: number; relations: number }
   durationMs?: number
 }
 
@@ -90,7 +92,7 @@ export class MemoryCuratorScheduler {
   private consecutiveFailures = 0
 
   constructor(
-    private adapter: Pick<HermesAdapter, 'curate'> & Partial<Pick<HermesAdapter, 'evolve' | 'reflect'>>,
+    private adapter: Pick<HermesAdapter, 'curate'> & Partial<Pick<HermesAdapter, 'evolve' | 'reflect' | 'buildEntityGraph'>>,
     options: CuratorOptions = {},
   ) {
     const { now, ...rest } = options
@@ -184,6 +186,17 @@ export class MemoryCuratorScheduler {
           this.log.warn('[MemoryCurator] 反思合成失败（不影响本轮策展结果）', { error: String(e) })
         }
       }
+      // 图谱抽取阶段（inc-209, Graphiti 式）：增量阶段 ——
+      // 失败只记日志，不计入策展退避，不改变本轮 ran。
+      let graph: { entities: number; relations: number } | undefined
+      if (typeof this.adapter.buildEntityGraph === 'function') {
+        try {
+          const graphReport = await this.adapter.buildEntityGraph()
+          if (graphReport.ran) graph = { entities: graphReport.entities, relations: graphReport.relations }
+        } catch (e) {
+          this.log.warn('[MemoryCurator] 图谱抽取失败（不影响本轮策展结果）', { error: String(e) })
+        }
+      }
 
       this.lastCuratedAt = this.now()
       this.consecutiveFailures = 0
@@ -197,11 +210,12 @@ export class MemoryCuratorScheduler {
         evolved,
         semanticMerged,
         reflection,
+        graph,
         durationMs,
       })
       void EventBus.getInstance().publish(
         'memory:curated',
-        { removed: report.removed, promoted: report.promoted, boosted: report.boosted, cooled: report.cooled, evolved, semanticMerged, reflection, durationMs },
+        { removed: report.removed, promoted: report.promoted, boosted: report.boosted, cooled: report.cooled, evolved, semanticMerged, reflection, graph, durationMs },
         'MemoryCuratorScheduler',
       )
 
@@ -215,6 +229,7 @@ export class MemoryCuratorScheduler {
         evolved,
         semanticMerged,
         reflection,
+        graph,
         durationMs,
       }
     } catch (e) {
