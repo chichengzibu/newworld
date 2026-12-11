@@ -62,7 +62,10 @@ async function api(path, init = {}) {
   try { body = text ? JSON.parse(text) : null } catch { body = { raw: text } }
   if (!res.ok) {
     const msg = body?.message ?? text.slice(0, 200)
-    throw new Error(`API ${res.status} ${path}: ${msg}`)
+    const err = new Error(`API ${res.status} ${path}: ${msg}`)
+    err.status = res.status
+    err.body = text.slice(0, 500)
+    throw err
   }
   return body
 }
@@ -137,7 +140,7 @@ async function main() {
   // 1) 远端 ref
   let remoteTip = null
   try {
-    const ref = await api(`/git/ref/heads/${BRANCH}`)
+    const ref = await api(`/git/refs/heads/${BRANCH}`)
     remoteTip = ref.object.sha
   } catch (e) {
     if (!String(e.message).includes('404')) throw e
@@ -149,7 +152,7 @@ async function main() {
   let remote = new Map()
   let baseTreeSha = null
   if (remoteTip) {
-    const ref = await api(`/git/ref/heads/${BRANCH}`)
+    const ref = await api(`/git/refs/heads/${BRANCH}`)
     const commit = await api(`/git/commits/${ref.object.sha}`)
     baseTreeSha = commit.tree.sha
     remote = await remoteTree(baseTreeSha)
@@ -235,28 +238,39 @@ async function main() {
     console.log('[sync] 远端已与本地一致,无需推送')
     return
   }
-  const treePayload = { tree: treeChanges }
-  if (baseTreeSha) treePayload.base_tree = baseTreeSha
-  const newTree = await apiWithRetry('/git/trees', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(treePayload),
-  })
-  console.log(`[sync] 新树 ${newTree.sha.slice(0, 7)}`)
+  // 增量建树: 单次 tree POST 变更过多会超时(GitHub 官方建议), 每批 200 条逐级 base
+  const CHUNK = 200
+  let currentTreeSha = baseTreeSha
+  for (let i = 0; i < treeChanges.length; i += CHUNK) {
+    const chunk = treeChanges.slice(i, i + CHUNK)
+    const payload = { tree: chunk }
+    if (currentTreeSha) payload.base_tree = currentTreeSha
+    const res = await apiWithRetry('/git/trees', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    currentTreeSha = res.sha
+    console.log(`[sync] 树批次 ${Math.min(i + CHUNK, treeChanges.length)}/${treeChanges.length} → ${res.sha.slice(0, 7)}`)
+  }
+  const newTreeSha = currentTreeSha
+  console.log(`[sync] 新树 ${newTreeSha.slice(0, 7)}`)
 
   // 5) 提交(parent = 远端 tip;空仓则无 parent)
-  const commitPayload = { message, tree: newTree.sha }
+  const commitPayload = { message, tree: newTreeSha }
   if (remoteTip) commitPayload.parents = [remoteTip]
   const newCommit = await apiWithRetry('/git/commits', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(commitPayload),
   })
-  console.log(`[sync] 新提交 ${newCommit.sha.slice(0, 7)}`)
+  console.log(`[sync] 新提交 ${newCommit.sha}`)
+  console.log(`[sync] parent=${remoteTip ?? '(无)'} tree=${newTreeSha}`)
 
   // 6) 更新 ref(非快进直接失败,不 force)
+  // 注: 更新 ref 端点必须用复数 /git/refs/。单数 /git/ref/ 在 PATCH 时返回 404(GET 恰好可用)。
   if (remoteTip) {
-    await apiWithRetry(`/git/ref/heads/${BRANCH}`, {
+    await apiWithRetry(`/git/refs/heads/${BRANCH}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sha: newCommit.sha }),
@@ -273,5 +287,6 @@ async function main() {
 
 main().catch((e) => {
   console.error('[sync] 失败: ' + (e?.message ?? e))
+  if (e?.body) console.error('[sync] 响应体: ' + e.body)
   process.exit(1)
 })
