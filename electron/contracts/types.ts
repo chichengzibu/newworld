@@ -150,6 +150,8 @@ export interface ChannelMessage {
   /** 发送方 id —— 供「按发送者过滤」用 */
   from?: string
   text?: string
+  /** 入站到达时刻(毫秒 epoch) —— ChannelRouter 单点收口盖印(inc-230, openclaw admitted-message 时间等价); 出站消息不携带 */
+  receivedAt?: number
   /** 标题/主题 —— 检索时权重更高(命中 +2) */
   subject?: string
   attachments?: unknown[]

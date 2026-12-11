@@ -191,8 +191,8 @@ describe('B: InboundBridge 边界(注入内容不升级为工具执行)', () => 
 
     expect(generator).toHaveBeenCalledOnce()
     const ctx: ReplyContext = generator.mock.calls[0][0]
-    // ctx 字段结构封闭:只有入站路由与文本,没有任何工具/命令/权限字段
-    expect(Object.keys(ctx).sort()).toEqual(['channelId', 'channelKind', 'cleanContent', 'from', 'to'])
+    // ctx 字段结构封闭:只有入站路由与文本与时间信封(inc-230, 通道/发送者/到达时刻元数据, 非工具/命令/权限面),没有任何执行面字段
+    expect(Object.keys(ctx).sort()).toEqual(['channelId', 'channelKind', 'cleanContent', 'envelope', 'from', 'to'])
     expect(ctx.cleanContent).toBe(SEMANTIC_INJECTION)
     // 只回原通道原会话,不转发、不外呼
     expect(sendSpy).toHaveBeenCalledOnce()
