@@ -28,6 +28,14 @@
  * 【上限设计】
  * 单次最多 5 条。不限的话模型可能一次要 50 条，
  * 那和"全塞进 prompt"没有任何区别，渐进式披露就白做了。
+ *
+ * 【三通道语义（inc-232 口径统一）】
+ *   · 参数错误 → ok:false 显式报错（工具入参错误必须被模型看见）；
+ *   · 0 命中（所请求 id 全部不存在）→ ok:true + 如实的未找到文本 + 下一步建议 ——
+ *     检索发生了、没有匹配，是合法结果而非系统失败（与 memory_search 的 0 命中
+ *     纪律、openclaw memory_get 的 not_found/error 两态分立同构）；
+ *   · 系统失败（存储/权限异常）→ ok:false + MemorySearchHealth 家族渲染
+ *     （inc-228：「读取未完成 ≠ 该记忆不存在」）。
  */
 
 import { LogManager } from '../../core/LogManager'
@@ -43,6 +51,7 @@ export const MemoryReadToolMetadata = {
     '读取某条记忆的完整内容。系统提示里有一张「记忆索引」，列出了相关记忆的 id、' +
     '标题和大致 token 开销。当你判断某条记忆确实与当前任务相关时，用它的 id 调本工具取全文。' +
     '【不要一次取很多条】只取你真正需要的那 1-2 条；索引已经给了足够信息让你判断相关性。' +
+    '【0 命中是合法结果】id 不存在时会如实告知并给出下一步建议（核对索引 / 换 memory_search 关键词），这不是系统错误。' +
     '单次最多 5 条。',
   parametersJson: {
     type: 'object',
@@ -93,12 +102,24 @@ export class MemoryReadTool implements PiPiTool {
       const items = mem.getMemoriesByIds(capped, MAX_IDS_PER_CALL)
 
       if (items.length === 0) {
-        // 【如实报告】不能假装成功返回空内容 —— 模型会以为"记忆是空的"而不是"id 不对"
-        return {
-          ok: false,
-          result: '',
-          error: `没有找到这些 id 对应的记忆：${capped.join(', ')}`,
+        // 【inc-232 not_found 口径统一】0 命中是合法结果（检索发生了，没有匹配），不是系统失败 ——
+        // 与 memory_search 的 0 命中纪律、openclaw memory_get 的 not_found/error 两态分立同构。
+        // ok:false 通道只保留给参数错误与系统失败：若「没找到」走失败通道，运行时会把它
+        // 渲染成 Error: 单通道、检查点记成 failed 工具调用，污染失败信号，且模型无法区分
+        // 「库里没有」与「记忆系统坏了」。诚实性由结果文本承载：未找到 + 合法结果声明 + 下一步建议。
+        const notFoundLines = [
+          `> 未找到：${capped.join(', ')}`,
+          '',
+          '> 检索已执行，库中没有匹配 —— 这是合法结果，不是系统错误。',
+          '> 下一步：核对记忆索引中的 id 是否仍然有效（记忆可能已被压缩或淘汰）；',
+          '> 或改用 memory_search 按关键词重新定位。',
+        ]
+        if (requested > MAX_IDS_PER_CALL) {
+          notFoundLines.push(
+            `> 本次请求 ${requested} 条，超出单次上限，只检索了前 ${MAX_IDS_PER_CALL} 条。如需更多请分批调用。`,
+          )
         }
+        return { ok: true, result: notFoundLines.join('\n') }
       }
 
       // 使用反馈（强信号）：模型主动展开 = 它自己判断这条与当前任务相关。

@@ -251,10 +251,11 @@ describe('C. MemoryReadTool × 使用反馈', () => {
     expect(r.result).toContain('内容')
   })
 
-  it('全部未命中 → 如实报错且不留痕', async () => {
+  it('全部未命中 → 合法 0 命中 ok:true 且不留痕（无命中即无证据）', async () => {
     h.state.found = []
     const r = await tool.execute({ ids: ['ghost'] })
-    expect(r.ok).toBe(false)
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('未找到：ghost')
     expect(h.fns.recordExpand).not.toHaveBeenCalled()
   })
 })

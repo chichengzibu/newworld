@@ -154,12 +154,12 @@ describe('B. MemoryReadTool 回显中和', () => {
     expect(r.result).toContain('标签：脚本, 部署')
   })
 
-  it('B3. 不存在的 id:如实报错,不假装返回空内容', async () => {
+  it('B3. 不存在的 id:合法 0 命中,如实报告未找到不假装返回空内容', async () => {
     freshMem()
     const tool = new MemoryReadTool()
     const r = await tool.execute({ ids: ['mem_not_exist'] })
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('mem_not_exist')
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('未找到：mem_not_exist')
   })
 })
 
