@@ -204,3 +204,57 @@ export function parseCommunitySummary(raw: string): CommunitySummary | null {
   const summary = (typeof o.summary === 'string' ? o.summary : '').trim().slice(0, COMMUNITY_SUMMARY_MAX_LEN)
   return { title, summary }
 }
+
+// ── 社区层召回调整(inc-214, GraphRAG 社区感知的召回侧融合) ─────────────────────
+
+/** 社区邻接召回加成因子(乘性, 阻尼: 直接实体命中 GRAPH_QUERY_BOOST 1.2 > 社区邻接 1.1)。 */
+export const COMMUNITY_QUERY_BOOST = 1.1
+
+/**
+ * 社区层召回内核(inc-214, 纯函数, 确定性): 计算具有「社区邻接证据」的记忆集合。
+ *
+ * 口径(正交信号, 不重复计分):
+ *   · 记忆进入集合, 当且仅当「其来源实体之一与某查询命中实体同属一个社区,
+ *     且自身来源实体均不是查询直接命中实体」;
+ *   · 直接命中的记忆已由调用方以 GRAPH_QUERY_BOOST(×1.2) 加成, 社区邻接(×1.1)
+ *     只补直接证据未覆盖的部分 —— 同一信号不叠加两次;
+ *   · 多社区/多实体命中去重; 空输入返回空集(零成本穿速)。
+ *
+ * 调用方(HermesAdapter.recall)负责乘性加成与重排序; 本内核只产证据集合。
+ */
+export function communityCoMemberBoosts(
+  communities: ReadonlyArray<{ memberIds: ReadonlyArray<string> }>,
+  queryEntityIds: ReadonlyArray<string>,
+  memoryIndex: ReadonlyMap<string, ReadonlySet<string>>,
+): Set<string> {
+  const out = new Set<string>()
+  if (communities.length === 0 || queryEntityIds.length === 0 || memoryIndex.size === 0) return out
+  const querySet = new Set(queryEntityIds)
+  // 属于「含查询命中成员的社区」的实体 id(命中实体本身也在内 —— 直接命中排除在记忆侧做)
+  const hitCommunityEntities = new Set<string>()
+  for (const c of communities) {
+    let hasQueryMember = false
+    for (const m of c.memberIds) {
+      if (querySet.has(m)) {
+        hasQueryMember = true
+        break
+      }
+    }
+    if (!hasQueryMember) continue
+    for (const m of c.memberIds) hitCommunityEntities.add(m)
+  }
+  if (hitCommunityEntities.size === 0) return out
+  for (const [memoryId, entities] of memoryIndex) {
+    let direct = false
+    let adjacent = false
+    for (const e of entities) {
+      if (querySet.has(e)) {
+        direct = true
+        break
+      }
+      if (hitCommunityEntities.has(e)) adjacent = true
+    }
+    if (!direct && adjacent) out.add(memoryId)
+  }
+  return out
+}

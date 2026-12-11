@@ -6,7 +6,8 @@
  *   ② 标签传播正确性: 链/三角/星型收敛为单社区, 不连通块各自成团;
  *   ③ 材料纪律: 失效关系不连边, 悬空端点/自环忽略, 平行边去重;
  *   ④ 指纹契约: 成员集不变 → 指纹恒定(摘要免重做); 成员变更 → 指纹必变;
- *   ⑤ 摘要解析防御: 围栏/尾随文本/非法 JSON/非字符串字段/超长钳制。
+ *   ⑤ 摘要解析防御: 围栏/尾随文本/非法 JSON/非字符串字段/超长钳制;
+ *   ⑥ 社区层召回内核(inc-214): 邻接证据正交性(直接命中不重复计分) + 多社区去重 + 空输入穿速 + 不可变纪律。
  */
 import { describe, it, expect } from 'vitest'
 import {
@@ -16,6 +17,8 @@ import {
   fnv1aHex,
   COMMUNITY_TITLE_MAX_LEN,
   COMMUNITY_SUMMARY_MAX_LEN,
+  communityCoMemberBoosts,
+  COMMUNITY_QUERY_BOOST,
 } from '../../electron/hermes/GraphCommunity'
 import type { Community } from '../../electron/hermes/GraphCommunity'
 import { entityIdFromName, normalizeEntityName } from '../../electron/hermes/EntityGraph'
@@ -275,5 +278,58 @@ describe('parseCommunitySummary 防御', () => {
     const out = parseCommunitySummary(JSON.stringify({ title: '长'.repeat(50), summary: '述'.repeat(500) }))
     expect(out?.title).toHaveLength(COMMUNITY_TITLE_MAX_LEN)
     expect(out?.summary).toHaveLength(COMMUNITY_SUMMARY_MAX_LEN)
+  })
+})
+
+describe('社区层召回内核(inc-214)', () => {
+  const eid = (name: string): string => entityIdFromName(normalizeEntityName(name))
+
+  it('基础邻接: 查询命中实体的社区共成员进入集合; 直接命中不重复计分', () => {
+    const communities = [{ memberIds: [eid('Alice'), eid('New World'), eid('Electron')] }]
+    const memoryIndex = new Map<string, ReadonlySet<string>>([
+      ['m-adjacent', new Set([eid('Electron')])],
+      ['m-direct', new Set([eid('Alice')])],
+      ['m-mixed', new Set([eid('Alice'), eid('Vite')])],
+      ['m-outside', new Set([eid('Webpack')])],
+    ])
+    const out = communityCoMemberBoosts(communities, [eid('Alice')], memoryIndex)
+    expect([...out].sort()).toEqual(['m-adjacent'])
+  })
+
+  it('多社区/多命中去重: 跨社区共成员只计一次', () => {
+    const communities = [
+      { memberIds: [eid('A'), eid('B')] },
+      { memberIds: [eid('B'), eid('C')] },
+    ]
+    const memoryIndex = new Map<string, ReadonlySet<string>>([
+      ['m1', new Set([eid('B')])],
+      ['m2', new Set([eid('B'), eid('D')])],
+    ])
+    const out = communityCoMemberBoosts(communities, [eid('A'), eid('C')], memoryIndex)
+    expect([...out].sort()).toEqual(['m1', 'm2'])
+  })
+
+  it('空输入/无命中 → 空集(零成本穿速)', () => {
+    const communities = [{ memberIds: [eid('A'), eid('B')] }]
+    const memoryIndex = new Map<string, ReadonlySet<string>>([['m', new Set([eid('B')])]])
+    expect(communityCoMemberBoosts([], [eid('A')], memoryIndex).size).toBe(0)
+    expect(communityCoMemberBoosts(communities, [], memoryIndex).size).toBe(0)
+    expect(communityCoMemberBoosts(communities, [eid('A')], new Map()).size).toBe(0)
+    expect(communityCoMemberBoosts(communities, [eid('Z')], memoryIndex).size).toBe(0)
+  })
+
+  it('不变更输入(纯函数纪律)', () => {
+    const communities = [{ memberIds: [eid('A'), eid('B')] }]
+    const memberIdsCopy = [...communities[0].memberIds]
+    const memoryIndex = new Map<string, ReadonlySet<string>>([['m', new Set([eid('B')])]])
+    const entitiesCopy = [...(memoryIndex.get('m') as ReadonlySet<string>)]
+    communityCoMemberBoosts(communities, [eid('A')], memoryIndex)
+    expect(communities[0].memberIds).toEqual(memberIdsCopy)
+    expect([...(memoryIndex.get('m') as ReadonlySet<string>)]).toEqual(entitiesCopy)
+  })
+
+  it('加成常数阻尼区间: 直接命中 1.2 > 社区邻接', () => {
+    expect(COMMUNITY_QUERY_BOOST).toBeGreaterThan(1)
+    expect(COMMUNITY_QUERY_BOOST).toBeLessThan(1.2)
   })
 })
