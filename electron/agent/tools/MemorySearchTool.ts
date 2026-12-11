@@ -1,0 +1,146 @@
+/**
+ * New World - memory_search 工具(inc-223, 模型主动记忆搜索工具面)
+ * ═══════════════════════════════════════════════════════════════
+ * 【为什么需要这个工具】
+ * 记忆索引(renderMemoryIndex)只呈现活跃链选出的少量条目, memory_read 又只能
+ * 按 id 取全文 —— 模型没有「按关键词主动搜索记忆库」的手段。用户说
+ * 「你还记得那件事吗」、话题切到新领域、或更新前需要先找到既有记忆时,
+ * 模型只能靠当前上下文里的记忆作答。openclaw recall-protocol 把 memory_search
+ * 列为补充上下文的第一工具(引用未覆盖内容/话题转移/「do you remember」时
+ * 主动搜索);MemGPT(arXiv:2310.08560)的可调用记忆面与 Mem0 search() 面同谱系:
+ * 搜索能力要能被模型主动调用, 而不是只做召回侧的隐式排序调整。
+ *
+ * 【对标融合(openclaw recall-protocol + 学术取优)】
+ *   · 查询纪律: description 引导模型写关键词查询 —— 提炼专有名词/信号词,
+ *     桥接存储语言(记忆是第三人称事实陈述), 不传口语原句/疑问句/代词;
+ *   · 摘要菜单: 只回片段定位 + id, 全文走 memory_read(渐进披露; token 经济
+ *     同 arXiv:2603.13017 「可检索层保持精简」与 arXiv:2609.05553 EdgeMem
+ *     「检索直接返回源证据」的方向 —— 工具面返回证据菜单而非全量正文);
+ *   · 如实报告: 0 命中明确说没命中并给下一步建议(换关键词/写入新记忆),
+ *     不编造结果; 0 命中是合法结果(搜索发生了, 没有匹配)而非系统错误。
+ *
+ * 【搜索语义】
+ *   · 复用 HermesAdapter.recall(关键词/向量双路 + 时序条件化 inc-220/221/222),
+ *     工具层只做参数校验、上限纪律、摘要渲染与不可信内容中和;
+ *   · referenceDate 收口内核 parseReferenceTime(与 memory_graph asOf /
+ *     memory_timeline at 统一口径, inc-222)。工具层严格报错, 适配层防御式
+ *     按缺位处理 —— 两层语义: 工具入参错误必须被模型看见, 召回主链不因
+ *     参数错误失败。
+ *
+ * 【不可信内容纪律】
+ * 记忆正文是模型可写向量(攻击者可写面, 与 memory_read/深度记忆查询同威胁
+ * 模型): 摘要回显经 oneLineUntrustedField 语义(定界符中和 + 空白折叠单行) ——
+ * 既防伪造块边界, 防换行破坏菜单行形态。只中和不套语义包装块(记忆是助手
+ * 自身持久上下文, 与 memory_read 同口径)。
+ */
+import { LogManager } from '../../core/LogManager'
+import { HermesAdapter } from '../../hermes/HermesAdapter'
+import { parseReferenceTime } from '../../hermes/TemporalGraph'
+import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
+import { neutralizeUntrustedDelimiters } from './untrustedContent'
+
+export const MemorySearchToolMetadata = {
+  name: 'memory_search',
+  description:
+    '按关键词主动搜索长期记忆库 —— 返回摘要菜单(id/时间/片段), 完整内容用 memory_read 按 id 取。' +
+    '何时用: 用户引用记忆索引未覆盖的内容、话题切到新领域、用户问「你还记得/之前说过」、或更新记忆前需要先找到既有记忆。' +
+    '查询写法: 提炼专有名词/技术术语/具体细节, 组合成 3-6 个关键词(记忆是第三人称事实陈述, 桥接存储语言, 如「周报 格式 偏好」); ' +
+    '不要传口语原句、疑问句或代词。只读, 无副作用。',
+  parametersJson: {
+    type: 'object',
+    properties: {
+      query: {
+        type: 'string',
+        description: '搜索关键词: 3-6 个专有名词/信号词/领域术语, 不用问号与代词(如「报告 格式 偏好 样式」)',
+      },
+      topK: {
+        type: 'number',
+        description: '可选: 返回条数(默认 5, 最多 10)',
+      },
+      referenceDate: {
+        type: 'number',
+        description: '可选: 参考时刻 —— 毫秒时间戳; 亦接受 ISO-8601 时间字符串(运行时)。给定后时效状态锚定到该时刻(如「当时是什么情况」)',
+      },
+    },
+    required: ['query'],
+  },
+  requiresPermission: false,
+  sideEffect: false,
+  domain: 'memory',
+}
+
+/** query 长度上限(关键词查询应精简; 图工具 50 字面向实体名, 搜索查询略宽) */
+const MAX_QUERY_LEN = 200
+/** 返回条数默认/上限(渐进披露: 摘要只用于定位, 上限防提示膨胀) */
+const DEFAULT_TOPK = 5
+const MAX_TOPK = 10
+/** 摘要截断长度(菜单式输出, 全文走 memory_read) */
+const SNIPPET_LEN = 120
+
+export class MemorySearchTool implements PiPiTool {
+  metadata = MemorySearchToolMetadata
+  private log = LogManager.getInstance()
+
+  async execute(
+    args: Record<string, unknown>,
+    _ctx?: RuntimeToolContext,
+  ): Promise<ToolExecResult> {
+    const query = typeof args.query === 'string' ? args.query.trim() : ''
+    if (!query) return { ok: false, result: '', error: '缺少参数 query(搜索关键词)' }
+    if (query.length > MAX_QUERY_LEN) {
+      return { ok: false, result: '', error: `query 超过 ${MAX_QUERY_LEN} 字, 请提炼为 3-6 个关键词(专有名词/信号词, 去掉口语)` }
+    }
+    // topK 防御式收敛: 非数字/非法值回落默认, 有效值夹到 [1, MAX_TOPK](上限纪律同源渐进披露)
+    let topK = DEFAULT_TOPK
+    if (typeof args.topK === 'number' && Number.isFinite(args.topK)) {
+      topK = Math.min(Math.max(Math.floor(args.topK), 1), MAX_TOPK)
+    }
+    // inc-222 统一口径: referenceDate 收口内核 parseReferenceTime(与 memory_graph asOf /
+    // memory_timeline at 同解析器); 非法值工具层显式报错(显式失败优于静默忽略)。
+    let referenceDate: number | undefined
+    if (args.referenceDate !== undefined && args.referenceDate !== null) {
+      const raw = args.referenceDate
+      const parsed = parseReferenceTime(raw)
+      if (!parsed.ok) {
+        if (parsed.reason === 'type') {
+          return { ok: false, result: '', error: 'referenceDate 参数类型不支持: 只接受毫秒时间戳或 ISO-8601 时间字符串' }
+        }
+        if (parsed.reason === 'range') {
+          return { ok: false, result: '', error: 'referenceDate 超出可表示的时间范围(±1e8 天)' }
+        }
+        return { ok: false, result: '', error: `referenceDate 无法解析为时间: ${String(raw).slice(0, 60)} (支持毫秒时间戳或 ISO-8601 时间字符串)` }
+      }
+      referenceDate = parsed.value
+    }
+
+    try {
+      const adapter = HermesAdapter.getInstance()
+      const hits = await adapter.recall(query, referenceDate !== undefined ? { topK, referenceDate } : { topK })
+      if (hits.length === 0) {
+        // 【如实报告】0 命中是合法结果(搜索发生了, 没有匹配)而非系统错误 —— ok:true 但
+        // 如实说明, 并给模型下一步建议(换关键词再查/写入新记忆), 不编造结果。
+        return {
+          ok: true,
+          result:
+            '未命中与该查询相关的记忆。下一步建议: ① 换更具体的关键词再查(专有名词/信号词, 桥接存储语言); ' +
+            '② 如果这是新信息, 用 memory_write 写入长期记忆。',
+        }
+      }
+      const lines: string[] = [`命中 ${hits.length} 条相关记忆(按相关性排序):`]
+      hits.forEach((m, i) => {
+        const score = typeof m.score === 'number' && Number.isFinite(m.score) ? ` | 相关性 ${m.score.toFixed(2)}` : ''
+        // 【不可信内容纪律】记忆正文是模型可写向量: 空白折叠单行 + 定界符中和
+        // (inc-190 家族, 与 memory_read 回显同口径, 守卫见 untrustedContent.ts)
+        const oneLine = m.content.replace(/\s+/g, ' ')
+        const snippet = neutralizeUntrustedDelimiters(oneLine).slice(0, SNIPPET_LEN)
+        const ellipsis = oneLine.length > SNIPPET_LEN ? '…' : ''
+        lines.push(`- [${i + 1}] ${m.id} | ${new Date(m.createdAt).toLocaleString('zh-CN')}${score} | ${snippet}${ellipsis}`)
+      })
+      lines.push('> 摘要仅用于定位。需要某条完整内容时，用 `memory_read` 传对应 id。')
+      return { ok: true, result: lines.join('\n') }
+    } catch (e) {
+      this.log.error('[MemorySearchTool] 记忆搜索失败', e)
+      return { ok: false, result: '', error: `记忆搜索出错: ${String(e)}` }
+    }
+  }
+}

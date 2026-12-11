@@ -128,6 +128,10 @@ const DEFAULT_PERMISSIONS: Record<string, ToolPermission> = {
   memory_graph: 'auto',
   memory_community: 'auto',
   memory_timeline: 'auto',
+  // 【inc-223】memory_search 是模型主动记忆搜索（关键词召回摘要菜单 —— 纯只读无副作用，
+  //   与 memory_read/深度记忆查询同威胁模型）。不登记就会落兜底 'confirm'，重现 load_skill 当年的坑：
+  //   模型搜一次记忆弹一次确认框，主动搜索形同虚设（headless 直接被拒）。
+  memory_search: 'auto',
   // web_search 的档位由其 metadata 声明决定（requiresPermission:true → confirm），不登记于此表。
   // 【inc-41】read_email / read_calendar 是只读连接器读取（IMAP/ICS 出站拉取，无本地副作用）。
   //   授权面是设置页的账号/订阅配置本身（未配置时连接器显式失败「未接入」），

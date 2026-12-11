@@ -26,6 +26,7 @@
  *   inc-61    + create_webdav_folder（云盘目录创建，confirm 门控）
  *   inc-52    + find_calendar_free_slots（日历闲忙查询进入 agent 工具环，只读计算）
  *   inc-211   + memory_graph / memory_community / memory_timeline（深度记忆查询工具面暴露：实体图谱/社区摘要/时序回放，全只读 auto）
+ *   inc-223   + memory_search（模型主动记忆搜索：关键词召回 + 摘要菜单 + 显式参考时刻，openclaw memory_search 工具面等价，只读 auto）
  */
 export { ReadTool, ReadToolMetadata } from './ReadTool'
 export { EditTool, EditToolMetadata } from './EditTool'
@@ -45,6 +46,7 @@ export { MemoryWriteTool, MemoryWriteToolMetadata } from './MemoryWriteTool'
 export { MemoryGraphTool, MemoryGraphToolMetadata } from './MemoryGraphTool'
 export { MemoryCommunityTool, MemoryCommunityToolMetadata } from './MemoryCommunityTool'
 export { MemoryTimelineTool, MemoryTimelineToolMetadata } from './MemoryTimelineTool'
+export { MemorySearchTool, MemorySearchToolMetadata } from './MemorySearchTool'
 export { ComputerUseTool, ComputerUseToolMetadata } from './ComputerUseTool'
 export { EmailReadTool, EmailReadToolMetadata } from './EmailReadTool'
 export { CalendarReadTool, CalendarReadToolMetadata } from './CalendarReadTool'
@@ -88,6 +90,7 @@ import { MemoryWriteTool } from './MemoryWriteTool'
 import { MemoryGraphTool } from './MemoryGraphTool'
 import { MemoryCommunityTool } from './MemoryCommunityTool'
 import { MemoryTimelineTool } from './MemoryTimelineTool'
+import { MemorySearchTool } from './MemorySearchTool'
 import { ComputerUseTool } from './ComputerUseTool'
 import { EmailReadTool } from './EmailReadTool'
 import { CalendarReadTool, CalendarFreeSlotsTool } from './CalendarReadTool'
@@ -121,7 +124,8 @@ import { ConfigStore } from '../../core/ConfigStore'
  *   inc-58: download_email_attachment —— 邮件附件下载落盘（confirm 门控，工作区内不覆盖）;
  *   inc-60: delete_webdav_file —— 云盘文件删除（confirm 门控，高危不可恢复，仅文件）;
  *   inc-52: find_calendar_free_slots —— 日历闲忙查询（只读计算，基于订阅真实日程）;
- *   inc-211: memory_graph / memory_community / memory_timeline —— 深度记忆查询（只读派生索引查询，无副作用，auto 放行）) */
+ *   inc-211: memory_graph / memory_community / memory_timeline —— 深度记忆查询（只读派生索引查询，无副作用，auto 放行）;
+ *   inc-223: memory_search —— 模型主动记忆搜索（关键词召回 + 摘要菜单 + 显式参考时刻，只读，auto 放行）) */
 export const BUILTIN_TOOLS: PiPiTool[] = [
   new ReadTool(),
   new EditTool(),
@@ -144,6 +148,8 @@ export const BUILTIN_TOOLS: PiPiTool[] = [
   new MemoryGraphTool(),
   new MemoryCommunityTool(),
   new MemoryTimelineTool(),
+  // inc-223: 模型主动记忆搜索进入 agent 工具环（关键词召回 + 摘要菜单，只读 auto 放行）
+  new MemorySearchTool(),
   new ComputerUseTool(),
   // inc-41: 连接器只读能力进入 agent 工具环（邮件 IMAP / 日历 ICS）
   new EmailReadTool(),
