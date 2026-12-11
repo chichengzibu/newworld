@@ -12,6 +12,10 @@ import {
   TELEGRAM_TEXT_CHUNK_LIMIT,
   DISCORD_TEXT_CHUNK_LIMIT,
   DISCORD_SOFT_MAX_LINES,
+  SLACK_TEXT_CHUNK_LIMIT,
+  WHATSAPP_TEXT_CHUNK_LIMIT,
+  WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES,
+  WECHAT_MP_TEXT_CHUNK_LIMIT_BYTES,
 } from '../../electron/channel/MessageChunker'
 
 const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/
@@ -153,5 +157,67 @@ describe('MC-5: 软行数上限（Discord 17 行纪律）', () => {
     const text = lines.join('\n')
     const chunks = chunkForChannelLimit(text, 2000, { softMaxLines: DISCORD_SOFT_MAX_LINES })
     expect(chunks).toEqual([text])
+  })
+})
+
+describe('MC-6: UTF-8 字节模式（企微/公众号字节上限通道,inc-235）', () => {
+  it('CJK 文本按字节累积:每块 ≤ maxBytes 且 join 无损', () => {
+    const text = Array.from({ length: 1000 }, (_, i) => `行${i}内容内容内容`).join('\n')
+    const chunks = chunkForChannelLimit(text, 2048, { unit: 'utf8bytes' })
+    expect(chunks.length).toBeGreaterThan(1)
+    for (const c of chunks) {
+      expect(Buffer.byteLength(c, 'utf8')).toBeLessThanOrEqual(2048)
+    }
+    expect(chunks.join('\n')).toBe(text)
+  })
+
+  it('无半字符拆分:每块 UTF-8 往返自洽,拼接无损', () => {
+    const text = '中文测试abc123\u{1F600}\u{1F389}'.repeat(300)
+    const chunks = chunkForChannelLimit(text, 500, { unit: 'utf8bytes' })
+    expect(chunks.length).toBeGreaterThan(1)
+    for (const c of chunks) {
+      expect(Buffer.from(c, 'utf8').toString('utf8')).toBe(c)
+    }
+    expect(chunks.join('')).toBe(text)
+  })
+
+  it('ASCII/CJK 混合字节贪心装箱不超限', () => {
+    const text = ('a'.repeat(50) + '中').repeat(100)
+    const chunks = chunkForChannelLimit(text, 100, { unit: 'utf8bytes' })
+    for (const c of chunks) expect(Buffer.byteLength(c, 'utf8')).toBeLessThanOrEqual(100)
+    expect(chunks.join('')).toBe(text)
+  })
+
+  it('围栏 + 字节模式:每块围栏行成对且字节达限内', () => {
+    const body = Array.from({ length: 100 }, (_, i) => `代码行${i}内容内容内容`)
+    const text = ['\u0060\u0060\u0060python', ...body, '\u0060\u0060\u0060'].join('\n')
+    const chunks = chunkForChannelLimit(text, 300, { unit: 'utf8bytes' })
+    expect(chunks.length).toBeGreaterThan(2)
+    for (const c of chunks) {
+      expect(Buffer.byteLength(c, 'utf8')).toBeLessThanOrEqual(300)
+      const fenceCount = c.split('\n').filter((l) => FENCE_RE.test(l)).length
+      expect(fenceCount % 2).toBe(0)
+    }
+    expect(chunks[0].startsWith('\u0060\u0060\u0060python')).toBe(true)
+  })
+
+  it('极小 maxChars 终止性:围栏 + 超长行不死循环(回归守卫)', () => {
+    const text = ['\u0060\u0060\u0060js', 'x'.repeat(50), '\u0060\u0060\u0060'].join('\n')
+    // maxChars=5 字节:capacity = 5 - (3+1) = 1,重开行放不下 → 跳过重开 + 强制取码点,必须终止
+    const chunks = chunkForChannelLimit(text, 5, { unit: 'utf8bytes' })
+    expect(chunks.length).toBeGreaterThan(0)
+    // 内容保全断言:50 个 x 全部在场(极小上限下每块会带闭合行,x 不连续属预期)
+    expect((chunks.join('\n').match(/x/g) || []).length).toBe(50)
+  })
+
+  it('非法 unit 抛错', () => {
+    expect(() => chunkForChannelLimit('x', 100, { unit: 'bogus' as never })).toThrow(/unit/)
+  })
+
+  it('inc-235 新通道常量与调研证据一致', () => {
+    expect(SLACK_TEXT_CHUNK_LIMIT).toBe(8000)
+    expect(WHATSAPP_TEXT_CHUNK_LIMIT).toBe(4000)
+    expect(WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES).toBe(2048)
+    expect(WECHAT_MP_TEXT_CHUNK_LIMIT_BYTES).toBe(2048)
   })
 })

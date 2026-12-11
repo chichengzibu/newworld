@@ -12,6 +12,7 @@
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
+import { chunkForChannelLimit, WECHAT_MP_TEXT_CHUNK_LIMIT_BYTES } from './MessageChunker'
 import type {
   Channel,
   ChannelMessage,
@@ -38,13 +39,20 @@ export class WeChatChannel implements Channel {
     if (!config?.enabled) throw new Error('WeChatChannel: 通道未启用或未配置')
     const token = await this.getAccessToken()
     if (!token) throw new Error('WeChatChannel: access_token 获取失败')
-    const res = await fetch(`https://api.weixin.qq.com/cgi-bin/message/custom/send?access_token=${token}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ touser: msg.to, msgtype: 'text', text: { content: msg.text ?? '' } }),
+    // inc-235: 出站分块发送 —— 公众号客服消息 text content 上限 2048 字节(社区多源 + 企微同族官方
+    // 交叉佐证,官方文档不可达,证据级如实标注见 MessageChunker 常量注释);字节上限必须 unit: 'utf8bytes'。
+    const chunks = chunkForChannelLimit(msg.text ?? '', WECHAT_MP_TEXT_CHUNK_LIMIT_BYTES, {
+      unit: 'utf8bytes',
     })
-    const data = (await res.json()) as { errcode?: number; errmsg?: string }
-    if (data.errcode !== 0) throw new Error(`WeChatChannel: ${data.errmsg ?? 'send failed'}`)
+    for (const chunk of chunks) {
+      const res = await fetch(`https://api.weixin.qq.com/cgi-bin/message/custom/send?access_token=${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ touser: msg.to, msgtype: 'text', text: { content: chunk } }),
+      })
+      const data = (await res.json()) as { errcode?: number; errmsg?: string }
+      if (data.errcode !== 0) throw new Error(`WeChatChannel: ${data.errmsg ?? 'send failed'}`)
+    }
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'WeChatChannel')
     this.log.info(`WeChatChannel: 消息已发送到 ${msg.to}`)
   }
