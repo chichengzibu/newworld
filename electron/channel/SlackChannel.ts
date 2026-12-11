@@ -10,6 +10,7 @@
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
+import { chunkForChannelLimit, SLACK_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import type {
   Channel,
   ChannelMessage,
@@ -33,17 +34,22 @@ export class SlackChannel implements Channel {
     const config = this.configStore.get('im-slack')
     if (!config?.enabled) throw new Error('SlackChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('SlackChannel: 缺少 botToken')
-    const res = await fetch('https://slack.com/api/chat.postMessage', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        Authorization: `Bearer ${config.botToken}`,
-      },
-      body: JSON.stringify({ channel: msg.to, text: msg.text ?? '' }),
-    })
-    const data = (await res.json()) as { ok?: boolean; error?: string }
-    if (!res.ok || !data.ok) {
-      throw new Error(`SlackChannel: ${data.error ?? 'HTTP ' + res.status}`)
+    // inc-235: 出站分块发送 —— Slack 官方硬限 40000 字符(超过截断 + message_truncated 警告)/
+    // 推荐值 4000 / openclaw SLACK_TEXT_LIMIT = 8000(extensions/slack/src/limits.ts);逐块顺序发送,任一块失败即抛。
+    const chunks = chunkForChannelLimit(msg.text ?? '', SLACK_TEXT_CHUNK_LIMIT)
+    for (const chunk of chunks) {
+      const res = await fetch('https://slack.com/api/chat.postMessage', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          Authorization: `Bearer ${config.botToken}`,
+        },
+        body: JSON.stringify({ channel: msg.to, text: chunk }),
+      })
+      const data = (await res.json()) as { ok?: boolean; error?: string }
+      if (!res.ok || !data.ok) {
+        throw new Error(`SlackChannel: ${data.error ?? 'HTTP ' + res.status}`)
+      }
     }
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'SlackChannel')
     this.log.info(`SlackChannel: 消息已发送到 ${msg.to}`)

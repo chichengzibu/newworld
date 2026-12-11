@@ -9,6 +9,7 @@
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
+import { chunkForChannelLimit, WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES } from './MessageChunker'
 import type {
   Channel,
   ChannelMessage,
@@ -39,24 +40,31 @@ export class WechatWorkChannel implements Channel {
     if (!token) {
       throw new Error('WechatWorkChannel: accessToken 获取失败')
     }
-    const body = {
-      touser: msg.to,
-      msgtype: 'text',
-      // IM 真连通:agentId 此前与 corpId 都挤在 appId 里，现按 UI 原名字段优先
-      agentid: config.agentId ?? config.appId,
-      text: { content: msg.text ?? '' },
-    }
-    const res = await fetch(
-      `https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token=${token}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-    )
-    if (!res.ok) {
-      const errText = await res.text()
-      throw new Error(`WechatWorkChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
+    // inc-235: 出站分块发送 —— 企业微信应用消息 text content 官方上限 2048 字节(超过截断,
+    // developer.work.weixin.qq.com/document/path/90236 实取);字节上限必须 unit: 'utf8bytes'。
+    const chunks = chunkForChannelLimit(msg.text ?? '', WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES, {
+      unit: 'utf8bytes',
+    })
+    for (const chunk of chunks) {
+      const body = {
+        touser: msg.to,
+        msgtype: 'text',
+        // IM 真连通:agentId 此前与 corpId 都挤在 appId 里，现按 UI 原名字段优先
+        agentid: config.agentId ?? config.appId,
+        text: { content: chunk },
+      }
+      const res = await fetch(
+        `https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token=${token}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      )
+      if (!res.ok) {
+        const errText = await res.text()
+        throw new Error(`WechatWorkChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
+      }
     }
     void this.bus.publish(
       'im:channel:send:ok',

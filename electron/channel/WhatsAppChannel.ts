@@ -10,6 +10,7 @@
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
+import { chunkForChannelLimit, WHATSAPP_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import type {
   Channel,
   ChannelMessage,
@@ -36,19 +37,24 @@ export class WhatsAppChannel implements Channel {
     const phoneNumberId = config.phoneNumberId ?? config.appId
     if (!config.botToken || !phoneNumberId) throw new Error('WhatsAppChannel: 缺少 botToken 与 appId(phone number id)')
     const url = `https://graph.facebook.com/v19.0/${phoneNumberId}/messages`
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.botToken}` },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: msg.to,
-        type: 'text',
-        text: { body: msg.text ?? '' },
-      }),
-    })
-    const data = (await res.json()) as { error?: { message?: string } }
-    if (!res.ok) throw new Error(`WhatsAppChannel: ${data.error?.message ?? 'HTTP ' + res.status}`)
+    // inc-235: 出站分块发送 —— WhatsApp text body 生态共识上限 4096 字符(activepieces/zammad 双源)/
+    // openclaw 共享 SDK DEFAULT_CHUNK_LIMIT = 4000 保守值;逐块顺序发送,任一块失败即抛。
+    const chunks = chunkForChannelLimit(msg.text ?? '', WHATSAPP_TEXT_CHUNK_LIMIT)
+    for (const chunk of chunks) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.botToken}` },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: msg.to,
+          type: 'text',
+          text: { body: chunk },
+        }),
+      })
+      const data = (await res.json()) as { error?: { message?: string } }
+      if (!res.ok) throw new Error(`WhatsAppChannel: ${data.error?.message ?? 'HTTP ' + res.status}`)
+    }
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'WhatsAppChannel')
     this.log.info(`WhatsAppChannel: 消息已发送到 ${msg.to}`)
   }
