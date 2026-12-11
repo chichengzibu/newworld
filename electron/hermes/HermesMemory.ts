@@ -423,7 +423,7 @@ export class HermesMemory {
       )
     })
     lines.push('')
-    lines.push('> 索引只占很少 token。需要某条的完整内容时，用 `memory_read` 传对应 id。')
+    lines.push('> 索引只占很少 token。需要某条的完整内容时，用 `memory_read` 传对应 id；索引里没有的，用 `memory_search` 按关键词主动搜索记忆库。')
     return lines.join('\n')
   }
 
