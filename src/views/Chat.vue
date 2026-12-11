@@ -298,7 +298,7 @@
         </template>
 
         <div class="empty-chat" v-else>
-          <div class="empty-content">
+          <div class="empty-content stagger-enter">
             <!-- NOVA #002: 空态 72px 生命体 Orb (缩小, 输入框才是主角) -->
             <div class="nova-empty-orb">
               <NovaOrb
@@ -329,6 +329,11 @@
               </button>
             </div>
 
+            <div class="empty-tip" v-if="enabledProviders.length === 0">
+              <el-icon><WarningFilled /></el-icon>
+              <span>还没有配置 LLM 模型 — 先到 <a @click="$router.push('/models')">模型管理</a> 添加 OpenAI / Anthropic / 智谱 / Ollama 等</span>
+            </div>
+
             <!-- 空态同屏渲染输入框: 发送时 chatStore.sendMessage 自动创建会话 -->
             <div class="empty-input-host">
               <ChatInput
@@ -353,11 +358,6 @@
                 @clear-quoted="chatStore.clearQuotedMessage"
             @files-picked="processFiles"
               />
-            </div>
-
-            <div class="empty-tip" v-if="enabledProviders.length === 0">
-              <el-icon><WarningFilled /></el-icon>
-              <span>还没有配置 LLM 模型 — 先到 <a @click="$router.push('/models')">模型管理</a> 添加 OpenAI / Anthropic / 智谱 / Ollama 等</span>
             </div>
           </div>
         </div>
