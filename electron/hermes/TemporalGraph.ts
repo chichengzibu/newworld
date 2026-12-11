@@ -312,3 +312,143 @@ export function temporalAdjustmentForIntent(
   if (intent === 'future') return 1
   return temporalAdjustmentOf(state)
 }
+
+// ── 显式时序锚解析 (inc-221) ─────────────────────────────────────────────
+
+/** 锚点时间换算(毫秒)。月/年采用固定近似(30/365 天), 非日历运算 —— 记录在案的取舍。 */
+const ANCHOR_DAY_MS = 86400000
+const ANCHOR_HOUR_MS = 3600000
+
+/** 中文数字映射(仅支持 ≤99; 「百」/「半」不支持, 见 parseTemporalAnchor 取舍记录) */
+const CN_DIGIT: Readonly<Record<string, number>> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+
+/** 中文 N-单位 unit → 天数(「小时」在调用处特判为 1/24 天, 避免浮点) */
+const ANCHOR_UNIT_DAYS: Readonly<Record<string, number>> = { 星期: 7, 个月: 30, 日: 1, 天: 1, 周: 7, 月: 30, 年: 365 }
+
+/** 英文 N-ago unit → 天数(「hour」在调用处特判) */
+const ANCHOR_UNIT_DAYS_EN: Readonly<Record<string, number>> = { day: 1, week: 7, month: 30, year: 365 }
+
+/** 锚点数值上限: 超过即跳过该表达式(百年以上的锚点对召回无意义) */
+const ANCHOR_MAX_NUMERAL = 36500
+
+function cnDigitOf(ch: string): number {
+  return Object.prototype.hasOwnProperty.call(CN_DIGIT, ch) ? CN_DIGIT[ch] : 0
+}
+
+/**
+ * 中文数字(≤99): 十=10, 十一=11, 二十=20, 二十三=23, 两=2。
+ * 「半」/「百」不支持(该表达式不产生锚点; 数字形式「100天前」可用) —— 记录在案的取舍。
+ */
+function parseChineseNumeral(s: string): number | null {
+  if (s === '十') return 10
+  if (s === '两') return 2
+  const m = /^([一二三四五六七八九])?十([一二三四五六七八九])?$/.exec(s)
+  if (m) {
+    const tens = m[1] ? cnDigitOf(m[1]) : 1
+    const ones = m[2] ? cnDigitOf(m[2]) : 0
+    return tens * 10 + ones
+  }
+  return /^[一二三四五六七八九]$/.test(s) ? cnDigitOf(s) : null
+}
+
+/**
+ * 显式时序锚解析(inc-221) —— Mem0「Observation Date」grounding 的确定性 OSS 等价。
+ *
+ * 【为什么】inc-220 的意图条件化只区分 past/future/current 的模糊方向;
+ * 带显式锚的查询(「3天前住在哪」) deserves 更精确的处理: 把时效状态锚定到锚点时刻
+ * (在锚点时刻成立的来源 → 视为「当时当前」), 而非靠过去意图模糊抬升。这是 Mem0
+ * 「Convert relative → absolute using Observation Date (NOT Current Date)」与
+ * openclaw memory-triage recall-protocol 的日期匹配纪律; arXiv:2507.06450
+ * (时间表达式归一化)与 2608.16224(STAIR 离散时序决策)均支持「确定性解析优先,
+ * LLM 兜底」的路线。
+ *
+ * 【口径】
+ *   · 只解析过去锚: 中文 N-单位(3天前/两周前/2小时前)、中文词面(昨天/前天/上周/上个月/去年)、
+ *     英文 yesterday/last week/last month/last year/N days ago;
+ *   · 未来表达(明天/下周/tomorrow)刻意不做锚 —— 写侧尚无未来生效事实,
+ *     锚定只会制造「时间精确」的错觉;
+ *   · 多锚 → 查询中最早位置胜(语篇顺序, 与 inc-220 意图检测同纪律);
+ *   · 月/年 = 30/365 天固定近似(非日历运算); 中文数字 ≤99;
+ *     「半」/「百」不支持(数字形式「100天前」可用);
+ *   · 数值上限 36500: 超过即跳过(该表达式不参与锚定, 不阻塞后续锚);
+ *   · 无锚 → null(模糊过去/未来是 detectTemporalIntent 的领域, 零互相干扰)。
+ */
+export function parseTemporalAnchor(query: string, now: number): number | null {
+  const q = (query ?? '').trim()
+  if (!q || !Number.isFinite(now)) return null
+  const candidates: Array<{ at: number; offset: number }> = []
+  const forEachMatch = (re: RegExp, fn: (mm: RegExpExecArray) => void): void => {
+    let mm = re.exec(q)
+    while (mm !== null) {
+      fn(mm)
+      mm = re.exec(q)
+    }
+  }
+
+  // ① 中文 N-单位: (数词)(单位)(之前|以前|前) —— 单位交替顺序保证「个月」先于「月」
+  const zhUnitRe = /([0-9]+|[一二三四五六七八九十两]{1,3})(小时|星期|个月|日|天|周|月|年)(之前|以前|前)/g
+  forEachMatch(zhUnitRe, (mm) => {
+    const n = /^[0-9]+$/.test(mm[1]) ? parseInt(mm[1], 10) : parseChineseNumeral(mm[1])
+    if (n === null || n > ANCHOR_MAX_NUMERAL) return
+    const offset = mm[2] === '小时' ? n * ANCHOR_HOUR_MS : n * ANCHOR_UNIT_DAYS[mm[2]] * ANCHOR_DAY_MS
+    candidates.push({ at: mm.index, offset })
+  })
+
+  // ② 中文词面锚(固定偏移; 各词取首次出现位置)
+  const zhLexical: ReadonlyArray<readonly [string, number]> = [
+    ['昨天', ANCHOR_DAY_MS], ['昨日', ANCHOR_DAY_MS], ['前天', 2 * ANCHOR_DAY_MS],
+    ['上周', 7 * ANCHOR_DAY_MS], ['上星期', 7 * ANCHOR_DAY_MS], ['上个星期', 7 * ANCHOR_DAY_MS],
+    ['上个月', 30 * ANCHOR_DAY_MS], ['上月', 30 * ANCHOR_DAY_MS], ['去年', 365 * ANCHOR_DAY_MS],
+  ]
+  for (const [word, offset] of zhLexical) {
+    const i = q.indexOf(word)
+    if (i !== -1) candidates.push({ at: i, offset })
+  }
+
+  // ③ 英文词面 + N-ago(词边界, 大小写不敏感; Chicago⊃ago 类子串误报天然免疫)
+  const lower = q.toLowerCase()
+  const enLexical: ReadonlyArray<readonly [RegExp, number]> = [
+    [/\byesterday\b/, ANCHOR_DAY_MS],
+    [/\blast\s+week\b/, 7 * ANCHOR_DAY_MS],
+    [/\blast\s+month\b/, 30 * ANCHOR_DAY_MS],
+    [/\blast\s+year\b/, 365 * ANCHOR_DAY_MS],
+  ]
+  for (const [re, offset] of enLexical) {
+    const mm = re.exec(lower)
+    if (mm) candidates.push({ at: mm.index, offset })
+  }
+  const enAgoRe = /\b([0-9]+)\s+(hour|day|week|month|year)s?\s+ago\b/gi
+  forEachMatch(enAgoRe, (mm) => {
+    const n = parseInt(mm[1], 10)
+    if (n > ANCHOR_MAX_NUMERAL) return
+    const unit = mm[2].toLowerCase()
+    const offset = unit === 'hour' ? n * ANCHOR_HOUR_MS : n * ANCHOR_UNIT_DAYS_EN[unit] * ANCHOR_DAY_MS
+    candidates.push({ at: mm.index, offset })
+  })
+
+  // 最早位置胜(与 detectTemporalIntent 同纪律)
+  let bestAt = -1
+  let bestOffset = 0
+  for (const c of candidates) {
+    if (bestAt === -1 || c.at < bestAt) {
+      bestAt = c.at
+      bestOffset = c.offset
+    }
+  }
+  return bestAt === -1 ? null : now - bestOffset
+}
+
+/**
+ * 来源维度时效状态 **截至时刻 at**(inc-221) —— 与 temporalStateOf 同构, 但「当前」
+ * 重定义为「知识时间轴在 at 时刻成立」(isFactValidAt 口径, [validFrom, validUntil))。
+ * 被 supersede 关闭区间的事实在锚点早于关闭时刻时仍 hasCurrent;
+ * validFrom 未到达的事实不算当前。无事实 → null(零侵入不变)。
+ */
+export function temporalStateAt(
+  facts: readonly TemporalFact[],
+  at: number,
+): SourceTemporalState | null {
+  if (facts.length === 0) return null
+  const hasCurrent = facts.some((f) => isFactValidAt(f, at))
+  return { hasCurrent, hasOnlyInvalidated: !hasCurrent }
+}

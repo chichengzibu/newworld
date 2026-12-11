@@ -7,7 +7,9 @@
  *   ② supersede 时序侧: 被取代记忆的事实**失效而非删除**(as-of 可回放),
  *      文本层删除照常; 裁决由 mock LLM 驱动, 验证的是接线不是裁决质量;
  *   ③ 召回时序通路: 事实库非空时 recall 正常返回(乘性调整不破坏主链);
- *   ④ 意图条件调整(inc-220): 过去意图把 stale-only 来源抬为首位, 当前意图反转 —— 同一对记忆随查询意图换位。
+ *   ④ 意图条件调整(inc-220): 过去意图把 stale-only 来源抬为首位, 当前意图反转 —— 同一对记忆随查询意图换位;
+ *   ⑤ 锚点条件化(inc-221): 显式时序锚(「3天前」)把时效状态重定位到锚点时刻, 与无锚对照组换位
+ *      (specificity principle: 锚点 > 模糊意图)。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import * as os from 'os'
@@ -178,6 +180,50 @@ describe('召回时序意图条件化(inc-220)', () => {
     const ids = results.map((m) => m.id)
     const a = ids.indexOf('ti-int-stale')
     const b = ids.indexOf('ti-int-current')
+    expect(a).toBeGreaterThanOrEqual(0)
+    expect(b).toBeGreaterThanOrEqual(0)
+    expect(b).toBeLessThan(a)
+  })
+})
+
+describe('召回锚点条件化 (inc-221)', () => {
+  /**
+   * 【与 inc-220 同款对称词面设计】A(手工登记已关闭事实)与 B(自动派生当前事实)共享唯一词「公寓」。
+   * 差异: 本组锚点查询「3天前住在公寓哪」带显式锚(无意图线索, 走 parseTemporalAnchor 通路);
+   * 对照组「住在公寓哪」无锚无线索, 走 inc-220 current 口径。A 的事实区间 [NOW-5d, NOW-2d)
+   * 覆盖锚点时刻 NOW-3d, 而 B 的事实(NOW-1d 起生效)不覆盖 → A 抬升为首位。
+   */
+  async function seedAnchorPair(): Promise<void> {
+    const adapter = HermesAdapter.getInstance()
+    await adapter.store({ id: 'ti-anc-stale', content: '我住在公寓楼南翼', score: 50, createdAt: NOW - 5 * 86400000 })
+    TemporalFactStore.getInstance().record(createFact({
+      value: '我住在公寓楼南翼',
+      sourceId: 'ti-anc-stale',
+      validFrom: NOW - 5 * 86400000,
+      validUntil: NOW - 2 * 86400000,
+      observedAt: NOW - 5 * 86400000,
+      invalidatedAt: NOW - 2 * 86400000,
+    }, NOW))
+    await adapter.store({ id: 'ti-anc-current', content: '她住在公寓北翼, 现在用深色主题', score: 50, createdAt: NOW - 86400000 })
+  }
+
+  it('显式锚(3天前): 锚点时刻成立的来源抬为首位', async () => {
+    await seedAnchorPair()
+    const results = await HermesAdapter.getInstance().recall('3天前住在公寓哪', { topK: 5 })
+    const ids = results.map((m) => m.id)
+    const a = ids.indexOf('ti-anc-stale')
+    const b = ids.indexOf('ti-anc-current')
+    expect(a).toBeGreaterThanOrEqual(0)
+    expect(b).toBeGreaterThanOrEqual(0)
+    expect(a).toBeLessThan(b)
+  })
+
+  it('无锚对照(住在公寓哪): current 来源仍首位(锚点通路对无锚查询零侵入)', async () => {
+    await seedAnchorPair()
+    const results = await HermesAdapter.getInstance().recall('住在公寓哪', { topK: 5 })
+    const ids = results.map((m) => m.id)
+    const a = ids.indexOf('ti-anc-stale')
+    const b = ids.indexOf('ti-anc-current')
     expect(a).toBeGreaterThanOrEqual(0)
     expect(b).toBeGreaterThanOrEqual(0)
     expect(b).toBeLessThan(a)

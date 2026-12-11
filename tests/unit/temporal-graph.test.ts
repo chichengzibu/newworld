@@ -8,7 +8,9 @@
  *   ③ 状态标记检测的高精度纪律: 普通句子零误报, 显式变更/当前声明必中;
  *   ④ 检索调整的乘性口径: 当前有效 ×1.15 / 仅剩失效 ×0.9 / 无事实不动;
  *   ⑤ 时序意图条件化(inc-220): detectTemporalIntent 确定性检测(词边界防误报) +
- *      temporalAdjustmentForIntent 意图条件因子(past 抬 stale / future 中性 / current 与旧口径一致)。
+ *      temporalAdjustmentForIntent 意图条件因子(past 抬 stale / future 中性 / current 与旧口径一致);
+ *   ⑥ 显式时序锚(inc-221): parseTemporalAnchor 确定性解析(最早位置胜/未来刻意不做锚/
+ *      数值上限) + temporalStateAt 锚点时刻 as-of 状态(与 temporalStateOf 同构但口径不同)。
  */
 import { describe, it, expect } from 'vitest'
 import {
@@ -26,6 +28,8 @@ import {
   temporalAdjustmentOf,
   detectTemporalIntent,
   temporalAdjustmentForIntent,
+  parseTemporalAnchor,
+  temporalStateAt,
   TEMPORAL_FACT_ID_PREFIX,
   TEMPORAL_VALID_BOOST,
   TEMPORAL_STALE_FACTOR,
@@ -339,5 +343,95 @@ describe('temporalAdjustmentForIntent 意图条件因子 (inc-220)', () => {
   it('future 意图: 全部中性 1.0(事实层暂无未来生效计划, 无信号可用)', () => {
     expect(temporalAdjustmentForIntent(staleOnly, 'future')).toBe(1)
     expect(temporalAdjustmentForIntent(current, 'future')).toBe(1)
+  })
+})
+
+describe('parseTemporalAnchor 显式时序锚 (inc-221)', () => {
+  it('无锚 → null(模糊意图是 detectTemporalIntent 的领域, 零互相干扰)', () => {
+    expect(parseTemporalAnchor('住在哪', T0)).toBeNull()
+    expect(parseTemporalAnchor('以前住哪', T0)).toBeNull()
+    expect(parseTemporalAnchor('', T0)).toBeNull()
+    expect(parseTemporalAnchor('Chicago', T0)).toBeNull()
+  })
+
+  it('未来表达刻意不做锚(写侧尚无未来生效事实, 锚定只会误导)', () => {
+    expect(parseTemporalAnchor('明天搬去哪', T0)).toBeNull()
+    expect(parseTemporalAnchor('下周的计划', T0)).toBeNull()
+    expect(parseTemporalAnchor('明天呢', T0)).toBeNull()
+  })
+
+  it('中文 N-单位: 数字/中文数字 × 单位 × 前', () => {
+    expect(parseTemporalAnchor('3天前住在哪', T0)).toBe(T0 - 3 * DAY)
+    expect(parseTemporalAnchor('三天前住在哪', T0)).toBe(T0 - 3 * DAY)
+    expect(parseTemporalAnchor('两周前住在哪', T0)).toBe(T0 - 14 * DAY)
+    expect(parseTemporalAnchor('2小时前在哪', T0)).toBe(T0 - 2 * 3600000)
+    expect(parseTemporalAnchor('3个月以前', T0)).toBe(T0 - 90 * DAY)
+    expect(parseTemporalAnchor('三年前', T0)).toBe(T0 - 3 * 365 * DAY)
+  })
+
+  it('中文数字 ≤99: 十/十五/二十三/两', () => {
+    expect(parseTemporalAnchor('十天前在哪', T0)).toBe(T0 - 10 * DAY)
+    expect(parseTemporalAnchor('十五天前在哪', T0)).toBe(T0 - 15 * DAY)
+    expect(parseTemporalAnchor('二十三天前在哪', T0)).toBe(T0 - 23 * DAY)
+    expect(parseTemporalAnchor('两个月前', T0)).toBe(T0 - 60 * DAY)
+  })
+
+  it('中文词面锚: 昨天/前天/上周/上个月/去年', () => {
+    expect(parseTemporalAnchor('昨天做了什么', T0)).toBe(T0 - DAY)
+    expect(parseTemporalAnchor('前天呢', T0)).toBe(T0 - 2 * DAY)
+    expect(parseTemporalAnchor('上周的会议', T0)).toBe(T0 - 7 * DAY)
+    expect(parseTemporalAnchor('上个月', T0)).toBe(T0 - 30 * DAY)
+    expect(parseTemporalAnchor('去年在哪工作', T0)).toBe(T0 - 365 * DAY)
+  })
+
+  it('英文锚: yesterday/last week/N days ago(词边界防子串误报)', () => {
+    expect(parseTemporalAnchor('what did I do yesterday', T0)).toBe(T0 - DAY)
+    expect(parseTemporalAnchor('last week project', T0)).toBe(T0 - 7 * DAY)
+    expect(parseTemporalAnchor('where I lived 3 days ago', T0)).toBe(T0 - 3 * DAY)
+    expect(parseTemporalAnchor('last weekend', T0)).toBeNull() // weekend ⊃ week, 词边界防误报
+  })
+
+  it('多锚 → 最早位置胜; 超限跳过的表达式不阻塞后续锚', () => {
+    expect(parseTemporalAnchor('去年和前年比, 前年呢', T0)).toBe(T0 - 365 * DAY)
+    expect(parseTemporalAnchor('昨天说过3天前的事', T0)).toBe(T0 - DAY)
+    expect(parseTemporalAnchor('40000天前和昨天', T0)).toBe(T0 - DAY)
+  })
+
+  it('数值上限 36500: 超过即跳过 → null', () => {
+    expect(parseTemporalAnchor('36500天前', T0)).toBe(T0 - 36500 * DAY)
+    expect(parseTemporalAnchor('36501天前', T0)).toBeNull()
+  })
+
+  it('记录在案的取舍: 半/百中文数字不支持(数字形式可用)', () => {
+    expect(parseTemporalAnchor('半年前', T0)).toBeNull()
+    expect(parseTemporalAnchor('百天前', T0)).toBeNull()
+    expect(parseTemporalAnchor('100天前', T0)).toBe(T0 - 100 * DAY)
+  })
+})
+
+describe('temporalStateAt 锚点时刻状态 (inc-221)', () => {
+  it('无事实 → null(零侵入不变)', () => {
+    expect(temporalStateAt([], T0)).toBeNull()
+  })
+
+  it('锚点时刻成立 → hasCurrent; 区间关闭后 → hasOnlyInvalidated', () => {
+    const f = fact({ value: 'v', sourceId: 'm1', validFrom: T0 - 2 * DAY, validUntil: T0 - DAY, invalidatedAt: T0 - DAY })
+    expect(temporalStateAt([f], T0 - 3 * DAY / 2)!.hasCurrent).toBe(true)
+    const now = temporalStateAt([f], T0)!
+    expect(now.hasCurrent).toBe(false)
+    expect(now.hasOnlyInvalidated).toBe(true)
+  })
+
+  it('validFrom 未到达的事实 → 锚点时刻不算当前', () => {
+    const f = fact({ value: 'v', sourceId: 'm1', validFrom: T0 + DAY })
+    expect(temporalStateAt([f], T0)!.hasCurrent).toBe(false)
+    expect(temporalStateAt([f], T0 + 2 * DAY)!.hasCurrent).toBe(true)
+  })
+
+  it('口径防漂移: 未被取代的事实在 at=T0 与 temporalStateOf 一致', () => {
+    const live = fact({ value: 'b', sourceId: 'm1' })
+    expect(temporalStateAt([live], T0)).toEqual(temporalStateOf([live]))
+    const dead = fact({ value: 'a', sourceId: 'm1', validUntil: T0 - DAY, invalidatedAt: T0 - DAY })
+    expect(temporalStateAt([dead], T0)).toEqual(temporalStateOf([dead]))
   })
 })
