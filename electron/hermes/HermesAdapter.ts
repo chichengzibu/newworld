@@ -558,7 +558,12 @@ export class HermesAdapter implements HermesMemoryInterface {
       return
     }
     // 【M4-I】把调用方的 id 传下去 —— 它是幂等键, 不是随手给的
-    const saved = this.legacy.addExperienceMemory(memory.content, [], memory.id)
+    // 【inc-226】写侧透传 —— 调用方 createdAt/score 进文本层(openclaw 写侧评分 / mem0
+    // add(timestamp) 等价语义); canonical 由 saved 构造, 向量层天然同值。
+    const saved = this.legacy.addExperienceMemory(memory.content, [], memory.id, {
+      timestamp: memory.createdAt,
+      importance: memory.score,
+    })
     const canonical: Memory = {
       id: saved.id,
       content: saved.content,
