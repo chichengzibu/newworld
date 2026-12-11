@@ -16,6 +16,7 @@ vi.mock('electron-log', () => ({
 
 import { DiscordChannel } from '../../electron/channel/DiscordChannel'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
+import { DISCORD_TEXT_CHUNK_LIMIT, DISCORD_SOFT_MAX_LINES } from '../../electron/channel/MessageChunker'
 
 let mockFetch: any
 
@@ -151,4 +152,29 @@ describe('P1-01: 未实现能力占位(W8 范围外,勿当作已交付)', () => 
   it.skip('listMessages / lastSeenMessageId — W8 未实现(实现中无此方法)', () => {})
   it.skip('pollMessages 拉取式轮询 — W8 未实现(实现中无此方法)', () => {})
   it.skip('setConfig 通道内配置 — W8 配置统一走 IMConfigStore', () => {})
+})
+
+describe('P1-01: inc-234 长度限制分块发送', () => {
+  it('超 2000 字符文本 → 多次 POST，每块 content 达限内、行数守软上限且顺序保真', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    const line = 'd'.repeat(100)
+    const text = Array.from({ length: 40 }, () => line).join('\n')
+    mockFetch.mockResolvedValue(mockJsonResponse({ id: 'm', channel_id: 'c', content: '' }))
+    await channel.send({ id: 'm1', text, channel: 'discord', from: 'nwWorld', to: 'ch-1', ts: Date.now() } as any)
+    expect(mockFetch.mock.calls.length).toBeGreaterThan(1)
+    const contents = mockFetch.mock.calls.map((call: any[]) => JSON.parse(call[1].body).content as string)
+    for (const c of contents) {
+      expect(Array.from(c).length).toBeLessThanOrEqual(DISCORD_TEXT_CHUNK_LIMIT)
+      expect(c.split('\n').length).toBeLessThanOrEqual(DISCORD_SOFT_MAX_LINES)
+    }
+    expect(contents.join('\n')).toBe(text)
+  })
+
+  it('空文本不产生请求', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    await channel.send({ id: 'm1', text: '', channel: 'discord', from: 'nwWorld', to: 'ch-1', ts: 0 } as any)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
 })
