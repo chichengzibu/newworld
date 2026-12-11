@@ -11,6 +11,7 @@ import type { ConflictExistingInput } from './MemoryConflict'
 import { planReflection } from './MemoryReflection'
 import { TemporalFactStore } from './TemporalFactStore'
 import { createFact, detectTemporalIntent, isStateFact, matchStateMarker, parseReferenceTime, parseTemporalAnchor, temporalAdjustmentForIntent, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
+import { RECALL_MMR_LAMBDA, applyMMRToScored, importanceMultiplier, jaccardTokenSimilarity, recencyDecayFactor } from './RecallRanking'
 import { EntityGraphStore } from './EntityGraphStore'
 import { GRAPH_MIN_NEW_FACTS, GRAPH_BATCH_CAP, GRAPH_QUERY_BOOST } from './EntityGraph'
 import type { GraphEntity } from './EntityGraph'
@@ -443,7 +444,70 @@ export class HermesAdapter implements HermesMemoryInterface {
     } catch {
       /* 社区调整异常 → 回退前一步排序 */
     }
-    const results = merged
+    /**
+     * 【inc-225】排序侧对标(openclaw hybrid 管线等价) —— importance 乘数 × recency decay。
+     *
+     * openclaw 管线: 合并 → importance×project(eligibility, 不老化) → recency decay → MMR → topN
+     * (hybrid.ts / temporal-decay.ts / project-ranking.ts 源码实取)。本 pass 补齐此前缺失的两个
+     * 乘性能力(源码等价口径见 RecallRanking.ts):
+     *   · importance 乘数: 0.75 + clamp(importance,0,100)/100 × 0.5 ∈ [0.75,1.25], 默认 50 恰中性 1.0,
+     *     缺位/非法值中性 —— openclaw "nullable importance is neutral" 纪律等价;
+     *   · recency decay: exp(-(ln2/30) × ageDays) —— 30 天半衰期, 旧记忆渐失排序权重
+     *     (Generative Agents arXiv:2304.03442 recency 三元组, openclaw 引用口径等价);
+     *     type core(策展记忆)不衰减 —— openclaw MEMORY.md/USER.md evergreen 等价。
+     * decay 只改排序不改资格 —— minScore 是向量路语义门, 作用于融合之前
+     * (openclaw "recency changes the ordering of eligible hits, not whether they qualify" 同语义)。
+     * 异常回退前一步排序, 召回主链不受影响。
+     */
+    try {
+      const nowMs = Date.now()
+      const legacyById = new Map(legacyMemories.map(m => [m.id, m] as const))
+      for (const m of merged) {
+        const item = legacyById.get(m.id)
+        const multiplier = importanceMultiplier(item?.importance)
+        // 年龄口径取文本层 timestamp(创建时刻); 孤儿向量回落向量库 ts。
+        const decay = recencyDecayFactor(item?.timestamp ?? m.createdAt, nowMs, { evergreen: item?.type === 'core' })
+        m._score *= multiplier * decay
+      }
+      merged.sort((a, b) => b._score - a._score)
+    } catch {
+      /* importance/decay 异常 → 回退前一步排序 */
+    }
+
+    /**
+     * 【inc-225】MMR 多样性重排(openclaw λ=0.7 等价, Carbonell & Goldstein 1998)。
+     *
+     * 消除近重复结果: 多条记忆说几乎相同的事时, 偏向同样相关但内容不同的命中
+     * (openclaw memory-search.md 的 router-config 示例)。相似度复用 KeywordRetriever
+     * 的分词口径(CJK bigram + 词 → Jaccard), 与关键词路一致。
+     * 偏差说明: openclaw 仅在 hybrid 路跑 MMR(FTS-only/vector-only 回退路不跑);
+     * 本项目零配置路(stub 伪向量)按设计即 keyword-only, 且是未配置 embedding 用户的
+     * 主体验面 —— 门控会让多数用户没有多样性, 故无条件运行(超越 openclaw 同口径, 偏差记录)。
+     * 异常保持分数序(merged 不被修改)。
+     */
+    try {
+      if (merged.length > 1) {
+        const retriever = this.keywordRetriever
+        const ranked = applyMMRToScored(
+          merged,
+          RECALL_MMR_LAMBDA,
+          m => m._score,
+          (a, b) => {
+            const tokensA = retriever.tokenize(a.content ?? '')
+            const tokensB = retriever.tokenize(b.content ?? '')
+            if (tokensA.length === 0 && tokensB.length === 0) {
+              // openclaw preparedTextSimilarity 空 token 口径: 双方无 token 时按字面相等比较。
+              return (a.content ?? '').trim() === (b.content ?? '').trim() ? 1 : 0
+            }
+            return jaccardTokenSimilarity(tokensA, tokensB)
+          },
+        )
+        merged.length = 0
+        merged.push(...ranked)
+      }
+    } catch {
+      /* MMR 异常 → 保持分数序 */
+    }    const results = merged
       .slice(0, topK)
       .map(m => ({ id: m.id, content: m.content, score: m.score, createdAt: m.createdAt }))
 
