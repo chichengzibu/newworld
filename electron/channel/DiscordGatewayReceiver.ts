@@ -29,7 +29,7 @@
 
 import { LogManager } from '../core/LogManager'
 import type { ChannelMessage } from '../contracts/types'
-import { normalizeProviderTimestamp } from './InboundEnvelope'
+import { normalizeProviderTimestamp, deriveSnowflakeTimestamp } from './InboundEnvelope'
 import { WebSocketPoller, type WsConnection, type WsConnectionContext } from './WebSocketPoller'
 
 const GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json'
@@ -260,8 +260,10 @@ export class DiscordGatewayReceiver {
       from: String(d.author?.id ?? 'unknown'),
       text: content,
       subject: `dc-${d.id}`,
-      // 【inc-231】provider 原生时间: Discord MESSAGE_CREATE timestamp(ISO 8601); 非法 → undefined, 路由收口盖印
-      receivedAt: normalizeProviderTimestamp(d?.timestamp),
+      // 【inc-231】provider 原生时间: Discord MESSAGE_CREATE timestamp(ISO 8601); 非法 → undefined
+      // 【inc-233】snowflake 推导兜底: timestamp 缺位/非法时由消息 id 推导(高 41 位 = 距 Discord Epoch 毫秒数) ——
+      // openclaw ingress 纪律: snowflake 是 MESSAGE_CREATE 必带字段, 比可选的 timestamp 更可靠; 仍 undefined → 路由收口盖印
+      receivedAt: normalizeProviderTimestamp(d?.timestamp) ?? deriveSnowflakeTimestamp(d?.id),
     })
   }
 }
