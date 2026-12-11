@@ -29,6 +29,7 @@ import { listMcpTools, syncMcpTools, removeMcpToolsOfServerFromMap } from './Mcp
 import { syncPluginTools as syncPluginToolsIntoMap, PLUGIN_NAME_SEPARATOR as PLUGIN_TOOL_SEPARATOR } from '../plugin/PluginToolAdapter'
 import { LlmRetryRegistry } from './LlmRetryRegistry'
 import { SkillLoader } from '../skill/SkillLoader'
+import { formatTemporalAnchorBlock } from '../core/TemporalAnchor'
 import { CostTracker } from '../insight/CostTracker'
 import type { PiPiTool, ToolExecResult, ProducedArtifact, RuntimeToolContext } from './tools'
 import type { InlineLlmConfig, LlmMessage, LlmToolCall, LlmStreamChunk } from '../llm/types'
@@ -419,6 +420,10 @@ export class LlmAgentBrain implements AgentBrain {
       // 用户画像小节自带标题行(见 UserProfile.renderUserProfileSection), 这里不再加前缀
       systemPrompt += `\n\n${opts.userProfileContext.trim()}`
     }
+    // 【inc-229】时间锚点 —— openclaw Temporal Context 等价语义: 没有当前时间基准,
+    // 模型无法换算相对时间表述, memory_search 时间窗/referenceDate 等时间能力实质断链。
+    // 系统提示词每 run 重建(无跨轮缓存前缀可保护), 直接注入与 openclaw 每轮注入等价。
+    systemPrompt += `\n\n${formatTemporalAnchorBlock()}`
     let selectedToolNames = opts.tools ?? Array.from(this.tools.keys())
     // 【v4.8】联网搜索开关：关闭时不把 web_search 放进本次 run 的白名单，
     // 模型根本看不到这个工具（而非看到后被调用再拒绝）。开启才授权模型联网。
