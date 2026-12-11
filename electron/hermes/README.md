@@ -72,6 +72,8 @@
 | `HermesAdapter.ts` | facade (store/recall/curate/evolve, 休眠但接口已对齐) |
 | `KeywordRetriever.ts` | keyword 检索 (fallback, 不受向量层影响) |
 | `MemoryConsolidation.ts` | 语义归并纯函数 (长期记忆闭环 v2: 余弦相似度检出换措辞重复 + 贪心归并方案; stub 伪向量下由 HermesAdapter 跳过) |
+| `TemporalGraph.ts` | 双时间轴事实层纯函数 (inc-208, Zep/Graphiti 式: 知识时间轴 [validFrom, validUntil) + 系统时间轴, 失效而非删除, as-of 回放, 乘性时效调整) |
+| `TemporalFactStore.ts` | 事实存储 (inc-208, N1-N3 纪律同款, 容量 500, 淘汰先失效后新鲜; userData/hermes-memory/temporal-facts.json) |
 
 ## 容量遗忘 (B.2)
 
