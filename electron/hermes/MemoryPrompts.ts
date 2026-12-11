@@ -15,7 +15,7 @@
  *   · 改提示词 = 改契约: 必须重跑 golden 集评测(benchmarks/memory-quality/v1)再合入。
  */
 
-/** 图谱抽取 system 提示词(inc-209, Graphiti 式 NER+RE 融合取舍; inc-213 自 MemoryDistiller 逐字迁移)。 */
+/** 图谱抽取 system 提示词(inc-209 Graphiti 式 NER+RE 融合; inc-213 自 MemoryDistiller 逐字迁移; inc-216 契约 v2: 第一人称锚点/谓词规范/否定纪律/更新关系 —— golden v2 前后实测驱动)。 */
 export const GRAPH_EXTRACT_SYSTEM_PROMPT = `
 你是知识图谱抽取器。从编号事实记忆中抽取实体与关系。
 
@@ -25,7 +25,10 @@ export const GRAPH_EXTRACT_SYSTEM_PROMPT = `
 规则:
 - kind 只能是: person(人员)/tool(工具)/project(项目)/place(地点)/org(组织)/concept(概念)/other(其他)
 - 实体名是短名词(≤ 12 字), 必须在事实文本中出现或明显指代, 不要虚构
-- 关系是短动词短语(≤ 8 字), 如: 使用/位于/负责/拥有/偏爱/属于
+- 第一人称: 「我/本人/me」一律解析为实体「用户」(kind person), 代词本身不作为实体名; 用户的事实照常记录(如 用户--使用-->工具)
+- 关系是短动词短语(≤ 8 字), 谓词简洁规范(如 成员/负责/拥有/依赖/技术栈/构建/使用), 压缩句面形式(如「是…的所有者」→ 拥有,「正在用」→ 使用); 同一关系在本批内用同一标签
+- 否定不抽: 句中出现 不再/没有/从不 时, 不为该对象抽正向关系(如「不再使用 X」不产生 X 的正向关系)
+- 状态更新: 句中出现 改为/换成/迁移到 时, 抽新状态关系(X--关系-->新对象); 原状态若同句断言则一并抽出 —— 两者都是曾成立的事实, 不互相覆盖
 - from/to 必须是本次 entities 中出现的名字(字面一致)
 - factIndex = 该关系溯源的事实编号(从 0 开始)
 - confidence ∈ [0,1], 不确定时给 0.5
