@@ -147,7 +147,7 @@ describe('甲 分类器: 分类法', () => {
 describe('乙 渲染器: 三态文本', () => {
   it('含类别/原因/建议动作/原始错误 + 空结果区分声明', () => {
     const text = buildMemorySearchUnavailableError(new Error('Ollama HTTP 503'))
-    expect(text).toContain('记忆搜索当前不可用')
+    expect(text).toContain('memory_search 当前不可用')
     expect(text).toContain('原因:')
     expect(text).toContain('建议动作:')
     expect(text).toContain('原始错误: Ollama HTTP 503')
@@ -165,7 +165,7 @@ describe('乙 渲染器: 三态文本', () => {
   it('接受非 Error 输入(字符串)', () => {
     const text = buildMemorySearchUnavailableError('boom')
     expect(text).toContain('boom')
-    expect(text).toContain('记忆搜索当前不可用')
+    expect(text).toContain('memory_search 当前不可用')
   })
 })
 
@@ -204,7 +204,7 @@ describe('丁 工具集成', () => {
     vi.spyOn(adapter, 'recall').mockRejectedValue(new Error('Ollama HTTP 503'))
     const r = await tool.execute({ query: '周报 格式 偏好' })
     expect(r.ok).toBe(false)
-    expect(r.error).toContain('记忆搜索当前不可用')
+    expect(r.error).toContain('memory_search 当前不可用')
     expect(r.error).toContain('原始错误: Ollama HTTP 503')
     expect(r.error).toContain('不是「没有相关记忆」')
     expect(r.error).not.toContain('记忆搜索出错')

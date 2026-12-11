@@ -20,6 +20,7 @@ import { LogManager } from '../../core/LogManager'
 import { CommunityStore } from '../../hermes/CommunityStore'
 import { EntityGraphStore } from '../../hermes/EntityGraphStore'
 import { detectQueryEntities } from '../../hermes/EntityGraph'
+import { buildMemoryToolFailureError } from '../../hermes/MemorySearchHealth'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
 
@@ -132,7 +133,8 @@ export class MemoryCommunityTool implements PiPiTool {
       return { ok: true, result: lines.join('\n').trim() }
     } catch (e) {
       this.log.error('[MemoryCommunityTool] 社区摘要查询失败', e)
-      return { ok: false, result: '', error: `社区摘要查询出错: ${String(e)}` }
+      // 【inc-228】三态诚实失败(家族统一渲染) —— 查询未完成 ≠ 没有社区摘要
+      return { ok: false, result: '', error: buildMemoryToolFailureError('community', e) }
     }
   }
 }

@@ -39,6 +39,13 @@
  *     无歧义词组兜底 > unknown;
  *   · 本模块只描述「记忆搜索子系统」的失败分类, 不与 ErrorClassifier(提供方重试决策)耦合 ——
  *     后者管「要不要重试」, 本模块管「怎么向模型如实解释」。
+ *
+ * 【工具家族统一(inc-228)】
+ * openclaw 的失败-空结果区分纪律是全家族性的(memory-read-tool.ts 实取: memory_get 失败返回
+ * { status: 'error', code: 'MEMORY_READ_FAILED', error } 结构化结果, status 'not_found' 与 'error'
+ * 两态分立), 不止搜索面。本模块以 buildMemoryToolFailureError(surface, error) 统一六个记忆工具
+ * 的失败渲染: 分类法共享(错误驱动的类别与处置), honestNote 按工具面区分「未完成」与对应
+ * 「空结果」语义(读取未完成 ≠ 记忆不存在 / 写入未完成 ≠ 已生效 / …), 防模型无据断言。
  */
 
 export type MemoryFailureKind =
@@ -170,7 +177,7 @@ export function classifyMemorySearchFailure(error: unknown): MemoryFailureClassi
   return {
     kind: 'unknown',
     warning: '未识别的错误 —— 无法确定具体原因',
-    action: '重试一次; 若仍失败, 查看应用日志中 [MemorySearchTool] 条目并检查嵌入配置',
+    action: '重试一次; 若仍失败, 查看应用日志中对应工具的失败条目并把情况如实告知用户',
   }
 }
 
@@ -178,18 +185,68 @@ export function classifyMemorySearchFailure(error: unknown): MemoryFailureClassi
  * 渲染三态诚实失败文本(openclaw unavailable/warning/action 等价语义的本项目形态)。
  * 结构: 类别 → 原因(warning) → 建议动作(action) → 原始错误(截断) → 空结果区分声明。
  * 最后一行是关键: 运行时把失败工具的结果渲染为 `Error: {error}` 单通道,
- * 「搜索未完成 ≠ 没有相关记忆」必须由文本自身承载, 模型才不会无据断言「不记得」。
+ * 「未完成」与对应「空结果」的区分必须由文本自身承载, 模型才不会无据断言。
  */
-export function buildMemorySearchUnavailableError(error: unknown): string {
+export type MemoryToolFailureSurface = 'search' | 'read' | 'write' | 'graph' | 'timeline' | 'community'
+
+interface MemoryToolFailureProfile {
+  toolName: string
+  /** 诚实声明: 区分「未完成」与该工具面的「空结果」语义(面向模型) */
+  honestNote: string
+}
+
+/**
+ * 六个记忆工具的失败面画像(openclaw 全家族失败-空结果分立的适配:
+ * memory_get 的 status 'not_found' 与 'error' 两态分立, memory-read-tool.ts 实取)。
+ * 分类法共享(错误驱动), honestNote 工具面专属。
+ */
+const TOOL_FAILURE_PROFILES: Record<MemoryToolFailureSurface, MemoryToolFailureProfile> = {
+  search: {
+    toolName: 'memory_search',
+    honestNote: '这是搜索未完成, 不是「没有相关记忆」—— 不要据此断言记忆库状态, 更不要编造记忆内容。',
+  },
+  read: {
+    toolName: 'memory_read',
+    honestNote: '这是读取未完成, 不是「该记忆不存在」—— 不要据此断言记忆不存在, 可稍后重试。',
+  },
+  write: {
+    toolName: 'memory_write',
+    honestNote: '这是写入未完成, 记忆可能没有保存 —— 不要假设写入已生效, 可重试或如实告知用户。',
+  },
+  graph: {
+    toolName: 'memory_graph',
+    honestNote: '这是查询未完成, 不是「没有关系」—— 不要据此断言图谱状态。',
+  },
+  timeline: {
+    toolName: 'memory_timeline',
+    honestNote: '这是回放未完成, 不是「没有时序事实」—— 不要据此断言该记忆没有状态事实。',
+  },
+  community: {
+    toolName: 'memory_community',
+    honestNote: '这是查询未完成, 不是「没有社区摘要」—— 不要据此断言社区构建状态。',
+  },
+}
+
+/**
+ * 记忆工具家族统一的三态诚实失败渲染(inc-228)。surface 非法按 search 面回落 ——
+ * 诚实不依赖输入合法(与本模块一切非法输入回落中性的口径一致)。
+ */
+export function buildMemoryToolFailureError(surface: MemoryToolFailureSurface, error: unknown): string {
+  const p = TOOL_FAILURE_PROFILES[surface] ?? TOOL_FAILURE_PROFILES.search
   const c = classifyMemorySearchFailure(error)
   const raw = (error instanceof Error ? error.message : String(error)).slice(0, 200)
   return [
-    `记忆搜索当前不可用(类别: ${KIND_LABEL[c.kind]})。`,
+    `${p.toolName} 当前不可用(类别: ${KIND_LABEL[c.kind]})。`,
     `原因: ${c.warning}`,
     `建议动作: ${c.action}`,
     `原始错误: ${raw}`,
-    '注意: 这是搜索未完成, 不是「没有相关记忆」—— 不要据此断言记忆库状态, 更不要编造记忆内容。',
+    `注意: ${p.honestNote}`,
   ].join('\n')
+}
+
+/** 搜索面入口(inc-227 公共契约, 保持稳定) —— 委托 buildMemoryToolFailureError('search', ...)。 */
+export function buildMemorySearchUnavailableError(error: unknown): string {
+  return buildMemoryToolFailureError('search', error)
 }
 
 // ============ 降级状态(EmbeddingService 写, 工具侧时间窗内读) ============

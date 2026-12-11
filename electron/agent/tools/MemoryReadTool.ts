@@ -35,6 +35,7 @@ import { HermesMemory } from '../../hermes/HermesMemory'
 import { MemoryFeedback } from '../../hermes/MemoryFeedback'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
+import { buildMemoryToolFailureError } from '../../hermes/MemorySearchHealth'
 
 export const MemoryReadToolMetadata = {
   name: 'memory_read',
@@ -136,7 +137,8 @@ export class MemoryReadTool implements PiPiTool {
       return { ok: true, result: lines.join('\n') }
     } catch (e) {
       this.log.error('[MemoryReadTool] 读取记忆失败', e)
-      return { ok: false, result: '', error: `读取记忆出错：${String(e)}` }
+      // 【inc-228】三态诚实失败(家族统一渲染) —— 读取未完成 ≠ 该记忆不存在
+      return { ok: false, result: '', error: buildMemoryToolFailureError('read', e) }
     }
   }
 }

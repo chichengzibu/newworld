@@ -30,6 +30,7 @@ import { LogManager } from '../../core/LogManager'
 import { EntityGraphStore } from '../../hermes/EntityGraphStore'
 import { detectQueryEntities, neighborhood, relationValidAt, relationsValidAt } from '../../hermes/EntityGraph'
 import { parseReferenceTime } from '../../hermes/TemporalGraph'
+import { buildMemoryToolFailureError } from '../../hermes/MemorySearchHealth'
 import type { GraphEntity } from '../../hermes/EntityGraph'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
@@ -199,7 +200,8 @@ export class MemoryGraphTool implements PiPiTool {
       return { ok: true, result: lines.join('\n').trim() }
     } catch (e) {
       this.log.error('[MemoryGraphTool] 图谱查询失败', e)
-      return { ok: false, result: '', error: `图谱查询出错: ${String(e)}` }
+      // 【inc-228】三态诚实失败(家族统一渲染) —— 查询未完成 ≠ 没有关系
+      return { ok: false, result: '', error: buildMemoryToolFailureError('graph', e) }
     }
   }
 }
