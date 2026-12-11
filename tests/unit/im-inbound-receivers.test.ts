@@ -102,6 +102,7 @@ describe('② Discord Gateway 入站', () => {
         channel_id: 'chan-9',
         content: '你好，帮我整理桌面',
         author: { id: 'user-42', bot: false },
+        timestamp: '2026-01-01T00:00:02.000Z',
       },
     })
 
@@ -109,6 +110,8 @@ describe('② Discord Gateway 入站', () => {
     expect(got[0].to).toBe('chan-9')
     expect(got[0].from).toBe('user-42')
     expect(got[0].text).toBe('你好，帮我整理桌面')
+    // 【inc-231】provider 原生时间: Discord MESSAGE_CREATE timestamp(ISO 8601)
+    expect(got[0].receivedAt).toBe(Date.parse('2026-01-01T00:00:02.000Z'))
 
     await r.stop()
   })
@@ -199,13 +202,15 @@ describe('③ Slack Socket Mode 入站', () => {
     ws.push({
       type: 'events_api',
       envelope_id: 'env-1',
-      payload: { event: { type: 'message', channel: 'C123', user: 'U456', text: '帮我查天气', ts: '1.1' } },
+      payload: { event: { type: 'message', channel: 'C123', user: 'U456', text: '帮我查天气', ts: '1733999999.000200' } },
     })
 
     await vi.waitFor(() => expect(got.length).toBe(1), { timeout: 3000 })
     expect(got[0].to).toBe('C123')
     expect(got[0].from).toBe('U456')
     expect(got[0].text).toBe('帮我查天气')
+    // 【inc-231】provider 原生时间: Slack event.ts(秒级 epoch 字符串, 含小数点视为秒)
+    expect(got[0].receivedAt).toBe(1733999999000)
 
     // 必须回 ack，否则 Slack 会重投
     const ack = ws.sentJson().find((p) => p?.envelope_id === 'env-1')
@@ -279,6 +284,9 @@ describe('④ Rocket.Chat 轮询入站', () => {
     // 按 ts 正序
     expect(got[0].text).toBe('第一条')
     expect(got[1].text).toBe('第二条')
+    // 【inc-231】provider 原生时间: Rocket.Chat message.ts(ISO 字符串)
+    expect(got[0].receivedAt).toBe(Date.parse('2026-01-01T00:00:01.000Z'))
+    expect(got[1].receivedAt).toBe(Date.parse('2026-01-01T00:00:02.000Z'))
     // 自己发的不投递
     expect(got.every((m) => m.text !== '我自己')).toBe(true)
     expect(call).toBeGreaterThan(0)

@@ -29,6 +29,7 @@
 
 import { LogManager } from '../core/LogManager'
 import type { ChannelMessage } from '../contracts/types'
+import { normalizeProviderTimestamp } from './InboundEnvelope'
 import { WebSocketPoller, type WsConnection, type WsConnectionContext } from './WebSocketPoller'
 
 export interface SlackReceiverOptions {
@@ -174,6 +175,8 @@ export class SlackSocketReceiver {
       from: String(event.user ?? 'unknown'),
       text,
       subject: `slack-${event.ts ?? ''}`,
+      // 【inc-231】provider 原生时间: Slack event.ts(秒级 epoch 字符串); 非法 → undefined, 路由收口盖印
+      receivedAt: normalizeProviderTimestamp(event.ts),
     })
   }
 }

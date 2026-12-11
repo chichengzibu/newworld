@@ -29,6 +29,7 @@
 
 import { LogManager } from '../core/LogManager'
 import type { ChannelMessage } from '../contracts/types'
+import { normalizeProviderTimestamp } from './InboundEnvelope'
 import { WebSocketPoller, type WsConnection, type WsConnectionContext } from './WebSocketPoller'
 
 const GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json'
@@ -259,6 +260,8 @@ export class DiscordGatewayReceiver {
       from: String(d.author?.id ?? 'unknown'),
       text: content,
       subject: `dc-${d.id}`,
+      // 【inc-231】provider 原生时间: Discord MESSAGE_CREATE timestamp(ISO 8601); 非法 → undefined, 路由收口盖印
+      receivedAt: normalizeProviderTimestamp(d?.timestamp),
     })
   }
 }
