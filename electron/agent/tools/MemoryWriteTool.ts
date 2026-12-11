@@ -33,6 +33,7 @@
 import { LogManager } from '../../core/LogManager'
 import { HermesMemory } from '../../hermes/HermesMemory'
 import { MemoryEditService } from '../../hermes/MemoryEditService'
+import { buildMemoryToolFailureError } from '../../hermes/MemorySearchHealth'
 import type { MemoryEditRecord } from '../../hermes/MemoryEditJournal'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
@@ -192,7 +193,9 @@ export class MemoryWriteTool implements PiPiTool {
         }
       }
       this.log.error('[MemoryWriteTool] 执行失败', e)
-      return { ok: false, result: '', error: `记忆操作出错：${String(e)}` }
+      // 【inc-228】三态诚实失败(家族统一渲染) —— 写入未完成 ≠ 已生效(mutated 路径的
+      // 编辑日志收尾失败仍走 ok:true 如实说明, 语义不变)
+      return { ok: false, result: '', error: buildMemoryToolFailureError('write', e) }
     }
   }
 }

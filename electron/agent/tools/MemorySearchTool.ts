@@ -55,7 +55,7 @@ import type { AdapterRecallOptions } from '../../hermes/HermesAdapter'
 import { parseReferenceTime } from '../../hermes/TemporalGraph'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
-import { buildMemorySearchUnavailableError, getRecentEmbeddingDegradation } from '../../hermes/MemorySearchHealth'
+import { buildMemoryToolFailureError, getRecentEmbeddingDegradation } from '../../hermes/MemorySearchHealth'
 
 export const MemorySearchToolMetadata = {
   name: 'memory_search',
@@ -217,7 +217,7 @@ export class MemorySearchTool implements PiPiTool {
       this.log.error('[MemorySearchTool] 记忆搜索失败', e)
       // 【inc-227】诚实失败分类(openclaw unavailable/warning/action 三态等价) —— 模型拿到
       // 类别/原因/动作/原始原因的结构化披露, 且明确「搜索未完成 ≠ 空结果」, 防止无据断言。
-      return { ok: false, result: '', error: buildMemorySearchUnavailableError(e) }
+      return { ok: false, result: '', error: buildMemoryToolFailureError('search', e) }
     }
   }
 }

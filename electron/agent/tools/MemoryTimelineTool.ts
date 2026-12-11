@@ -20,6 +20,7 @@
 import { LogManager } from '../../core/LogManager'
 import { TemporalFactStore } from '../../hermes/TemporalFactStore'
 import { parseReferenceTime } from '../../hermes/TemporalGraph'
+import { buildMemoryToolFailureError } from '../../hermes/MemorySearchHealth'
 import type { TemporalFact } from '../../hermes/TemporalGraph'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
@@ -115,7 +116,8 @@ export class MemoryTimelineTool implements PiPiTool {
       return { ok: true, result: lines.join('\n') }
     } catch (e) {
       this.log.error('[MemoryTimelineTool] 时序回放失败', e)
-      return { ok: false, result: '', error: `时序回放出错: ${String(e)}` }
+      // 【inc-228】三态诚实失败(家族统一渲染) —— 回放未完成 ≠ 没有时序事实
+      return { ok: false, result: '', error: buildMemoryToolFailureError('timeline', e) }
     }
   }
 }
