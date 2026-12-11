@@ -1,0 +1,140 @@
+/**
+ * 时序层接线测试(inc-208) —— HermesAdapter × TemporalFactStore × 冲突闸。
+ *
+ * 【守的是什么】
+ *   ① 写入派生: 强标记状态记忆 → 事实登记(id = tf_<来源 id>, 幂等);
+ *      普通记忆不进事实库(高精度守门);
+ *   ② supersede 时序侧: 被取代记忆的事实**失效而非删除**(as-of 可回放),
+ *      文本层删除照常; 裁决由 mock LLM 驱动, 验证的是接线不是裁决质量;
+ *   ③ 召回时序通路: 事实库非空时 recall 正常返回(乘性调整不破坏主链)。
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import * as os from 'os'
+import * as path from 'path'
+import * as fs from 'fs'
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-temporal-wiring-'))
+
+vi.mock('electron', () => ({
+  app: { getPath: vi.fn(() => process.env.NW_TMP_ROOT || os.tmpdir()), getAppPath: () => os.tmpdir(), getVersion: () => '0.0.0', getName: () => 'newworld' },
+  ipcMain: { handle: () => {}, on: () => {}, removeHandler: () => {} },
+  BrowserWindow: class {},
+  dialog: { showMessageBox: () => {}, showOpenDialog: () => {} },
+  shell: { openExternal: () => {}, openPath: () => {} },
+  globalShortcut: { register: () => true, unregister: () => {} },
+  Menu: { buildFromTemplate: () => ({}), setApplicationMenu: () => {} },
+  Tray: class { setToolTip() {} setContextMenu() {} on() {} },
+  screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1080 } }) },
+}))
+vi.mock('electron-log', () => ({
+  default: {
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    debug: () => {},
+    transports: { file: { resolvePathFn: () => {}, maxSize: 0, format: '' }, console: { level: 'info' } },
+  },
+}))
+
+const { adjudicateMock } = vi.hoisted(() => ({ adjudicateMock: vi.fn() }))
+vi.mock('../../electron/hermes/MemoryDistiller', () => ({
+  MemoryDistiller: {
+    getInstance: () => ({ adjudicateConflict: adjudicateMock, synthesizeReflection: vi.fn(async () => null) }),
+  },
+}))
+
+process.env.NW_TMP_ROOT = tmpRoot
+
+const { HermesAdapter } = await import('../../electron/hermes/HermesAdapter')
+const { TemporalFactStore } = await import('../../electron/hermes/TemporalFactStore')
+const { TEMPORAL_FACT_ID_PREFIX } = await import('../../electron/hermes/TemporalGraph')
+
+const NOW = Date.now()
+
+beforeEach(() => {
+  adjudicateMock.mockReset()
+  // 事实库隔离: 每用例从空库开始(单例但可清)
+  TemporalFactStore.getInstance().clear()
+})
+
+describe('写入派生(inc-208)', () => {
+  it('强标记状态记忆 → 事实登记, id = tf_<来源 id>', async () => {
+    const adapter = HermesAdapter.getInstance()
+    await adapter.store({ id: 'tw-derive-1', content: '我现在住在杭州西湖区', score: 60, createdAt: NOW - 1000 })
+    const facts = TemporalFactStore.getInstance().factsForSource('tw-derive-1')
+    expect(facts).toHaveLength(1)
+    expect(facts[0].id).toBe(TEMPORAL_FACT_ID_PREFIX + 'tw-derive-1')
+    expect(facts[0].value).toBe('我现在住在杭州西湖区')
+    expect(facts[0].validFrom).toBe(NOW - 1000)
+    expect(facts[0].validUntil).toBeNull()
+    expect(facts[0].invalidatedAt).toBeNull()
+  })
+
+  it('普通对话记忆 → 不进事实库(高精度守门)', async () => {
+    const adapter = HermesAdapter.getInstance()
+    const before = TemporalFactStore.getInstance().snapshot().length
+    await adapter.store({ id: 'tw-derive-2', content: '今天会议讨论了季度目标的拆解方式', score: 50, createdAt: NOW })
+    const after = TemporalFactStore.getInstance().snapshot().length
+    expect(after).toBe(before)
+    expect(TemporalFactStore.getInstance().factsForSource('tw-derive-2')).toHaveLength(0)
+  })
+
+  it('同 id 重复存入 → 事实不重复累加, 且忠实镜像文本层幂等语义', async () => {
+    const adapter = HermesAdapter.getInstance()
+    await adapter.store({ id: 'tw-derive-3', content: '我现在改用 pnpm 了', score: 50, createdAt: NOW })
+    await adapter.store({ id: 'tw-derive-3', content: '我现在改用 yarn 了', score: 50, createdAt: NOW })
+    const facts = TemporalFactStore.getInstance().factsForSource('tw-derive-3')
+    expect(facts).toHaveLength(1)
+    expect(facts[0].value).toBe('我现在改用 pnpm 了') // 文本层同 id 幂等跳过, 事实层镜像文本真源
+  })
+})
+
+describe('supersede 时序侧(冲突闸接线)', () => {
+  it('LLM 裁决 supersede → 旧记忆事实失效而非删除, 文本层照常删除', async () => {
+    const adapter = HermesAdapter.getInstance() as any
+    // 旧记忆: 状态声明 → 派生事实
+    await adapter.store({ id: 'tw-sup-old', content: '我的默认编辑器现在是 Vim', score: 60, createdAt: NOW - 60000 })
+    const factBefore = TemporalFactStore.getInstance().factsForSource('tw-sup-old')
+    expect(factBefore).toHaveLength(1)
+
+    // LLM 裁决: 新记忆取代旧记忆
+    adjudicateMock.mockResolvedValue({ verdict: 'supersede', targetId: 'tw-sup-old', reason: '编辑器偏好变更' })
+    await adapter.store({ id: 'tw-sup-new', content: '我的默认编辑器改为 Neovim 了', score: 60, createdAt: NOW })
+
+    // 事实仍在库中(失效而非删除), 区间已关闭
+    const factsAfter = TemporalFactStore.getInstance().factsForSource('tw-sup-old')
+    expect(factsAfter).toHaveLength(1)
+    expect(factsAfter[0].invalidatedAt).not.toBeNull()
+    expect(factsAfter[0].validUntil).not.toBeNull()
+    // 文本层: 旧记忆被删, 新记忆在
+    const allIds = adapter.legacy.getAllMemories().map((m: any) => m.id)
+    expect(allIds).not.toContain('tw-sup-old')
+    expect(allIds).toContain('tw-sup-new')
+    // 新记忆(强标记)派生了当前有效事实
+    const newFacts = TemporalFactStore.getInstance().factsForSource('tw-sup-new')
+    expect(newFacts).toHaveLength(1)
+    expect(newFacts[0].invalidatedAt).toBeNull()
+  })
+
+  it('裁决非 supersede(keep-both) → 事实不失效', async () => {
+    const adapter = HermesAdapter.getInstance() as any
+    await adapter.store({ id: 'tw-keep-old', content: '我目前使用深色主题', score: 50, createdAt: NOW - 60000 })
+    adjudicateMock.mockResolvedValue({ verdict: 'keep-both', reason: '两条并存' })
+    await adapter.store({ id: 'tw-keep-new', content: '我目前也使用浅色主题作为备选', score: 50, createdAt: NOW })
+    const facts = TemporalFactStore.getInstance().factsForSource('tw-keep-old')
+    expect(facts).toHaveLength(1)
+    expect(facts[0].invalidatedAt).toBeNull()
+  })
+})
+
+describe('召回时序通路', () => {
+  it('事实库非空时 recall 正常返回(乘性调整不破坏主链)', async () => {
+    const adapter = HermesAdapter.getInstance()
+    await adapter.store({ id: 'tw-recall-1', content: '我的默认编辑器现在是 Emacs', score: 50, createdAt: NOW })
+    const results = await adapter.recall('默认编辑器', { topK: 5 })
+    expect(Array.isArray(results)).toBe(true)
+    // 时序调整已生效(该来源有当前有效事实 → validityBySource 非空)
+    const validity = TemporalFactStore.getInstance().validityBySource()
+    expect(validity.get('tw-recall-1')!.hasCurrent).toBe(true)
+  })
+})

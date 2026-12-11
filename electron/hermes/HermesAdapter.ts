@@ -9,6 +9,8 @@ import { MemoryDistiller } from './MemoryDistiller'
 import { findConflictCandidates, applyConflictPlan, CONFLICT_MAX_CANDIDATES, CONFLICT_VECTOR_MIN_SIMILARITY, CONFLICT_MIN_CONTENT_LEN } from './MemoryConflict'
 import type { ConflictExistingInput } from './MemoryConflict'
 import { planReflection } from './MemoryReflection'
+import { TemporalFactStore } from './TemporalFactStore'
+import { createFact, isStateFact, temporalAdjustmentOf, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
 import { LogManager } from '../core/LogManager'
 import { ConfigStore } from '../core/ConfigStore'
 import type { HermesMemory as HermesMemoryInterface, Memory, RecallOptions, CuratorReport, EvolutionReport } from '../contracts/types'
@@ -114,6 +116,8 @@ export class HermesAdapter implements HermesMemoryInterface {
   private feedback = MemoryFeedback.getInstance()
   /** 写入冲突裁决与反思合成的 LLM 通道(inc-207) */
   private distiller = MemoryDistiller.getInstance()
+  /** 双时间轴事实库(inc-208): supersede 失效 + 召回时效调整 */
+  private temporalStore = TemporalFactStore.getInstance()
 
   private constructor() {}
 
@@ -263,6 +267,24 @@ export class HermesAdapter implements HermesMemoryInterface {
       RRF_K,
     )
 
+    /**
+     * 【inc-208】时效调整(乘性, 量纲安全) —— Zep/Graphiti 式时序融合。
+     *
+     * 仍有效事实的来源 ×1.15, 仅剩已失效事实的来源 ×0.9, 无事实来源不动。
+     * 乘性因子对 RRF 融合分(顶格约 0.033)不构成碾压; 异常回退原排序, 召回主链不受影响。
+     */
+    try {
+      const validity = this.temporalStore.validityBySource()
+      if (validity.size > 0) {
+        for (const m of merged) {
+          const state = validity.get(m.id)
+          if (state) m._score *= temporalAdjustmentOf(state)
+        }
+        merged.sort((a, b) => b._score - a._score)
+      }
+    } catch {
+      /* 时效调整异常 → 回退融合原排序 */
+    }
     const results = merged
       .slice(0, topK)
       .map(m => ({ id: m.id, content: m.content, score: m.score, createdAt: m.createdAt }))
@@ -323,6 +345,34 @@ export class HermesAdapter implements HermesMemoryInterface {
     }
     const vec = incomingVec ?? await this.embedder.embedText(canonical.content, { model })
     await this.vectorStore.upsert(canonical, vec, model)
+    // 【inc-208】时序事实派生: 强标记的状态记忆登记为当前有效事实。
+    // 事实层是记忆的增强索引: 派生异常只记日志, 绝不阻塞写入主链。
+    this.deriveTemporalFact(canonical, memory)
+  }
+
+  /**
+   * 时序事实派生(inc-208, Zep arXiv:2501.13956 / Graphiti 双时间轴)。
+   *
+   * 只有命中强状态标记(改为/换用/不再/currently…)的记忆才登记 ——
+   * 高精度守门, 宁漏不误: 普通对话记忆不进事实库, 避免时序层污染。
+   * 知识时间轴起点取记忆创建时间(而非录入时刻) —— 补录旧记忆时 as-of 仍按事实时间回放。
+   */
+  private deriveTemporalFact(canonical: Memory, original: Memory): void {
+    try {
+      if (!isStateFact(original.content)) return
+      // 事实 id 确定性 = tf_<来源记忆 id>: 同一记忆重复存入/改写后重新派生时覆盖而不重复累积
+      this.temporalStore.record(createFact({
+        id: TEMPORAL_FACT_ID_PREFIX + canonical.id,
+        value: (canonical.content ?? '').trim(),
+        sourceId: canonical.id,
+        // 知识时间轴起点 = 调用方声明的事实成立时刻(世界时间);
+        // 文本层 timestamp 是插入时刻(系统时间), 已由 observedAt 承担。
+        validFrom: original.createdAt ?? Date.now(),
+        observedAt: Date.now(),
+      }))
+    } catch (e) {
+      this.log.warn('[HermesAdapter] 时序事实派生异常(不影响写入主链)', e)
+    }
   }
 
   /**
@@ -413,6 +463,15 @@ export class HermesAdapter implements HermesMemoryInterface {
         await this.vectorStore.delete(id)
       } catch {
         /* 向量删除失败不影响文本层 */
+      }
+    }
+    // 【inc-208】supersede 的时序侧: 被取代记忆的事实区间关闭(失效而非删除) ——
+    // 历史可按 as-of 回放; 失败只记日志, 不影响裁决主链(deleteIds 仅 supersede 非空)。
+    for (const id of exec.deleteIds) {
+      try {
+        this.temporalStore.closeFactsForSource(id)
+      } catch {
+        /* 事实失效异常不影响冲突裁决 */
       }
     }
     if (exec.boostTargetId) {
