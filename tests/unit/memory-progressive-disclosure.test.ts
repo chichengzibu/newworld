@@ -157,11 +157,24 @@ describe('MemoryReadTool', () => {
     expect(r.error).toContain('ids')
   })
 
-  it('不存在的 id → 如实报错，不假装成功返回空', async () => {
+  it('不存在的 id → 合法 0 命中：如实报告未找到 + 下一步建议（不是系统错误）', async () => {
     const tool = new MemoryReadTool()
     const r = await tool.execute({ ids: ['nonexistent-id-xyz'] })
-    expect(r.ok).toBe(false)
-    expect(r.error).toContain('没有找到')
+    expect(r.ok).toBe(true)
+    expect(r.error).toBeUndefined()
+    expect(r.result).toContain('未找到：nonexistent-id-xyz')
+    expect(r.result).toContain('合法结果')
+    expect(r.result).toContain('memory_search')
+  })
+
+  it('0 命中 + 超单次上限 → 如实报告并说明只检索了前 5 条', async () => {
+    const tool = new MemoryReadTool()
+    const ghosts = Array.from({ length: 7 }, (_, i) => `ghost-id-${i}`)
+    const r = await tool.execute({ ids: ghosts })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('未找到：ghost-id-0')
+    expect(r.result).toContain('超出单次上限')
+    expect(r.result).not.toContain('ghost-id-5')
   })
 
   it('单次上限 5 条（否则等于没做披露）', async () => {
