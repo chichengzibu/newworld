@@ -10,7 +10,7 @@ import { findConflictCandidates, applyConflictPlan, CONFLICT_MAX_CANDIDATES, CON
 import type { ConflictExistingInput } from './MemoryConflict'
 import { planReflection } from './MemoryReflection'
 import { TemporalFactStore } from './TemporalFactStore'
-import { createFact, detectTemporalIntent, isStateFact, matchStateMarker, parseTemporalAnchor, temporalAdjustmentForIntent, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
+import { createFact, detectTemporalIntent, isStateFact, matchStateMarker, parseReferenceTime, parseTemporalAnchor, temporalAdjustmentForIntent, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
 import { EntityGraphStore } from './EntityGraphStore'
 import { GRAPH_MIN_NEW_FACTS, GRAPH_BATCH_CAP, GRAPH_QUERY_BOOST } from './EntityGraph'
 import type { GraphEntity } from './EntityGraph'
@@ -33,6 +33,11 @@ import type { EmbeddingModel } from './EmbeddingService'
 export interface AdapterRecallOptions extends RecallOptions {
   useVector?: boolean
   useKeyword?: boolean
+  /** inc-222: 显式参考时刻 —— 毫秒时间戳或 ISO-8601 字符串(Mem0 reference_date 的 OSS 等价语义:
+   *  "treat it as the current time for that search")。给定后时效状态索引锚定到该时刻,
+   *  优先于查询文本派生锚(specificity 链: 显式参数 > 文本锚 > 意图条件化)。
+   *  无法解析 → 防御式按缺位处理(召回主链不因参数错误失败)。 */
+  referenceDate?: number | string
 }
 
 /** 反思合成报告(inc-207) —— 策展调度器的增量阶段产物。 */
@@ -318,20 +323,25 @@ export class HermesAdapter implements HermesMemoryInterface {
     )
 
     /**
-     * 【inc-208/inc-220/inc-221】时效调整(乘性, 量纲安全) —— Zep/Graphiti 式时序融合,
+     * 【inc-208/inc-220/inc-221/inc-222】时效调整(乘性, 量纲安全) —— Zep/Graphiti 式时序融合,
      * 并按查询时序意图条件化(Mem0 temporal reasoning 的 OSS 等价口径):
      * current 意图如旧(仍有效 ×1.15 / 仅剩失效 ×0.9); past 意图把「仅剩失效」来源
      * 视为过去的 right dated instance 抬升 ×1.15(current 来源中性); future 意图全中性
      * (写侧暂无未来生效计划, 无信号可用)。
-     * 【inc-221】查询带显式时序锚(「3天前」/「yesterday」) → 锚点优先于模糊意图
-     * (specificity principle, Mem0 Observation Date grounding 的 OSS 等价):
-     * 时效状态重定义为「在锚点时刻成立」, 意图退化为 current 口径; 无锚 → 如旧
-     * inc-220 意图条件化。无事实来源恒不动。
+     * 【inc-221/inc-222】specificity 链(强 → 弱): 显式 referenceDate 参数 > 查询文本
+     * 时序锚(「3天前」/「yesterday」) > 模糊意图(past/future/current)。显式锚或参考时刻 →
+     * 时效状态重定义为「在该时刻成立」, 意图退化为 current 口径(Mem0 Observation Date
+     * grounding / reference_date 的 OSS 等价: "treat it as the current time for that search";
+     * referenceDate 无法解析 → 按缺位处理)。无锚 → 如旧 inc-220 意图条件化。
+     * 无事实来源恒不动。
      * 乘性因子对 RRF 融合分(顶格约 0.033)不构成碾压; 异常回退原排序, 召回主链不受影响。
      */
     try {
-      // inc-221: 锚点解析纯函数零 LLM; 异常整块回退原排序(见 catch)。
-      const anchor = parseTemporalAnchor(query, Date.now())
+      // inc-221/222: 锚点解析纯函数零 LLM; 异常整块回退原排序(见 catch)。
+      // specificity 链: 显式 referenceDate > 文本派生锚 > 意图条件化(无法解析 → 按缺位)。
+      const explicitRef = opts.referenceDate !== undefined ? parseReferenceTime(opts.referenceDate) : null
+      const explicitAnchor = explicitRef !== null && explicitRef.ok ? explicitRef.value : null
+      const anchor = explicitAnchor !== null ? explicitAnchor : parseTemporalAnchor(query, Date.now())
       const validity = anchor === null
         ? this.temporalStore.validityBySource()
         : this.temporalStore.validityBySourceAt(anchor)

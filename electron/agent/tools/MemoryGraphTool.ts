@@ -20,6 +20,7 @@
  * graphiti 的查询契约是「what's true now, or what was true at any point in time」 ——
  * asOf 参数按知识时间轴查某历史时刻仍成立的关系(左闭右开 [validFrom, validUntil));
  * 边层是派生索引(dedupe 按 from|to|label 折叠), 完整版本历史在时序事实层。
+ * inc-222: asOf 入参解析收口内核 parseReferenceTime(与 memory_timeline.at / recall.referenceDate 统一口径)。
  *
  * 【不可信内容纪律】
  * 实体名/关系标签来自 LLM 对用户内容的抽取 —— 攻击者可写面同 memory 内容
@@ -28,6 +29,7 @@
 import { LogManager } from '../../core/LogManager'
 import { EntityGraphStore } from '../../hermes/EntityGraphStore'
 import { detectQueryEntities, neighborhood, relationValidAt, relationsValidAt } from '../../hermes/EntityGraph'
+import { parseReferenceTime } from '../../hermes/TemporalGraph'
 import type { GraphEntity } from '../../hermes/EntityGraph'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
@@ -96,28 +98,21 @@ export class MemoryGraphTool implements PiPiTool {
     const includeInvalidated = args.includeInvalidated === true
 
     // inc-219: as-of 时点查询 —— 防御式解析(工具入参无运行时类型保证)
+    // inc-222: 解析语义收口内核 parseReferenceTime(memory_graph/memory_timeline/recall 三面统一口径)
     let asOf: number | null = null
     if (args.asOf !== undefined && args.asOf !== null) {
       const raw = args.asOf
-      if (typeof raw === 'number' && Number.isFinite(raw)) {
-        asOf = raw
-      } else if (typeof raw === 'string') {
-        const t = raw.trim()
-        if (/^\d+$/.test(t)) {
-          asOf = Number(t)
-        } else {
-          const parsed = Date.parse(t)
-          if (!Number.isNaN(parsed)) asOf = parsed
+      const parsed = parseReferenceTime(raw)
+      if (!parsed.ok) {
+        if (parsed.reason === 'type') {
+          return { ok: false, result: '', error: 'asOf 参数类型不支持: 只接受 ISO-8601 时间字符串或毫秒时间戳' }
         }
-        if (asOf === null) {
-          return { ok: false, result: '', error: `asOf 无法解析为时间: ${raw.slice(0, 60)} (支持 ISO-8601 时间或毫秒时间戳)` }
+        if (parsed.reason === 'range') {
+          return { ok: false, result: '', error: 'asOf 超出可表示的时间范围(±1e8 天)' }
         }
-      } else {
-        return { ok: false, result: '', error: 'asOf 参数类型不支持: 只接受 ISO-8601 时间字符串或毫秒时间戳' }
+        return { ok: false, result: '', error: `asOf 无法解析为时间: ${String(raw).slice(0, 60)} (支持 ISO-8601 时间或毫秒时间戳)` }
       }
-      if (asOf !== null && Math.abs(asOf) > 8.64e15) {
-        return { ok: false, result: '', error: 'asOf 超出可表示的时间范围(±1e8 天)' }
-      }
+      asOf = parsed.value
     }
 
     try {

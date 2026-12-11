@@ -452,3 +452,44 @@ export function temporalStateAt(
   const hasCurrent = facts.some((f) => isFactValidAt(f, at))
   return { hasCurrent, hasOnlyInvalidated: !hasCurrent }
 }
+
+
+// ── 统一时刻解析 (inc-222) ─────────────────────────────────────────────
+
+/** 可表示时间范围上限(±1e8 天; 与 memory_graph asOf 既有范围守卫同口径) */
+export const REFERENCE_TIME_MAX_ABS = 8.64e15
+
+/**
+ * 时刻解析结果(工具/召回三面共用: memory_graph.asOf / memory_timeline.at /
+ * recall.referenceDate —— 「截至时刻」语义收口为单一实现)。
+ * reason: type = 类型不符(含非有限数); unparseable = 字符串无法解析为时间; range = 超 ±8.64e15。
+ */
+export type ReferenceTimeParseResult =
+  | { ok: true; value: number }
+  | { ok: false; reason: 'type' | 'unparseable' | 'range' }
+
+/**
+ * 时刻入参的防御式解析(工具入参无运行时类型保证):
+ *   · number: 有限 → 采用; 非有限 → type(镜像既有 asOf 行为: NaN/Infinity 报类型错);
+ *   · string: 纯数字 → 毫秒时间戳(超范围 → range, 镜像既有行为); 否则 Date.parse(ISO-8601);
+ *   · 其他类型 → type。
+ * 召回侧(AdapterRecallOptions.referenceDate)解析失败按「参数缺位」回退 —— 召回主链
+ * 不因参数错误失败; 工具面(memory_graph/memory_timeline)明确报错 —— 调用方(模型)需要知道参数错误。
+ */
+export function parseReferenceTime(raw: unknown): ReferenceTimeParseResult {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return { ok: false, reason: 'type' }
+    return Math.abs(raw) > REFERENCE_TIME_MAX_ABS ? { ok: false, reason: 'range' } : { ok: true, value: raw }
+  }
+  if (typeof raw === 'string') {
+    const t = raw.trim()
+    if (/^[0-9]+$/.test(t)) {
+      const n = Number(t)
+      return Math.abs(n) > REFERENCE_TIME_MAX_ABS ? { ok: false, reason: 'range' } : { ok: true, value: n }
+    }
+    const parsed = Date.parse(t)
+    if (Number.isNaN(parsed)) return { ok: false, reason: 'unparseable' }
+    return Math.abs(parsed) > REFERENCE_TIME_MAX_ABS ? { ok: false, reason: 'range' } : { ok: true, value: parsed }
+  }
+  return { ok: false, reason: 'type' }
+}

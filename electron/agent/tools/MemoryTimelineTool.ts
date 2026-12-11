@@ -19,6 +19,7 @@
  */
 import { LogManager } from '../../core/LogManager'
 import { TemporalFactStore } from '../../hermes/TemporalFactStore'
+import { parseReferenceTime } from '../../hermes/TemporalGraph'
 import type { TemporalFact } from '../../hermes/TemporalGraph'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
@@ -28,7 +29,7 @@ export const MemoryTimelineToolMetadata = {
   description:
     '查询一条记忆的时序事实 —— 它什么时候成立、什么时候被取代失效。' +
     '输入记忆 id(取自记忆索引), 返回派生的状态事实与时间状态; ' +
-    '可指定时间戳回放「某时刻哪些事实成立」。含已失效事实(as-of 回放)。只读, 无副作用。',
+    '可指定时间戳回放「某时刻哪些事实成立」(毫秒时间戳或 ISO-8601 字符串, 与 memory_graph asOf 统一解析口径)。含已失效事实(as-of 回放)。只读, 无副作用。',
   parametersJson: {
     type: 'object',
     properties: {
@@ -38,7 +39,7 @@ export const MemoryTimelineToolMetadata = {
       },
       at: {
         type: 'number',
-        description: '可选: 回放时刻(毫秒时间戳); 给定后标记每条事实在该时刻是否成立',
+        description: '可选: 回放时刻 —— 毫秒时间戳; 亦接受 ISO-8601 时间字符串(运行时); 给定后标记每条事实在该时刻是否成立',
       },
     },
     required: ['memoryId'],
@@ -76,7 +77,16 @@ export class MemoryTimelineTool implements PiPiTool {
     if (memoryId.length > MAX_MEMORY_ID_LEN) {
       return { ok: false, result: '', error: `memoryId 超过 ${MAX_MEMORY_ID_LEN} 字` }
     }
-    const at = typeof args.at === 'number' && Number.isFinite(args.at) && args.at > 0 ? args.at : null
+    // inc-222: at 解析收口内核 parseReferenceTime(毫秒时间戳/数字字符串/ISO-8601, 与 memory_graph asOf 统一口径);
+    // 非法值明确报错(显式失败优于静默忽略, 与 memory_graph 同纪律)。
+    let at: number | null = null
+    if (args.at !== undefined && args.at !== null) {
+      const parsed = parseReferenceTime(args.at)
+      if (!parsed.ok) {
+        return { ok: false, result: '', error: 'at 无法解析为时间(支持毫秒时间戳或 ISO-8601 字符串)' }
+      }
+      at = parsed.value
+    }
 
     try {
       const tf = TemporalFactStore.getInstance()
