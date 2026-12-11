@@ -35,6 +35,14 @@
  * 检索时约束而非输出后修剪); 完整运算符 DSL/minScore/categories 评估后不做(无用户面元数据字段
  * 可过滤, 关键词路无分数门, openclaw 平台自身也未暴露 —— 详见调研报告)。
  *
+ * 【诚实失败分类(inc-227)】
+ * openclaw tools.shared.ts 实取: buildMemorySearchUnavailableResult 返回三态结构化结果
+ * (error + warning + action + unavailable 标志), 分类法按规范错误码/配额正则/deadline 归属/
+ * 默认逐级回落; search-deadline.ts 归属纪律 —— 「是不是自己的超时」由对象归属判定而非消息文本。
+ * 本项目运行时对失败工具只渲染 `Error: {error}` 单通道, 三态文本由 MemorySearchHealth 承载:
+ * 类别/原因/建议动作/原始错误 + 「搜索未完成 ≠ 空结果」声明。另有超越 openclaw 的降级诚实:
+ * 嵌入服务静默回落(EmbeddingService M3 决策)在时间窗内向模型披露「本次结果以字面匹配为主」。
+ *
  * 【不可信内容纪律】
  * 记忆正文是模型可写向量(攻击者可写面, 与 memory_read/深度记忆查询同威胁
  * 模型): 摘要回显经 oneLineUntrustedField 语义(定界符中和 + 空白折叠单行) ——
@@ -47,6 +55,7 @@ import type { AdapterRecallOptions } from '../../hermes/HermesAdapter'
 import { parseReferenceTime } from '../../hermes/TemporalGraph'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
+import { buildMemorySearchUnavailableError, getRecentEmbeddingDegradation } from '../../hermes/MemorySearchHealth'
 
 export const MemorySearchToolMetadata = {
   name: 'memory_search',
@@ -95,6 +104,8 @@ const DEFAULT_TOPK = 5
 const MAX_TOPK = 10
 /** 摘要截断长度(菜单式输出, 全文走 memory_read) */
 const SNIPPET_LEN = 120
+/** 【inc-227】降级披露时间窗 —— 嵌入回落事件在此窗口内向模型披露(见 MemorySearchHealth) */
+const DEGRADATION_NOTICE_WINDOW_MS = 10 * 60_000
 
 export class MemorySearchTool implements PiPiTool {
   metadata = MemorySearchToolMetadata
@@ -175,6 +186,11 @@ export class MemorySearchTool implements PiPiTool {
       if (timeFrom !== undefined) recallOpts.timeFrom = timeFrom
       if (timeTo !== undefined) recallOpts.timeTo = timeTo
       const hits = await adapter.recall(query, recallOpts)
+      // 【inc-227】降级诚实 —— 嵌入服务在时间窗内发生过静默回落时, 结果以字面匹配为主, 如实披露。
+      const degraded = getRecentEmbeddingDegradation(DEGRADATION_NOTICE_WINDOW_MS)
+      const degradedNote = degraded
+        ? `\n注意: 语义搜索路当前降级 —— 嵌入服务近期调用失败(原因: ${degraded.reason}), 本次结果以字面匹配为主, 语义相关性可能受限。`
+        : ''
       if (hits.length === 0) {
         // 【如实报告】0 命中是合法结果(搜索发生了, 没有匹配)而非系统错误 —— ok:true 但
         // 如实说明, 并给模型下一步建议(换关键词再查/写入新记忆), 不编造结果。
@@ -182,7 +198,7 @@ export class MemorySearchTool implements PiPiTool {
           ok: true,
           result:
             '未命中与该查询相关的记忆。下一步建议: ① 换一个角度再查(不同的实体/概念) —— 同一查询的改写版本大概率同样无结果; ' +
-            '② 如给定过时间窗(timeFrom/timeTo), 可放宽或去掉后重试; ③ 如果这是新信息, 用 memory_write 写入长期记忆。',
+            '② 如给定过时间窗(timeFrom/timeTo), 可放宽或去掉后重试; ③ 如果这是新信息, 用 memory_write 写入长期记忆。' + degradedNote,
         }
       }
       const lines: string[] = [`命中 ${hits.length} 条相关记忆(按相关性排序):`]
@@ -196,10 +212,12 @@ export class MemorySearchTool implements PiPiTool {
         lines.push(`- [${i + 1}] ${m.id} | ${new Date(m.createdAt).toLocaleString('zh-CN')}${score} | ${snippet}${ellipsis}`)
       })
       lines.push('> 摘要仅用于定位。需要某条完整内容时，用 `memory_read` 传对应 id。')
-      return { ok: true, result: lines.join('\n') }
+      return { ok: true, result: lines.join('\n') + degradedNote }
     } catch (e) {
       this.log.error('[MemorySearchTool] 记忆搜索失败', e)
-      return { ok: false, result: '', error: `记忆搜索出错: ${String(e)}` }
+      // 【inc-227】诚实失败分类(openclaw unavailable/warning/action 三态等价) —— 模型拿到
+      // 类别/原因/动作/原始原因的结构化披露, 且明确「搜索未完成 ≠ 空结果」, 防止无据断言。
+      return { ok: false, result: '', error: buildMemorySearchUnavailableError(e) }
     }
   }
 }

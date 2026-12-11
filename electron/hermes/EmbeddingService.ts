@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Memory } from '../contracts/types'
 import { isLoopbackOpenAiCompatibleEndpoint } from '../llm/providerCredentials'
 import { EmbeddingConfigStore } from './EmbeddingConfigStore'
+import { recordEmbeddingDegradation } from './MemorySearchHealth'
 
 export type EmbeddingModel = 'stub-deterministic' | 'ollama-nomic' | 'openai-ada' | 'zhipu-embedding'
 
@@ -125,6 +126,9 @@ export class EmbeddingService {
       vector = await this.embedWith(model, text, cfg)
     } catch (e) {
       this.log.warn(`EmbeddingService: model ${model} 调用失败,降级 stub-deterministic: ${String(e)}`)
+      // 【inc-227】降级诚实 —— 记录回落事件, 工具侧在时间窗内向模型如实披露
+      // (缓存会保留降级期伪向量, 记录不因后续成功提前清除 —— 见 MemorySearchHealth docblock)。
+      recordEmbeddingDegradation(model, String(e))
       vector = this.hashToVector(text)
     }
     if (opts.cache !== false) this.cache.set(cacheKey, vector)
