@@ -122,16 +122,6 @@
         <el-icon><DataLine /></el-icon>
         证据
       </button>
-      <span
-        v-if="budgetPillVisible"
-        class="budget-pill"
-        :class="'is-' + costBudget.status.level"
-        :title="budgetPillTitle"
-        :aria-label="budgetPillTitle"
-        data-testid="budget-pill"
-      >
-        {{ budgetPillText }}
-      </span>
       <el-select
         class="provider-pill"
         size="small"
@@ -175,52 +165,65 @@
         </el-option-group>
       </el-select>
 
-      <div class="toolbar-spacer"></div>
+      <div class="toolbar-right">
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <span
+          v-if="budgetPillVisible"
+          class="budget-pill"
+          :class="'is-' + costBudget.status.level"
+          :title="budgetPillTitle"
+          :aria-label="budgetPillTitle"
+          data-testid="budget-pill"
+        >
+          {{ budgetPillText }}
+        </span>
 
-      <!-- 【v4.9】上下文用量仪表：让用户随时知道模型窗口还剩多少。
-           放在记忆开关之前（左侧是"我给它什么能力"，右侧是"它还装得下多少"） -->
-      <ContextMeter
-        :used="orb.contextTokens"
-        :limit="orb.contextLimit"
-        :source="orb.usageSource"
-        :prompt-tokens="orb.exactPromptTokens"
-        :completion-tokens="orb.exactCompletionTokens"
-        :model="orb.usageModel"
-        @reset="orb.resetContext()"
-      />
 
-      <!-- 记忆开关: 状态常驻可见(DeepSeek harness 的"记忆开"同款位置), 点一下切换 -->
-      <button
-        class="memory-pill"
-        :class="{ 'is-on': hermes.memoryEnabled }"
-        :title="hermes.memoryEnabled ? '记忆已启用 — 点击关闭' : '记忆未启用 — 点击开启'"
-        @click="hermes.toggleMemoryEnabled()"
-      >
-        <span class="pill-dot" aria-hidden="true"></span>
-        记忆
-      </button>
+        <!-- 【v4.9】上下文用量仪表：让用户随时知道模型窗口还剩多少。
+             放在记忆开关之前（左侧是"我给它什么能力"，右侧是"它还装得下多少"） -->
+        <ContextMeter
+          :used="orb.contextTokens"
+          :limit="orb.contextLimit"
+          :source="orb.usageSource"
+          :prompt-tokens="orb.exactPromptTokens"
+          :completion-tokens="orb.exactCompletionTokens"
+          :model="orb.usageModel"
+          @reset="orb.resetContext()"
+        />
 
-      <!-- 【M1-E】执行模式常驻可见 —— 用户必须随时知道给 agent 多大权限 -->
-      <ExecutionModeSwitch class="mode-switch-slot" />
-      <el-button
-        v-if="isGenerating"
-        type="danger"
-        class="send-btn"
-        circle
-        @click="emit('stop-generation')"
-      >
-        <el-icon><VideoPause /></el-icon>
-      </el-button>
-      <el-button
-        v-else
-        type="primary"
-        class="send-btn"
-        circle
-        :disabled="!inputMessageLocal.trim() && attachedFiles.length === 0"
-        @click="handleSendClick"
-      >
-        <el-icon><Promotion /></el-icon>
-      </el-button>
+        <!-- 记忆开关: 状态常驻可见(DeepSeek harness 的"记忆开"同款位置), 点一下切换 -->
+        <button
+          class="memory-pill"
+          :class="{ 'is-on': hermes.memoryEnabled }"
+          :title="hermes.memoryEnabled ? '记忆已启用 — 点击关闭' : '记忆未启用 — 点击开启'"
+          @click="hermes.toggleMemoryEnabled()"
+        >
+          <span class="pill-dot" aria-hidden="true"></span>
+          记忆
+        </button>
+
+        <!-- 【M1-E】执行模式常驻可见 —— 用户必须随时知道给 agent 多大权限 -->
+        <ExecutionModeSwitch class="mode-switch-slot" />
+        <el-button
+          v-if="isGenerating"
+          type="danger"
+          class="send-btn"
+          circle
+          @click="emit('stop-generation')"
+        >
+          <el-icon><VideoPause /></el-icon>
+        </el-button>
+        <el-button
+          v-else
+          type="primary"
+          class="send-btn"
+          circle
+          :disabled="!inputMessageLocal.trim() && attachedFiles.length === 0"
+          @click="handleSendClick"
+        >
+          <el-icon><Promotion /></el-icon>
+        </el-button>
+      </div>
     </div>
   </div>
 </template>
@@ -468,31 +471,49 @@ function onModelPillChange(v: string | null | undefined): void {
   }
 }
 
-/* 工具栏: 左 = 模型选择器, 右 = 执行模式 + 圆形发送键 */
+/* 工具栏: 左 = 能力组(附件/搜索/语音/路由/供应商/模型), 右 = 运行态组。
+   右组整体包进 .toolbar-right: 容器变窄时整组沉到下一行右侧,
+   发送键不再被 nowrap 溢出推出卡片外(inc-205)。 */
 .input-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  row-gap: var(--space-2);
+  flex-wrap: wrap;
   margin-top: var(--space-1, 4px);
 }
 
-/* 工具栏语义分组线: 左侧是能力组(证据/预算/供应商/模型), 右侧是运行态组
-   (上下文仪表/记忆/执行模式/发送); 16px 发丝线居中显形, 让一排 pill 有分组层次而非平铺 */
-.toolbar-spacer {
-  flex: 1;
-  align-self: center;
+/* 运行态组(发丝线/上下文仪表/记忆/执行模式/发送): margin-left auto 贴右缘,
+   换行后仍右对齐 — 视觉上是一个完整的右簇, 而不是散落的 pill */
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* 工具栏语义分组线: 左侧是能力组, 右侧是运行态组; 16px 发丝线居中显形,
+   让一排 pill 有分组层次而非平铺 */
+.toolbar-divider {
+  width: 1px;
   height: 16px;
-  border-left: 1px solid var(--border-base);
+  background: var(--border-base);
   margin: 0 2px 0 6px;
+  flex-shrink: 0;
+}
+
+/* 供应商/模型 pill: 弹性宽度 — 宽裕时长到上限(150/200), 窄时收到下限靠内部省略,
+   不再用固定宽把工具栏顶成水平溢出(inc-205) */
+.provider-pill {
+  flex: 1 1 120px;
+  min-width: 96px;
+  max-width: 150px;
 }
 
 .model-pill {
-  width: 200px;
-}
-
-/* 供应商 pill: 比 model pill 窄一档, 二者同排紧凑并列 */
-.provider-pill {
-  width: 150px;
+  flex: 1 1 140px;
+  min-width: 120px;
+  max-width: 200px;
 }
 
 /* 【P0 迭代】pill 统一 chip 语言: 五颗 pill(供应商/模型/记忆/执行模式)同底(透明)/

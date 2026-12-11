@@ -33,7 +33,7 @@
     >
       <el-icon><Search /></el-icon>
       <span class="cmd-label">命令</span>
-      <kbd>⌘K</kbd>
+      <kbd>{{ cmdKbdLabel }}</kbd>
     </button>
 
     <!-- 全局命令面板 (Cmd+K) -->
@@ -84,6 +84,9 @@ const browser = useBrowserStore();
 function openPalette(): void {
   window.dispatchEvent(new CustomEvent('cmd:open-palette'));
 }
+
+/** 命令面板快捷键在 macOS 与 Windows/Linux 显示各自正确的符号线(inc-205) */
+const cmdKbdLabel = /mac/i.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
 interface ToastDetail {
   type: 'success' | 'error' | 'warning' | 'info';
