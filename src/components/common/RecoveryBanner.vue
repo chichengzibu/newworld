@@ -125,6 +125,7 @@ async function rollbackUpdate(): Promise<void> {
 
 <style scoped>
 .recovery-banner {
+  animation: nw-slide-down var(--motion-enter) var(--ease-enter) both;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;

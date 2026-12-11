@@ -235,6 +235,26 @@ watch(() => route.fullPath, () => closeMore())
     color: var(--fg-primary);
   }
 
+  /* 定向指示器: 激活项在轨左缘显现强调色短条, 弹簧进/退出 ——
+     「我在哪」一眼可见, 切换时的位移感让导航连续而非跳变。 */
+  &::after {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: 50%;
+    width: 3px;
+    height: 16px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent-base);
+    transform: translateY(-50%) scaleY(0);
+    opacity: 0;
+    transition: transform 180ms var(--ease-spring-soft), opacity 120ms var(--ease-standard);
+  }
+
+  &.active::after {
+    transform: translateY(-50%) scaleY(1);
+    opacity: 1;
+  }
   &.active {
     color: var(--accent-base);
     background: var(--accent-soft);
