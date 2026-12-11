@@ -27,6 +27,14 @@
  *     按缺位处理 —— 两层语义: 工具入参错误必须被模型看见, 召回主链不因
  *     参数错误失败。
  *
+ * 【结构性时间窗过滤(inc-224)】
+ * openclaw 生态实取: 平台工具 schema(query/maxResults/minScore/corpus, additionalProperties:false)
+ * 本身不含 filters —— filters DSL(created_at gte/lte + categories + 运算符)在 mem0 仓库随附的
+ * openclaw memory-triage 技能协议里, 指向 mem0 search API; mem0 OSS get_all 另有 start_date/end_date。
+ * 两个基准的公共交集 = created_at 时间窗, 本轮落地 timeFrom/timeTo(闭区间, 候选层收口 ——
+ * 检索时约束而非输出后修剪); 完整运算符 DSL/minScore/categories 评估后不做(无用户面元数据字段
+ * 可过滤, 关键词路无分数门, openclaw 平台自身也未暴露 —— 详见调研报告)。
+ *
  * 【不可信内容纪律】
  * 记忆正文是模型可写向量(攻击者可写面, 与 memory_read/深度记忆查询同威胁
  * 模型): 摘要回显经 oneLineUntrustedField 语义(定界符中和 + 空白折叠单行) ——
@@ -35,6 +43,7 @@
  */
 import { LogManager } from '../../core/LogManager'
 import { HermesAdapter } from '../../hermes/HermesAdapter'
+import type { AdapterRecallOptions } from '../../hermes/HermesAdapter'
 import { parseReferenceTime } from '../../hermes/TemporalGraph'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
@@ -45,7 +54,9 @@ export const MemorySearchToolMetadata = {
     '按关键词主动搜索长期记忆库 —— 返回摘要菜单(id/时间/片段), 完整内容用 memory_read 按 id 取。' +
     '何时用: 用户引用记忆索引未覆盖的内容、话题切到新领域、用户问「你还记得/之前说过」、或更新记忆前需要先找到既有记忆。' +
     '查询写法: 提炼专有名词/技术术语/具体细节, 组合成 3-6 个关键词(记忆是第三人称事实陈述, 桥接存储语言, 如「周报 格式 偏好」); ' +
-    '不要传口语原句、疑问句或代词。只读, 无副作用。',
+    '不要传口语原句、疑问句或代词。' +
+    '时间窗: 用户消息含时间线索(上周/最近/一月份)或新近性偏好(最新/目前)时, 传 timeFrom/timeTo 收口' +
+    '(闭区间, 毫秒时间戳或 ISO-8601 字符串); 无时间信号不要传 —— 查询处理语义相关, 过滤处理结构约束。只读, 无副作用。',
   parametersJson: {
     type: 'object',
     properties: {
@@ -60,6 +71,14 @@ export const MemorySearchToolMetadata = {
       referenceDate: {
         type: 'number',
         description: '可选: 参考时刻 —— 毫秒时间戳; 亦接受 ISO-8601 时间字符串(运行时)。给定后时效状态锚定到该时刻(如「当时是什么情况」)',
+      },
+      timeFrom: {
+        type: 'number',
+        description: '可选: 时间窗起点(含) —— 毫秒时间戳; 亦接受 ISO-8601 时间字符串或 YYYY-MM-DD 日期(运行时)。与 timeTo 组成闭区间, 只搜该范围内创建的记忆',
+      },
+      timeTo: {
+        type: 'number',
+        description: '可选: 时间窗终点(含) —— 毫秒时间戳; 亦接受 ISO-8601 时间字符串或 YYYY-MM-DD 日期(运行时)。单独给定 = 只搜该时刻之前创建的记忆',
       },
     },
     required: ['query'],
@@ -112,18 +131,58 @@ export class MemorySearchTool implements PiPiTool {
       }
       referenceDate = parsed.value
     }
+    // 【inc-224】时间窗(结构性过滤) —— openclaw filters created_at gte/lte / mem0 start_date/end_date 等价语义;
+    // parseReferenceTime 同口径(inc-222 统一); 倒挂窗显式报错(调用方是模型, 参数错误必须被看见)。
+    let timeFrom: number | undefined
+    if (args.timeFrom !== undefined && args.timeFrom !== null) {
+      const raw = args.timeFrom
+      const parsed = parseReferenceTime(raw)
+      if (!parsed.ok) {
+        if (parsed.reason === 'type') {
+          return { ok: false, result: '', error: 'timeFrom 参数类型不支持: 只接受毫秒时间戳或 ISO-8601 时间字符串' }
+        }
+        if (parsed.reason === 'range') {
+          return { ok: false, result: '', error: 'timeFrom 超出可表示的时间范围(±1e8 天)' }
+        }
+        return { ok: false, result: '', error: `timeFrom 无法解析为时间: ${String(raw).slice(0, 60)} (支持毫秒时间戳或 ISO-8601 时间字符串)` }
+      }
+      timeFrom = parsed.value
+    }
+    let timeTo: number | undefined
+    if (args.timeTo !== undefined && args.timeTo !== null) {
+      const raw = args.timeTo
+      const parsed = parseReferenceTime(raw)
+      if (!parsed.ok) {
+        if (parsed.reason === 'type') {
+          return { ok: false, result: '', error: 'timeTo 参数类型不支持: 只接受毫秒时间戳或 ISO-8601 时间字符串' }
+        }
+        if (parsed.reason === 'range') {
+          return { ok: false, result: '', error: 'timeTo 超出可表示的时间范围(±1e8 天)' }
+        }
+        return { ok: false, result: '', error: `timeTo 无法解析为时间: ${String(raw).slice(0, 60)} (支持毫秒时间戳或 ISO-8601 时间字符串)` }
+      }
+      timeTo = parsed.value
+    }
+    if (timeFrom !== undefined && timeTo !== undefined && timeFrom > timeTo) {
+      return { ok: false, result: '', error: 'timeFrom 晚于 timeTo(时间窗倒挂)' }
+    }
 
     try {
       const adapter = HermesAdapter.getInstance()
-      const hits = await adapter.recall(query, referenceDate !== undefined ? { topK, referenceDate } : { topK })
+      // 【inc-224】时间窗经 AdapterRecallOptions 透传(候选层收口, 关键词/向量两路同约束)
+      const recallOpts: AdapterRecallOptions = { topK }
+      if (referenceDate !== undefined) recallOpts.referenceDate = referenceDate
+      if (timeFrom !== undefined) recallOpts.timeFrom = timeFrom
+      if (timeTo !== undefined) recallOpts.timeTo = timeTo
+      const hits = await adapter.recall(query, recallOpts)
       if (hits.length === 0) {
         // 【如实报告】0 命中是合法结果(搜索发生了, 没有匹配)而非系统错误 —— ok:true 但
         // 如实说明, 并给模型下一步建议(换关键词再查/写入新记忆), 不编造结果。
         return {
           ok: true,
           result:
-            '未命中与该查询相关的记忆。下一步建议: ① 换更具体的关键词再查(专有名词/信号词, 桥接存储语言); ' +
-            '② 如果这是新信息, 用 memory_write 写入长期记忆。',
+            '未命中与该查询相关的记忆。下一步建议: ① 换一个角度再查(不同的实体/概念) —— 同一查询的改写版本大概率同样无结果; ' +
+            '② 如给定过时间窗(timeFrom/timeTo), 可放宽或去掉后重试; ③ 如果这是新信息, 用 memory_write 写入长期记忆。',
         }
       }
       const lines: string[] = [`命中 ${hits.length} 条相关记忆(按相关性排序):`]
