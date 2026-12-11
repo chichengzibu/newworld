@@ -2,13 +2,17 @@
  * IPC 域：IM 通道（channel:*）
  *
  * 【承载】channel:list / health / poller-status / message-stats /
- * message-history / send / inbound-status，共 7 个。
+ * message-history / send / inbound-status，共 7 个；
+ * 另承载 permission:*(单数，IM 用户授权)list / grant / revoke / export / import 共 5 个。
  *
  * 【IM 真连通】list 里"去掉恒假桩"——真实并行健康检查 + 8s 截止，
- * 避免不可达端点把 UI 拖死。inbound-status 只有 4 个免公网通道有真值
- * （Telegram / Discord / Slack / RocketChat），其余如实报不可用。
+ * 避免不可达端点把 UI 拖死。inbound-status 对 4 个免公网通道
+ * （Telegram / Discord / Slack / RocketChat）与企业微信回调端点（inc-23，
+ * 需用户侧自行公网暴露）有真值，其余如实报不可用。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 channelChannels/imPermissionChannels(inc-130),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
@@ -16,11 +20,12 @@ import { ChannelRouter } from '../channel/ChannelRouter'
 import { IMMessageStore } from '../channel/IMMessageStore'
 import { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import { IMPermissionManager } from '../channel/IMPermissionManager'
+import { channelChannels, imPermissionChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerChannelIpc(ctx: IpcContext): void {
     // ========== Channel 能力域 (W3 新增 / IM 真连通:去掉恒假桩) ==========
-    ipcMain.handle('channel:list', async () => {
+    ipcMain.handle(channelChannels.list, async () => {
       try {
         const router = ChannelRouter.getInstance()
         const metas = router.listMetadata()
@@ -52,7 +57,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('channel:health', async (_, channelId: string) => {
+    ipcMain.handle(channelChannels.health, async (_, channelId: string) => {
       try {
         const health = await ChannelRouter.getInstance().healthCheck(channelId)
         return { success: true, data: { ...health, channelId } }
@@ -63,7 +68,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
     })
 
     // IM 真连通:入站长轮询状态(状态页可观测,测试可断言)
-    ipcMain.handle('channel:poller-status', () => {
+    ipcMain.handle(channelChannels.pollerStatus, () => {
       try {
         return { success: true, data: getTelegramPollerStatus() }
       } catch (error) {
@@ -72,7 +77,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
     })
 
     // P0-02 状态仪表板:今日消息统计
-    ipcMain.handle('channel:message-stats', () => {
+    ipcMain.handle(channelChannels.messageStats, () => {
       try {
         const store = IMMessageStore.getInstance()
         const stats = store.getStats()
@@ -84,7 +89,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
     })
 
     // P0-03 消息查看器:历史拉取
-    ipcMain.handle('channel:message-history', (_, opts: { channelId?: string; limit?: number } = {}) => {
+    ipcMain.handle(channelChannels.messageHistory, (_, opts: { channelId?: string; limit?: number } = {}) => {
       try {
         const store = IMMessageStore.getInstance()
         const messages = store.query({ channelId: opts.channelId, limit: opts.limit ?? 50 })
@@ -95,7 +100,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('channel:send', async (_, msg: { channelId: string; to: string; text?: string; replyToId?: string }) => {
+    ipcMain.handle(channelChannels.send, async (_, msg: { channelId: string; to: string; text?: string; replyToId?: string }) => {
       try {
         if (!msg?.channelId || !msg?.to) {
           return { success: false, error: 'channelId 和 to 必填' }
@@ -117,7 +122,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
     })
 
     /** 各通道入站真实状态（供 IM 管理页显示"已连通"而不是假装） */
-    ipcMain.handle('channel:inbound-status', async () => {
+    ipcMain.handle(channelChannels.inboundStatus, async () => {
       try {
         return { success: true, data: getInboundStatus() };
       } catch (error) {
@@ -130,7 +135,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
   // 是完全不同的两套东西。此处管的是"某个 IM 用户能不能用 bot"，
   // 那套管的是"agent 能用哪些工具/路径"。
       // P0-05 权限 CRUD(IM 真连通:此前调不存在的 listRules → 恒返回 [])
-      ipcMain.handle('permission:list', () => {
+      ipcMain.handle(imPermissionChannels.list, () => {
         try {
           const all = IMPermissionManager.getInstance().listAll()
           // IMPermissionManager 存 channelKind → userId[]，转成 UI 表格的行结构
@@ -138,7 +143,6 @@ export function registerChannelIpc(ctx: IpcContext): void {
             users.map((userId) => ({
               id: `${channel}:${userId}`,
               subject: userId,
-              level: 'member',
               scope: channel,
             })),
           )
@@ -150,7 +154,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
       })
 
       // 真授权 / 撤权：直接影响 IMPermissionManager.isAllowed 的入站判定
-      ipcMain.handle('permission:grant', (_, args: { channelKind: string; userId: string }) => {
+      ipcMain.handle(imPermissionChannels.grant, (_, args: { channelKind: string; userId: string }) => {
         try {
           if (!args?.channelKind || !args?.userId) {
             return { success: false, error: 'channelKind 和 userId 必填' }
@@ -162,7 +166,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
         }
       })
 
-      ipcMain.handle('permission:revoke', (_, args: { channelKind: string; userId: string }) => {
+      ipcMain.handle(imPermissionChannels.revoke, (_, args: { channelKind: string; userId: string }) => {
         try {
           if (!args?.channelKind || !args?.userId) {
             return { success: false, error: 'channelKind 和 userId 必填' }
@@ -175,7 +179,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
       })
 
       // P2-04 权限 JSON 导入/导出
-      ipcMain.handle('permission:export', () => {
+      ipcMain.handle(imPermissionChannels.export, () => {
         try {
           const mgr = IMPermissionManager.getInstance() as any
           const json = typeof mgr.exportToJson === 'function' ? mgr.exportToJson() : '{}'
@@ -186,7 +190,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
         }
       })
 
-      ipcMain.handle('permission:import', (_, args: { json: string; mode?: 'merge' | 'replace' }) => {
+      ipcMain.handle(imPermissionChannels.import, (_, args: { json: string; mode?: 'merge' | 'replace' }) => {
         try {
           const mgr = IMPermissionManager.getInstance() as any
           const result = mgr.importFromJson(args.json, args.mode ?? 'replace')

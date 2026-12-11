@@ -1,6 +1,6 @@
 /**
  * New World - 任务系统类型定义
- * 
+ *
  * 核心类型：
  * 1. Task - 任务单元
  * 2. TaskStep - 执行步骤
@@ -69,7 +69,7 @@ export enum StepType {
 /**
  * 文件系统操作类型
  */
-export type FileOperation = 
+export type FileOperation =
   | 'read_file'
   | 'write_file'
   | 'create_file'
@@ -173,11 +173,11 @@ export interface SystemParams {
 /**
  * 任务步骤参数（联合类型）
  */
-export type StepParams = 
-  | FileSystemParams 
-  | NetworkParams 
-  | ShellParams 
-  | ProcessParams 
+export type StepParams =
+  | FileSystemParams
+  | NetworkParams
+  | ShellParams
+  | ProcessParams
   | SystemParams
   | Record<string, any>;
 
@@ -267,28 +267,6 @@ export interface TaskResult {
   failedSteps: number;
   /** 执行时间(ms) */
   duration: number;
-}
-
-/**
- * 工具调用请求（来自AI）
- */
-export interface ToolCallRequest {
-  /** 工具名称 */
-  name: string;
-  /** 工具参数 */
-  arguments: Record<string, any>;
-}
-
-/**
- * 工具调用结果
- */
-export interface ToolCallResult {
-  /** 是否成功 */
-  success: boolean;
-  /** 结果内容 */
-  content: string;
-  /** 错误信息 */
-  error?: string;
 }
 
 /**

@@ -40,8 +40,14 @@
       <h3>生成结果</h3>
       <p v-if="lastResult.ok">
         <strong>Skill 名称:</strong> <code>{{ lastResult.skillName }}</code><br />
+        <strong>草稿路径:</strong> <code>{{ lastResult.draftPath }}</code><br />
+        <strong>可执行:</strong> {{ lastResult.executable ? '是' : '否（仅草稿）' }}<br />
         <strong>帧数:</strong> {{ lastResult.frameCount }}<br />
+        <strong>视觉分析帧数:</strong> {{ lastResult.analyzedFrameCount }}<br />
         <strong>时长:</strong> {{ lastResult.durationMs }}ms
+      </p>
+      <p v-if="lastResult.ok && lastResult.warning" class="d5-warning">
+        {{ lastResult.warning }}
       </p>
       <p v-else class="d5-error">
         <strong>失败:</strong> {{ lastResult.error }}
@@ -87,9 +93,14 @@ interface D5Frame {
 
 interface D5Result {
   ok: boolean
+  status?: 'draft-only'
   skillName?: string
+  draftPath?: string
+  executable?: false
   frameCount?: number
+  analyzedFrameCount?: number
   durationMs?: number
+  warning?: string
   error?: string
 }
 
@@ -122,7 +133,7 @@ async function startRecording(): Promise<void> {
   try {
     frames.value = []
     lastResult.value = null
-    appendLog('开始录制(W6 stub:本端模拟 1fps 采样,实际帧捕获在 main 进程的 ScreenVision)', 'info')
+    appendLog('开始录制:结束时由主进程通过 ScreenVision 采样并生成 SKILL.md 草稿', 'info')
     isRecording.value = true
   } finally {
     isStarting.value = false
@@ -139,10 +150,10 @@ async function stopAndGenerate(): Promise<void> {
       lastResult.value = { ok: false, error: 'non-electron' }
       return
     }
-    const result = await (window as unknown as { electronAPI: { demo: { runD5: (args: { triggerPhrase: string; description?: string }) => Promise<{ success: boolean; data?: { ok: boolean; skillName?: string; frameCount?: number; durationMs?: number; error?: string }; error?: string }> } } }).electronAPI.demo.runD5({ triggerPhrase: triggerPhrase.value, description: description.value })
+    const result = await (window as unknown as { electronAPI: { demo: { runD5: (args: { triggerPhrase: string; description?: string }) => Promise<{ success: boolean; data?: D5Result; error?: string }> } } }).electronAPI.demo.runD5({ triggerPhrase: triggerPhrase.value, description: description.value })
     if (result.success && result.data) {
       lastResult.value = result.data
-      appendLog(`D5 生成成功: skillName=${result.data.skillName ?? '(空)'}`, 'info')
+      appendLog(`D5 草稿已生成: skillName=${result.data.skillName ?? '(空)'}, executable=false`, 'info')
     } else {
       lastResult.value = { ok: false, error: result.error ?? 'unknown' }
       appendLog(`D5 失败: ${result.error ?? 'unknown'}`, 'error')
@@ -175,6 +186,11 @@ async function stopAndGenerate(): Promise<void> {
 
 .d5-error {
   color: #c92a2a;
+}
+
+.d5-warning {
+  color: #8a5a00;
+  font-size: 13px;
 }
 
 .d5-frames {

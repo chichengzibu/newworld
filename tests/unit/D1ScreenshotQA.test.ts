@@ -13,18 +13,35 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const understandFrame = vi.fn()
+const captureOnce = vi.fn()
+const sendScreenshot = vi.fn()
+const showWindow = vi.fn()
+const focusWindow = vi.fn()
 
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => '/tmp/newworld-test') },
+  BrowserWindow: {
+    getFocusedWindow: vi.fn(() => ({
+      webContents: { send: sendScreenshot },
+      isDestroyed: () => false,
+      show: showWindow,
+      focus: focusWindow,
+    })),
+    getAllWindows: vi.fn(() => []),
+  },
 }))
 
 vi.mock('../../electron/computeruse/ScreenVision', () => ({
   ScreenVision: {
-    getInstance: () => ({ understandFrame }),
+    getInstance: () => ({ understandFrame, captureOnce }),
   },
 }))
 
-const { d1SkillDefinition } = await import('../../electron/skill/builtin/D1ScreenshotQA')
+const {
+  D1_SCREENSHOT_CAPTURED_CHANNEL,
+  d1SkillDefinition,
+  handleD1Shortcut,
+} = await import('../../electron/skill/builtin/D1ScreenshotQA')
 
 const TINY_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
@@ -34,6 +51,10 @@ const TINY_JPEG =
 describe('D1ScreenshotQA handler', () => {
   beforeEach(() => {
     understandFrame.mockReset()
+    captureOnce.mockReset()
+    sendScreenshot.mockReset()
+    showWindow.mockReset()
+    focusWindow.mockReset()
   })
 
   it('有图 + 视觉可用 → 返回真实画面描述（不是回显问题）', async () => {
@@ -73,6 +94,7 @@ describe('D1ScreenshotQA handler', () => {
       { question: '这是什么', imageDataUrl: TINY_PNG },
       {} as never,
     )
+    expect(r.ok).toBe(false)
     expect((r as { visionAvailable?: boolean }).visionAvailable).toBe(false)
     const ans = (r as { answer: string }).answer
     expect(ans).toContain('无法理解画面内容')
@@ -90,14 +112,14 @@ describe('D1ScreenshotQA handler', () => {
       { question: 'x', imageDataUrl: TINY_PNG },
       {} as never,
     )
-    expect(r.ok).toBe(true)
+    expect(r.ok).toBe(false)
     expect((r as { visionAvailable?: boolean }).visionAvailable).toBe(false)
     expect((r as { answer: string }).answer).toContain('视觉理解出错')
   })
 
   it('无 imageDataUrl → 提示先截屏', async () => {
     const r = await d1SkillDefinition.handler!({ question: 'x' }, {} as never)
-    expect(r.ok).toBe(true)
+    expect(r.ok).toBe(false)
     expect((r as { answer: string }).answer).toContain('未提供图像数据')
     // 没有图就不该去调视觉
     expect(understandFrame).not.toHaveBeenCalled()
@@ -124,5 +146,74 @@ describe('D1ScreenshotQA handler', () => {
     )
     expect(understandFrame).toHaveBeenCalledTimes(1)
     expect(understandFrame.mock.calls[0][1]).toBe('这个按钮是干什么的')
+  })
+
+  it('自动路由选中的视觉模型与内联配置会继续传到视觉通道', async () => {
+    understandFrame.mockResolvedValue({
+      available: true, description: 'x', elements: [], clickable: [],
+    })
+    const visionConfig = {
+      provider: 'openai' as const,
+      apiKey: 'sk-vision',
+      apiBaseUrl: 'https://api.example.com/v1',
+      timeoutMs: 30_000,
+    }
+
+    await d1SkillDefinition.handler!(
+      {
+        question: '读一下这张图',
+        imageDataUrl: TINY_PNG,
+        modelId: 'vision-model',
+        visionConfig,
+      },
+      {} as never,
+    )
+
+    expect(understandFrame.mock.calls[0][2]).toEqual({
+      model: 'vision-model',
+      config: visionConfig,
+    })
+  })
+
+  it('全局快捷键发送完整截图到聊天，不发送截断预览', async () => {
+    captureOnce.mockResolvedValue({
+      ts: 123,
+      dataUrl: TINY_PNG,
+      width: 800,
+      height: 600,
+      byteSize: 68,
+    })
+
+    await handleD1Shortcut()
+
+    expect(sendScreenshot).toHaveBeenCalledWith(
+      D1_SCREENSHOT_CAPTURED_CHANNEL,
+      expect.objectContaining({
+        success: true,
+        dataUrl: TINY_PNG,
+        width: 800,
+        height: 600,
+        sizeBytes: 68,
+      }),
+    )
+    const payload = sendScreenshot.mock.calls[0][1] as Record<string, unknown>
+    expect(payload).not.toHaveProperty('dataUrlPreview')
+    expect(showWindow).toHaveBeenCalledTimes(1)
+    expect(focusWindow).toHaveBeenCalledTimes(1)
+  })
+
+  it('全局快捷键截屏失败时把可诊断错误送到渲染层', async () => {
+    captureOnce.mockResolvedValue(null)
+
+    await handleD1Shortcut()
+
+    expect(sendScreenshot).toHaveBeenCalledWith(
+      D1_SCREENSHOT_CAPTURED_CHANNEL,
+      expect.objectContaining({
+        success: false,
+        error: expect.stringContaining('屏幕源'),
+      }),
+    )
+    expect(showWindow).not.toHaveBeenCalled()
   })
 })

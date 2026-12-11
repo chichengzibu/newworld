@@ -1,8 +1,10 @@
 /**
  * New World - 前端API类型定义
- * 
+ *
  * 定义前端使用的类型
  */
+
+import type { PersistenceHealthInfo } from './electron-api'
 
 // 路由元信息
 export interface RouteMeta {
@@ -51,6 +53,35 @@ declare global {
       app: {
         getVersion: () => Promise<IpcResponse<string>>;
         getPlatform: () => string;
+        getRuntimeInfo: () => Promise<IpcResponse<{
+          safeMode: boolean;
+          reason: string | null;
+          consecutiveUncleanStarts: number;
+          skipped: string[];
+          startedAt: number;
+          lastHealthyAt: number | null;
+          lastFailureAt: number | null;
+          lastFailureReason: string | null;
+          updateRecovery: {
+            updatePending: boolean;
+            currentVersion: string;
+            rollbackAvailable: boolean;
+            rollbackTargetVersion: string | null;
+            pendingTargetVersion: string | null;
+            lastHealthyVersion: string | null;
+            lastRollbackAt: number | null;
+          };
+          persistence?: {
+            config: PersistenceHealthInfo | null;
+            permissions: PersistenceHealthInfo | null;
+            chat: PersistenceHealthInfo | null;
+            llm: PersistenceHealthInfo | null;
+            im: PersistenceHealthInfo | null;
+            mcp: PersistenceHealthInfo | null;
+          };
+        }>>;
+        restartNormal: () => Promise<IpcResponse<boolean>>;
+        rollbackUpdate: () => Promise<IpcResponse<{ targetVersion: string }>>;
       };
       config: {
         get: (key: string) => Promise<IpcResponse<any>>;

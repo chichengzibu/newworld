@@ -4,7 +4,7 @@
  * \u8bbe\u8ba1\u7a3f\u7c7b\u6bd4: NOVA #002 \u00b7 Orb store (src/stores/orb.ts)
  *   - state: 'idle' | 'speaking' | 'error'
  *   - append action (\u8bbe\u8ba1\u7a3f F6.2 \u201c\u4e0d\u7834\u574f M1 \u56db\u6001\u201d)
- *   - \u900f\u8fc7 window.electronAPI.nova.voice.{getSettings,setSettings} \u4e0e\u4e3b\u8fdb\u7a0b\u4ea4\u4e92
+ *   - 透过 window.electronAPI.nova.{getSettings,setSettings} 与主进程交互(inc-163 修正:旧版错引用不存在的 nova.voice.* 嵌套,通道实为 nova:voice:get-settings/set-settings)
  *
  * M4 \u7c89\u9636\u5f0f\u62c6\u5206:
  *   - SpeechStore (\u4e3b\u8fdb\u7a0b electron/core/voice/SpeechStore.ts): \u63a5\u7ebf\u5c42, \u5b58\u5728\u4e8e\u4e3b\u8fdb\u7a0b\u4ee5\u4f9b IPC handler \u8c03\u7528;
@@ -71,8 +71,10 @@ interface IpcVoiceApi {
 
 function ipcVoice(): IpcVoiceApi | null {
   if (typeof window === 'undefined') return null;
-  const w = window as unknown as { electronAPI?: { nova?: { voice?: IpcVoiceApi } } };
-  return w.electronAPI?.nova?.voice ?? null;
+  // inc-163: preload nova 命名空间实际投影为顶层 getSettings/setSettings(通道 nova:voice:*),
+  // 旧版错引用不存在的 nova.voice.* 嵌套,导致设置读写静默 no-op
+  const w = window as unknown as { electronAPI?: { nova?: IpcVoiceApi } };
+  return w.electronAPI?.nova ?? null;
 }
 
 export const useVoiceStore = defineStore('nova-voice', () => {

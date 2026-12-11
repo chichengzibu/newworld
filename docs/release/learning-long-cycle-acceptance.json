@@ -1,0 +1,128 @@
+{
+  "benchmarkId": "learning-long-cycle-v1",
+  "generatedAt": 1796836130804,
+  "dimensions": [
+    {
+      "dimension": "vector_recall",
+      "verdict": "pass",
+      "checks": [
+        {
+          "rule": "probe.backend",
+          "passed": true,
+          "detail": "嵌入后端可达"
+        },
+        {
+          "rule": "probe.real_vectors",
+          "passed": true,
+          "detail": "真嵌入后端生效(ollama-nomic)"
+        },
+        {
+          "rule": "probe.semantic_check",
+          "passed": true,
+          "detail": "语义自检成立:相近文本显著比无关文本更相似"
+        },
+        {
+          "rule": "queries.sample",
+          "passed": true,
+          "detail": "查询集 12 条",
+          "metric": 12
+        },
+        {
+          "rule": "recall.at_k",
+          "passed": true,
+          "detail": "向量 top-3 目标命中率 100.0% ≥ 门槛 80.0%",
+          "metric": 1
+        },
+        {
+          "rule": "recall.lexical_gap",
+          "passed": true,
+          "detail": "向量成功率比词面基线高 0.50(门槛 ≥ 0.3)",
+          "metric": 0.5
+        }
+      ],
+      "reasons": []
+    },
+    {
+      "dimension": "failure_feedback",
+      "verdict": "pass",
+      "checks": [
+        {
+          "rule": "classification.rate",
+          "passed": true,
+          "detail": "失败分类正确率 100.0% ≥ 门槛 100.0%",
+          "metric": 1
+        },
+        {
+          "rule": "signals.recorded",
+          "passed": true,
+          "detail": "接受度信号记录完整率 100.0% ≥ 门槛 100.0%",
+          "metric": 1
+        },
+        {
+          "rule": "consumption.chain",
+          "passed": true,
+          "detail": "消费链已观测:失败信号进入学习证据链(轨迹观察账本 + 效果统计)"
+        }
+      ],
+      "reasons": []
+    },
+    {
+      "dimension": "skill_improvement",
+      "verdict": "pass",
+      "checks": [
+        {
+          "rule": "pairs.sample",
+          "passed": true,
+          "detail": "配对任务 10 个 ≥ 最小样本 6 个",
+          "metric": 10
+        },
+        {
+          "rule": "improvement.post_pass_rate",
+          "passed": true,
+          "detail": "改进后通过率 100.0% ≥ 门槛 80.0%",
+          "metric": 1
+        },
+        {
+          "rule": "version.incremented",
+          "passed": true,
+          "detail": "改进版本已递增"
+        },
+        {
+          "rule": "note.citation",
+          "passed": true,
+          "detail": "改进说明已引用失败证据"
+        }
+      ],
+      "reasons": []
+    },
+    {
+      "dimension": "cross_model",
+      "verdict": "pass",
+      "checks": [
+        {
+          "rule": "models.sample",
+          "passed": true,
+          "detail": "有有效结果的模型 2 个",
+          "metric": 2
+        },
+        {
+          "rule": "rate.consistency",
+          "passed": true,
+          "detail": "跨模型通过率差 0.00 ≤ 容忍 0.15",
+          "metric": 0
+        }
+      ],
+      "reasons": []
+    }
+  ],
+  "overall": "pass",
+  "caveats": [
+    "四维合取口径:真向量检索、失败反馈、技能自改进、跨模型稳定性未全部被证明前,不给总体通过结论。",
+    "证据在窄任务集与当前机器上采集,结论不外推到全部学习能力、其他任务域或其他硬件。",
+    "证据来源:真实 Ollama(bge-m3 @ http://127.0.0.1:11434)向量检索 + 夹具分类/信号(生产原语)。",
+    "D2 消费 v1 口径:失败信号进入学习证据链(轨迹观察账本 + 效果统计)即视为消费;提议/修订级行为变化由 D3 配对证据覆盖。",
+    "D3 配对自改进 v1 口径:单模型(qwen3.5:9b)+ 固定任务集(2026-12-08 扩展:行政政策六域 + 采购比价/差旅预订/档案保管/公文模板四新域,共 10 项)+ 确定性评分;技能修订走生产 SkillEvolver.revise,配对证据由 live harness 采集;结论不外推到一般学习能力。",
+    "D4 跨模型 v1 口径:同一修订技能产物在 qwen3.5:9b / qwen3.8:latest 两模型上执行同一任务集并比较通过率;修订产物由 qwen3.5:9b 基线失败驱动并跨模型复用,固定任务集(10 项),不外推。",
+    "任务集 2026-12-08 扩展:D1 语料 12→16、改写查询 8→12、D3/D4 配对任务 6→10;判定规则与阈值不变,扩展前后均为窄任务集证据。"
+  ]
+}

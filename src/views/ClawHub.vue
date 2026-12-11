@@ -45,7 +45,7 @@
           {{ registryList.length ? '检查更新' : '连接仓库' }}
         </el-button>
         <span v-if="registryList.length" class="registry-meta">
-          共 {{ registryList.length }} 个 · 可更新 {{ registryList.filter((r) => r.hasUpdate).length }} 个
+          共 {{ registryList.length }} 个 · 可更新 {{ registryList.filter((r) => r.hasUpdate && !r.revoked).length }} 个
         </span>
         <span v-else-if="!registryLoading" class="registry-meta registry-meta--muted">
           {{ '未连接或离线。先在远端放好 index.json 与签名 .zip。' }}
@@ -70,7 +70,22 @@
               <h4>{{ r.name }}</h4>
               <el-tag size="small" type="info">{{ r.category }}</el-tag>
             </div>
+            <!-- inc-85: 已撤销条目 fail-closed —— 如实显示「已撤销」并隐藏安装入口;
+                 title 由原生 span 承载(与 SkillCard 徽标同一修正:el-tag 不透传 attr)。 -->
+            <div v-if="r.revoked" class="registry-revoked">
+              <span :title="revokedTitle(r)">
+                <el-tag size="small" type="danger">{{ '已撤销' }}</el-tag>
+              </span>
+            </div>
             <p class="registry-desc">{{ r.description }}</p>
+            <!-- inc-82: 来源与签名可见 —— 作者 + 签名包徽标;
+                 title 由原生 span 承载(与 SkillCard 徽标同一修正:el-tag 不透传 attr)。 -->
+            <div class="registry-author">
+              <span v-if="r.author">{{ '作者' }}: {{ r.author }}</span>
+              <span class="registry-sig" :title="'每个 zip 由作者 Ed25519 私钥签名;应用安装前强制验签,验签失败拒绝安装。'">
+                <el-tag size="small" type="success" effect="plain">{{ '签名包' }}</el-tag>
+              </span>
+            </div>
             <div class="registry-tags">
               <el-tag v-for="t in r.tags" :key="t" size="small" effect="plain">{{ t }}</el-tag>
             </div>
@@ -84,6 +99,7 @@
               <span v-else>· {{ '未安装' }}</span>
             </div>
             <el-button
+              v-if="!r.revoked"
               type="primary"
               size="small"
               class="registry-install-btn"
@@ -113,6 +129,16 @@ import { ElMessage } from 'element-plus/es/components/message/index';
  *   改一个字节就装不上。
  * 两者可以并存:公开的找开源库,自建的走本页。
  */
+/** 【inc-85】撤销原因 tooltip —— 原因与时间, 有则展示 */
+const revokedTitle = (r: any): string => {
+  const parts: string[] = ['已被作者撤销, 拒绝安装']
+  if (r?.revokedReason) parts.push(`原因: ${r.revokedReason}`)
+  if (typeof r?.revokedAt === 'number' && r.revokedAt > 0) {
+    parts.push(`撤销时间: ${new Date(r.revokedAt).toLocaleString()}`)
+  }
+  return parts.join('；')
+}
+
 const registryList = ref<any[]>([]);
 const registryLoading = ref(false);
 const registryBaseUrl = ref('');
@@ -237,6 +263,24 @@ async function installFromRegistry(entry: any): Promise<void> {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+.registry-revoked {
+  margin: 0 0 8px;
+}
+.registry-revoked > span {
+  display: inline-flex;
+}
+.registry-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-tertiary);
+  margin: 0 0 8px;
+}
+.registry-sig {
+  display: inline-flex;
+  flex-shrink: 0;
 }
 .registry-tags {
   display: flex;

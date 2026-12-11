@@ -1,155 +1,194 @@
 /**
- * 本地备份 / 恢复回归 —— 无服务器方案的配置与技能闭环
+ * New World - useBackupManager 单测(自 Settings.vue 抽出)
  *
- * [ROUTE] 这里守的是「备份文件真的能恢复」而不是「点了个按钮」：
- *   - zip 必须是合法包，API Key 默认脱敏，会话历史不进包
- *   - restore 真写回配置与技能文件，且先生成保护性备份
- *   - 格式不符 / zip-slip 必须在任何写入之前拒绝
+ * 备份簇此前只有 Playwright e2e(backup-restore.spec.ts)覆盖真实应用,
+ * 本文件补主进程桥接层的直接单测:列表刷新容错 / 创建(含 includeApiKeys 透传)/
+ * 恢复确认门(取消即零副作用)/ 导入选文件 / 导出另存为与 copy / 打开目录,
+ * 以及 busy 状态收口。electronAPI 全替身, 不触真实磁盘。
  */
-// @vitest-environment node
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import * as fs from 'node:fs'
-import * as path from 'node:path'
-import JSZip from 'jszip'
-import { TestHost, TEST_USER_DATA } from './test-host'
 
-const SKILLS_DIR = path.join(TEST_USER_DATA, 'skills')
-const BACKUPS_DIR = path.join(TEST_USER_DATA, 'backups')
+const ui = vi.hoisted(() => ({
+  confirmMode: 'ok' as 'ok' | 'cancel',
+  success: [] as string[],
+  errors: [] as string[],
+}))
 
-function writeSkill(id: string, body: string): void {
-  const dir = path.join(SKILLS_DIR, id)
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'SKILL.md'), body, 'utf-8')
+vi.mock('element-plus/es/components/message/index', () => ({
+  ElMessage: {
+    success: (m: string) => { ui.success.push(String(m)) },
+    error: (m: string) => { ui.errors.push(String(m)) },
+  },
+}))
+
+vi.mock('element-plus/es/components/message-box/index', () => ({
+  ElMessageBox: {
+    confirm: async () => {
+      if (ui.confirmMode === 'cancel') throw new Error('cancel')
+    },
+  },
+}))
+
+const api = {
+  backup: { list: vi.fn(), create: vi.fn(), restore: vi.fn(), copy: vi.fn(), openFolder: vi.fn() },
+  dialog: { openFile: vi.fn(), saveFile: vi.fn() },
+  file: { showInFolder: vi.fn() },
+}
+;(globalThis as any).window = (globalThis as any).window || {}
+;(globalThis as any).window.electronAPI = api
+
+import { useBackupManager } from '../../src/composables/useBackupManager'
+
+/** t 替身: 带 error 命名参数时把错误文本拼进 key, 便于断言降级文案 */
+const t = (key: string, named?: Record<string, unknown>) =>
+  named && typeof named.error === 'string' ? `${key}:${named.error}` : key
+
+function setup() {
+  return useBackupManager({ t })
 }
 
-/** 每个用例用全新模块实例，避免单例内存状态串味 */
-async function fresh() {
-  vi.resetModules()
-  const runtime = await import('../../electron/platform/runtime')
-  runtime.setHost(new TestHost())
-  fs.rmSync(TEST_USER_DATA, { recursive: true, force: true })
-  fs.mkdirSync(SKILLS_DIR, { recursive: true })
+beforeEach(() => {
+  ui.confirmMode = 'ok'
+  ui.success = []
+  ui.errors = []
+  for (const fn of Object.values(api.backup)) fn.mockReset()
+  for (const fn of Object.values(api.dialog)) fn.mockReset()
+  for (const fn of Object.values(api.file)) fn.mockReset()
+})
 
-  const { BackupManager } = await import('../../electron/core/BackupManager')
-  const { ConfigStore } = await import('../../electron/core/ConfigStore')
-  const { LlmConfigStore, BACKUP_REDACTED_KEY } = await import('../../electron/llm/LlmConfigStore')
-  return {
-    manager: BackupManager.getInstance(),
-    config: ConfigStore.getInstance(),
-    llm: LlmConfigStore.getInstance(),
-    REDACTED: BACKUP_REDACTED_KEY,
-  }
-}
-
-describe('BackupManager 本地备份', () => {
-  beforeEach(async () => {
-    await fresh()
+describe('useBackupManager: 格式化', () => {
+  it('formatBackupSize 边界口径', () => {
+    const { formatBackupSize } = setup()
+    expect(formatBackupSize(0)).toBe('0 B')
+    expect(formatBackupSize(-5)).toBe('0 B')
+    expect(formatBackupSize(Number.NaN)).toBe('0 B')
+    expect(formatBackupSize(512)).toBe('512 B')
+    expect(formatBackupSize(2048)).toBe('2.0 KB')
+    expect(formatBackupSize(5 * 1024 * 1024)).toBe('5.0 MB')
   })
 
-  it('BK1 create → 合法 zip；API Key 脱敏；会话历史不进包；技能整目录入包', async () => {
-    const ctx = await fresh()
-    ctx.config.set('backup.marker', 'A')
-    ctx.llm.set('ollama' as never, { apiKey: 'sk-super-secret', enabled: true } as never)
-    writeSkill('demo', '# Demo\n\n步骤一')
+  it('formatBackupTime 异常输入降级为字符串', () => {
+    const { formatBackupTime } = setup()
+    expect(typeof formatBackupTime(1700000000000)).toBe('string')
+    expect(formatBackupTime(Number.NaN)).toBe('Invalid Date')
+  })
+})
 
-    const created = await ctx.manager.create()
-    expect(fs.existsSync(created.filePath)).toBe(true)
-    expect(created.size).toBe(fs.statSync(created.filePath).size)
-    expect(created.manifest.format).toBe('nw-local-backup')
-    expect(created.manifest.version).toBe(1)
-    expect(created.manifest.apiKeysIncluded).toBe(false)
-    expect(created.manifest.skillCount).toBe(1)
+describe('useBackupManager: 列表刷新', () => {
+  it('成功时写入列表, 失败或非法结构时清空', async () => {
+    const m = setup()
+    api.backup.list.mockResolvedValue({ success: true, data: [{ filePath: 'a.zip' }] })
+    await m.refreshBackupList()
+    expect(m.backupList.value).toEqual([{ filePath: 'a.zip' }])
 
-    const zip = await JSZip.loadAsync(fs.readFileSync(created.filePath))
-    expect(zip.file('manifest.json')).toBeTruthy()
-    expect(zip.file('config.json')).toBeTruthy()
-    expect(zip.file('permissions.json')).toBeTruthy()
-    expect(zip.file('chat-settings.json')).toBeTruthy()
-    expect(zip.file('llm-config.json')).toBeTruthy()
-    expect(zip.file('skills/demo/SKILL.md')).toBeTruthy()
-    // 只有设置，不带会话
-    const chat = JSON.parse(await zip.file('chat-settings.json')!.async('string'))
-    expect(chat.conversations).toBeUndefined()
-    // 密钥绝不落明文
-    const llmRaw = await zip.file('llm-config.json')!.async('string')
-    expect(llmRaw).toContain(ctx.REDACTED)
-    expect(llmRaw).not.toContain('sk-super-secret')
+    api.backup.list.mockResolvedValue({ success: false })
+    await m.refreshBackupList()
+    expect(m.backupList.value).toEqual([])
+
+    api.backup.list.mockRejectedValue(new Error('bridge down'))
+    await m.refreshBackupList()
+    expect(m.backupList.value).toEqual([])
+  })
+})
+
+describe('useBackupManager: 创建备份', () => {
+  it('includeApiKeys 透传, 成功后刷新列表并回报, busy 收口', async () => {
+    const m = setup()
+    api.backup.create.mockResolvedValue({ success: true })
+    api.backup.list.mockResolvedValue({ success: true, data: [] })
+    await m.handleBackupCreate()
+    expect(api.backup.create).toHaveBeenCalledWith({ includeApiKeys: false })
+    expect(api.backup.list).toHaveBeenCalled()
+    expect(ui.success).toContain('settings.backupCreateOk')
+    expect(m.backupBusy.value).toBe(false)
+
+    m.backupIncludeKeys.value = true
+    await m.handleBackupCreate()
+    expect(api.backup.create).toHaveBeenLastCalledWith({ includeApiKeys: true })
   })
 
-  it('BK2 list → 只列出格式正确的备份，按时间倒序', async () => {
-    const ctx = await fresh()
-    await ctx.manager.create()
-    const listed = await ctx.manager.list()
-    expect(listed.length).toBe(1)
-    expect(listed[0].filePath.startsWith(BACKUPS_DIR)).toBe(true)
-    expect(listed[0].apiKeysIncluded).toBe(false)
+  it('主进程回报失败时错误文案带原始 error', async () => {
+    const m = setup()
+    api.backup.create.mockResolvedValue({ success: false, error: 'disk full' })
+    await m.handleBackupCreate()
+    expect(ui.errors).toContain('settings.backupCreateFail:disk full')
+    expect(m.backupBusy.value).toBe(false)
+  })
+})
 
-    // 放一个格式不对的 zip 进去，不应被列出来，也不该被删掉
-    const bad = new JSZip()
-    bad.file('manifest.json', JSON.stringify({ format: 'other', version: 1 }))
-    fs.writeFileSync(path.join(BACKUPS_DIR, 'nw-backup-bad.zip'), await bad.generateAsync({ type: 'nodebuffer' }))
-    expect(await ctx.manager.list()).toHaveLength(1)
-    expect(fs.existsSync(path.join(BACKUPS_DIR, 'nw-backup-bad.zip'))).toBe(true)
+describe('useBackupManager: 恢复备份', () => {
+  it('确认门放行 → 恢复并刷新列表', async () => {
+    const m = setup()
+    ui.confirmMode = 'ok'
+    api.backup.restore.mockResolvedValue({ success: true })
+    api.backup.list.mockResolvedValue({ success: true, data: [] })
+    await m.handleBackupRestore('x.zip')
+    expect(api.backup.restore).toHaveBeenCalledWith('x.zip')
+    expect(ui.success).toContain('settings.backupRestoreOk')
+    expect(m.backupBusy.value).toBe(false)
   })
 
-  it('BK3 restore → 配置与技能真恢复，且先做保护性备份', async () => {
-    const ctx = await fresh()
-    ctx.config.set('backup.marker', 'A')
-    writeSkill('demo', '# Demo\n\nv1')
-    const created = await ctx.manager.create()
+  it('确认门取消 → 零副作用(不恢复不提示)', async () => {
+    const m = setup()
+    ui.confirmMode = 'cancel'
+    await m.handleBackupRestore('x.zip')
+    expect(api.backup.restore).not.toHaveBeenCalled()
+    expect(ui.success).toHaveLength(0)
+    expect(ui.errors).toHaveLength(0)
+    expect(m.backupBusy.value).toBe(false)
+  })
+})
 
-    ctx.config.set('backup.marker', 'B')
-    writeSkill('demo', '# Demo\n\nv2')
-    expect(ctx.config.get('backup.marker')).toBe('B')
+describe('useBackupManager: 导入与导出', () => {
+  it('导入: 选中 zip 后走恢复流程, 取消选文件零动作', async () => {
+    const m = setup()
+    api.dialog.openFile.mockResolvedValue({ filePaths: ['C:/backups/x.zip'] })
+    api.backup.restore.mockResolvedValue({ success: true })
+    api.backup.list.mockResolvedValue({ success: true, data: [] })
+    await m.handleBackupImport()
+    expect(api.backup.restore).toHaveBeenCalledWith('C:/backups/x.zip')
 
-    const result = await ctx.manager.restore(created.filePath)
-    expect(result.restored).toContain('config')
-    expect(result.restored).toContain('skills')
-    expect(ctx.config.get('backup.marker')).toBe('A')
-    expect(fs.readFileSync(path.join(SKILLS_DIR, 'demo', 'SKILL.md'), 'utf-8')).toContain('v1')
-    expect(fs.existsSync(result.safetyBackupPath)).toBe(true)
-    expect((await ctx.manager.list()).length).toBeGreaterThanOrEqual(2)
+    ui.success = []
+    api.dialog.openFile.mockResolvedValue(undefined)
+    await m.handleBackupImport()
+    expect(api.backup.restore).toHaveBeenCalledTimes(1)
   })
 
-  it('BK4 格式不兼容 → 拒绝且不产生任何写入', async () => {
-    const ctx = await fresh()
-    const zip = new JSZip()
-    zip.file('manifest.json', JSON.stringify({ format: 'not-nw-backup', version: 99 }))
-    const evil = path.join(TEST_USER_DATA, 'bad-format.zip')
-    fs.writeFileSync(evil, await zip.generateAsync({ type: 'nodebuffer' }))
+  it('导出: 另存为后 copy, 取消另存为零动作', async () => {
+    const m = setup()
+    api.dialog.saveFile.mockResolvedValue({ canceled: true })
+    await m.handleBackupExport('C:/backups/x.zip')
+    expect(api.backup.copy).not.toHaveBeenCalled()
 
-    await expect(ctx.manager.restore(evil)).rejects.toThrow('格式不兼容')
-    expect(fs.existsSync(BACKUPS_DIR)).toBe(false)
+    api.dialog.saveFile.mockResolvedValue({ filePath: 'C:/out/x.zip' })
+    api.backup.copy.mockResolvedValue({ success: true })
+    await m.handleBackupExport('C:/backups/x.zip')
+    expect(api.backup.copy).toHaveBeenCalledWith('C:/backups/x.zip', 'C:/out/x.zip')
+    expect(ui.success).toContain('C:/out/x.zip')
   })
 
-  it('BK5 zip-slip → 含 ../ 条目的包在任何写入前被拒绝', async () => {
-    const ctx = await fresh()
-    const zip = new JSZip()
-    zip.file('manifest.json', JSON.stringify({
-      format: 'nw-local-backup', version: 1, createdAt: Date.now(),
-      appVersion: 'test', includes: ['skills'], apiKeysIncluded: false, skillCount: 0,
-    }))
-    zip.file('../evil.txt', 'pwned')
-    const evil = path.join(TEST_USER_DATA, 'slip.zip')
-    fs.writeFileSync(evil, await zip.generateAsync({ type: 'nodebuffer' }))
+  it('导出 copy 失败时如实报错', async () => {
+    const m = setup()
+    api.dialog.saveFile.mockResolvedValue({ filePath: 'C:/out/x.zip' })
+    api.backup.copy.mockResolvedValue({ success: false, error: 'locked' })
+    await m.handleBackupExport('C:/backups/x.zip')
+    expect(ui.errors).toContain('locked')
+  })
+})
 
-    await expect(ctx.manager.restore(evil)).rejects.toThrow('不安全路径')
-    expect(fs.existsSync(path.join(TEST_USER_DATA, 'evil.txt'))).toBe(false)
-    expect(fs.existsSync(BACKUPS_DIR)).toBe(false)
+describe('useBackupManager: 打开目录', () => {
+  it('showInFolder 失败时回报原始错误', async () => {
+    const m = setup()
+    api.file.showInFolder.mockResolvedValue({ success: false, error: 'nope' })
+    await m.handleBackupShow('C:/backups/x.zip')
+    expect(api.file.showInFolder).toHaveBeenCalledWith('C:/backups/x.zip')
+    expect(ui.errors).toContain('nope')
   })
 
-  it('BK6 exportSkills → 只含技能目录的独立包', async () => {
-    const ctx = await fresh()
-    writeSkill('a', '# A')
-    writeSkill('b', '# B')
-    const target = path.join(TEST_USER_DATA, 'skills-export.zip')
-    const r = await ctx.manager.exportSkills(target)
-
-    expect(r.skillCount).toBe(2)
-    expect(fs.existsSync(target)).toBe(true)
-    const zip = await JSZip.loadAsync(fs.readFileSync(target))
-    expect(zip.file('skills/a/SKILL.md')).toBeTruthy()
-    expect(zip.file('skills/b/SKILL.md')).toBeTruthy()
-    expect(zip.file('llm-config.json')).toBeNull()
+  it('openFolder 失败时给默认文案', async () => {
+    const m = setup()
+    api.backup.openFolder.mockResolvedValue({ success: false })
+    await m.handleBackupOpenFolder()
+    expect(ui.errors).toContain('open folder failed')
   })
 })

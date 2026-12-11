@@ -3,19 +3,74 @@
     <div class="skill-icon" :style="{ backgroundColor: iconColor }">
       <el-icon class="icon-emoji" :size="28" color="#fff"><Box /></el-icon>
     </div>
-    
+
     <div class="skill-content">
       <div class="skill-header">
-        <h3 class="skill-name">{{ skill.name }}</h3>
-        <el-switch
-          v-model="isEnabled"
-          size="small"
-          @change="handleToggle"
-        />
+        <div class="skill-title">
+          <h3 class="skill-name">{{ skill.name }}</h3>
+          <!-- inc-79: 结构健康检查徽标 —— errors 为结构缺陷,warnings 为结构提示;quality 缺失(旧数据)不渲染。
+               inc-81 修正:该版本 el-tag 根节点是 Transition、title 不透传(attr 静默丢失),
+               提示说明改由原生 span 包裹层承载。 -->
+          <span v-if="qualityIssues.length > 0" class="quality-tag" :title="qualityIssueText">
+            <el-tag size="small" :type="hasQualityErrors ? 'danger' : 'warning'">
+              <el-icon><Warning /></el-icon>
+              {{ hasQualityErrors ? '结构缺陷' : '结构提示' }}
+            </el-tag>
+          </span>
+          <!-- inc-82: 安全扫描徽标 —— danger = 安全风险,warn-only = 安全提示;
+               title 由原生 span 承载(inc-81 同一修正:el-tag 不透传 attr)。 -->
+          <span v-if="securityFindings.length > 0" class="quality-tag" :title="securityIssueText">
+            <el-tag size="small" :type="hasSecurityDanger ? 'danger' : 'warning'">
+              <el-icon><Warning /></el-icon>
+              {{ securityBadgeText }}
+            </el-tag>
+          </span>
+          <!-- inc-82: 权限预览 —— 技能声明了 allowed-tools 时显示「工具受限」徽标,title 列出工具名 -->
+          <span v-if="allowedToolsText" class="quality-tag" :title="allowedToolsText">
+            <el-tag size="small" effect="plain">{{ '工具受限' }}</el-tag>
+          </span>
+        </div>
+        <div class="skill-actions">
+          <!-- inc-83: 高风险技能允许入口 —— 拦截 ≠ 隐藏,允许权在用户 -->
+          <el-button
+            v-if="hasSecurityDanger"
+            size="small"
+            :type="isSecurityGated ? 'warning' : 'default'"
+            :title="isSecurityGated ? '允许该高风险技能被 agent 使用' : '撤销允许,恢复默认门控'"
+            @click="handleApproveSecurity"
+          >
+            {{ isSecurityGated ? '允许使用' : '撤销允许' }}
+          </el-button>
+          <el-button
+            size="small"
+            text
+            title="查看修订历史并追加修订"
+            @click="handleManage"
+          >
+            <el-icon><Clock /></el-icon>
+            版本
+          </el-button>
+          <!-- inc-178:删除入口 —— 确认门在宿主视图(SkillsView),本卡片只抛事件 -->
+          <el-button
+            size="small"
+            text
+            type="danger"
+            title="从磁盘删除该技能(不可恢复)"
+            @click="handleDelete"
+          >
+            <el-icon><Delete /></el-icon>
+            删除
+          </el-button>
+          <el-switch
+            v-model="isEnabled"
+            size="small"
+            @change="handleToggle"
+          />
+        </div>
       </div>
-      
+
       <p class="skill-description">{{ skill.description }}</p>
-      
+
       <div class="skill-keywords">
         <el-tag
           v-for="keyword in skill.triggerKeywords"
@@ -26,7 +81,7 @@
           {{ keyword }}
         </el-tag>
       </div>
-      
+
       <div class="skill-stats">
         <span class="stat-item">
           <el-icon><View /></el-icon>
@@ -52,7 +107,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { View, CircleCheck, Document, Box } from '@element-plus/icons-vue';
+import { View, CircleCheck, Document, Box, Clock, Warning, Delete } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 
 interface SkillProps {
@@ -66,6 +121,22 @@ interface SkillProps {
     /** 【M4-D】null = 暂无使用记录(此前恒为 100,是编造的) */
     successRate: number | null;
     fileSize?: number;
+    /** 【inc-79】结构健康检查(inc-78 验证器已安装技能宽松口径);undefined = 无数据不渲染徽标 */
+    quality?: {
+      valid: boolean;
+      errors: Array<{ code: string; message: string }>;
+      warnings: Array<{ code: string; message: string }>;
+    };
+    /** 【inc-82】安全扫描(SkillSecurityScan 启发式规则集);undefined = 无数据不渲染徽标 */
+    security?: {
+      findings: Array<{ code: string; severity: 'danger' | 'warn'; message: string }>;
+      hasDanger: boolean;
+      hasWarn: boolean;
+    };
+    /** 【inc-82】frontmatter allowed-tools 工具限制声明;undefined/空 = 未声明,不渲染 */
+    allowedTools?: string[];
+    /** 【inc-83】高风险允许状态;false/缺失 = 默认门控(不进 L1 清单、load_skill 拒绝) */
+    securityApproved?: boolean;
   };
 }
 
@@ -76,7 +147,7 @@ const formatFileSize = (bytes: number): string => {
 };
 
 const props = defineProps<SkillProps>();
-const emit = defineEmits(['toggle']);
+const emit = defineEmits(['toggle', 'manage', 'approve-security', 'delete']);
 
 const isEnabled = ref(props.skill.enabled);
 
@@ -95,10 +166,52 @@ const iconColor = computed(() => {
   return iconColors[index];
 });
 
+// inc-79: 结构健康检查徽标数据 —— errors 是结构缺陷,warnings 是质量提示
+const qualityIssues = computed(() => {
+  const q = props.skill.quality;
+  if (!q) return [];
+  return [...q.errors, ...q.warnings];
+});
+
+const hasQualityErrors = computed(() => Boolean(props.skill.quality && !props.skill.quality.valid));
+
+const qualityIssueText = computed(() => qualityIssues.value.map(i => i.message).join('；'));
+
+// inc-82: 安全扫描徽标数据 —— danger = 安全风险(红),仅 warn = 安全提示(黄)
+const securityFindings = computed(() => props.skill.security?.findings ?? []);
+const hasSecurityDanger = computed(() => securityFindings.value.some(f => f.severity === 'danger'));
+const securityIssueText = computed(() => securityFindings.value.map(f => f.message || f.code).join('；'));
+
+// inc-83: 高风险门 —— 未允许的 danger 技能不进 agent 可用清单,load_skill 拒绝加载
+const isSecurityGated = computed(() => hasSecurityDanger.value && !props.skill.securityApproved);
+const securityBadgeText = computed(() => {
+  if (!hasSecurityDanger.value) return '安全提示';
+  return isSecurityGated.value ? '高风险·未允许' : '高风险·已允许';
+});
+const handleApproveSecurity = () => {
+  // 语义:当前被门控 → 点击是「允许」(true);已允许 → 点击是「撤销」(false)
+emit('approve-security', props.skill.id, isSecurityGated.value);
+};
+
+// inc-82: 权限预览 —— allowed-tools 声明进 title,不占额外布局
+const allowedToolsText = computed(() => {
+  const tools = props.skill.allowedTools;
+  return tools && tools.length > 0 ? '本技能声明了工具限制(allowed-tools): ' + tools.join('、') : '';
+});
+
 const handleToggle = (value: boolean) => {
   isEnabled.value = value;
   emit('toggle', props.skill.id, value);
   ElMessage.success(value ? '技能已启用' : '技能已禁用');
+};
+
+const handleManage = () => {
+  emit('manage', props.skill.id);
+};
+
+// inc-178:删除入口 —— 确认门在宿主视图(SkillsView),本卡片只抛事件携带技能对象
+const handleDelete = () => {
+  emit('delete', props.skill);
 };
 </script>
 
@@ -150,6 +263,28 @@ const handleToggle = (value: boolean) => {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
+  gap: 12px;
+}
+
+.skill-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.quality-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.skill-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .skill-name {

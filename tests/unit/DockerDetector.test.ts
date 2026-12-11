@@ -8,13 +8,30 @@ vi.mock('electron-log', () => ({
   default: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, transports: { file: { resolvePathFn: () => {}, maxSize: 0, format: '' }, console: { level: 'info' } } },
 }))
 
+vi.mock('node:child_process', () => ({
+  execSync: vi.fn(),
+}))
+
+vi.mock('node:os', () => ({
+  platform: vi.fn(() => 'win32'),
+}))
+
 import { DockerDetector } from '../../electron/sandbox/dockerDetector'
+import { execSync } from 'node:child_process'
+import * as os from 'node:os'
 
 describe('DockerDetector', () => {
   let detector: DockerDetector
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(os.platform).mockReturnValue('win32')
+    ;(execSync as any).mockImplementation((command: string) => {
+      if (command === 'docker --version') return 'Docker version 27.0.0'
+      if (command === 'docker info 2>&1') return 'Server Version: 27.0.0'
+      if (command === 'docker compose version') return 'Docker Compose version v2.30.0'
+      throw new Error(`unexpected command: ${command}`)
+    })
     detector = DockerDetector.getInstance()
   })
 
@@ -30,6 +47,7 @@ describe('DockerDetector', () => {
 
   it('detect returns one of 6 valid statuses', async () => {
     const r = await detector.detect()
+    expect(r.status).toBe('available')
     expect([
       'available',
       'available-no-compose',
@@ -41,18 +59,13 @@ describe('DockerDetector', () => {
   })
 
   it('detect on win32 识别 Docker Desktop(不再是 W9 占位 unsupported)', async () => {
-    // 实现说明(dockerDetector.ts:56-59):早期对 win32 直接返回 unsupported,
-    // 导致 Windows 上装了 Docker Desktop 也识别不到;现已统一走 docker --version 探测。
-    // 本用例改为验证 win32 不再被强制判为 unsupported,并给出 Windows 安装地址。
-    const original = process.platform
-    Object.defineProperty(process, 'platform', { value: 'win32' })
-    try {
-      const r = await detector.detect()
-      expect(r.status).not.toBe('unsupported')
-      expect(r.installUrl ?? detector.installUrlFor('win32')).toContain('windows-install')
-    } finally {
-      Object.defineProperty(process, 'platform', { value: original })
-    }
+    vi.mocked(os.platform).mockReturnValue('win32')
+
+    const r = await detector.detect()
+
+    expect(r.platform).toBe('win32')
+    expect(r.status).toBe('available')
+    expect(detector.installUrlFor('win32')).toContain('windows-install')
   })
 
   it('installUrlFor returns a URL string for current platform', () => {
@@ -63,6 +76,6 @@ describe('DockerDetector', () => {
 
   it('checkHealth returns boolean', async () => {
     const ok = await detector.checkHealth()
-    expect(typeof ok).toBe('boolean')
+    expect(ok).toBe(true)
   })
 })

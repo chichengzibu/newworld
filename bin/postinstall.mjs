@@ -131,10 +131,25 @@ async function main() {
 
   const results = {}
   for (const [name, fn] of checks) {
-    // eslint-disable-next-line no-await-in-loop
     const result = await fn()
     results[name] = { tag: result[0], label: result[1] }
     console.log(fmt(result))
+  }
+
+  if (platform() === 'win32') {
+    try {
+      const { compileWindowsJobRunner } = await import('../scripts/build-win-job-runner.mjs')
+      const runner = compileWindowsJobRunner()
+      const label = runner.skipped
+        ? `Windows Job Object helper: ${runner.reason}`
+        : `Windows Job Object helper: ${runner.bytes} bytes`
+      results.winJobRunner = { tag: runner.skipped ? 'skip' : 'ok', label }
+      console.log(fmt([runner.skipped ? 'skip' : 'ok', label]))
+    } catch (error) {
+      const label = `Windows Job Object helper unavailable: ${error?.message ?? error}`
+      results.winJobRunner = { tag: 'warn', label }
+      console.warn(fmt(['warn', label]))
+    }
   }
 
   // 写入 ~/.newworld/.bootstrap-state.json

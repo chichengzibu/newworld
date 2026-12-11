@@ -8,8 +8,20 @@ import { LogManager } from '../core/LogManager'
 import { getHost } from '../platform/runtime'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import {safeStorage} from 'electron'
 import type { ChannelKind } from './ChannelTypes'
+import {
+  SECURE_STORE_SCHEMA_VERSION,
+  healthForSecureRead,
+  isSecureStorageAvailable,
+  readSecureJson,
+  writeSecureJson,
+} from '../core/secureJsonStore'
+import {
+  assertPlainRecord,
+  sanitizeJsonValue,
+  type PersistenceHealth,
+} from '../core/persistedJson'
+import { migrateLegacyPlaintextFile } from '../core/legacyConfigMigration'
 
 export interface IMConfig {
   channelKind: ChannelKind
@@ -43,10 +55,43 @@ export interface IMConfig {
    *   · userId     —— Rocket.Chat 的个人用户 id（`X-User-Id` header 用）。
    *   · channelIds —— Rocket.Chat 要监听的房间/私聊 id 列表
    *                   （Rocket.Chat 没有"我所有会话"的聚合接口，必须显式给）。
+   *   · inc-36:QQ 机器人 Gateway 入站复用 appId/appSecret(getAppAccessToken 取 token),
+   *     apiBaseUrl 可选覆盖默认 https://api.bot.qq.com,见 QQGatewayReceiver。
    */
   appToken?: string
   userId?: string
   channelIds?: string[]
+  /**
+   * 【inc-23 企业微信回调端点】
+   *   · callbackToken          —— 回调 URL 验证 / 消息签名的 token。
+   *   · callbackEncodingAesKey —— 43 位 EncodingAESKey(回调消息加密密钥)。
+   * enabled + corpId(corpid) + 上述两字段齐全时回调端点才会启动,
+   * 见 vendor/WechatWorkCallbackServer。
+   * inc-28 起飞书通道复用 callbackToken 作 Verification Token
+   * (配置按 channelKind 隔离,两厂商互不影响)。
+   * inc-32 起公众号通道复用 callbackToken + callbackEncodingAesKey(安全模式;
+   * appId 作 receiveid 校验目标,见 vendor/WechatMpCallbackServer)。
+   * inc-34 起 WhatsApp 通道复用 callbackToken 作 Verify Token(GET 验证),
+   * appSecret 作 X-Hub-Signature-256 验签密钥,见 vendor/WhatsAppCallbackServer。
+   */
+  callbackToken?: string
+  callbackEncodingAesKey?: string
+  /**
+   * 【inc-26 企业微信回调固定端口】
+   *   · callbackPort —— 回调端点监听端口;0/缺省 = 每次启动由 OS 自动分配(临时),
+   *     1-65535 整数 = 固定监听(回调 URL 跨重启稳定);非法值回落自动分配,
+   *     见 vendor/WechatWorkCallbackServer 的 normalizeCallbackPort。
+   *   · inc-30:钉钉回调复用同一字段(钉钉验签只需 appSecret,无需新增凭证字段)。
+   */
+  callbackPort?: number
+  /**
+   * 【inc-28 飞书回调端点】
+   *   · callbackEncryptKey —— 飞书开放平台「事件与回调 > 加密策略」Encrypt Key
+   *     (事件解密与 X-Lark-Signature 验签用);明文模式仅需 callbackToken。
+   * 两字段可单独配置但至少其一非空,且通道 enabled 时端点才启动,
+   * 见 vendor/FeishuCallbackServer。
+   */
+  callbackEncryptKey?: string
   /** 元信息 */
   enabled: boolean
   updatedAt: number
@@ -62,6 +107,8 @@ export class IMConfigStore {
   private log = LogManager.getInstance()
   private storePath: string
   private configs: Map<string, IMConfig> = new Map()
+  private writeBlocked = false
+  private health: PersistenceHealth | null = null
 
   private constructor() {
     this.storePath = path.join(getHost().getPath('userData'), 'im-config.json.enc')
@@ -100,51 +147,108 @@ export class IMConfigStore {
   }
 
   private loadFromDisk(): void {
+    if (!isSecureStorageAvailable()) {
+      this.log.warn('IMConfigStore: safeStorage encryption not available, using plaintext fallback')
+    }
+
+    const result = readSecureJson(this.storePath, SECURE_STORE_SCHEMA_VERSION, 'channels')
+    this.health = healthForSecureRead(this.storePath, SECURE_STORE_SCHEMA_VERSION, result)
+    if (result.kind === 'missing') {
+      this.migrateFromLegacyPlaintext()
+      return
+    }
+    if (result.kind === 'future-schema' || result.kind === 'unreadable') {
+      this.writeBlocked = true
+      this.log.error('IMConfigStore: configuration is protected and will not be overwritten', this.health)
+      return
+    }
+    if (result.kind === 'corrupt') {
+      this.configs.clear()
+      this.log.error('IMConfigStore: corrupt configuration was preserved; starting empty', this.health)
+      return
+    }
+
     try {
-      if (!safeStorage.isEncryptionAvailable()) {
-        this.log.warn('IMConfigStore: safeStorage encryption not available, falling back to plain read')
+      const arr = this.normalizeConfigs(result.value, 'IM 通道配置')
+      this.configs.clear()
+      for (const c of arr) this.configs.set(c.channelKind, c)
+      if (result.kind === 'legacy' || result.kind === 'plaintext-legacy') {
+        this.persistToDisk()
       }
-      if (fs.existsSync(this.storePath)) {
-        const buf = fs.readFileSync(this.storePath)
-        const plain = safeStorage.isEncryptionAvailable()
-          ? safeStorage.decryptString(buf)
-          : buf.toString('utf-8')
-        const arr = JSON.parse(plain) as IMConfig[]
-        for (const c of arr) this.configs.set(c.channelKind, c)
-      } else {
-        this.migrateFromLegacyPlaintext()
+    } catch (error) {
+      this.configs.clear()
+      this.writeBlocked = true
+      this.health = {
+        status: 'protected',
+        filePath: this.storePath,
+        schemaVersion: SECURE_STORE_SCHEMA_VERSION,
+        error: error instanceof Error ? error.message : String(error),
+        detectedAt: Date.now(),
       }
-    } catch (e) {
-      this.log.warn('IMConfigStore: load failed', e)
+      this.log.error('IMConfigStore: invalid configuration was protected', error)
     }
   }
 
   private migrateFromLegacyPlaintext(): void {
-    const legacyPath = path.join(getHost().getPath('userData'), 'im-config.json')
-    if (!fs.existsSync(legacyPath)) return
-    try {
-      const data = fs.readFileSync(legacyPath, 'utf-8')
-      const arr = JSON.parse(data) as IMConfig[]
-      for (const c of arr) this.configs.set(c.channelKind, c)
-      this.log.info(`IMConfigStore: migrated ${arr.length} entries from legacy plaintext file`)
-      this.persistToDisk()
-      fs.unlinkSync(legacyPath)
-    } catch (e) {
-      this.log.warn('IMConfigStore: legacy migration failed', e)
-    }
+    const result = migrateLegacyPlaintextFile<IMConfig>({
+      legacyPath: path.join(getHost().getPath('userData'), 'im-config.json'),
+      storePath: this.storePath,
+      schemaVersion: SECURE_STORE_SCHEMA_VERSION,
+      label: 'IMConfigStore',
+      log: this.log,
+      normalize: (raw) => this.normalizeConfigs(raw, '旧版 IM 通道配置'),
+      apply: (items) => {
+        for (const c of items) this.configs.set(c.channelKind, c)
+      },
+      persist: () => this.persistToDisk(),
+    })
+    if (result.kind === 'absent') return
+    this.health = result.health
+    if (result.kind === 'protected') this.writeBlocked = true
   }
 
   private persistToDisk(): void {
+    if (this.writeBlocked) {
+      throw new Error('IM 通道配置由更高版本或不可读环境保护，当前版本不会覆盖该文件')
+    }
     try {
       fs.mkdirSync(path.dirname(this.storePath), { recursive: true })
-      const arr = [...this.configs.values()]
-      const plain = JSON.stringify(arr, null, 2)
-      const buf = safeStorage.isEncryptionAvailable()
-        ? safeStorage.encryptString(plain)
-        : Buffer.from(plain, 'utf-8')
-      fs.writeFileSync(this.storePath, buf)
+      writeSecureJson(
+        this.storePath,
+        SECURE_STORE_SCHEMA_VERSION,
+        'channels',
+        [...this.configs.values()],
+      )
     } catch (e) {
+      this.health = {
+        status: 'write-error',
+        filePath: this.storePath,
+        schemaVersion: SECURE_STORE_SCHEMA_VERSION,
+        error: e instanceof Error ? e.message : String(e),
+        detectedAt: Date.now(),
+      }
       this.log.warn('IMConfigStore: persist failed', e)
+      throw e
     }
+  }
+
+  private normalizeConfigs(configs: unknown, label: string): IMConfig[] {
+    if (!Array.isArray(configs)) throw new Error(`${label}必须是数组`)
+    const kinds = new Set<string>()
+    return configs.map((raw, index) => {
+      assertPlainRecord(raw, `${label}[${index}]`)
+      if (typeof raw.channelKind !== 'string' || !raw.channelKind.trim()) {
+        throw new Error(`${label}[${index}].channelKind 非法`)
+      }
+      if (kinds.has(raw.channelKind)) {
+        throw new Error(`${label}包含重复通道: ${raw.channelKind}`)
+      }
+      kinds.add(raw.channelKind)
+      return sanitizeJsonValue(raw, `${label}[${index}]`) as unknown as IMConfig
+    })
+  }
+
+  public getPersistenceHealth(): PersistenceHealth | null {
+    return this.health ? { ...this.health } : null
   }
 }

@@ -8,6 +8,7 @@
 import { LogManager } from '../core/LogManager'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { IMMessageStore } from './IMMessageStore'
+import { IMInboundGuard } from './IMInboundGuard'
 import { IMPermissionManager } from './IMPermissionManager'
 import { IMSecurityManager } from './IMSecurityManager'
 import type { ChannelKind, ProcessedMessage, RouteRule } from './ChannelTypes'
@@ -30,6 +31,7 @@ export class IMMessageRouter {
   private log = LogManager.getInstance()
   private bus = EventBus.getInstance()
   private messageStore = IMMessageStore.getInstance()
+  private inboundGuard = IMInboundGuard.getInstance()
   private permission = IMPermissionManager.getInstance()
   private security = IMSecurityManager.getInstance()
   private rules: RouteRule[] = []
@@ -62,20 +64,42 @@ export class IMMessageRouter {
     return [...this.rules]
   }
 
-  /** 处理一条收到的消息:permission + security + match route */
+  /** 处理一条收到的消息:guard + permission + security + match route */
   async handleIncoming(
     channelId: string,
     channelKind: ChannelKind,
     msg: ChannelMessage,
   ): Promise<RouteDecision> {
-    // 1. record
-    this.messageStore.record(channelId, 'in', msg)
-    // 2. permission
+    // 1. 限流 / 重放防护必须先于权限与落盘，避免恶意流量放大 LLM 和磁盘开销。
+    const guard = this.inboundGuard.check(channelKind, msg, channelId)
+    if (!guard.allowed) {
+      void this.bus.publish('im:message:denied', {
+        channelId,
+        reason: guard.reason ?? 'guard',
+      })
+      return {
+        allowed: false,
+        sanitized: true,
+        rejectReason: guard.reason === 'replay'
+          ? 'duplicate message replay'
+          : guard.reason === 'storage-error'
+            ? 'inbound guard persistence unavailable'
+            : `rate limit exceeded${guard.retryAfterMs ? `; retry after ${guard.retryAfterMs}ms` : ''}`,
+      }
+    }
+
+    // 2. permission：只认发送者 ID，未显式授权一律拒绝。
     const allowed = this.permission.isAllowed(msg, channelKind)
     if (!allowed) {
       void this.bus.publish('im:message:denied', { channelId, reason: 'permission' })
-      return { allowed: false, sanitized: true, rejectReason: `permission denied for user ${msg.to}` }
+      const sender = ((msg.from ?? '').trim() || 'unknown').slice(0, 128)
+      return {
+        allowed: false,
+        sanitized: true,
+        rejectReason: `permission denied for sender ${sender}`,
+      }
     }
+
     // 3. security
     const processed: ProcessedMessage = this.security.process(msg, channelId)
     if (!processed.sanitized) {
@@ -86,7 +110,11 @@ export class IMMessageRouter {
         rejectReason: processed.rejectReason,
       }
     }
-    // 4. match route rule
+
+    // 4. 只有通过 guard + permission + security 的消息才写入台账。
+    this.messageStore.record(channelId, 'in', msg)
+
+    // 5. match route rule
     const matched = this.matchRule(processed.cleanContent ?? '')
     if (!matched) {
       // 【IM 真连通】此前这里漏带 cleanContent，导致「无路由规则」时下游

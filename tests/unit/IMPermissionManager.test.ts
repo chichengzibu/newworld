@@ -38,17 +38,16 @@ describe('P2-04: IMPermissionManager 基础 CRUD', () => {
     expect(m.check('im-feishu', 'user-2')).toBe(false)
   })
 
-  it('空白名单 → 全允许(默认策略)', () => {
+  it('空白名单 → 默认拒绝', () => {
     const m = IMPermissionManager.getInstance()
-    expect(m.check('im-feishu', 'any-user')).toBe(true)
+    expect(m.check('im-feishu', 'any-user')).toBe(false)
   })
 
-  it('revoke 取消授权 → 空白名单回到全允许', () => {
+  it('revoke 取消授权 → 该通道回到默认拒绝', () => {
     const m = IMPermissionManager.getInstance()
     m.grant('im-feishu', 'u1')
     expect(m.revoke('im-feishu', 'u1')).toBe(true)
-    // 空白名单 = 全允许(默认策略)
-    expect(m.check('im-feishu', 'u1')).toBe(true)
+    expect(m.check('im-feishu', 'u1')).toBe(false)
     expect(m.listWhitelist('im-feishu')).toEqual([])
   })
 
@@ -107,8 +106,8 @@ describe('P2-04: IMPermissionManager 导入/导出', () => {
       'replace',
     )
     expect(result.imported).toBe(1)
-    // replace 模式:im-feishu 旧数据清掉 → 空白名单 = 全允许
-    expect(m.check('im-feishu', 'old-user')).toBe(true)
+    // replace 模式:im-feishu 旧数据清掉 → 默认拒绝
+    expect(m.check('im-feishu', 'old-user')).toBe(false)
     expect(m.check('im-telegram', 'new-user')).toBe(true)
   })
 
@@ -187,8 +186,8 @@ describe('P2-04: IMPermissionManager 健壮性', () => {
     expect(m.check('im-feishu', 'u1')).toBe(true)
     // im-telegram 有 u1 → true
     expect(m.check('im-telegram', 'u1')).toBe(true)
-    // im-discord 空白名单 → 默认全允许
-    expect(m.check('im-discord', 'u1')).toBe(true)
+    // im-discord 空白名单 → 默认拒绝
+    expect(m.check('im-discord', 'u1')).toBe(false)
     // im-discord 加 u2 后,u1 不在白名单 → false
     m.grant('im-discord', 'u2')
     expect(m.check('im-discord', 'u1')).toBe(false)

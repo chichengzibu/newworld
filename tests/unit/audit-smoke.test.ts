@@ -23,8 +23,7 @@ describe('PART4-6: 审计文件人工查验 (真实 sink 落盘)', () => {
   it('4 条覆盖: 正向(ui 2 行)+deny(rm)+secrets+headless-confirm → 全合法 JSON + start/finish 配对', async () => {
     setConfirmTransport(async () => true)
     await execCommand({ command: 'node', args: ['-e', 'console.log(1)'], contextKind: 'ui' })
-    let headlessReject: any
-    headlessReject = await execCommand({ command: 'node', args: ['-e', 'console.log(2)'], contextKind: 'headless' })
+    const headlessReject: any = await execCommand({ command: 'node', args: ['-e', 'console.log(2)'], contextKind: 'headless' })
     expect(headlessReject.denied).toBe(true)
     // headless 拒 → 只 1 行 deny
     expect(headlessReject.humanConfirm).toMatch(/false|not-required/)

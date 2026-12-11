@@ -218,7 +218,7 @@ async function onCopy(): Promise<void> {
       ta.style.opacity = '0';
       document.body.appendChild(ta);
       ta.select();
-       
+
       document.execCommand('copy');
       document.body.removeChild(ta);
     }
@@ -276,7 +276,7 @@ async function onCopy(): Promise<void> {
 }
 .search-input:focus {
   border-color: var(--nova-cyan, #7c8db5);
-  
+
 }
 .search-input:disabled {
   opacity: 0.6;

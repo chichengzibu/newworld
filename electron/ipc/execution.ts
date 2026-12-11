@@ -6,17 +6,20 @@
  * 【注意】这条曾物理夹在 task 段中间，第五轮拆 task 时特意留下。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 executionChannels(inc-126),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { ConfigStore } from '../core/ConfigStore'
 import { isExecutionMode, normalizeExecutionMode } from '../task/TaskExecutionMode'
+import { executionChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerExecutionIpc(ctx: IpcContext): void {
     // ========== 执行模式 ==========
 
-    ipcMain.handle('execution:mode:get', () => {
+    ipcMain.handle(executionChannels.modeGet, () => {
       try {
         const configStore = ConfigStore.getInstance();
         // 【v4.6】两档收敛：历史 'plan' 归一到 'craft'（行为不变），
@@ -29,7 +32,7 @@ export function registerExecutionIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('execution:mode:set', (_, mode: string) => {
+    ipcMain.handle(executionChannels.modeSet, (_, mode: string) => {
       try {
         const configStore = ConfigStore.getInstance();
         // 【v4.6】只接受两档；历史 'plan' 归一为 'craft'；其它非法值拒绝写入。

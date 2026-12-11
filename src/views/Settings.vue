@@ -60,7 +60,6 @@
       </nav>
 
       <div class="settings-panels">
-
         <!-- v4.9：配置中心四项内嵌面板 —— 左侧选栏保留，右侧切换，不再整页跳转。
              必须是 .settings-panels 的直接子级（与其它 panel 同级），否则会被
              某个 v-show=false 的 panel 包住而整体 display:none。 -->
@@ -84,7 +83,9 @@
           <div class="tab-content">
             <div class="settings-h">
               <h2>{{ t('settings.basicTitle') }}</h2>
-              <div class="settings-h__desc">New World v4.4 · 1 改 token 已应用</div>
+              <div class="settings-h__desc">
+                New World v{{ appVersion || appStore.version }} · {{ t('settings.configNavDesc') }}
+              </div>
             </div>
 
             <section class="settings-section">
@@ -95,10 +96,10 @@
                 </div>
                 <button
                   class="toggle"
-                  :class="{ on: autostartEnabled }"
-                  :aria-pressed="autostartEnabled"
+                  :class="{ on: autostart }"
+                  :aria-pressed="autostart"
                   :aria-label="t('settings.autostartLabel')"
-                  @click="autostartEnabled = !autostartEnabled"
+                  @click="handleAutostartChange(!autostart)"
                 />
               </div>
 
@@ -109,10 +110,10 @@
                 </div>
                 <button
                   class="toggle"
-                  :class="{ on: showThinkingBlock }"
-                  :aria-pressed="showThinkingBlock"
+                  :class="{ on: showThinking }"
+                  :aria-pressed="showThinking"
                   :aria-label="t('settings.showThinkingLabel')"
-                  @click="showThinkingBlock = !showThinkingBlock"
+                  @click="handleShowThinkingChange(!showThinking)"
                 />
               </div>
 
@@ -177,6 +178,70 @@
 {{ opt.label }}
 </button>
                 </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">{{ t('settings.windowAlwaysOnTopLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.windowAlwaysOnTopDesc') }}</div>
+                </div>
+                <button
+                  class="toggle"
+                  :class="{ on: alwaysOnTop }"
+                  :aria-pressed="alwaysOnTop"
+                  :aria-label="t('settings.windowAlwaysOnTopLabel')"
+                  @click="handleAlwaysOnTopChange(!alwaysOnTop)"
+                />
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">{{ t('settings.windowEdgeHideLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.windowEdgeHideDesc') }}</div>
+                </div>
+                <button
+                  class="toggle"
+                  :class="{ on: edgeHide }"
+                  :aria-pressed="edgeHide"
+                  :aria-label="t('settings.windowEdgeHideLabel')"
+                  @click="handleEdgeHideChange(!edgeHide)"
+                />
+              </div>
+
+              <!-- inc-168: 网关访问令牌 —— 外部工具经本机网关(OpenClaw HTTP)接入时的鉴权凭据。
+                   gateway:auth-token IPC 面此前齐备但产品端零消费,401 guidance 又指向磁盘
+                   密文文件,外部集成方无从取得令牌;此处给一条诚实可达路径(默认掩码/显式显示/显式复制)。 -->
+              <div class="setting-row setting-row--column gateway-token-row">
+                <div class="setting-row-head">
+                  <div>
+                    <div class="setting-label">{{ t('settings.gatewayTokenLabel') }}</div>
+                    <div class="setting-desc">{{ t('settings.gatewayTokenDesc') }}</div>
+                  </div>
+                  <div v-if="gatewayTokenStatus === 'ready'" class="gateway-token-actions">
+                    <button
+                      type="button"
+                      class="btn-secondary"
+                      :aria-pressed="gatewayTokenRevealed"
+                      @click="toggleGatewayTokenReveal"
+                    >
+                      {{ gatewayTokenRevealed ? t('settings.gatewayTokenHide') : t('settings.gatewayTokenShow') }}
+                    </button>
+                    <button type="button" class="btn-secondary" @click="handleCopyGatewayToken">
+                      {{ gatewayTokenCopied ? t('settings.gatewayTokenCopied') : t('settings.gatewayTokenCopy') }}
+                    </button>
+                  </div>
+                </div>
+                <div v-if="gatewayTokenStatus === 'ready'" class="gateway-token-value">
+                  <code>{{ gatewayTokenRevealed ? gatewayTokenValue : gatewayTokenMasked }}</code>
+                </div>
+                <div v-else-if="gatewayTokenStatus === 'disabled'" class="setting-desc">
+                  {{ t('settings.gatewayTokenDisabled') }}
+                </div>
+                <div v-else-if="gatewayTokenStatus === 'error'" class="setting-desc gateway-token-error">
+                  {{ gatewayTokenErrorMessage || t('settings.gatewayTokenLoadFailed') }}
+                </div>
+                <div v-else class="setting-desc">{{ t('settings.gatewayTokenLoading') }}</div>
+                <div class="gateway-token-note">{{ t('settings.gatewayTokenSecurityNote') }}</div>
               </div>
             </section>
 
@@ -256,6 +321,32 @@
               <div class="setting-row setting-row--column">
                 <div class="setting-row-head">
                   <div>
+                    <div class="setting-label">允许 web_fetch 访问内网地址</div>
+                    <div class="setting-desc">
+                      开启后,web_fetch 工具可抓取回环/内网/链路本地地址(本地开发调试等合法场景)。
+                      切换后立即生效,无需重启。
+                    </div>
+                  </div>
+                  <el-switch
+                    :model-value="allowPrivate"
+                    @change="(v: unknown) => handleWebFetchAllowPrivateChange(Boolean(v))"
+                  />
+                </div>
+
+                <!-- 安全放松开关的边界必须明示(同网络请求记录的能力边界纪律) -->
+                <div class="network-attr-note">
+                  <div class="network-attr-note__title">这个开关的实际边界</div>
+                  <ul class="network-attr-note__list">
+                    <li>开启后:web_fetch 可抓取回环/内网/链路本地地址(含云元数据端点)</li>
+                    <li>不变的:协议白名单仍只允许 http/https;确认门与不可信内容包装不受影响</li>
+                    <li>风险:开启时被提示注入的网页可诱导模型抓取内网管理端点——请确认了解风险再开启</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div class="setting-row setting-row--column">
+                <div class="setting-row-head">
+                  <div>
                     <div class="setting-label">工作目录</div>
                     <div class="setting-desc">
                       助手只能在这些文件夹内读写文件，越界会先问你。
@@ -283,6 +374,40 @@
               </div>
             </section>
 
+            <!-- 预算守卫 v1：日上限 + 接近/到达提醒（只提醒不阻断） -->
+            <div class="settings-h" style="margin-top: var(--space-4)">
+              <h2>成本预算</h2>
+              <div class="settings-h__desc">设定每日花费上限；当日记账成本到达上限的 80% 与 100% 时，聊天工具条会出现提醒 pill。成本以主进程账本为准，未配置定价的模型按 $0 计。</div>
+            </div>
+
+            <section class="settings-section">
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">日预算上限（美元）</div>
+                  <div class="setting-desc">留空即停用。到达上限只提醒，不会自动停止发送。</div>
+                </div>
+                <div class="budget-limit-control">
+                  <el-input-number
+                    :model-value="costBudget.dailyLimitUsd ?? undefined"
+                    :min="0"
+                    :step="1"
+                    :precision="2"
+                    controls-position="right"
+                    @change="(v: unknown) => handleBudgetLimitChange(v)"
+                  />
+                  <el-button v-if="costBudget.dailyLimitUsd !== null" size="small" text @click="handleBudgetDisable">停用</el-button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">今日状态</div>
+                  <div class="setting-desc">{{ budgetStatusText }}</div>
+                </div>
+                <el-button size="small" text @click="refreshBudgetStatus">刷新</el-button>
+              </div>
+            </section>
+
             <div class="settings-h" style="margin-top: var(--space-4)">
               <h2>{{ t('settings.shortcut') }}</h2>
               <div class="settings-h__desc">{{ t('settings.shortcutTip') }}</div>
@@ -292,12 +417,17 @@
               <div class="setting-row">
                 <div>
                   <div class="setting-label">{{ t('settings.globalShortcut') }}</div>
-                  <div class="setting-desc">Ctrl+Alt+P</div>
+                  <div class="setting-desc">{{ shortcutConfig.toggle }}</div>
                 </div>
-                <ShortcutRecorder
-                  v-model="shortcutConfig.toggle"
-                  default-accelerator="Ctrl+Alt+P"
-                />
+                <div class="shortcut-actions">
+                  <ShortcutRecorder
+                    v-model="shortcutConfig.toggle"
+                    default-accelerator="Ctrl+Alt+P"
+                  />
+                  <button class="btn-secondary" @click="resetShortcutConfig">
+                    {{ t('settings.resetShortcut') }}
+                  </button>
+                </div>
               </div>
               <div class="setting-row">
                 <div>
@@ -344,9 +474,15 @@
               </el-button>
             </div>
 
-            <el-empty v-if="modelsStore.providers.length === 0" :description="t('models.noProviders')">
-              <el-button type="primary" @click="handleAddProvider">{{ t('models.addProvider') }}</el-button>
-            </el-empty>
+            <EmptyState
+              v-if="modelsStore.providers.length === 0"
+              :icon="Cpu"
+              :title="t('models.noProviders')"
+            >
+              <template #action>
+                <el-button type="primary" @click="handleAddProvider">{{ t('models.addProvider') }}</el-button>
+              </template>
+            </EmptyState>
 
             <div v-else class="provider-grid">
               <el-card
@@ -460,26 +596,106 @@
           <div class="tab-content">
             <div class="section-header">
               <span class="mcp-count">{{ mcpServers.length }} 个已配置</span>
-              <el-button type="primary" @click="openAddDialog">
-                <el-icon><Plus /></el-icon>
-                添加 MCP Server
-              </el-button>
+              <div class="mcp-header-actions">
+                <el-button size="small" text :loading="mcpControlPending.all === true" @click="handleStartAllEnabled">
+                  全部启动
+                </el-button>
+                <el-button size="small" text type="warning" :loading="mcpControlPending.all === true" @click="handleStopAll">
+                  全部停止
+                </el-button>
+                <el-tooltip content="刷新配置与运行态" placement="top">
+                  <el-button text circle @click="loadMcpServers()">
+                    <el-icon><Refresh /></el-icon>
+                  </el-button>
+                </el-tooltip>
+                <el-button type="primary" @click="openAddDialog">
+                  <el-icon><Plus /></el-icon>
+                  添加 MCP Server
+                </el-button>
+              </div>
             </div>
 
-            <el-empty v-if="mcpServers.length === 0" description="暂无 MCP Server 配置">
-              <el-button type="primary" @click="openAddDialog">添加 MCP Server</el-button>
-            </el-empty>
+            <EmptyState v-if="mcpServers.length === 0" :icon="Connection" title="暂无 MCP Server 配置">
+              <template #action>
+                <el-button type="primary" @click="openAddDialog">添加 MCP Server</el-button>
+              </template>
+            </EmptyState>
 
             <div v-else class="mcp-grid">
               <McpServerCard
                 v-for="server in mcpServers"
                 :key="server.name"
                 :server="server"
+                :status="mcpStatusByName[server.name]"
+                :control-busy="mcpControlPending[server.name] === true"
                 @edit="openEditDialog(server)"
                 @delete="handleDeleteServer(server.name)"
                 @test="handleTestServer(server.name)"
+                @start="handleStartServer(server)"
+                @stop="handleStopServer(server.name)"
+                @inspect="handleInspectServer(server)"
               />
             </div>
+          </div>
+        </div>
+
+        <div
+          v-show="activeTab === 'git'"
+          id="settings-panel-git"
+          class="settings-panel"
+          role="tabpanel"
+          aria-labelledby="settings-tab-git"
+        >
+          <div class="tab-content">
+            <GitCredentialPanel />
+          </div>
+        </div>
+
+        <div
+          v-show="activeTab === 'calendar'"
+          id="settings-panel-calendar"
+          class="settings-panel"
+          role="tabpanel"
+          aria-labelledby="settings-tab-calendar"
+        >
+          <div class="tab-content">
+            <CalendarConfigPanel />
+          </div>
+        </div>
+
+        <div
+          v-show="activeTab === 'email'"
+          id="settings-panel-email"
+          class="settings-panel"
+          role="tabpanel"
+          aria-labelledby="settings-tab-email"
+        >
+          <div class="tab-content">
+            <EmailConfigPanel />
+          </div>
+        </div>
+
+        <div
+          v-show="activeTab === 'webdav'"
+          id="settings-panel-webdav"
+          class="settings-panel"
+          role="tabpanel"
+          aria-labelledby="settings-tab-webdav"
+        >
+          <div class="tab-content">
+            <WebDavConfigPanel />
+          </div>
+        </div>
+
+        <div
+          v-show="activeTab === 'github'"
+          id="settings-panel-github"
+          class="settings-panel"
+          role="tabpanel"
+          aria-labelledby="settings-tab-github"
+        >
+          <div class="tab-content">
+            <GitHubConfigPanel />
           </div>
         </div>
 
@@ -513,13 +729,17 @@
               </el-form>
             </el-card>
 
+            <el-card class="settings-card">
+              <MemoryAuditPanel />
+            </el-card>
+
             <!--
               【M3-A】嵌入后端配置 —— 知识库真向量的入口。
               此前 EmbeddingService 的三个真后端代码都在,但**没有任何配置入口**,
               provider 默认 stub-deterministic → 召回用 SHA-256 伪向量 = 噪声。
               本面板让用户能选后端、测连通、并看到「语义是否真的成立」。
             -->
-            <el-card class="settings-card">
+            <el-card class="settings-card embedding-settings" data-testid="embedding-settings">
               <div class="settings-h">
                 <h3>{{ t('settings.embeddingBackend') }}</h3>
               </div>
@@ -543,9 +763,19 @@
                   </el-select>
                 </el-form-item>
 
-                <el-form-item v-if="embeddingForm.provider === 'ollama'" :label="t('settings.embeddingBaseUrl')">
-                  <el-input v-model="embeddingForm.baseUrl" style="width: 260px;" placeholder="http://localhost:11434" />
-                  <el-button size="small" style="margin-left: var(--space-sm);" @click="detectLocalEmbeddingModels">
+                <el-form-item v-if="embeddingForm.provider !== 'stub'" :label="t('settings.embeddingBaseUrl')">
+                  <el-input
+                    v-model="embeddingForm.baseUrl"
+                    data-testid="embedding-base-url"
+                    style="width: 260px;"
+                    :placeholder="embeddingForm.provider === 'ollama' ? 'http://localhost:11434' : 'https://api.example.com/v1'"
+                  />
+                  <el-button
+                    v-if="embeddingForm.provider === 'ollama'"
+                    size="small"
+                    style="margin-left: var(--space-sm);"
+                    @click="detectLocalEmbeddingModels"
+                  >
                     {{ t('settings.embeddingDetect') }}
                   </el-button>
                 </el-form-item>
@@ -554,13 +784,21 @@
                   v-if="embeddingForm.provider === 'openai' || embeddingForm.provider === 'zhipu'"
                   :label="t('settings.embeddingApiKey')"
                 >
-                  <el-input v-model="embeddingForm.apiKey" type="password" show-password style="width: 260px;" />
+                  <el-input
+                    v-model="embeddingForm.apiKey"
+                    data-testid="embedding-api-key"
+                    type="password"
+                    show-password
+                    style="width: 260px;"
+                    :placeholder="embeddingApiKeyConfigured ? t('settings.embeddingApiKeySavedHint') : ''"
+                  />
                 </el-form-item>
 
                 <el-form-item v-if="embeddingForm.provider !== 'stub'" :label="t('settings.embeddingModel')">
                   <el-select
                     v-if="embeddingForm.provider === 'ollama' && localEmbeddingModels.length > 0"
                     v-model="embeddingForm.model"
+                    data-testid="embedding-model"
                     style="width: 260px;"
                     :placeholder="t('settings.embeddingModelPlaceholder')"
                     clearable
@@ -570,17 +808,33 @@
                   <el-input
                     v-else
                     v-model="embeddingForm.model"
+                    data-testid="embedding-model"
                     style="width: 260px;"
                     :placeholder="t('settings.embeddingModelPlaceholder')"
                   />
                 </el-form-item>
 
                 <el-form-item>
-                  <el-button type="primary" size="small" @click="saveEmbeddingConfig">
+                  <el-button
+                    type="primary"
+                    size="small"
+                    data-testid="embedding-save"
+                    @click="saveEmbeddingConfig"
+                  >
                     {{ t('settings.embeddingSave') }}
                   </el-button>
-                  <el-button size="small" @click="testEmbeddingBackend">
+                  <el-button size="small" data-testid="embedding-test" @click="testEmbeddingBackend">
                     {{ t('settings.embeddingTest') }}
+                  </el-button>
+                  <el-button
+                    v-if="embeddingApiKeyConfigured"
+                    size="small"
+                    type="danger"
+                    plain
+                    data-testid="embedding-clear-key"
+                    @click="clearEmbeddingApiKey"
+                  >
+                    {{ t('settings.embeddingClearKey') }}
                   </el-button>
                 </el-form-item>
 
@@ -595,6 +849,41 @@
                 </el-form-item>
               </el-form>
             </el-card>
+          </div>
+        </div>
+
+        <div
+          v-show="activeTab === 'insight'"
+          id="settings-panel-insight"
+          class="settings-panel"
+          role="tabpanel"
+          aria-labelledby="settings-tab-insight"
+        >
+          <div class="tab-content">
+            <InsightsDashboard />
+          </div>
+        </div>
+        <div
+          v-show="activeTab === 'plugins'"
+          id="settings-panel-plugins"
+          class="settings-panel"
+          role="tabpanel"
+          aria-labelledby="settings-tab-plugins"
+        >
+          <div class="tab-content">
+            <PluginPanel />
+          </div>
+        </div>
+
+        <div
+          v-show="activeTab === 'officeTemplates'"
+          id="settings-panel-officeTemplates"
+          class="settings-panel"
+          role="tabpanel"
+          aria-labelledby="settings-tab-officeTemplates"
+        >
+          <div class="tab-content">
+            <OfficeTemplatePanel />
           </div>
         </div>
 
@@ -643,6 +932,10 @@
                   <div class="error-text">{{ updateError }}</div>
                 </el-form-item>
               </el-form>
+            </el-card>
+
+            <el-card class="settings-card">
+              <ErrorLedgerPanel />
             </el-card>
           </div>
         </div>
@@ -723,7 +1016,6 @@
               </div>
             </section>
           </div>
-
         </div>
       </div>
     </div>
@@ -847,10 +1139,22 @@
     <el-dialog v-model="manageModelsDialogVisible" :title="t('models.manageModelsTitle')" width="600px">
       <div v-if="currentProvider">
         <div class="model-list">
-          <el-empty v-if="editingModels.length === 0" description="暂无模型" />
+          <EmptyState v-if="editingModels.length === 0" :icon="Box" title="暂无模型" />
           <div v-else>
             <div v-for="(model, index) in editingModels" :key="model.id" class="model-item">
-              <span class="model-name">{{ model.name }}</span>
+              <div class="model-item-main">
+                <span class="model-name">{{ model.name }}</span>
+                <el-checkbox-group
+                  v-model="model.capabilities"
+                  class="model-capabilities-editor"
+                  size="small"
+                  @change="ensureChatCapability(model)"
+                >
+                  <el-checkbox-button label="chat">文本</el-checkbox-button>
+                  <el-checkbox-button label="vision">图片</el-checkbox-button>
+                  <el-checkbox-button label="function">工具</el-checkbox-button>
+                </el-checkbox-group>
+              </div>
               <el-button size="small" type="danger" text @click="removeModel(index)">{{ t('common.delete') }}</el-button>
             </div>
           </div>
@@ -877,38 +1181,69 @@
       @save="handleSaveMcp"
     />
 
+    <!-- MCP 能力检视图对话框(inc-180 工具 + inc-182 提示词/资源 + inc-183 资源内容检阅 + inc-184 提示词渲染) -->
+    <McpToolsDialog
+      v-model="mcpToolsDialogVisible"
+      :server-name="inspectedServerName"
+      :tools="inspectedTools"
+      :prompts="inspectedPrompts"
+      :resources="inspectedResources"
+      :loading="mcpToolsLoading"
+      :detail="inspectResourceDetail"
+      :prompt-detail="inspectPromptDetail"
+      @view-resource="handleViewResource(inspectedServerName, $event)"
+      @close-detail="closeResourceDetail"
+      @render-prompt="handleRenderPrompt(inspectedServerName, $event)"
+      @generate-prompt="handleGeneratePrompt(inspectedServerName, $event)"
+      @close-prompt-detail="closePromptDetail"
+    />
+
     <FeedbackModal v-model="showFeedbackModal" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed, nextTick, watch, markRaw } from 'vue';
-import { ElMessage } from "element-plus/es/components/message/index"
-import { ElMessageBox } from "element-plus/es/components/message-box/index";
+import { ref, onMounted, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ShortcutRecorder from '@/components/settings/ShortcutRecorder.vue';
 import FeedbackModal from '@/components/common/FeedbackModal.vue';
 import McpServerCard from '@/components/settings/McpServerCard.vue';
 import McpServerFormDialog from '@/components/settings/McpServerFormDialog.vue';
+import McpToolsDialog from '@/components/settings/McpToolsDialog.vue';
+import GitCredentialPanel from '@/components/settings/GitCredentialPanel.vue';
+import CalendarConfigPanel from '@/components/settings/CalendarConfigPanel.vue';
+import EmailConfigPanel from '@/components/settings/EmailConfigPanel.vue';
+import WebDavConfigPanel from '@/components/settings/WebDavConfigPanel.vue';
+import GitHubConfigPanel from '@/components/settings/GitHubConfigPanel.vue';
+import MemoryAuditPanel from '@/components/settings/MemoryAuditPanel.vue';
+import InsightsDashboard from '@/components/settings/InsightsDashboard.vue';
+import PluginPanel from '@/components/settings/PluginPanel.vue';
+import OfficeTemplatePanel from '@/components/settings/OfficeTemplatePanel.vue';
+import ErrorLedgerPanel from '@/components/settings/ErrorLedgerPanel.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 import { useAppStore } from '@/stores/app';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
-import { useModelsStore, PROVIDER_DEFAULTS, type ProviderConfig, type ProviderFormData } from '@/stores/models';
-import { Plus, MagicStick, Memo, Connection, Sunny, Box, Lightning, Setting } from '@element-plus/icons-vue';
-import { setLocale, type SupportedLocale } from '@/locales';
-import type { BackupInfo } from '@/types/electron-api';
+import { useModelsStore } from '@/stores/models';
+import { Plus, Refresh, Cpu, Box, Connection } from '@element-plus/icons-vue';
 import { SETTINGS_LINKS } from '@/components/layout/nav-config';
-import { useRoute, useRouter } from 'vue-router';
-// v4.9：配置中心四项内嵌为设置页右侧面板（左侧选栏保留，右侧切换，不再整页跳转）
-import ImManagement from '@/views/ImManagement.vue';
-import Permissions from '@/views/Permissions.vue';
-import RemoteControl from '@/views/RemoteControl.vue';
-import ImAccounts from '@/views/ImAccounts.vue';
+import { useBackupManager } from '@/composables/useBackupManager';
+import { useAutoUpdater } from '@/composables/useAutoUpdater';
+import { useProviderManager } from '@/composables/useProviderManager';
+import { useMcpServers } from '@/composables/useMcpServers';
+import { useSandboxApproval } from '@/composables/useSandboxApproval'
+import { useVisionSettings } from '@/composables/useVisionSettings';
+import { useEmbeddingConfig } from '@/composables/useEmbeddingConfig';
+import { useShortcutConfig } from '@/composables/useShortcutConfig';
+import { useCoreMemory } from '@/composables/useCoreMemory';
+import { useCostBudgetPanel } from '@/composables/useCostBudgetPanel';
+import { useAppearanceSettings } from '@/composables/useAppearanceSettings';
+import { useWindowModeSettings } from '@/composables/useWindowModeSettings';
+import { useGatewayToken } from '@/composables/useGatewayToken';
+import { useAutostartSettings } from '@/composables/useAutostartSettings';
+import { useWebFetchNetworkPolicy } from '@/composables/useWebFetchNetworkPolicy';
+import { useSettingsNavigation } from '@/composables/useSettingsNavigation';
 
 const { t } = useI18n();
-// 防御式取路由：单测/嵌入场景可能没有安装 vue-router（注入为 undefined），
-// 这里不能让 route.path 访问直接崩掉整个设置页。
-const route = useRoute() as ReturnType<typeof useRoute> | undefined;
-const router = useRouter() as ReturnType<typeof useRouter> | undefined;
 
 /**
  * v4.9：路由层把 /im-management 等四条配置路由统一渲染为本组件，并通过该 prop
@@ -917,444 +1252,157 @@ const router = useRouter() as ReturnType<typeof useRouter> | undefined;
  */
 const props = defineProps<{ initialConfigPath?: string }>();
 
-/** 配置中心路由 → 内嵌组件映射（markRaw 防止被响应式代理） */
-const CONFIG_PAGE_COMPONENTS: Record<string, ReturnType<typeof markRaw>> = {
-  '/im-management': markRaw(ImManagement),
-  '/permissions': markRaw(Permissions),
-  '/remote-control': markRaw(RemoteControl),
-  '/settings/im-accounts': markRaw(ImAccounts),
-};
-
-/** 当前选中的配置中心路径；非配置项时为 null */
-const embeddedConfigPath = computed(() =>
-  SETTINGS_LINKS.some((l) => l.path === activeTab.value) ? activeTab.value : null,
-);
-const embeddedConfigComponent = computed(() =>
-  embeddedConfigPath.value ? CONFIG_PAGE_COMPONENTS[embeddedConfigPath.value] : null,
-);
-
-/**
- * 点击配置中心入口：在设置页内切换（不整页跳转）。
- * 同时把 hash 换成目标路径，保证深链可分享、既有 e2e 的 waitForURL 仍成立。
- */
-function selectConfig(path: string): void {
-  activeTab.value = path;
-  if (route && router && route.path !== path) void router.replace(path);
-}
-
-// 路由变化时同步选中态：回到 /settings 显示基础设置；进入配置路由则选中对应项。
-// （同一组件实例被复用时 watch 生效，避免「从 /permissions 点侧栏设置仍停在权限页」）
-watch(
-  () => route?.path,
-  (p) => {
-    if (p === '/settings') {
-      activeTab.value = 'basic';
-    } else if (p && SETTINGS_LINKS.some((l) => l.path === p)) {
-      activeTab.value = p;
-    }
-  },
-);
-
 const appStore = useAppStore();
 const hermesMemoryStore = useHermesMemoryStore();
 const modelsStore = useModelsStore();
+// 成本预算面板簇(useCostBudgetPanel):状态文案(四档)/上限即时生效/停用/刷新 ——
+// store 实例一并透出,模板 costBudget.dailyLimitUsd 绑定名不变
+const {
+  costBudget,
+  budgetStatusText,
+  handleBudgetLimitChange,
+  handleBudgetDisable,
+  refreshBudgetStatus,
+} = useCostBudgetPanel();
 
-// 配置中心四条路由直达时，初始选中对应配置项；否则从基础设置开始
-const activeTab = ref(
-  props.initialConfigPath && SETTINGS_LINKS.some((l) => l.path === props.initialConfigPath)
-    ? props.initialConfigPath
-    : 'basic',
-);
-// 本地备份（无账号云同步）
-const backupList = ref<BackupInfo[]>([]);
-const backupIncludeKeys = ref(false);
-const backupBusy = ref(false);
-const selectedTheme = ref<'light' | 'dark' | 'system'>(appStore.themeMode);
+// 本地备份（无账号云同步）—— 状态与处理函数自 composable 拆出, 模板绑定名不变
+const {
+  backupList,
+  backupIncludeKeys,
+  backupBusy,
+  formatBackupTime,
+  formatBackupSize,
+  refreshBackupList,
+  handleBackupCreate,
+  handleBackupRestore,
+  handleBackupImport,
+  handleBackupExport,
+  handleBackupShow,
+  handleBackupOpenFolder,
+} = useBackupManager({ t });
+// 外观设置簇(useAppearanceSettings):主题选择/选项/切换与语言选择/选项/切换 —— 模板绑定名不变
+const {
+  selectedTheme,
+  themeOptions,
+  languageOptions,
+  currentLocale,
+  showThinking,
+  handleThemeChange,
+  handleLanguageChange,
+  handleShowThinkingChange,
+} = useAppearanceSettings({ t });
+// 窗口模式簇(useWindowModeSettings):窗口置顶/贴边隐藏开关(inc-166:主进程设置+持久化+启动应用
+// 链路此前齐备,渲染端零调用点致窗口模式不可改)
+const {
+  alwaysOnTop,
+  edgeHide,
+  loadWindowMode,
+  handleAlwaysOnTopChange,
+  handleEdgeHideChange,
+} = useWindowModeSettings({ t });
+// 网关访问令牌簇(useGatewayToken):inc-168 —— gateway:auth-token IPC 面此前齐备但
+// 产品端零消费,外部集成方无从取得令牌(401 guidance 指向磁盘密文文件亦误导)
+const {
+  token: gatewayTokenValue,
+  status: gatewayTokenStatus,
+  errorMessage: gatewayTokenErrorMessage,
+  revealed: gatewayTokenRevealed,
+  copied: gatewayTokenCopied,
+  maskedValue: gatewayTokenMasked,
+  loadGatewayToken,
+  toggleReveal: toggleGatewayTokenReveal,
+  copyGatewayToken: handleCopyGatewayToken,
+} = useGatewayToken({ t });
+// 开机自启簇(useAutostartSettings):inc-169 —— 此前为纯装饰开关(局部 ref 翻转,无持久化无主进程消费);
+// 现接 app:isAutoLaunch/app:setAutoLaunch(OS 登录项为真源,非打包环境失败关闭)
+const {
+  autostart,
+  loadAutostart,
+  handleAutostartChange,
+} = useAutostartSettings({ t });
+
+// web_fetch 内网放行开关簇(useWebFetchNetworkPolicy,inc-194):SSRF 守卫显式放行配置接线
+const {
+  allowPrivate,
+  loadWebFetchNetworkPolicy,
+  handleWebFetchAllowPrivateChange,
+} = useWebFetchNetworkPolicy();
 const showFeedbackModal = ref(false);
 
 // v4.4: setting-row 列表用
-const autostartEnabled = ref<boolean>(false);
-const showThinkingBlock = ref<boolean>(true);
 const defaultModelId = ref<string>('');
-const currentLocale = ref<SupportedLocale>(
-  (typeof localStorage !== 'undefined' && (localStorage.getItem('nw:locale') as SupportedLocale)) || 'zh-CN'
-);
+// 执行安全与审批簇(useSandboxApproval):沙箱档位/自动审查/工作目录/网络归因
+const {
+  sandboxTier,
+  autoReviewEnabled,
+  workspaceDirs,
+  defaultProjectDir,
+  workspaceDirsSaved,
+  workspaceDirsError,
+  networkAttributionEnabled,
+  networkAttributionRunning,
+  networkAttributionPort,
+  sandboxTierOptions,
+  sandboxTierDesc,
+  loadNetworkAttribution,
+  handleNetworkAttributionChange,
+  loadApprovalConfig,
+  handleSandboxTierChange,
+  handleAutoReviewChange,
+  handlePickWorkspaceDir,
+  handleRemoveWorkspaceDir,
+} = useSandboxApproval();
 
-const themeOptions = [
-  { value: 'light' as const, label: t('settings.themeLight') },
-  { value: 'dark' as const, label: t('settings.themeDark') },
-  { value: 'system' as const, label: t('settings.themeSystem') }
-];
+// 快捷键簇(useShortcutConfig):全局快捷键加载/inline 自动保存/恢复默认
+const {
+  shortcutConfig,
+  loadShortcutConfig,
+  resetShortcutConfig,
+} = useShortcutConfig({ t });
 
-const languageOptions = [
-  { value: 'zh-CN' as const, label: '中文' },
-  { value: 'en-US' as const, label: 'English' }
-];
+// 视觉模型配置簇(useVisionSettings):screen/浏览器截图理解的 provider+model 选择
+const {
+  visionProviderOptions,
+  visionProvider,
+  visionModel,
+  loadVisionSettings,
+  saveVisionSettings,
+} = useVisionSettings({ t });
 
-// ========== M4.9 执行安全（Codex 式双闸门）==========
-type SandboxTier = 'read-only' | 'workspace' | 'full';
-const sandboxTier = ref<SandboxTier>('workspace');
-const autoReviewEnabled = ref(false);
-const workspaceDirs = ref<string[]>([]);
-const defaultProjectDir = ref('');
-const workspaceDirsSaved = ref(false);
-const workspaceDirsError = ref('');
-
-// ========== 网络请求归因（默认关闭）==========
-// 【为什么在 UI 上写那么长的边界说明】这个功能名字容易被理解成"网络管控"，
-// 实际只是观测。用户以为开了就安全了，比不知道更危险。
-const networkAttributionEnabled = ref(false);
-const networkAttributionRunning = ref(false);
-const networkAttributionPort = ref(0);
-
-async function loadNetworkAttribution(): Promise<void> {
-  try {
-    const res = await window.electronAPI?.sandbox?.getNetworkAttribution?.();
-    if (res?.success && res.data) {
-      networkAttributionEnabled.value = res.data.enabled;
-      networkAttributionRunning.value = res.data.running;
-      networkAttributionPort.value = res.data.port;
-    }
-  } catch {
-    /* 读失败保持默认关闭 */
-  }
-}
-
-async function handleNetworkAttributionChange(enabled: boolean): Promise<void> {
-  const prev = networkAttributionEnabled.value;
-  networkAttributionEnabled.value = enabled;
-  try {
-    const res = await window.electronAPI?.sandbox?.setNetworkAttribution?.(enabled);
-    if (!res?.success) networkAttributionEnabled.value = prev;
-  } catch {
-    // 存失败回滚，不能让 UI 显示一个没生效的状态
-    networkAttributionEnabled.value = prev;
-  }
-}
-
-// 【v4.6 对齐 Codex】命名与 Codex 的 sandbox_mode 一一对应：
-//   read-only ↔ read-only、workspace ↔ workspace-write、full ↔ danger-full-access
-// 存储值不变（read-only/workspace/full），零迁移。
-const sandboxTierOptions: Array<{ value: SandboxTier; label: string }> = [
-  { value: 'read-only', label: '只读' },
-  { value: 'workspace', label: '工作区可写' },
-  { value: 'full', label: '完全访问' },
-];
-
-const sandboxTierDesc = computed(() => {
-  switch (sandboxTier.value) {
-    case 'read-only':
-      return '只允许查询类命令，任何写操作与命令执行都会被拒绝。';
-    case 'full':
-      return '不受限制，可访问工作区外的任意路径。仅建议在受控环境中使用 —— 助手可以执行任意命令。';
-    default:
-      return '工作区内可读写可执行；访问区外路径或外部网络时需要你确认。';
-  }
-});
-
-async function loadApprovalConfig(): Promise<void> {
-  try {
-    const res = await window.electronAPI?.sandbox?.getApprovalConfig?.();
-    if (res?.success && res.data) {
-      sandboxTier.value = res.data.tier;
-      autoReviewEnabled.value = res.data.autoReview;
-      workspaceDirs.value = res.data.workspaceDirs ?? [];
-      defaultProjectDir.value = res.data.defaultProjectDir ?? '';
-    }
-  } catch {
-    /* 读失败用默认值，不打扰用户 */
-  }
-}
-
-async function handleSandboxTierChange(tier: SandboxTier): Promise<void> {
-  const prev = sandboxTier.value;
-  sandboxTier.value = tier;
-  try {
-    const res = await window.electronAPI?.sandbox?.setApprovalConfig?.({ tier });
-    if (!res?.success) sandboxTier.value = prev;
-  } catch {
-    sandboxTier.value = prev;
-  }
-}
-
-async function handleAutoReviewChange(enabled: boolean): Promise<void> {
-  const prev = autoReviewEnabled.value;
-  autoReviewEnabled.value = enabled;
-  try {
-    const res = await window.electronAPI?.sandbox?.setApprovalConfig?.({ autoReview: enabled });
-    if (!res?.success) autoReviewEnabled.value = prev;
-  } catch {
-    autoReviewEnabled.value = prev;
-  }
-}
-
-async function handlePickWorkspaceDir(): Promise<void> {
-  workspaceDirsError.value = '';
-  try {
-    const res = await window.electronAPI?.dialog?.selectDirectory?.({ title: '选择工作目录' });
-    if (!res?.success || !res.data || res.data.canceled || !res.data.path) return;
-    const picked = res.data.path;
-    // 去重 + 不允许选到内置目录（内置目录本来就可用，重复加只是噪音）
-    if (workspaceDirs.value.includes(picked)) return;
-    workspaceDirs.value = [...workspaceDirs.value, picked];
-    await persistWorkspaceDirs();
-  } catch {
-    workspaceDirsError.value = '打开文件夹选择器失败，请重试。';
-  }
-}
-
-async function handleRemoveWorkspaceDir(index: number): Promise<void> {
-  workspaceDirsError.value = '';
-  const next = [...workspaceDirs.value];
-  next.splice(index, 1);
-  workspaceDirs.value = next;
-  await persistWorkspaceDirs();
-}
-
-async function persistWorkspaceDirs(): Promise<void> {
-  try {
-    const res = await window.electronAPI?.sandbox?.setApprovalConfig?.({ workspaceDirs: workspaceDirs.value });
-    if (res?.success) {
-      workspaceDirsSaved.value = true;
-      window.setTimeout(() => { workspaceDirsSaved.value = false; }, 2000);
-    } else {
-      workspaceDirsError.value = '保存失败，请重试。';
-    }
-  } catch {
-    workspaceDirsError.value = '保存失败，请重试。';
-  }
-}
-
-function handleLanguageChange(locale: SupportedLocale): void {
-  currentLocale.value = locale;
-  setLocale(locale);
-}
-
-const navTabs = computed(() => [
-  { key: 'basic', label: t('settings.basicTab'), icon: 'Setting' },
-  {
-    key: 'models',
-    label: t('settings.modelsTab'),
-    icon: 'MagicStick',
-    count: modelsStore.providers.length > 0
-      ? `${modelsStore.enabledCount}/${modelsStore.totalCount}`
-      : ''
-  },
-  {
-    key: 'mcp',
-    label: t('settings.mcpTab'),
-    icon: 'Connection',
-    count: mcpServers.value.length > 0 ? String(mcpServers.value.length) : ''
-  },
-  { key: 'memory', label: t('settings.memoryTab'), icon: 'Memo' },
-  { key: 'data', label: t('settings.dataTab'), icon: 'Box' },
-  { key: 'about', label: t('settings.aboutTab'), icon: 'InfoFilled' }
-]);
-
-// ========== 本地备份 ==========
-function formatBackupTime(ts: number): string {
-  try { return new Date(ts).toLocaleString() } catch { return String(ts) }
-}
-
-function formatBackupSize(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return '0 B'
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function backupErrText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
-}
-
-async function refreshBackupList(): Promise<void> {
-  try {
-    const r = await window.electronAPI.backup.list();
-    backupList.value = r?.success && Array.isArray(r.data) ? r.data : [];
-  } catch {
-    backupList.value = [];
-  }
-}
-
-async function handleBackupCreate(): Promise<void> {
-  backupBusy.value = true;
-  try {
-    const r = await window.electronAPI.backup.create({ includeApiKeys: backupIncludeKeys.value });
-    if (!r?.success) throw new Error(r?.error || 'create failed');
-    await refreshBackupList();
-    ElMessage.success(t('settings.backupCreateOk'));
-  } catch (e) {
-    ElMessage.error(t('settings.backupCreateFail', { error: backupErrText(e) }));
-  } finally {
-    backupBusy.value = false;
-  }
-}
-
-async function doRestore(filePath: string): Promise<void> {
-  try {
-    await ElMessageBox.confirm(t('settings.backupRestoreConfirm'), t('settings.backupRestore'), { type: 'warning' });
-  } catch {
-    return; // 用户取消
-  }
-  backupBusy.value = true;
-  try {
-    const r = await window.electronAPI.backup.restore(filePath);
-    if (!r?.success) throw new Error(r?.error || 'restore failed');
-    await refreshBackupList();
-    ElMessage.success(t('settings.backupRestoreOk'));
-  } catch (e) {
-    ElMessage.error(t('settings.backupRestoreFail', { error: backupErrText(e) }));
-  } finally {
-    backupBusy.value = false;
-  }
-}
-
-function handleBackupRestore(filePath: string): Promise<void> {
-  return doRestore(filePath);
-}
-
-async function handleBackupImport(): Promise<void> {
-  try {
-    const picked = await window.electronAPI.dialog.openFile({
-      title: t('settings.backupImportSelect'),
-      properties: ['openFile'],
-      filters: [{ name: '本地备份', extensions: ['zip'] }],
-    }) as { filePaths?: string[]; path?: string } | undefined;
-    const filePath = picked?.filePaths?.[0] ?? picked?.path;
-    if (filePath) await doRestore(filePath);
-  } catch {
-    // 用户取消选文件
-  }
-}
-
-async function handleBackupExport(filePath: string): Promise<void> {
-  try {
-    const saved = await window.electronAPI.dialog.saveFile({
-      title: t('settings.backupExport'),
-      defaultPath: filePath.split(/[\\/]/).pop(),
-      filters: [{ name: '本地备份', extensions: ['zip'] }],
-    });
-    if (saved?.canceled || !saved.filePath) return;
-    const r = await window.electronAPI.backup.copy(filePath, saved.filePath);
-    if (!r?.success) throw new Error(r?.error || 'copy failed');
-    ElMessage.success(saved.filePath);
-  } catch (e) {
-    ElMessage.error(backupErrText(e));
-  }
-}
-
-async function handleBackupShow(filePath: string): Promise<void> {
-  try {
-    const r = await window.electronAPI.file.showInFolder(filePath);
-    if (!r?.success) ElMessage.error(r?.error || 'open folder failed');
-  } catch (e) {
-    ElMessage.error(backupErrText(e));
-  }
-}
-
-async function handleBackupOpenFolder(): Promise<void> {
-  try {
-    const r = await window.electronAPI.backup.openFolder();
-    if (!r?.success) ElMessage.error(r?.error || 'open folder failed');
-  } catch (e) {
-    ElMessage.error(backupErrText(e));
-  }
-}
-
-function focusSiblingTab(direction: -1 | 1): void {
-  const keys = navTabs.value.map(tab => tab.key);
-  const idx = keys.indexOf(activeTab.value);
-  if (idx < 0) return;
-  const nextIdx = (idx + direction + keys.length) % keys.length;
-  activeTab.value = keys[nextIdx];
-  nextTick(() => {
-    const el = document.getElementById(`settings-tab-${keys[nextIdx]}`) as HTMLButtonElement | null;
-    el?.focus();
-  });
-}
-
-const shortcutConfig = ref({ toggle: 'Ctrl+Alt+P' });
-
-// ===== v4.14 视觉模型配置（screen / 浏览器截图理解）=====
-// 只存 provider + model 名到通用 ConfigStore（明文 JSON，绝不存 Key）；
-// API Key 由主进程 visionSettings → LlmClient 从 LlmConfigStore 同名 provider 复用。
-const visionProviderOptions = [
-  { value: 'openai', label: 'OpenAI' },
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'zhipu', label: '智谱 GLM' },
-  { value: 'openai-compatible', label: 'OpenAI 兼容（Ollama / 自定义）' },
-];
-const visionProvider = ref<string>('');
-const visionModel = ref<string>('');
-
-async function loadVisionSettings() {
-  try {
-    const [p, m] = await Promise.all([
-      window.electronAPI?.config?.get?.('nova.vision.provider'),
-      window.electronAPI?.config?.get?.('nova.vision.model'),
-    ]);
-    visionProvider.value = typeof p?.data === 'string' ? p.data : '';
-    visionModel.value = typeof m?.data === 'string' ? m.data : '';
-  } catch {
-    // 读不到就用空（跟随当前文本模型），不阻塞设置页
-  }
-}
-
-async function saveVisionSettings() {
-  try {
-    await Promise.all([
-      window.electronAPI?.config?.set?.('nova.vision.provider', visionProvider.value),
-      window.electronAPI?.config?.set?.('nova.vision.model', visionModel.value.trim()),
-    ]);
-    ElMessage.success(t('models.visionSaved'));
-  } catch (e) {
-    ElMessage.error(t('models.visionSaveFail', { error: String(e) }));
-  }
-}
-
-// 模型管理相关
-const modelDialogVisible = ref(false);
-const modelTestDialogVisible = ref(false);
-const modelSubmitting = ref(false);
-const isEditingModel = ref(false);
-const editingModelId = ref('');
-const modelFormRef = ref();
-const modelTestResult = ref<{ success: boolean; latency?: number; error?: string } | null>(null);
-const togglingProviders = ref<Set<string>>(new Set());
-
-const modelFormData = reactive<ProviderFormData & { modelId: string }>({
-  name: '',
-  type: 'openai',
-  enabled: true,
-  baseUrl: '',
-  apiKey: '',
-  organization: '',
-  deploymentName: '',
-  apiVersion: '',
-  timeout: 60000,
-  maxRetries: 3,
-  modelId: ''
-});
-
-// 管理模型对话框相关
-const manageModelsDialogVisible = ref(false);
-const currentProvider = ref<ProviderConfig | null>(null);
-const editingModels = ref<any[]>([]);
-const newModelId = ref('');
-
-function isVolcEngineProvider(provider: ProviderConfig): boolean {
-  return provider.type === 'volc_ark' || Boolean(provider.baseUrl && provider.baseUrl.includes('coding/v3'));
-}
-
-function isVolcEngineForm(): boolean {
-  return modelFormData.type === 'volc_ark' || Boolean(modelFormData.baseUrl && modelFormData.baseUrl.includes('coding/v3'));
-}
-
-const modelFormRules = computed(() => ({
-  name: [{ required: true, message: t('models.pleaseEnterName'), trigger: 'blur' }],
-  type: [{ required: true, message: t('models.pleaseSelectType'), trigger: 'change' }],
-  baseUrl: [{ required: true, message: t('models.pleaseEnterApiUrl'), trigger: 'blur' }]
-}));
+// 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
+// provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑
+const {
+  modelDialogVisible,
+  modelTestDialogVisible,
+  modelSubmitting,
+  isEditingModel,
+  modelFormRef,
+  modelTestResult,
+  modelFormData,
+  manageModelsDialogVisible,
+  currentProvider,
+  editingModels,
+  newModelId,
+  modelFormRules,
+  isVolcEngineProvider,
+  isVolcEngineForm,
+  getProviderIcon,
+  getProviderTypeName,
+  handleTypeChange,
+  handleAddProvider,
+  handleEditProvider,
+  handleModelSubmit,
+  handleToggleProvider,
+  isTogglingProvider,
+  handleTestProvider,
+  handleFetchModels,
+  handleManageModels,
+  addModel,
+  removeModel,
+  ensureChatCapability,
+  saveModels,
+  handleDeleteProvider,
+} = useProviderManager({ t });
 
 const allProviderOptions = computed(() => {
   const templates = [...modelsStore.providerTemplates];
@@ -1365,634 +1413,98 @@ const allProviderOptions = computed(() => {
   return templates;
 });
 
-// MCP 配置相关
-const mcpServers = ref<any[]>([]);
-const mcpDialogVisible = ref(false);
-const editingServer = ref<any>(null);
+// 关于 / 自动更新 —— 状态与处理函数自 composable 拆出, 模板绑定名不变
+const {
+  appVersion,
+  updateStatus,
+  availableVersion,
+  updateError,
+  isChecking,
+  isDownloading,
+  loadAppVersion,
+  handleCheckUpdate,
+  handleDownloadUpdate,
+  handleInstallUpdate,
+  bindAutoUpdaterEvents,
+} = useAutoUpdater({ t });
 
-// 关于 / 自动更新
-const appVersion = ref('');
-type UpdateStatus = 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'downloaded' | 'error';
-const updateStatus = ref<UpdateStatus>('idle');
-const availableVersion = ref('');
-const updateError = ref('');
-const isChecking = ref(false);
-const isDownloading = ref(false);
+// 核心记忆簇(useCoreMemory):输入防抖保存/显式保存/清空全部记忆
+const {
+  handleCoreMemoryChange,
+  saveCoreMemory,
+  clearAllMemories,
+} = useCoreMemory({ t });
 
-const handleThemeChange = (themeKey: 'light' | 'dark' | 'system'): void => {
-  appStore.setTheme(themeKey);
-  ElMessage.success(t('settings.themeChanged'));
-};
+// 嵌入后端配置簇(useEmbeddingConfig):M3-A 真实向量后端的表单/检测/密钥清除/连通探针
+const {
+  embeddingForm,
+  embeddingRealVectors,
+  embeddingApiKeyConfigured,
+  localEmbeddingModels,
+  embeddingProbe,
+  loadEmbeddingConfig,
+  detectLocalEmbeddingModels,
+  saveEmbeddingConfig,
+  clearEmbeddingApiKey,
+  testEmbeddingBackend,
+  embeddingProbeTitle,
+  embeddingProbeDetail,
+} = useEmbeddingConfig({ t });
 
-async function loadShortcutConfig(): Promise<void> {
-  try {
-    if ((window as any).electronAPI?.shortcut) {
-      const result = await (window as any).electronAPI.shortcut.get();
-      if (result?.success && result?.data) {
-        shortcutConfig.value = {
-          toggle: result.data.toggle || 'Ctrl+Alt+P'
-        };
-      }
-    }
-  } catch (error) {
-    console.error('加载快捷键配置失败:', error);
-  }
-}
-
-// v4.4: ShortcutRecorder 改用 inline save,自动 watch
-watch(
-  () => shortcutConfig.value.toggle,
-  async (newVal, oldVal) => {
-    if (newVal && newVal !== oldVal) {
-      try {
-        await (window as any).electronAPI?.shortcut?.set('toggle', newVal);
-      } catch (e) {
-        console.error('快捷键自动保存失败:', e);
-      }
-    }
-  }
-);
-
-async function saveShortcutConfig(): Promise<void> {
-  try {
-    if ((window as any).electronAPI?.shortcut) {
-      const result = await (window as any).electronAPI.shortcut.set('toggle', shortcutConfig.value.toggle);
-      if (result?.success) {
-        ElMessage.success(t('settings.shortcutSaved'));
-      } else {
-        ElMessage.error(result?.error || t('settings.saveFailed'));
-      }
-    }
-  } catch (error) {
-    console.error('保存快捷键配置失败:', error);
-    ElMessage.error(t('settings.saveFailed'));
-  }
-}
-
-function resetShortcutConfig(): void {
-  shortcutConfig.value.toggle = 'Ctrl+Alt+P';
-  saveShortcutConfig();
-}
-
-let memorySaveTimer: any = null;
-function handleCoreMemoryChange(value: string): void {
-  if (memorySaveTimer) {
-    clearTimeout(memorySaveTimer);
-  }
-  memorySaveTimer = setTimeout(async () => {
-    await hermesMemoryStore.updateCoreMemory(value);
-  }, 500);
-}
-
-async function saveCoreMemory(): Promise<void> {
-  await hermesMemoryStore.updateCoreMemory(hermesMemoryStore.editingCoreMemory);
-  ElMessage.success(t('settings.coreMemorySaved'));
-}
-
-// ══════════ 【M3-A】嵌入后端配置 ══════════
-// 此前真后端(ollama/openai/zhipu)代码都在,但没有任何配置入口 →
-// provider 恒为 stub-deterministic → 召回用 SHA-256 伪向量 = 噪声。
-
-const embeddingForm = reactive({
-  provider: 'stub' as 'stub' | 'ollama' | 'openai' | 'zhipu',
-  baseUrl: '',
-  apiKey: '',
-  model: '',
-});
-const embeddingRealVectors = ref(false);
-const localEmbeddingModels = ref<string[]>([]);
-const embeddingProbe = ref<any>(null);
-
-async function loadEmbeddingConfig(): Promise<void> {
-  try {
-    const res = await (window as any).electronAPI?.hermes?.embedding?.get?.();
-    if (res?.success && res.data) {
-      const cfg = res.data.config || {};
-      embeddingForm.provider = (cfg.provider || 'stub') as any;
-      embeddingForm.baseUrl = cfg.baseUrl || '';
-      embeddingForm.apiKey = cfg.apiKey || '';
-      embeddingForm.model = cfg.model || '';
-      embeddingRealVectors.value = !!res.data.realVectors;
-    }
-  } catch (e) {
-    console.error('读取嵌入后端配置失败', e);
-  }
-}
-
-async function detectLocalEmbeddingModels(): Promise<void> {
-  try {
-    const res = await (window as any).electronAPI?.hermes?.embedding?.detect?.(embeddingForm.baseUrl || undefined);
-    if (res?.success && res.data) {
-      localEmbeddingModels.value = res.data.models || [];
-      if (localEmbeddingModels.value.length === 0) {
-        ElMessage.warning(res.data.available
-          ? t('settings.embeddingNoLocalModels')
-          : t('settings.embeddingOllamaDown'));
-      }
-    }
-  } catch (e) {
-    console.error('检测本地嵌入模型失败', e);
-  }
-}
-
-async function saveEmbeddingConfig(): Promise<void> {
-  try {
-    const cfg: any = { provider: embeddingForm.provider };
-    if (embeddingForm.provider !== 'stub') {
-      if (embeddingForm.baseUrl) cfg.baseUrl = embeddingForm.baseUrl;
-      if (embeddingForm.apiKey) cfg.apiKey = embeddingForm.apiKey;
-      if (embeddingForm.model) cfg.model = embeddingForm.model;
-    }
-    const res = await (window as any).electronAPI?.hermes?.embedding?.set?.(cfg);
-    if (res?.success) {
-      embeddingRealVectors.value = embeddingForm.provider !== 'stub';
-      ElMessage.success(t('settings.embeddingSaved'));
-    }
-  } catch (e) {
-    console.error('保存嵌入后端配置失败', e);
-  }
-}
-
-async function testEmbeddingBackend(): Promise<void> {
-  embeddingProbe.value = null;
-  try {
-    const res = await (window as any).electronAPI?.hermes?.embedding?.test?.({
-      provider: embeddingForm.provider,
-      baseUrl: embeddingForm.baseUrl || undefined,
-      apiKey: embeddingForm.apiKey || undefined,
-      modelName: embeddingForm.model || undefined,
-    });
-    if (res?.success) {
-      embeddingProbe.value = res.data;
-    } else {
-      embeddingProbe.value = { ok: false, error: res?.error };
-    }
-  } catch (e) {
-    embeddingProbe.value = { ok: false, error: String(e) };
-  }
-}
-
-const embeddingProbeTitle = computed(() => {
-  const p = embeddingProbe.value;
-  if (!p) return '';
-  if (!p.ok) return `${t('settings.embeddingTestFail')}${p.error ? ': ' + p.error : ''}`;
-  return t('settings.embeddingTestOk');
-});
-
-const embeddingProbeDetail = computed(() => {
-  const p = embeddingProbe.value;
-  if (!p || !p.ok) return '';
-  const parts: string[] = [];
-  if (p.dimension) parts.push(`${p.dimension} 维`);
-  if (p.latencyMs !== undefined) parts.push(`${p.latencyMs}ms`);
-  if (p.semanticCheck) {
-    parts.push(p.semanticCheck.meaningful
-      ? t('settings.embeddingSemanticOk')
-      : t('settings.embeddingSemanticBad'));
-    parts.push(`相近 ${p.semanticCheck.similar} / 无关 ${p.semanticCheck.unrelated}`);
-  }
-  return parts.join(' · ');
-});
-
-async function clearAllMemories(): Promise<void> {
-  try {
-    await ElMessageBox.confirm(t('dialog.confirmClearMemory'), t('dialog.clearMemoryTitle'), {
-      confirmButtonText: t('dialog.clearMemoryButton'),
-      cancelButtonText: t('dialog.cancelButton'),
-      type: t('dialog.warningType') as 'warning'
-    });
-    hermesMemoryStore.setCoreMemory('');
-    hermesMemoryStore.setExperienceMemory('');
-    hermesMemoryStore.setMemories([]);
-    hermesMemoryStore.editingCoreMemory = '';
-    await hermesMemoryStore.saveCoreMemory('');
-    ElMessage.success(t('settings.memoriesCleared'));
-  } catch {}
-}
-
-function getProviderIcon(type: string): string {
-  const icons: Record<string, string> = {
-    openai: 'MagicStick',
-    anthropic: 'Memo',
-    deepseek: 'Connection',
-    azure: 'Sunny',
-    ollama: 'Box',
-    openrouter: 'Connection',
-    volc_ark: 'Lightning',
-    custom: 'Setting'
-  };
-  return icons[type] || 'Box';
-}
-
-function getProviderTypeName(type: string): string {
-  const map: Record<string, string> = {
-    openai: t('models.typeOpenai'),
-    anthropic: t('models.typeAnthropic'),
-    deepseek: t('models.typeDeepseek'),
-    azure: t('models.typeAzure'),
-    ollama: t('models.typeOllama'),
-    openrouter: t('models.typeOpenrouter'),
-    volc_ark: t('models.typeVolcArk'),
-    custom: t('models.typeCustom')
-  };
-  return map[type] || type;
-}
-
-function handleTypeChange(type: string): void {
-  const selectedTemplate = modelsStore.providerTemplates.find(t => t.type === type);
-  if (selectedTemplate) {
-    modelFormData.name = selectedTemplate.defaultConfig.name || '';
-    modelFormData.baseUrl = selectedTemplate.defaultConfig.baseUrl || '';
-    modelFormData.timeout = selectedTemplate.defaultConfig.timeout || 60000;
-    modelFormData.maxRetries = selectedTemplate.defaultConfig.maxRetries || 3;
-  } else if (type === 'custom') {
-    modelFormData.name = '';
-    modelFormData.baseUrl = '';
-  } else {
-    const defaults = PROVIDER_DEFAULTS[type as keyof typeof PROVIDER_DEFAULTS];
-    if (defaults) {
-      modelFormData.baseUrl = defaults.baseUrl || '';
-      modelFormData.timeout = defaults.timeout || 60000;
-      modelFormData.maxRetries = defaults.maxRetries || 3;
-      if (defaults.name) {
-        modelFormData.name = modelFormData.name || defaults.name;
-      }
-    }
-  }
-}
-
-async function handleAddProvider(): Promise<void> {
-  isEditingModel.value = false;
-  editingModelId.value = '';
-
-  // 确保 providerTemplates 数据已加载
-  if (modelsStore.providerTemplates.length === 0) {
-    await modelsStore.fetchProviderTemplates();
-  }
-
-  Object.assign(modelFormData, {
-    name: '',
-    type: 'openai',
-    enabled: true,
-    baseUrl: 'https://api.openai.com/v1',
-    apiKey: '',
-    organization: '',
-    deploymentName: '',
-    apiVersion: '',
-    timeout: 60000,
-    maxRetries: 3,
-    modelId: ''
-  });
-  modelDialogVisible.value = true;
-}
-
-function handleEditProvider(provider: ProviderConfig): void {
-  isEditingModel.value = true;
-  editingModelId.value = provider.id;
-  Object.assign(modelFormData, {
-    name: provider.name,
-    type: provider.type,
-    enabled: provider.enabled,
-    baseUrl: provider.baseUrl || '',
-    apiKey: provider.apiKey || '',
-    organization: provider.organization || '',
-    deploymentName: provider.deploymentName || '',
-    apiVersion: provider.apiVersion || '',
-    timeout: provider.timeout || 60000,
-    maxRetries: provider.maxRetries || 3,
-    modelId: provider.models && provider.models.length > 0 ? provider.models[0].id : ''
-  });
-  modelDialogVisible.value = true;
-}
-
-async function handleModelSubmit(): Promise<void> {
-  if (!modelFormRef.value) return;
-
-  await modelFormRef.value.validate(async (valid: boolean) => {
-    if (!valid) return;
-
-    modelSubmitting.value = true;
-    try {
-      // 构建要提交的数据
-      const models = modelFormData.modelId ? [{
-        id: modelFormData.modelId,
-        name: modelFormData.modelId,
-        capabilities: ['chat']
-      }] : [];
-
-      const submitData = {
-        ...modelFormData,
-        models
-      };
-
-      // 深拷贝表单数据，避免 Vue 响应式对象无法被 Electron IPC 序列化
-      const clonedFormData = JSON.parse(JSON.stringify(submitData));
-
-      if (isEditingModel.value) {
-        const result = await modelsStore.updateProvider(editingModelId.value, clonedFormData);
-        if (result) {
-          ElMessage.success(t('models.providerSaved'));
-          modelDialogVisible.value = false;
-        }
-      } else {
-        const result = await modelsStore.addProvider(clonedFormData);
-        if (result) {
-          ElMessage.success(t('models.providerAdded'));
-          modelDialogVisible.value = false;
-        }
-      }
-    } finally {
-      modelSubmitting.value = false;
-    }
-  });
-}
-
-async function handleToggleProvider(id: string, enabled: boolean): Promise<void> {
-  togglingProviders.value.add(id);
-  try {
-    await modelsStore.toggleProvider(id, enabled);
-    ElMessage.success(enabled ? t('models.enabled') : t('models.disabled'));
-  } finally {
-    togglingProviders.value.delete(id);
-  }
-}
-
-function isTogglingProvider(id: string): boolean {
-  return togglingProviders.value.has(id);
-}
-
-async function handleTestProvider(id: string): Promise<void> {
-  const result = await modelsStore.testProvider(id);
-  modelTestResult.value = result;
-  modelTestDialogVisible.value = true;
-}
-
-async function handleFetchModels(id: string): Promise<void> {
-  const result = await modelsStore.fetchModels(id);
-  if (result.success) {
-    if (result.models.length > 0) {
-      ElMessage.success(t('models.modelsFound', { count: result.models.length }));
-    } else if (result.error) {
-      ElMessage.warning(result.error);
-    }
-  } else if (result.error) {
-    ElMessage.error(t('models.fetchFailed', { error: result.error }));
-  }
-}
-
-function handleManageModels(provider: ProviderConfig): void {
-  currentProvider.value = provider;
-  editingModels.value = JSON.parse(JSON.stringify(provider.models));
-  newModelId.value = '';
-  manageModelsDialogVisible.value = true;
-}
-
-function addModel(): void {
-  if (!newModelId.value.trim()) return;
-
-  editingModels.value.push({
-    id: newModelId.value.trim(),
-    name: newModelId.value.trim(),
-    capabilities: ['chat']
-  });
-
-  newModelId.value = '';
-}
-
-function removeModel(index: number): void {
-  editingModels.value.splice(index, 1);
-}
-
-async function saveModels(): Promise<void> {
-  if (!currentProvider.value) return;
-
-  try {
-    await modelsStore.updateProvider(currentProvider.value.id, {
-      ...currentProvider.value,
-      models: editingModels.value
-    });
-    ElMessage.success(t('models.providerSaved'));
-    manageModelsDialogVisible.value = false;
-  } catch (error) {
-    ElMessage.error(t('settings.saveFailed'));
-  }
-}
-
-async function handleDeleteProvider(id: string, name: string): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      t('models.deleteConfirmText', { name }),
-      t('models.deleteConfirmTitle'),
-      {
-        confirmButtonText: t('dialog.deleteButton'),
-        cancelButtonText: t('dialog.cancelButton'),
-        type: t('dialog.warningType') as 'warning'
-      }
-    );
-
-    const success = await modelsStore.deleteProvider(id);
-    if (success) {
-      ElMessage.success(t('models.providerDeleted'));
-    }
-  } catch {}
-}
-
-async function loadMcpServers(): Promise<void> {
-  try {
-    const result = await (window as any).electronAPI?.mcp?.list();
-    if (result?.success && result?.data) {
-      mcpServers.value = result.data;
-    }
-  } catch (error) {
-    console.error('加载 MCP Server 失败:', error);
-  }
-}
-
-// ============ 关于 / 自动更新 ============
-
-async function loadAppVersion(): Promise<void> {
-  try {
-    const result = await (window as any).electronAPI?.autoUpdater?.getVersion?.();
-    if (result?.success && typeof result.data === 'string') {
-      appVersion.value = result.data;
-    } else {
-      const v = await (window as any).electronAPI?.app?.getVersion?.();
-      if (v?.success && typeof v.data === 'string') {
-        appVersion.value = v.data;
-      }
-    }
-  } catch (e) {
-    console.error('加载版本号失败:', e);
-  }
-}
-
-async function handleCheckUpdate(): Promise<void> {
-  const api = (window as any).electronAPI?.autoUpdater;
-  if (!api?.check) {
-    ElMessage.warning(t('about.notSupported'));
-    return;
-  }
-  isChecking.value = true;
-  updateError.value = '';
-  updateStatus.value = 'checking';
-  try {
-    const result = await api.check();
-    if (!result?.success) {
-      updateStatus.value = 'error';
-      updateError.value = result?.error || t('about.checkFailed');
-      ElMessage.error(updateError.value);
-    } else {
-      const version = result?.data?.version;
-      if (version && version !== appVersion.value) {
-        availableVersion.value = version;
-        updateStatus.value = 'available';
-        ElMessage.success(t('about.newVersionFound', { version }));
-      } else {
-        updateStatus.value = 'up-to-date';
-        ElMessage.success(t('about.alreadyLatest'));
-      }
-    }
-  } catch (e: any) {
-    updateStatus.value = 'error';
-    updateError.value = String(e?.message || e);
-    ElMessage.error(updateError.value);
-  } finally {
-    isChecking.value = false;
-  }
-}
-
-async function handleDownloadUpdate(): Promise<void> {
-  const api = (window as any).electronAPI?.autoUpdater;
-  if (!api?.download) {
-    ElMessage.warning(t('about.notSupported'));
-    return;
-  }
-  isDownloading.value = true;
-  updateStatus.value = 'downloading';
-  try {
-    const result = await api.download();
-    if (result?.success) {
-      ElMessage.success(t('about.downloadStarted'));
-    } else {
-      updateStatus.value = 'available';
-      ElMessage.error(result?.error || t('about.downloadFailed'));
-    }
-  } catch (e: any) {
-    updateStatus.value = 'error';
-    updateError.value = String(e?.message || e);
-    ElMessage.error(updateError.value);
-  } finally {
-    isDownloading.value = false;
-  }
-}
-
-async function handleInstallUpdate(): Promise<void> {
-  const api = (window as any).electronAPI?.autoUpdater;
-  if (!api?.install) {
-    ElMessage.warning(t('about.notSupported'));
-    return;
-  }
-  try {
-    await api.install();
-  } catch (e: any) {
-    ElMessage.error(String(e?.message || e));
-  }
-}
-
-function bindAutoUpdaterEvents(): void {
-  const api = (window as any).electronAPI?.autoUpdater;
-  if (!api) return;
-  api.onUpdateAvailable?.((data: { version: string }) => {
-    availableVersion.value = data.version;
-    if (data.version !== appVersion.value) {
-      updateStatus.value = 'available';
-    }
-  });
-  api.onUpdateDownloaded?.((data: { version: string }) => {
-    availableVersion.value = data.version;
-    updateStatus.value = 'downloaded';
-    ElMessage.success(t('about.downloadedHint', { version: data.version }));
-  });
-  api.onError?.((data: { message: string }) => {
-    if (updateStatus.value === 'checking' || updateStatus.value === 'downloading') {
-      updateStatus.value = 'error';
-      updateError.value = data.message;
-    }
-  });
-}
-
-function openAddDialog(): void {
-  editingServer.value = null;
-  mcpDialogVisible.value = true;
-}
-
-function openEditDialog(server: any): void {
-  editingServer.value = { ...server };
-  mcpDialogVisible.value = true;
-}
-
-async function handleSaveMcp(data: any): Promise<void> {
-  try {
-    let result;
-    if (data.isEdit) {
-      result = await (window as any).electronAPI?.mcp?.update(data);
-    } else {
-      result = await (window as any).electronAPI?.mcp?.add(data);
-    }
-
-    if (result?.success) {
-      ElMessage.success(data.isEdit ? '更新成功' : '添加成功');
-      mcpDialogVisible.value = false;
-      loadMcpServers();
-    } else {
-      ElMessage.error(result?.error || '保存失败');
-    }
-  } catch (error) {
-    console.error('保存 MCP Server 失败:', error);
-    ElMessage.error('保存失败');
-  }
-}
-
-async function handleDeleteServer(name: string): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      `确定要删除 MCP Server "${name}" 吗？`,
-      '删除确认',
-      {
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }
-    );
-
-    const result = await (window as any).electronAPI?.mcp?.remove(name);
-    if (result?.success) {
-      ElMessage.success('删除成功');
-      loadMcpServers();
-    }
-  } catch {}
-}
-
-async function handleTestServer(name: string): Promise<void> {
-  try {
-    const result = await (window as any).electronAPI?.mcp?.test(name);
-    if (result?.success) {
-      ElMessage.success('连接测试成功');
-    } else {
-      ElMessage.error('连接测试失败: ' + (result?.error || '未知错误'));
-    }
-  } catch (error) {
-    console.error('测试 MCP Server 连接失败:', error);
-    ElMessage.error('连接测试失败');
-  }
-}
+// MCP server 管理簇(useMcpServers):列表加载 / 新增-编辑对话框 / 保存 / 删除确认门 / 连接测试 /
+// 运行态映射(inc-172) / 运行时控制(inc-174)
+const {
+  mcpServers,
+  mcpStatusByName,
+  mcpDialogVisible,
+  editingServer,
+  mcpControlPending,
+  loadMcpServers,
+  openAddDialog,
+  openEditDialog,
+  handleSaveMcp,
+  handleDeleteServer,
+  handleTestServer,
+  handleStartServer,
+  handleStopServer,
+  handleStartAllEnabled,
+  handleStopAll,
+  mcpToolsDialogVisible,
+  inspectedServerName,
+  inspectedTools,
+  inspectedPrompts,
+  inspectedResources,
+  mcpToolsLoading,
+  handleInspectServer,
+  inspectResourceDetail,
+  handleViewResource,
+  closeResourceDetail,
+  inspectPromptDetail,
+  handleRenderPrompt,
+  handleGeneratePrompt,
+  closePromptDetail,
+} = useMcpServers();
+// 设置导航簇(useSettingsNavigation):activeTab/侧栏 navTabs/配置中心内嵌面板映射/
+// 路由同步与焦点切换 —— 模板绑定名不变;mcpServers 经参数注入同一实例
+const {
+  activeTab,
+  navTabs,
+  embeddedConfigPath,
+  embeddedConfigComponent,
+  selectConfig,
+  focusSiblingTab,
+} = useSettingsNavigation({ t, mcpServers, initialConfigPath: props.initialConfigPath });
 
 onMounted(async () => {
   loadShortcutConfig();
+  void loadWindowMode();
+  void loadAutostart();
+  void loadGatewayToken();
   hermesMemoryStore.fetchMemories();
   loadEmbeddingConfig();
   void loadApprovalConfig();
   void loadNetworkAttribution();
+  void loadWebFetchNetworkPolicy();
   await Promise.all([
     modelsStore.fetchProviders(),
     modelsStore.fetchProviderTemplates()
@@ -2005,822 +1517,4 @@ onMounted(async () => {
 });
 </script>
 
-<style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
-
-.settings-page {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  background: var(--bg-secondary);
-  color: var(--fg-primary);
-  box-sizing: border-box;
-  overflow: hidden;
-}
-
-.page-header {
-  flex-shrink: 0;
-}
-
-.page-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  color: var(--fg-primary);
-  margin: 0;
-  letter-spacing: -0.01em;
-}
-
-/* v4.4 重做: 2 列 grid layout (180px 左侧 nav + 1fr 内容), Linear 风格 */
-.settings-layout {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 180px 1fr;
-  gap: var(--space-4);
-  overflow: hidden;
-}
-
-.settings-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 0;
-  align-self: start;
-  position: sticky;
-  top: 0;
-
-  &__btn {
-    appearance: none;
-    background: transparent;
-    border: 0;
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--font-size-callout);
-    color: var(--fg-secondary);
-    cursor: pointer;
-    text-align: left;
-    font-family: inherit;
-    transition: background var(--duration-fast) var(--ease-standard),
-                color var(--duration-fast) var(--ease-standard);
-    width: 100%;
-
-    &:hover {
-      background: var(--bg-elevated);
-      color: var(--fg-primary);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--accent-base);
-      outline-offset: 2px;
-    }
-
-    &.is-active {
-      background: var(--accent-soft);
-      color: var(--accent-base);
-      font-weight: var(--font-weight-medium);
-    }
-  }
-
-  &__icon {
-    font-size: 14px;
-    line-height: 1;
-    width: 16px;
-    text-align: center;
-  }
-
-  &__label { flex: 1; }
-
-  &__count {
-    font-size: var(--font-size-caption-1);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-base);
-    color: var(--fg-tertiary);
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    line-height: 16px;
-    min-width: 18px;
-    text-align: center;
-  }
-
-  &__btn.is-active &__count {
-    background: var(--accent-base);
-    color: white;
-    border-color: transparent;
-  }
-}
-
-.settings-panels {
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 var(--space-2) var(--space-3) 0;
-}
-
-.settings-panel {
-  outline: none;
-}
-
-.tab-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  max-width: 640px;
-}
-
-/* v4.4 重做: 头部 h2 + desc 描述区 */
-.settings-h {
-  margin-bottom: var(--space-3);
-
-  h2 {
-    font-size: 16px;
-    font-weight: var(--font-weight-semibold);
-    letter-spacing: -0.01em;
-    color: var(--fg-primary);
-    margin: 0 0 4px;
-  }
-
-  &__desc {
-    font-size: 12px;
-    color: var(--fg-tertiary);
-  }
-}
-
-/* v4.4 重做: setting-row 列表 (label/desc 左, control 右) */
-.settings-section {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-base);
-  border-radius: var(--radius-md);
-  padding: 0 var(--space-4);
-}
-
-.setting-row--column {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-3);
-
-  .setting-row-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-4);
-  }
-
-  .workspace-dirs-pick {
-    flex: none;
-    padding: 6px 14px;
-    font-size: var(--font-size-caption-1);
-    color: var(--fg-primary);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-base);
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .workspace-dirs-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
-  /* 网络归因：能力边界说明。故意做得比普通 desc 更显眼 ——
-     这块最容易被误解成"网络管控"，说明文字必须压过标题。 */
-  .network-attr-note {
-    margin-top: var(--space-2);
-    padding: 10px 12px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-base);
-    border-left: 2px solid var(--accent, #7c8db5);
-    border-radius: var(--radius-md);
-  }
-
-  .network-attr-note__title {
-    font-size: var(--font-size-caption-1);
-    font-weight: 500;
-    color: var(--fg-secondary);
-    margin-bottom: 6px;
-  }
-
-  .network-attr-note__list {
-    margin: 0;
-    padding-left: 16px;
-    font-size: var(--font-size-caption-1);
-    color: var(--fg-tertiary);
-    line-height: 1.7;
-
-    code {
-      font-family: var(--font-mono, monospace);
-      font-size: 0.92em;
-    }
-
-    strong {
-      font-weight: 500;
-      color: var(--fg-secondary);
-    }
-  }
-
-  .network-attr-note__status,
-  .network-attr-note__pending {
-    margin-top: 8px;
-    font-size: var(--font-size-caption-2, 11px);
-    color: var(--fg-tertiary);
-  }
-
-  .network-attr-note__pending {
-    color: var(--warning-fg, #854F0B);
-  }
-
-  .workspace-dirs-empty {
-    font-size: var(--font-size-caption-1);
-    color: var(--fg-tertiary);
-
-    code {
-      font-family: var(--font-mono, monospace);
-      font-size: 0.92em;
-      word-break: break-all;
-    }
-  }
-
-  .workspace-dir-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding: 6px 10px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-base);
-    border-radius: var(--radius-md);
-  }
-
-  .workspace-dir-path {
-    font-family: var(--font-mono, monospace);
-    font-size: var(--font-size-caption-1);
-    color: var(--fg-secondary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-
-  .workspace-dir-remove {
-    flex: none;
-    padding: 2px 8px;
-    font-size: var(--font-size-caption-2, 11px);
-    color: var(--fg-tertiary);
-    background: transparent;
-    border: 1px solid var(--border-base);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-
-    &:hover {
-      color: var(--fg-primary);
-      border-color: var(--border-strong, var(--border-base));
-    }
-  }
-
-  .workspace-dirs-saved {
-    font-size: var(--font-size-caption-1);
-    color: var(--fg-tertiary);
-  }
-
-  .workspace-dirs-error {
-    font-size: var(--font-size-caption-1);
-    color: var(--danger, #c25d5d);
-  }
-}
-
-.setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--border-subtle);
-
-  &:last-child { border-bottom: 0; }
-
-  .setting-label {
-    font-size: var(--font-size-callout);
-    font-weight: var(--font-weight-medium);
-    color: var(--fg-primary);
-  }
-
-  .setting-desc {
-    font-size: var(--font-size-caption-1);
-    color: var(--fg-tertiary);
-    margin-top: 2px;
-  }
-}
-
-/* v4.4 重做: 自定义 toggle 36×20 */
-.toggle {
-  width: 36px;
-  height: 20px;
-  background: var(--border-strong, var(--border-base));
-  border-radius: 999px;
-  position: relative;
-  cursor: pointer;
-  transition: background var(--duration-base) var(--ease-standard);
-  border: 0;
-  padding: 0;
-  flex-shrink: 0;
-
-  &::after {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: 2px;
-    width: 16px;
-    height: 16px;
-    background: white;
-    border-radius: 50%;
-    transition: left var(--duration-base) var(--ease-emphasized);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
-  }
-
-  &.on { background: var(--accent-base); }
-
-  &.on::after { left: 18px; }
-
-  &:focus-visible {
-    outline: 2px solid var(--accent-base);
-    outline-offset: 2px;
-  }
-}
-
-/* v4.4 重做: 自定义 radio 按钮组 */
-.radio-group {
-  display: flex;
-  gap: var(--space-2);
-  flex-shrink: 0;
-}
-
-.radio {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-base);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-callout);
-  background: var(--bg-elevated);
-  color: var(--fg-secondary);
-  cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
-  font-family: inherit;
-
-  &:hover {
-    border-color: var(--fg-secondary);
-    color: var(--fg-primary);
-  }
-
-  &.active {
-    background: var(--accent-soft);
-    color: var(--accent-base);
-    border-color: var(--accent-base);
-    font-weight: var(--font-weight-medium);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--accent-base);
-    outline-offset: 2px;
-  }
-}
-
-/* v4.4 重做: 自定义 select-input */
-.select-input {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-base);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--fg-primary);
-  font-size: var(--font-size-callout);
-  min-width: 200px;
-  cursor: pointer;
-  font-family: inherit;
-  transition: all var(--duration-fast) var(--ease-standard);
-
-  &:hover { border-color: var(--fg-secondary); }
-
-  &:focus-visible {
-    outline: 2px solid var(--accent-base);
-    outline-offset: 0;
-    border-color: var(--accent-base);
-  }
-}
-
-/* v4.4 重做: 通用 secondary 按钮 */
-.btn-secondary {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-base);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--fg-primary);
-  font-size: var(--font-size-callout);
-  cursor: pointer;
-  font-family: inherit;
-  transition: all var(--duration-fast) var(--ease-standard);
-  flex-shrink: 0;
-
-  &:hover {
-    border-color: var(--accent-base);
-    color: var(--accent-base);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--accent-base);
-    outline-offset: 2px;
-  }
-}
-
-.settings-card {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-base);
-  border-radius: var(--radius-md);
-  color: var(--fg-primary);
-  transition: border-color var(--duration-fast) var(--ease-standard);
-
-  &:hover { border-color: var(--border-strong); }
-
-  :deep(.el-card__header) {
-    border-bottom: 1px solid var(--border-subtle);
-    padding: var(--space-3) var(--space-4);
-  }
-
-  :deep(.el-card__body) {
-    padding: var(--space-3) var(--space-4);
-  }
-}
-
-.settings-card :deep(.el-form-item__label) {
-  color: var(--fg-primary);
-  font-size: var(--font-size-callout);
-  font-weight: var(--font-weight-medium);
-}
-
-.settings-card :deep(.el-input__wrapper) {
-  background: var(--bg-elevated);
-  color: var(--fg-primary);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 0 0 1px var(--border-base) inset;
-}
-
-.settings-card :deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px var(--border-strong) inset;
-}
-
-.settings-card :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 2px var(--accent-base) inset;
-}
-
-.form-tip {
-  font-size: var(--font-size-caption-1);
-  color: var(--fg-tertiary);
-  margin-left: var(--space-2);
-}
-
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--space-md);
-}
-
-.vision-config {
-  border: 0.5px solid var(--color-border-tertiary, var(--border-color));
-  border-radius: var(--border-radius-md, 8px);
-  padding: var(--space-md);
-  margin-bottom: var(--space-lg);
-  background: var(--color-background-secondary, transparent);
-}
-.vision-config__head {
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: var(--text-primary);
-  margin-bottom: var(--space-xs);
-}
-.vision-config__desc {
-  font-size: var(--font-size-small, 12px);
-  color: var(--text-secondary);
-  line-height: 1.6;
-  margin-bottom: var(--space-sm);
-}
-.vision-config__row {
-  display: flex;
-  gap: var(--space-sm);
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.provider-count, .mcp-count {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-}
-
-.provider-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: var(--content-padding);
-}
-
-.provider-card {
-  transition: all var(--duration-base) var(--ease-standard);
-
-  &.disabled {
-    opacity: 0.7;
-  }
-}
-
-.provider-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.provider-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-}
-
-.provider-icon {
-  font-size: var(--space-xl);
-}
-
-.provider-title {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.provider-name {
-  font-size: var(--font-size-title-2);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.provider-type {
-  font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
-}
-
-.provider-body {
-  padding: var(--space-sm) 0;
-}
-
-.connection-status {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-sm);
-}
-
-.model-count {
-  font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
-}
-
-.models-list {
-  max-height: 300px;
-}
-
-.models-scrollbar {
-  max-height: 300px;
-}
-
-.model-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--space-sm) var(--space-sm);
-  background: var(--border-color);
-  border-radius: var(--radius-sm);
-
-  &.default {
-    border: 1px solid var(--el-color-primary-light-5);
-    background: var(--el-color-primary-light-9);
-  }
-}
-
-.model-name {
-  font-size: var(--font-size-callout);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-
-.model-capabilities {
-  display: flex;
-  gap: var(--space-xs);
-}
-
-.no-models {
-  font-size: var(--font-size-callout);
-  color: var(--text-secondary);
-  text-align: center;
-  padding: var(--space-lg);
-}
-
-.provider-actions {
-  display: flex;
-  gap: var(--space-sm);
-  justify-content: flex-end;
-}
-
-.model-list {
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.model-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--space-sm) var(--space-sm);
-  margin-bottom: var(--space-sm);
-  background: var(--el-fill-color-light);
-  border-radius: var(--radius-sm);
-}
-
-.model-name {
-  font-size: var(--font-size-body);
-}
-
-.add-model {
-  display: flex;
-  align-items: center;
-}
-
-.mcp-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: var(--content-padding);
-}
-
-.version-text {
-  font-family: monospace;
-  font-size: var(--font-size-body);
-  color: var(--text-primary);
-}
-
-.error-text {
-  color: var(--el-color-danger);
-  font-size: var(--font-size-caption-1);
-  word-break: break-all;
-}
-
-.backup-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: 12px 0;
-}
-
-.backup-note {
-  font-size: var(--font-size-caption-1);
-  color: var(--text-tertiary, var(--fg-tertiary, #909399));
-  line-height: 1.6;
-}
-
-.backup-empty {
-  padding: 20px;
-  border: 1px dashed var(--border-base, #e4e7ed);
-  border-radius: 10px;
-  color: var(--text-tertiary, var(--fg-tertiary, #909399));
-  font-size: var(--font-size-body);
-  text-align: center;
-}
-
-.backup-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.backup-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-base, #e4e7ed);
-  border-radius: 10px;
-  background: var(--bg-secondary, transparent);
-}
-
-.backup-meta {
-  flex: 1;
-  min-width: 0;
-}
-
-.backup-name {
-  font-size: var(--font-size-body);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.backup-sub {
-  margin-top: 2px;
-  font-size: var(--font-size-caption-1);
-  color: var(--text-tertiary, var(--fg-tertiary, #909399));
-}
-
-.backup-warn {
-  color: var(--el-color-danger);
-}
-
-.backup-row-actions {
-  flex: none;
-  display: flex;
-  gap: 4px;
-}
-
-/* ===== v4.7 配置容器：设置页里集中所有配置类页面入口 ===== */
-.settings-config-nav {
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-
-  &__title {
-    padding: 0 var(--space-3) 2px;
-    font-size: 11px;
-    font-weight: var(--font-weight-semibold);
-    letter-spacing: 0.04em;
-    color: var(--fg-tertiary);
-  }
-
-  &__desc {
-    padding: 0 var(--space-3) var(--space-2);
-    font-size: 11px;
-    line-height: 1.45;
-    color: var(--fg-tertiary);
-  }
-}
-
-.settings-link {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 6px var(--space-3);
-  border-radius: var(--radius-md);
-  text-decoration: none;
-  color: var(--fg-secondary);
-  transition: background var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
-
-  &:hover {
-    background: var(--bg-elevated);
-    color: var(--fg-primary);
-  }
-
-  /* v4.9：内嵌切换激活态 —— 与上方 navTabs 选中视觉一致 */
-  &.is-active {
-    background: var(--bg-elevated);
-    color: var(--fg-primary);
-  }
-  &.is-active &__icon {
-    color: var(--accent-base);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--accent-base);
-    outline-offset: 2px;
-  }
-
-  &__icon {
-    flex-shrink: 0;
-    font-size: 14px;
-    line-height: 1;
-    width: 16px;
-    text-align: center;
-    color: var(--fg-tertiary);
-  }
-
-  &__body {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-
-  &__title {
-    font-size: var(--font-size-callout);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  &__desc {
-    font-size: 11px;
-    color: var(--fg-tertiary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-</style>
+<style lang="scss" scoped src="./Settings.scss"></style>

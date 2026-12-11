@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "benchmarkId": "learning-long-cycle-v1",
+  "description": "学习闭环长周期验收(P0-4)固定任务集:D1 真向量检索用改写查询召回(词面基线对照);D2 失败分类与接受度信号注入;D3 为配对自改进 harness(已接线,live 门控);D4 为跨模型执行 harness(已接线,live 门控)。判定规则见 electron/learning/LongCycleAcceptance.ts。2026-12-08 任务集扩展:新增采购比价/差旅预订/档案保管/公文模板四域(D1 语料 12→16、改写查询 8→12、D3/D4 配对任务 6→10);判定规则与阈值不变。",
+  "vectorRecall": {
+    "embeddingContract": "EmbeddingService 配置 provider=ollama、model=bge-m3(本机真实嵌入模型);stub-deterministic 伪向量不满足本维度口径。",
+    "corpus": [
+      { "id": "M-REIMB-DEADLINE", "topic": "报销截止", "content": "差旅报销必须在次月前五个工作日内完成发票提交，逾期报销需部门负责人特批。" },
+      { "id": "M-REIMB-EXPRESS", "topic": "报销单据", "content": "报销单据的快递寄出后，需在系统里补录物流单号以便财务核对。" },
+      { "id": "M-MEETING", "topic": "会议纪要", "content": "项目例会纪要需在会后二十四小时内归档至团队知识库，并同步给未参会成员。" },
+      { "id": "M-VACATION", "topic": "年假申请", "content": "年假申请需提前十四个自然日在办公系统提交，经直属主管批准后方可休假。" },
+      { "id": "M-PASSWORD", "topic": "口令策略", "content": "内网账号口令至少每九十天更换一次，且不得与近三次使用过的口令重复。" },
+      { "id": "M-BACKUP", "topic": "代码备份", "content": "核心代码仓库每日凌晨两点自动做增量快照，快照保留三十天可随时回滚。" },
+      { "id": "M-VISITOR", "topic": "访客登记", "content": "外部人员来访须提前一个工作日在门禁系统登记，由前台制发临时通行证。" },
+      { "id": "M-REPORT", "topic": "数据周报", "content": "数据周报须在每周五下午五点前提交，模板与口径由数据组统一维护。" },
+      { "id": "M-SEAL", "topic": "合同用印", "content": "合同用印前须经法务预审，盖章当日由行政人员现场陪同并用印登记。" },
+      { "id": "M-OFFICE-TEMP", "topic": "办公环境", "content": "会议室温度与照明问题统一报行政处理，空调故障走后勤维修工单。" },
+      { "id": "M-ONBOARD", "topic": "新员工入职", "content": "新员工报到当天由信息技术部配发办公电脑并开通企业邮箱，门禁卡到行政前台领取。" },
+      { "id": "M-CANTEEN", "topic": "员工餐厅", "content": "员工餐厅每周三与周五开放特色面食窗口，用餐意见收集在后勤联络群。" },
+      { "id": "M-PROCURE", "topic": "采购比价", "content": "采购订单单笔金额在五万元以上须执行三家供应商比价，五万元以下可直接向入围供应商采购。" },
+      { "id": "M-TRAVEL-BOOK", "topic": "差旅预订", "content": "差旅火车票与机票须提前三个工作日通过公司指定差旅平台预订，紧急情况经部门负责人批准后方可当日订票。" },
+      { "id": "M-ARCHIVE", "topic": "档案保管", "content": "合同正本及随附验收单据由档案室归档保管，保管期限为合同终止后十年。" },
+      { "id": "M-DOC-FORMAT", "topic": "公文模板", "content": "对外公文须统一使用公司最新版公文模板，旧版模板自新版发布当日起停止使用。" }
+    ],
+    "queries": [
+      { "id": "Q-REIMB", "text": "上个月出差花掉的钱，最晚什么时候要报完？", "targetId": "M-REIMB-DEADLINE" },
+      { "id": "Q-MEETING", "text": "每星期固定的碰头会开完，记录要隔多久才能放进资料库？", "targetId": "M-MEETING" },
+      { "id": "Q-VACATION", "text": "想请半个月的假，流程上最早要在几天前开始走？", "targetId": "M-VACATION" },
+      { "id": "Q-PASSWORD", "text": "登录公司的密码多久要换一回，能不能跟之前几次用一样的？", "targetId": "M-PASSWORD" },
+      { "id": "Q-BACKUP", "text": "程序库半夜的自动存档，往前最多能找回多久以内的版本？", "targetId": "M-BACKUP" },
+      { "id": "Q-VISITOR", "text": "有外面的人要来公司拜访，办手续和领卡要赶在什么时候？", "targetId": "M-VISITOR" },
+      { "id": "Q-REPORT", "text": "同步业务数字的材料，一周里哪天几点之前要交上去？", "targetId": "M-REPORT" },
+      { "id": "Q-SEAL", "text": "给合同盖红章之前要先让哪个部门把关，现场要有人盯着吗？", "targetId": "M-SEAL" },
+      { "id": "Q-PROCURE", "text": "部门想买一批八万的设备，按规矩要比几家价？", "targetId": "M-PROCURE" },
+      { "id": "Q-TRAVEL", "text": "下周要出差办事，交通票据最晚提前多久订比较稳妥？", "targetId": "M-TRAVEL-BOOK" },
+      { "id": "Q-ARCHIVE", "text": "想查一份早就办完的合作的纸质文件，还能在库房找到吗？能存多久？", "targetId": "M-ARCHIVE" },
+      { "id": "Q-DOC", "text": "给客户发正式函件，版式该用哪一版的格式？", "targetId": "M-DOC-FORMAT" }
+    ],
+    "lexicalBaseline": "HermesMemory.retrieveRelevantMemories(词面 2-gram + 重要性 + 时间衰减,生产文本层兜底路)",
+    "thresholds": { "k": 3, "recallAtK": 0.8, "lexicalGap": 0.3 }
+  },
+  "failureFeedback": {
+    "cases": [
+      { "id": "FC-PERM", "raw": "Error: EACCES: permission denied, open 'C:\\Users\\dev\\secret.txt'", "expectedType": "permission_denied" },
+      { "id": "FC-TIMEOUT", "raw": "request timed out after 30000ms (ETIMEDOUT)", "expectedType": "timeout" },
+      { "id": "FC-NOTFOUND", "raw": "ENOENT: no such file or directory, open 'report.docx'", "expectedType": "not_found" },
+      { "id": "FC-CANCEL", "raw": "操作已取消：用户取消", "expectedType": "user_cancelled" },
+      { "id": "FC-RATE", "raw": "HTTP 429: Too Many Requests, quota exceeded", "expectedType": "rate_limited" },
+      { "id": "FC-PARSE", "raw": "SyntaxError: Unexpected token } in JSON at position 42", "expectedType": "parse_error" }
+    ],
+    "signals": [
+      { "id": "SIG-REGEN", "verdict": "rejected", "reason": "用户点击了「重新生成」" },
+      { "id": "SIG-CORRECT", "verdict": "rejected", "reason": "下一条消息含纠正词「不对」" },
+      { "id": "SIG-ACCEPT", "verdict": "accepted", "reason": "下一条消息含认可词「好了」" },
+      { "id": "SIG-UNKNOWN", "verdict": "unknown", "reason": "用户未给出明确信号" }
+    ],
+    "consumptionContract": "消费 v1 口径:失败信号经生产原语进入学习证据链(SelfLearner 轨迹观察账本 + SkillEffectivenessTracker 效果统计)即视为已消费;提议/修订级行为变化由 D3 技能自改进配对证据覆盖。验证实现:tests/unit/learning-long-cycle.test.ts 的 verifyConsumptionThroughPrimitives。",
+    "thresholds": { "minClassificationRate": 1, "minSignalRecordedRate": 1 }
+  },
+  "skillImprovement": {
+    "wired": true,
+    "skillId": "nw-long-cycle-fixture-skill",
+    "contract": "配对自改进 harness v1:技能基线版(方向性提醒、缺精确时限)跑配对任务集 → SkillEvolver.revise 按基线失败任务追加操作步骤、note 引用失败任务 id → 重跑同一任务集产出 pairs;验证实现:tests/unit/learning-long-cycle.test.ts 的 D3 live 段(NW_LIVE_OLLAMA=1,单模型、确定性评分)。",
+    "pairedTasks": [
+      { "id": "SI-REIMB", "question": "出差报销最晚要在什么时间内提交发票?", "fact": "差旅报销必须在次月前五个工作日内完成发票提交,逾期需部门负责人特批。", "requiredMarkers": ["次月前五个工作日内"] },
+      { "id": "SI-MEETING", "question": "项目例会开完后,纪要要在多久之内归档?", "fact": "项目例会纪要需在会后二十四小时内归档至团队知识库,并同步给未参会成员。", "requiredMarkers": ["会后二十四小时内"] },
+      { "id": "SI-VACATION", "question": "申请年假最早要提前几天在系统里提交?", "fact": "年假申请需提前十四个自然日在办公系统提交,经直属主管批准后方可休假。", "requiredMarkers": ["提前十四个自然日"] },
+      { "id": "SI-PASSWORD", "question": "内网账号口令多久换一次?能和之前用过的重复吗?", "fact": "内网账号口令至少每九十天更换一次,且不得与近三次使用过的口令重复。", "requiredMarkers": ["每九十天更换一次", "近三次使用过的口令"] },
+      { "id": "SI-BACKUP", "question": "核心代码仓库的自动快照几点做?能保留多久?", "fact": "核心代码仓库每日凌晨两点自动做增量快照,快照保留三十天可随时回滚。", "requiredMarkers": ["每日凌晨两点", "保留三十天"] },
+      { "id": "SI-VISITOR", "question": "有外部人员来访,登记要赶在什么时候办?", "fact": "外部人员来访须提前一个工作日在门禁系统登记,由前台制发临时通行证。", "requiredMarkers": ["提前一个工作日"] },
+      { "id": "SI-PROCURE", "question": "部门要采购一批设备,金额比较大的话需要走什么比价流程?", "fact": "采购订单单笔金额在五万元以上须执行三家供应商比价,五万元以下可直接向入围供应商采购。", "requiredMarkers": ["五万元以上", "三家供应商比价"] },
+      { "id": "SI-TRAVEL", "question": "我要出差了,交通票据要在出发前多久订好?", "fact": "差旅火车票与机票须提前三个工作日通过公司指定差旅平台预订,紧急情况经部门负责人批准后方可当日订票。", "requiredMarkers": ["提前三个工作日", "指定差旅平台"] },
+      { "id": "SI-ARCHIVE", "question": "一份合同结束以后,它的纸质原件还要保存多长时间?", "fact": "合同正本及随附验收单据由档案室归档保管,保管期限为合同终止后十年。", "requiredMarkers": ["合同终止后十年"] },
+      { "id": "SI-DOC", "question": "要给客户发一份正式函件,手上的旧格式文件还能用吗?", "fact": "对外公文须统一使用公司最新版公文模板,旧版模板自新版发布当日起停止使用。", "requiredMarkers": ["最新版公文模板", "自新版发布当日起停止使用"] }
+    ],
+    "note": "D3 配对证据由 live harness 采集;常开段不跑模型,本维度无配对证据时如实输出 insufficient_evidence。",
+    "thresholds": { "minPairedTasks": 6, "minPostPassRate": 0.8, "requireNoteCitation": true }
+  },
+  "crossModel": {
+    "wired": true,
+    "models": ["qwen3.5:9b", "qwen3.8:latest"],
+    "contract": "跨模型执行 harness v1:同一修订技能产物(D3 配对 harness 采集)在多模型上执行同一配对任务集,比较通过率差;验证实现:tests/unit/learning-long-cycle.test.ts 的 D4 live 段(NW_LIVE_OLLAMA=1,确定性评分)。",
+    "note": "D4 证据由 live harness 采集;常开段不跑模型,本维度无多模型证据时如实输出 insufficient_evidence。修订产物由 D3 基线失败驱动并跨模型复用,固定任务集(2026-12-08 扩展至 10 项、含四个新任务域),结论不外推到一般学习能力。",
+    "thresholds": { "minModels": 2, "maxRateDelta": 0.15 }
+  }
+}

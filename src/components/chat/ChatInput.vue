@@ -82,11 +82,52 @@
         style="display: none"
         @change="onPickFiles"
       />
+      <button
+        class="routing-pill"
+        :class="{ 'is-on': modelRouter.isAutoMode }"
+        :title="routingTitle"
+        :aria-label="routingTitle"
+        :aria-pressed="modelRouter.isAutoMode"
+        data-testid="auto-model-toggle"
+        @click="modelRouter.toggleAutoMode()"
+      >
+        <el-icon><MagicStick /></el-icon>
+        {{ modelRouter.isAutoMode ? '自动' : '手动' }}
+      </button>
+      <!-- 【inc-87】探索/利用 v1：opt-in 探索开关，只在自动路由模式显示；预算与轮换如实标注 -->
+      <button
+        v-if="modelRouter.isAutoMode"
+        class="routing-pill"
+        :class="{ 'is-on': modelRouter.explorationEnabled }"
+        :title="explorationTitle"
+        :aria-label="explorationTitle"
+        :aria-pressed="modelRouter.explorationEnabled"
+        data-testid="exploration-toggle"
+        @click="modelRouter.toggleExploration()"
+      >
+        <el-icon><Compass /></el-icon>
+        探索
+      </button>
+      <!-- 【inc-89】证据加权 v1：opt-in 开关，只在自动路由模式显示；降位门槛与 fail-open 语义如实标注 -->
+      <button
+        v-if="modelRouter.isAutoMode"
+        class="routing-pill"
+        :class="{ 'is-on': modelRouter.evidenceWeightingEnabled }"
+        :title="evidenceTitle"
+        :aria-label="evidenceTitle"
+        :aria-pressed="modelRouter.evidenceWeightingEnabled"
+        data-testid="evidence-weighting-toggle"
+        @click="modelRouter.toggleEvidenceWeighting()"
+      >
+        <el-icon><DataLine /></el-icon>
+        证据
+      </button>
       <el-select
         class="provider-pill"
         size="small"
         v-model="currentProviderId"
         placeholder="供应商"
+        :disabled="modelRouter.isAutoMode"
         @change="emit('provider-change', currentProviderId)"
       >
         <!-- 【报错修复】无模型的 provider 不再整体禁用 — 之前用户点菜单看到的全是
@@ -104,7 +145,7 @@
         size="small"
         :model-value="combinedModelKey"
         placeholder="选择模型"
-        :disabled="!canSelectModel"
+        :disabled="modelRouter.isAutoMode || !canSelectModel"
         @change="onModelPillChange"
       >
         <el-option
@@ -124,59 +165,72 @@
         </el-option-group>
       </el-select>
 
-      <div class="toolbar-spacer"></div>
+      <div class="toolbar-right">
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <span
+          v-if="budgetPillVisible"
+          class="budget-pill"
+          :class="'is-' + costBudget.status.level"
+          :title="budgetPillTitle"
+          :aria-label="budgetPillTitle"
+          data-testid="budget-pill"
+        >
+          {{ budgetPillText }}
+        </span>
 
-      <!-- 【v4.9】上下文用量仪表：让用户随时知道模型窗口还剩多少。
-           放在记忆开关之前（左侧是"我给它什么能力"，右侧是"它还装得下多少"） -->
-      <ContextMeter
-        :used="orb.contextTokens"
-        :limit="orb.contextLimit"
-        :source="orb.usageSource"
-        :prompt-tokens="orb.exactPromptTokens"
-        :completion-tokens="orb.exactCompletionTokens"
-        :model="orb.usageModel"
-        @reset="orb.resetContext()"
-      />
 
-      <!-- 记忆开关: 状态常驻可见(DeepSeek harness 的"记忆开"同款位置), 点一下切换 -->
-      <button
-        class="memory-pill"
-        :class="{ 'is-on': hermes.memoryEnabled }"
-        :title="hermes.memoryEnabled ? '记忆已启用 — 点击关闭' : '记忆未启用 — 点击开启'"
-        @click="hermes.toggleMemoryEnabled()"
-      >
-        <span class="pill-dot" aria-hidden="true"></span>
-        记忆
-      </button>
+        <!-- 【v4.9】上下文用量仪表：让用户随时知道模型窗口还剩多少。
+             放在记忆开关之前（左侧是"我给它什么能力"，右侧是"它还装得下多少"） -->
+        <ContextMeter
+          :used="orb.contextTokens"
+          :limit="orb.contextLimit"
+          :source="orb.usageSource"
+          :prompt-tokens="orb.exactPromptTokens"
+          :completion-tokens="orb.exactCompletionTokens"
+          :model="orb.usageModel"
+          @reset="orb.resetContext()"
+        />
 
-      <!-- 【M1-E】执行模式常驻可见 —— 用户必须随时知道给 agent 多大权限 -->
-      <ExecutionModeSwitch class="mode-switch-slot" />
-      <el-button
-        v-if="isGenerating"
-        type="danger"
-        class="send-btn"
-        circle
-        @click="emit('stop-generation')"
-      >
-        <el-icon><VideoPause /></el-icon>
-      </el-button>
-      <el-button
-        v-else
-        type="primary"
-        class="send-btn"
-        circle
-        :disabled="!inputMessageLocal.trim() && attachedFiles.length === 0"
-        @click="handleSendClick"
-      >
-        <el-icon><Promotion /></el-icon>
-      </el-button>
+        <!-- 记忆开关: 状态常驻可见(DeepSeek harness 的"记忆开"同款位置), 点一下切换 -->
+        <button
+          class="memory-pill"
+          :class="{ 'is-on': hermes.memoryEnabled }"
+          :title="hermes.memoryEnabled ? '记忆已启用 — 点击关闭' : '记忆未启用 — 点击开启'"
+          @click="hermes.toggleMemoryEnabled()"
+        >
+          <span class="pill-dot" aria-hidden="true"></span>
+          记忆
+        </button>
+
+        <!-- 【M1-E】执行模式常驻可见 —— 用户必须随时知道给 agent 多大权限 -->
+        <ExecutionModeSwitch class="mode-switch-slot" />
+        <el-button
+          v-if="isGenerating"
+          type="danger"
+          class="send-btn"
+          circle
+          @click="emit('stop-generation')"
+        >
+          <el-icon><VideoPause /></el-icon>
+        </el-button>
+        <el-button
+          v-else
+          type="primary"
+          class="send-btn"
+          circle
+          :disabled="!inputMessageLocal.trim() && attachedFiles.length === 0"
+          @click="handleSendClick"
+        >
+          <el-icon><Promotion /></el-icon>
+        </el-button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue';
-import { Promotion, VideoPause, Close, Plus, Search } from '@element-plus/icons-vue';
+import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Compass, DataLine } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
 import FilePreview from './FilePreview.vue';
@@ -184,6 +238,8 @@ import ExecutionModeSwitch from './ExecutionModeSwitch.vue';
 import ContextMeter from './ContextMeter.vue';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useOrbStore } from '@/stores/orb';
+import { useModelRouterStore } from '@/stores/modelRouter';
+import { useCostBudgetStore, formatUsd } from '@/stores/costBudget';
 import type { ChatMessage } from '@/stores/chat';
 import type { ProviderConfig, ModelInfo } from '@/stores/models';
 
@@ -296,7 +352,51 @@ function handleSendClick(): void {
 /* ===== 附件点击入口 ===== */
 const hermes = useHermesMemoryStore();
 const orb = useOrbStore();
+const modelRouter = useModelRouterStore();
+const costBudget = useCostBudgetStore();
 const fileInput = ref<HTMLInputElement | null>(null);
+
+const routingTitle = computed(() => {
+  if (!modelRouter.isAutoMode) {
+    return '当前为手动模型选择；点击启用按任务类型自动路由';
+  }
+  return modelRouter.lastDecision?.explanation
+    ?? '自动路由已启用：图片要求视觉能力，代码优先工具能力，复杂任务优先上下文，简单任务优先成本，并避开近期失败端点';
+});
+
+/* ===== 【inc-87】探索/利用 v1：探索开关 tooltip（预算、已用与不探索边界如实说明） ===== */
+const explorationTitle = computed(() => {
+  if (modelRouter.explorationEnabled) {
+    return `探索模式已开启：偶尔（每天最多 ${modelRouter.explorationDailyBudget} 次）尝试次优候选，为路由积累真实证据，结果回流路由反馈。今日已用 ${modelRouter.explorationUsedToday}/${modelRouter.explorationDailyBudget}。点击关闭。`;
+  }
+  return `探索模式已关闭（默认）：自动路由始终选择当前最优候选。开启后偶尔（每天最多 ${modelRouter.explorationDailyBudget} 次）尝试次优候选以积累真实证据；故障转移与全部候选冷却时不探索。`;
+});
+
+/* ===== 【inc-89】证据加权 v1：开关 tooltip（降位门槛、无证据不罚与 fail-open 语义如实说明） ===== */
+const evidenceTitle = computed(() => {
+  const minSamples = modelRouter.evidenceDemoteMinSamples;
+  const ratePercent = Math.round(modelRouter.evidenceDemoteSuccessRate * 100);
+  if (modelRouter.evidenceWeightingEnabled) {
+    return `证据加权已开启：参考账本近 14 天终态 run 证据——样本 >= ${minSamples} 且成功率 < ${ratePercent}% 的 provider 本次降位到候选池尾部（绝不剔除）；无证据的 provider 原样保留；证据不可用时路由照常。点击关闭。`;
+  }
+  return `证据加权已关闭（默认）：自动路由仅按规则选择。开启后参考账本近 14 天终态 run 证据，把样本 >= ${minSamples} 且成功率 < ${ratePercent}% 的 provider 本次降位到候选池尾部（绝不剔除）；无证据不罚，证据不可用时照常路由（fail-open）。`;
+});
+
+/* ===== 成本预算 v1：状态常驻 pill（只提醒不阻断；上限在设置「成本预算」调整） ===== */
+const budgetPillVisible = computed(() => costBudget.status.level !== 'disabled');
+const budgetPillText = computed(() => {
+  const s = costBudget.status;
+  return `今日 ${formatUsd(s.todayCostUsd)}/${formatUsd(s.dailyLimitUsd ?? 0)}`;
+});
+const budgetPillTitle = computed(() => {
+  const s = costBudget.status;
+  const used = formatUsd(s.todayCostUsd);
+  const limit = formatUsd(s.dailyLimitUsd ?? 0);
+  const remaining = formatUsd(s.remainingUsd ?? 0);
+  if (s.level === 'exceeded') return `今日已用 ${used}，已到达日预算 ${limit}。预算守卫只提醒，不会自动停止；可在设置「成本预算」中调整上限。`;
+  if (s.level === 'warning') return `今日已用 ${used}，接近日预算 ${limit}（剩余 ${remaining}）。预算守卫只提醒，不会自动停止。`;
+  return `今日已用 ${used}，日预算 ${limit}（剩余 ${remaining}）。`;
+});
 
 function onPickFiles(evt: Event): void {
   const input = evt.target as HTMLInputElement;
@@ -349,25 +449,49 @@ function onModelPillChange(v: string | null | undefined): void {
   }
 }
 
-/* 工具栏: 左 = 模型选择器, 右 = 执行模式 + 圆形发送键 */
+/* 工具栏: 左 = 能力组(附件/搜索/语音/路由/供应商/模型), 右 = 运行态组。
+   右组整体包进 .toolbar-right: 容器变窄时整组沉到下一行右侧,
+   发送键不再被 nowrap 溢出推出卡片外(inc-205)。 */
 .input-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  row-gap: var(--space-2);
+  flex-wrap: wrap;
   margin-top: var(--space-1, 4px);
 }
 
-.toolbar-spacer {
-  flex: 1;
+/* 运行态组(发丝线/上下文仪表/记忆/执行模式/发送): margin-left auto 贴右缘,
+   换行后仍右对齐 — 视觉上是一个完整的右簇, 而不是散落的 pill */
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* 工具栏语义分组线: 左侧是能力组, 右侧是运行态组; 16px 发丝线居中显形,
+   让一排 pill 有分组层次而非平铺 */
+.toolbar-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border-base);
+  margin: 0 2px 0 6px;
+  flex-shrink: 0;
+}
+
+/* 供应商/模型 pill: 弹性宽度 — 宽裕时长到上限(150/200), 窄时收到下限靠内部省略,
+   不再用固定宽把工具栏顶成水平溢出(inc-205) */
+.provider-pill {
+  flex: 1 1 120px;
+  min-width: 96px;
+  max-width: 150px;
 }
 
 .model-pill {
-  width: 200px;
-}
-
-/* 供应商 pill: 比 model pill 窄一档, 二者同排紧凑并列 */
-.provider-pill {
-  width: 150px;
+  flex: 1 1 140px;
+  min-width: 120px;
+  max-width: 200px;
 }
 
 /* 【P0 迭代】pill 统一 chip 语言: 五颗 pill(供应商/模型/记忆/执行模式)同底(透明)/
@@ -427,8 +551,9 @@ function onModelPillChange(v: string | null | undefined): void {
   &:hover { opacity: 0.85; }
 }
 
-/* 记忆开关 pill: 状态常驻可见 — 点=启用, 灰=关闭 (chip 语言: 同上注释) */
-.memory-pill {
+/* 记忆 / 路由开关 pill: 状态常驻可见 — 点=启用, 灰=关闭 */
+.memory-pill,
+.routing-pill {
   appearance: none;
   font-family: inherit;
   font-size: 12px;
@@ -467,6 +592,39 @@ function onModelPillChange(v: string | null | undefined): void {
 
   &:hover {
     border-color: var(--accent-base);
+  }
+}
+
+.routing-pill .el-icon {
+  margin-right: 0;
+}
+
+/* 预算 pill：状态常驻可见 — 接近=琥珀, 到达=红; 不可点(上限在设置「成本预算」调整) */
+.budget-pill {
+  appearance: none;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  background: transparent;
+  border: 1px solid var(--border-base);
+  color: var(--fg-tertiary);
+  flex-shrink: 0;
+  white-space: nowrap;
+  cursor: default;
+
+  &.is-warning {
+    color: var(--el-color-warning);
+    border-color: var(--el-color-warning-light-5);
+  }
+
+  &.is-exceeded {
+    color: var(--el-color-danger);
+    border-color: var(--el-color-danger-light-5);
   }
 }
 

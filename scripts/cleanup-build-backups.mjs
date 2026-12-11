@@ -47,8 +47,6 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** 只处理这三个产物目录的备份 */
-const TARGETS = ['dist', 'dist-electron', 'release']
 /** 名字必须严格是 `<target>.bak-<纯数字>` */
 const BACKUP_RE = /^(dist|dist-electron|release)\.bak-\d+$/
 
@@ -148,7 +146,7 @@ const BATCH_SIZE = 40
  *
  * 返回 { removed, failed, batchCount, errors }
  */
-export function removeTreeBatched(dir, opts = {}) {
+export function removeTreeBatched(dir, _opts = {}) {
   const files = listFilesRecursive(dir)
 
   if (files.length === 0) {
@@ -246,7 +244,7 @@ export function cleanupBackups(backups, keep, dry) {
 
   let removed = 0
   let blocked = 0
-  for (const [target, list] of perTarget) {
+  for (const [, list] of perTarget) {
     const toRemove = list.slice(keep)
     for (const b of toRemove) {
       if (dry) {

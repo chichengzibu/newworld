@@ -1,6 +1,6 @@
 /**
  * New World - 日志管理器
- * 
+ *
  * 职责：
  * 1. 统一日志输出（控制台+文件）
  * 2. 日志级别管理
@@ -80,11 +80,11 @@ export class LogManager {
         const msg = options.message;
         const time = msg.date;
         const pad = (n: number, len = 2) => String(n).padStart(len, '0');
-        
-        const formatted = `[${pad(time.getHours())}:${pad(time.getMinutes())}:${pad(time.getSeconds())}] [${msg.level}] ${msg.data.map((a: any) => 
+
+        const formatted = `[${pad(time.getHours())}:${pad(time.getMinutes())}:${pad(time.getSeconds())}] [${msg.level}] ${msg.data.map((a: any) =>
           typeof a === 'object' ? JSON.stringify(a) : String(a)
         ).join(' ')}`;
-        
+
         process.stdout.write(formatted + '\n');
       };
     }

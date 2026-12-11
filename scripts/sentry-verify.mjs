@@ -13,7 +13,6 @@
  *   node scripts/sentry-verify.mjs                         # 仅离线 import 检查
  *   SENTRY_DSN=https://xxx@xxx.ingest.sentry.io/yyy node scripts/sentry-verify.mjs
  */
-import { pathToFileURL } from 'node:url';
 
 const pkgs = {
   'main (主进程, app 入口)': '@sentry/electron/main',
@@ -22,7 +21,6 @@ const pkgs = {
 };
 
 console.log('=== [1/2] Sentry 三端包 import 检查 ===');
-let importAllOk = true;
 for (const [label, spec] of Object.entries(pkgs)) {
   try {
     await import(spec);

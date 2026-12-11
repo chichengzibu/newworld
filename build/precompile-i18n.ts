@@ -63,7 +63,7 @@ export function precompileI18nPlugin() {
           writeFileSync(resolve(outDir, `${locale}.ast.json`), JSON.stringify(ast));
         } catch (e) {
           // 预编译失败不阻塞构建 —— index.ts 会回退字符串消息(dev/测试无 CSP)
-           
+
           console.warn(`[precompile-i18n] ${locale} 预编译失败, 回退字符串: ${(e as Error).message}`);
         }
       }

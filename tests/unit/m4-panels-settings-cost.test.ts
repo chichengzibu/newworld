@@ -37,6 +37,8 @@ function installApi() {
     hermes: {
       getMemories: vi.fn().mockResolvedValue({ success: true, data: { coreMemory: '', experienceMemory: '', memories: [] } }),
       saveCoreMemory: vi.fn().mockResolvedValue({ success: true }),
+      listEdits: vi.fn().mockResolvedValue({ success: true, data: [] }),
+      rollbackEdit: vi.fn().mockResolvedValue({ success: true }),
       embedding: {
         get: vi.fn().mockResolvedValue({
           success: true,
@@ -153,9 +155,10 @@ describe('M4 设置页嵌入后端卡片', () => {
 
   it('「测试连接」后显示语义自检结论', async () => {
     const w = await mountView(Settings)
-    const btn = w.findAll('button').find((b: any) => b.text().includes('测试连接'))
-    expect(btn).toBeTruthy()
-    await btn!.trigger('click')
+    // inc-40 起邮箱面板也有「测试连接」按钮，必须按 testid 精确定位嵌入卡片
+    const btn = w.find('[data-testid="embedding-test"]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
     await flushPromises()
     expect(api.hermes.embedding.test).toHaveBeenCalled()
   })

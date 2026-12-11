@@ -1,6 +1,6 @@
 /**
  * New World - 模型配置管理器
- * 
+ *
  * 职责：
  * 1. 模型配置的持久化存储
  * 2. 提供配置的读取、写入接口
@@ -73,7 +73,7 @@ export class ModelConfig {
 
   private initDefaultProviders(): void {
     this.providers.clear();
-    
+
     const openaiProvider: ProviderConfig = {
       id: 'provider_openai_default',
       name: 'OpenAI',

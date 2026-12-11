@@ -19,7 +19,7 @@ vi.mock('electron', () => {
   const xor = (buf: Uint8Array) => new Uint8Array(buf.map((b, i) => b ^ KEY ^ i))
   const safeStorage = {
     isEncryptionAvailable: () => true,
-    encryptString: (plain: string) => xor(Buffer.from(plain, 'utf-8')) as Buffer,
+    encryptString: (plain: string) => Buffer.from(xor(Buffer.from(plain, 'utf-8'))),
     decryptString: (buf: Uint8Array) => Buffer.from(xor(buf)).toString('utf-8'),
   }
   return {
@@ -28,6 +28,10 @@ vi.mock('electron', () => {
       getVersion: vi.fn(() => '4.3.0'),
       getPlatform: vi.fn(() => 'linux'),
       getAppPath: vi.fn(() => '/tmp/newworld-test-app'),
+      // inc-169: app 域开机自启 handler 测试面(isPackaged 为可变属性,测试自改并在 beforeEach 复位)
+      isPackaged: false,
+      getLoginItemSettings: vi.fn(() => ({ openAtLogin: false })),
+      setLoginItemSettings: vi.fn(),
     },
     safeStorage,
     ipcMain: {
@@ -42,7 +46,7 @@ vi.mock('electron', () => {
     BrowserWindow: Object.assign(vi.fn(), {
       getAllWindows: vi.fn(() => [] as unknown[]),
     }),
-    dialog: { showMessageBox: vi.fn() },
+    dialog: { showMessageBox: vi.fn(), showSaveDialog: vi.fn() },
     shell: { openPath: vi.fn(async () => ''), showItemInFolder: vi.fn() },
     contextBridge: { exposeInMainWorld: vi.fn() },
     ipcRenderer: { invoke: vi.fn(), on: vi.fn() },

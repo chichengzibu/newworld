@@ -1,6 +1,6 @@
 /**
  * New World - 文件解析工具
- * 
+ *
  * 职责：
  * 1. 读取本地文件内容
  * 2. 解析不同格式文件（图片、Excel、Word、PDF等）
@@ -89,7 +89,7 @@ export class FileParser {
   public async parseFile(filePath: string): Promise<ParseResult> {
     try {
       const normalizedPath = this.normalizePath(filePath);
-      
+
       if (!fs.existsSync(normalizedPath)) {
         return {
           success: false,
@@ -182,16 +182,21 @@ export class FileParser {
   /**
    * 从剪贴板读取图片
    */
-  public readImageFromClipboard(): { success: boolean; base64?: string; error?: string } {
+  public async readImageFromClipboard(): Promise<{ success: boolean; base64?: string; error?: string }> {
     try {
-      const image = clipboard.readImage();
-      if (image.isEmpty()) {
+      const items = await clipboard.read();
+      const imageItem = items.find(item => item.types.some(type => type.startsWith('image/')))
+      if (!imageItem) {
         return { success: false, error: '剪贴板中没有图片' };
       }
 
-      const buffer = image.toPNG();
-      const base64 = buffer.toString('base64');
-      
+      const imageType = imageItem.types.find(type => type.startsWith('image/'))!
+      const image = await imageItem.getType(imageType)
+      if (!(image instanceof Blob)) {
+        return { success: false, error: '剪贴板图片格式不可用' };
+      }
+      const base64 = Buffer.from(await image.arrayBuffer()).toString('base64');
+
       this.log.info('[FileParser] 从剪贴板读取图片成功');
       return { success: true, base64 };
 
@@ -207,7 +212,7 @@ export class FileParser {
   public getFileInfo(filePath: string): { success: boolean; info?: FileInfo; error?: string } {
     try {
       const normalizedPath = this.normalizePath(filePath);
-      
+
       if (!fs.existsSync(normalizedPath)) {
         return { success: false, error: '文件不存在' };
       }
@@ -258,17 +263,17 @@ export class FileParser {
    */
   private normalizePath(p: string): string {
     if (!p) return p;
-    
+
     if (p.startsWith('~')) {
       p = p.replace('~', process.env.HOME || process.env.USERPROFILE || '');
     }
-    
+
     p = p.replace(/\\/g, '/');
-    
+
     if (!path.isAbsolute(p)) {
       p = path.resolve(process.cwd(), p);
     }
-    
+
     return p;
   }
 

@@ -1,6 +1,6 @@
 /**
  * New World - 聊天状态管理 (Pinia Store)
- * 
+ *
  * 核心功能：
  * 1. 会话管理（创建、删除、归档、置顶）
  * 2. 消息发送（乐观更新 + 实时同步）
@@ -12,7 +12,12 @@ import { ref, computed, watch } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 import { classifyAcceptance } from '@/utils/acceptanceSignal';
 import { useBrowserStore } from '@/stores/browser';
-import type { ProducedArtifact } from '@/types/electron-api';
+import { useModelRouterStore, isModelRoutingFailure } from '@/stores/modelRouter';
+import type { RoutingAttachment, RoutingExclusion } from '@/utils/modelRouting';
+import type { ProducedArtifact, RecoverableRun, ConversationSearchHit } from '@/types/electron-api';
+
+/** 故障转移最大重试次数（不含首次尝试）：端点失败后最多换 2 次模型重试。 */
+const MAX_FAILOVER_RETRIES = 2;
 
 // ========== 类型定义 ==========
 
@@ -55,18 +60,32 @@ export interface TaskExecutionPlan {
   riskLevel: 'low' | 'medium' | 'high';
 }
 
+export interface PendingToolConfirmation {
+  requestId: string
+  conversationId: string
+  runId: string
+  toolName: string
+  prompt: string
+  createdAt: number
+  timeoutMs: number
+}
+
 /**
  * 【M1-C】agent 工具调用轨迹条目 —— 渲染层据此展示"agent 在干什么"。
  * 这是把 agent 从黑盒变成可观测对象的关键数据结构。
  */
 export interface AgentTraceEntry {
-  type: 'tool_call' | 'tool_result'
+  type: 'tool_call' | 'tool_progress' | 'tool_result'
   runId: string
   name: string
+  toolCallId?: string
   args?: Record<string, unknown>
   ok?: boolean
   durationMs?: number
   error?: string
+  progress?: number
+  total?: number
+  message?: string
 }
 
 /**
@@ -144,39 +163,18 @@ const electronAPI = window.electronAPI as any;
 
 // ========== 适配函数 ==========
 
-/**
- * 将前端 TaskExecutionPlan 适配为 TaskExecutor 所需的 Task 结构
- */
-function planToTask(plan: TaskExecutionPlan, conversationId: string, messageId: string): Task {
-  return {
-    id: plan.planId,
-    conversationId,
-    messageId,
-    instruction: plan.instruction,
-    steps: plan.steps.map((s, idx) => ({
-      id: `${plan.planId}-step-${idx}`,
-      order: s.order ?? idx,
-      type: (s as any).type ?? 'result',
-      description: s.description,
-      params: (s.params as Record<string, any>) ?? {},
-      status: s.status === 'success' ? 'success' : s.status === 'failed' ? 'failed' : 'pending',
-    })),
-    status: 'pending',
-    createdAt: Date.now(),
-  };
-}
-
 // ========== Store 定义 ==========
 
 export const useChatStore = defineStore('chat', () => {
   // ========== 状态 ==========
   const conversations = ref<Conversation[]>([]);
   const currentConversationId = ref<string | null>(null);
-  
+  const recoverableRuns = ref<RecoverableRun[]>([]);
+
   // 全局模型选择：记录最后使用的模型，用于新建会话时继承
   const lastProviderId = ref<string | null>(null);
   const lastModelId = ref<string | null>(null);
-  
+
   // 从 localStorage 加载
   function loadLastModelFromStorage(): void {
     try {
@@ -188,7 +186,7 @@ export const useChatStore = defineStore('chat', () => {
       // 忽略 localStorage 错误
     }
   }
-  
+
   // 监听 lastProviderId 变化并持久化
   watch(lastProviderId, (newVal) => {
     try {
@@ -201,7 +199,7 @@ export const useChatStore = defineStore('chat', () => {
       // 忽略 localStorage 错误
     }
   });
-  
+
   // 监听 lastModelId 变化并持久化
   watch(lastModelId, (newVal) => {
     try {
@@ -214,7 +212,7 @@ export const useChatStore = defineStore('chat', () => {
       // 忽略 localStorage 错误
     }
   });
-  
+
   const settings = ref<ChatSettings>({
     temperature: 0.7,
     maxTokens: 4096,
@@ -234,6 +232,8 @@ export const useChatStore = defineStore('chat', () => {
   const currentTaskResult = ref<TaskExecutionResult | null>(null);
   const showTaskConfirmDialog = ref(false);
   const pendingTaskPlan = ref<TaskExecutionPlan | null>(null);
+  const showToolConfirmDialog = ref(false);
+  const pendingToolConfirmation = ref<PendingToolConfirmation | null>(null);
 
   /**
    * 【M1-C】agent 工具调用轨迹 —— 让用户看到 agent 在干什么。
@@ -253,13 +253,24 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ========== 计算属性 ==========
-  
+
   /**
    * 当前会话
    */
   const currentConversation = computed(() =>
     conversations.value.find(c => c.id === currentConversationId.value)
   );
+
+  const currentRecoverableRun = computed(() =>
+    recoverableRuns.value
+      .filter(run => run.conversationId === currentConversationId.value)
+      .slice(-1)[0] ?? null
+  );
+
+  watch(currentConversationId, (id) => {
+    if (id) void fetchRecoverableRuns(id);
+    else recoverableRuns.value = [];
+  });
 
   /**
    * 当前会话的 Provider ID（便捷访问）
@@ -293,17 +304,12 @@ export const useChatStore = defineStore('chat', () => {
     conversations.value.filter(c => c.status === 'archived')
   );
 
-  const searchResults = computed(() => {
-    if (!searchKeyword.value.trim()) return [];
-    const keyword = searchKeyword.value.toLowerCase();
-    return conversations.value.filter(c => {
-      const titleMatch = c.title.toLowerCase().includes(keyword);
-      const messageMatch = c.messages.some(m => 
-        m.content.toLowerCase().includes(keyword)
-      );
-      return titleMatch || messageMatch;
-    });
-  });
+  // 会话搜索：关键词防抖后走 main 侧全文检索。排序、摘要与限量在
+  // ConversationSearch 收敛，渲染层不再自己扫描全量消息（两套口径只留一套）。
+  const searchHits = ref<ConversationSearchHit[]>([]);
+  const searching = ref(false);
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let searchSeq = 0;
 
   // ========== 会话管理 ==========
 
@@ -332,6 +338,39 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  async function fetchRecoverableRuns(conversationId = currentConversationId.value): Promise<void> {
+    if (!conversationId) {
+      recoverableRuns.value = [];
+      return;
+    }
+    try {
+      const result = await electronAPI?.chat?.listRecoverableRuns?.(conversationId);
+      recoverableRuns.value = result?.success && Array.isArray(result.data) ? result.data : [];
+    } catch (err) {
+      console.warn('[ChatStore] 获取可恢复任务失败:', err);
+      recoverableRuns.value = [];
+    }
+  }
+
+  async function abandonRecoverableRun(runId = currentRecoverableRun.value?.runId): Promise<boolean> {
+    const conversationId = currentConversationId.value;
+    if (!conversationId || !runId) return false;
+
+    try {
+      const result = await electronAPI?.chat?.abandonRecoverableRun?.(conversationId, runId);
+      if (!result?.success || !result.data) {
+        ElMessage.error(result?.error || '放弃恢复失败');
+        return false;
+      }
+      await fetchRecoverableRuns(conversationId);
+      return true;
+    } catch (err: any) {
+      console.error('[ChatStore] 放弃恢复失败:', err);
+      ElMessage.error(err?.message || '放弃恢复失败');
+      return false;
+    }
+  }
+
   /**
    * 获取单个会话
    */
@@ -356,7 +395,7 @@ export const useChatStore = defineStore('chat', () => {
 
   /**
    * 创建新会话
-   * 
+   *
    * 核心逻辑：
    * - 如果没有指定模型，自动继承上一个会话的模型配置
    * - 这样用户不需要每次都重新选择模型
@@ -378,13 +417,13 @@ export const useChatStore = defineStore('chat', () => {
       const result = await electronAPI?.chat?.createConversation(finalData);
       if (result?.success && result.data) {
         const conv = result.data;
-        
+
         // 添加到本地列表
         conversations.value.unshift(conv);
-        
+
         // 选中新会话
         currentConversationId.value = conv.id;
-        
+
         // 更新全局模型选择（如果会话没有指定模型但全局有，则同步过去）
         if (!conv.providerId && lastProviderId.value) {
           await updateConversation(conv.id, { providerId: lastProviderId.value });
@@ -392,7 +431,7 @@ export const useChatStore = defineStore('chat', () => {
         if (!conv.modelId && lastModelId.value) {
           await updateConversation(conv.id, { modelId: lastModelId.value });
         }
-        
+
         console.log('[ChatStore] 创建会话:', conv.id, '模型:', conv.providerId, conv.modelId);
         return conv;
       } else if (result?.error) {
@@ -567,7 +606,7 @@ export const useChatStore = defineStore('chat', () => {
     userMsg.content = newContent;
     userMsg.timestamp = Date.now();
     userMsg.status = 'sending';
-    
+
     if (msgIndex + 1 < conv.messages.length) {
       const aiMsgIndex = msgIndex + 1;
       if (conv.messages[aiMsgIndex].role === 'assistant') {
@@ -576,7 +615,10 @@ export const useChatStore = defineStore('chat', () => {
     }
 
     sending.value = true;
-    
+    const effectiveProviderId = userMsg.providerId || lastProviderId.value;
+    const effectiveModelId = userMsg.modelId || lastModelId.value;
+    const attemptStartedAt = Date.now();
+
     const assistantMsgId = `msg_${Date.now()}_assistant`;
     const assistantMessage: ChatMessage = {
       id: assistantMsgId,
@@ -590,18 +632,22 @@ export const useChatStore = defineStore('chat', () => {
     addMessageLocally(conv.id, assistantMessage);
 
     try {
-      const effectiveProviderId = userMsg.providerId || lastProviderId.value;
-      const effectiveModelId = userMsg.modelId || lastModelId.value;
-      
       const result = await electronAPI?.chat?.sendMessage(
         conv.id,
         newContent,
         effectiveProviderId,
         effectiveModelId
       );
+      recordRoutingOutcome(
+        attemptStartedAt,
+        effectiveProviderId,
+        effectiveModelId,
+        result?.success === true && result.data?.status !== 'error',
+        result?.data?.error || result?.error,
+      );
 
-      if (!result?.success) {
-        const errorMsg = result?.error || '发送失败';
+      if (!result?.success || result.data?.status === 'error') {
+        const errorMsg = result?.data?.error || result?.error || '发送失败';
         updateMessageLocally(conv.id, assistantMsgId, {
           status: 'error',
           error: errorMsg
@@ -613,6 +659,13 @@ export const useChatStore = defineStore('chat', () => {
 
       return true;
     } catch (err) {
+      recordRoutingOutcome(
+        attemptStartedAt,
+        effectiveProviderId,
+        effectiveModelId,
+        false,
+        err,
+      );
       console.error('编辑重发失败:', err);
       updateMessageLocally(conv.id, assistantMsgId, {
         status: 'error',
@@ -630,6 +683,30 @@ export const useChatStore = defineStore('chat', () => {
    */
   function setSearchKeyword(keyword: string): void {
     searchKeyword.value = keyword;
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    // 新关键词立即清空旧命中，避免显示上一个查询的结果
+    searchHits.value = [];
+    const trimmed = keyword.trim();
+    if (!trimmed) {
+      searching.value = false;
+      return;
+    }
+    const seq = ++searchSeq;
+    searching.value = true;
+    searchTimer = setTimeout(async () => {
+      try {
+        const result = await electronAPI?.chat?.searchConversations?.(trimmed);
+        if (seq !== searchSeq) return;
+        searchHits.value = result?.success && Array.isArray(result.data) ? result.data : [];
+      } catch {
+        if (seq === searchSeq) searchHits.value = [];
+      } finally {
+        if (seq === searchSeq) searching.value = false;
+      }
+    }, 200);
   }
 
   /**
@@ -710,6 +787,30 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  async function confirmToolRequest(): Promise<void> {
+    const pending = pendingToolConfirmation.value;
+    if (!pending) return;
+    pendingToolConfirmation.value = null;
+    showToolConfirmDialog.value = false;
+    try {
+      await electronAPI?.chat?.confirmToolRequest?.(pending.requestId, true);
+    } catch (err) {
+      console.error('[ChatStore] 工具确认失败:', err);
+    }
+  }
+
+  async function rejectToolRequest(): Promise<void> {
+    const pending = pendingToolConfirmation.value;
+    if (!pending) return;
+    pendingToolConfirmation.value = null;
+    showToolConfirmDialog.value = false;
+    try {
+      await electronAPI?.chat?.confirmToolRequest?.(pending.requestId, false);
+    } catch (err) {
+      console.error('[ChatStore] 工具拒绝回传失败:', err);
+    }
+  }
+
   /**
    * 切换会话选中状态
    */
@@ -742,6 +843,60 @@ export const useChatStore = defineStore('chat', () => {
    */
   const isGenerating = ref(false);
 
+  function recordRoutingOutcome(
+    startedAt: number,
+    providerId: string | null | undefined,
+    modelId: string | null | undefined,
+    success: boolean,
+    error?: unknown,
+  ): void {
+    if (!providerId || !modelId) return;
+    const router = useModelRouterStore();
+    if (!router.isAutoMode) return;
+    router.recordOutcome(
+      providerId,
+      modelId,
+      success,
+      Date.now() - startedAt,
+      error,
+    );
+  }
+
+  /**
+   * 跨 provider 自动故障转移：只在自动路由开启且发送路径分类器判定为端点
+   * 失败时换模型；工具/权限/取消类失败与手动选择模型不参与自动切换。失败
+   * 端点连同已试过的端点一起排除，绝不重试同一死端点。
+   */
+  function resolveFailoverTarget(
+    content: string,
+    attachments: RoutingAttachment[],
+    excluded: RoutingExclusion[],
+    failedProviderId: string | undefined,
+    failedModelId: string | undefined,
+    failure: unknown,
+  ): { providerId: string; modelId: string; providerName: string; modelName: string } | null {
+    const router = useModelRouterStore();
+    if (!router.isAutoMode) return null;
+    if (!failedProviderId || !failedModelId) return null;
+    if (!isModelRoutingFailure(failure)) return null;
+    const decision = router.routeMessage(content, attachments, {
+      exclude: [...excluded, { providerId: failedProviderId, modelId: failedModelId }],
+    });
+    const selected = decision.selected;
+    if (!selected) return null;
+    if (selected.providerId === failedProviderId && selected.modelId === failedModelId) return null;
+    return selected;
+  }
+
+  /** 故障转移清理：移除本地本次发送产生的 assistant 错误消息；主进程同时删除持久化残留，两边一致。 */
+  function removeFailedAssistantMessagesLocally(conversationId: string, sinceTs: number): void {
+    const conv = conversations.value.find(c => c.id === conversationId);
+    if (!conv) return;
+    conv.messages = conv.messages.filter(
+      m => !(m.role === 'assistant' && m.status === 'error' && m.timestamp >= sinceTs),
+    );
+  }
+
   /**
    * 发送消息 - 使用新架构，带即时反馈
    * 直接调用后端 ChatManager，它会自动处理任务执行
@@ -749,7 +904,8 @@ export const useChatStore = defineStore('chat', () => {
   async function sendMessage(
     content: string,
     providerId?: string,
-    modelId?: string
+    modelId?: string,
+    options?: { attachments?: RoutingAttachment[] },
   ): Promise<boolean> {
     // 防止重复发送
     if (sending.value || isGenerating.value) {
@@ -820,35 +976,227 @@ export const useChatStore = defineStore('chat', () => {
 
     sending.value = true;
     isGenerating.value = true;
+    const attemptStartedAt = Date.now();
+    // 幂等重试契约：同一逻辑消息的故障转移重试都用同一 clientMessageId，
+    // 主进程原地更新用户消息而不是再追加一条。
+    const clientMessageId = userMsgId;
 
     try {
-      const result = await electronAPI?.chat?.sendMessage(
-        conv.id,
-        content,
-        effectiveProviderId,
-        effectiveModelId
-      );
+      let attemptProviderId = effectiveProviderId;
+      let attemptModelId = effectiveModelId;
+      const excluded: RoutingExclusion[] = [];
 
-      if (result?.success) {
-        console.log('[ChatStore] 消息发送成功');
-        return true;
-      } else {
-        // 更新助手消息为错误状态
+      for (let attempt = 0; ; attempt += 1) {
+        let succeeded = false;
+        let failure: unknown = null;
+        let errorDisplay: any = null;
+        try {
+          const result = await electronAPI?.chat?.sendMessage(
+            conv.id,
+            content,
+            attemptProviderId,
+            attemptModelId,
+            clientMessageId,
+          );
+          succeeded = result?.success === true && result.data?.status !== 'error';
+          if (succeeded) {
+            recordRoutingOutcome(attemptStartedAt, attemptProviderId, attemptModelId, true, undefined);
+          } else {
+            failure = result?.data?.error || result?.error || '发送失败';
+            errorDisplay = failure;
+            recordRoutingOutcome(attemptStartedAt, attemptProviderId, attemptModelId, false, failure);
+          }
+        } catch (err: any) {
+          failure = err;
+          errorDisplay = err?.message || '发送失败';
+          recordRoutingOutcome(attemptStartedAt, attemptProviderId, attemptModelId, false, err);
+          console.error('[ChatStore] 发送消息失败:', err);
+        }
+
+        if (succeeded) {
+          console.log('[ChatStore] 消息发送成功');
+          return true;
+        }
+
+        const next = attempt < MAX_FAILOVER_RETRIES
+          ? resolveFailoverTarget(
+              content,
+              options?.attachments ?? [],
+              excluded,
+              attemptProviderId,
+              attemptModelId,
+              failure,
+            )
+          : null;
+        if (!next) {
+          // 更新助手消息为错误状态
+          updateMessageLocally(conv.id, assistantMsgId, {
+            status: 'error',
+            error: errorDisplay,
+          });
+          ElMessage.error(errorDisplay);
+          return false;
+        }
+
+        // 自动故障转移：排除失败端点，换下一个健康候选，用同一 clientMessageId 重试
+        if (attemptProviderId && attemptModelId) {
+          excluded.push({ providerId: attemptProviderId, modelId: attemptModelId });
+        }
+        attemptProviderId = next.providerId;
+        attemptModelId = next.modelId;
+        removeFailedAssistantMessagesLocally(conv.id, attemptStartedAt);
         updateMessageLocally(conv.id, assistantMsgId, {
-          status: 'error',
-          error: result?.error || '发送失败'
+          status: 'streaming',
+          providerId: attemptProviderId,
+          modelId: attemptModelId,
         });
-        ElMessage.error(result?.error || '发送失败');
-        return false;
+        ElMessage.info(`已自动切换到 ${next.providerName} / ${next.modelName}，正在重试…`);
       }
-    } catch (err: any) {
-      console.error('[ChatStore] 发送消息失败:', err);
-      updateMessageLocally(conv.id, assistantMsgId, {
-        status: 'error',
-        error: err.message || '发送失败'
-      });
-      ElMessage.error(err.message || '发送失败');
+    } finally {
+      sending.value = false;
+      isGenerating.value = false;
+    }
+  }
+
+  async function sendScreenshotMessage(
+    question: string,
+    imageDataUrl: string,
+    providerId?: string,
+    modelId?: string,
+  ): Promise<boolean> {
+    if (sending.value || isGenerating.value) {
+      ElMessage.warning('正在等待回复，请稍候');
       return false;
+    }
+
+    resetAgentTrace(currentConversationId.value);
+    if (!currentConversationId.value) {
+      await createConversation({ providerId, modelId });
+    }
+
+    const conv = currentConversation.value;
+    if (!conv) {
+      ElMessage.error('创建会话失败，无法发送截图');
+      return false;
+    }
+
+    const effectiveProviderId = providerId || lastProviderId.value || conv.providerId;
+    const effectiveModelId = modelId || lastModelId.value || conv.modelId;
+    const visibleQuestion = question.trim() || '请描述当前屏幕内容';
+    const userMessage: ChatMessage = {
+      id: `msg_${Date.now()}_screenshot_user`,
+      role: 'user',
+      content: `[截图] ${visibleQuestion}`,
+      timestamp: Date.now(),
+      status: 'sent',
+      providerId: effectiveProviderId,
+      modelId: effectiveModelId,
+      metadata: { screenshot: { capturedAt: Date.now() } },
+    };
+    addMessageLocally(conv.id, userMessage);
+
+    sending.value = true;
+    isGenerating.value = true;
+    const attemptStartedAt = Date.now();
+    // 幂等重试契约：同一逻辑消息的故障转移重试都用同一 clientMessageId，
+    // 主进程原地更新用户消息而不是再追加一条。
+    const clientMessageId = userMessage.id;
+    // 截图问答必然带图：故障转移候选必须是支持视觉的模型。
+    const routingAttachments: RoutingAttachment[] = [{ type: 'image' }];
+
+    try {
+      let attemptProviderId = effectiveProviderId;
+      let attemptModelId = effectiveModelId;
+      const excluded: RoutingExclusion[] = [];
+
+      for (let attempt = 0; ; attempt += 1) {
+        let succeeded = false;
+        let failure: unknown = null;
+        let errorDisplay: any = null;
+        let assistantData: ChatMessage | null = null;
+        let ipcLevelFailure = false;
+        try {
+          const result = await electronAPI?.chat?.sendScreenshotMessage(
+            conv.id,
+            visibleQuestion,
+            imageDataUrl,
+            attemptProviderId,
+            attemptModelId,
+            clientMessageId,
+          );
+          if (result?.success === true && result.data) {
+            assistantData = result.data;
+            succeeded = result.data.status !== 'error';
+            if (!succeeded) {
+              failure = result.data.error || '截图理解未完成';
+              errorDisplay = failure;
+            }
+          } else {
+            ipcLevelFailure = true;
+            failure = result?.error || '截图问答失败';
+            errorDisplay = failure;
+          }
+          recordRoutingOutcome(
+            attemptStartedAt,
+            attemptProviderId,
+            attemptModelId,
+            succeeded,
+            succeeded ? undefined : failure,
+          );
+        } catch (err) {
+          ipcLevelFailure = true;
+          failure = err;
+          errorDisplay = err instanceof Error ? err.message : String(err);
+          recordRoutingOutcome(attemptStartedAt, attemptProviderId, attemptModelId, false, err);
+        }
+
+        if (succeeded && assistantData) {
+          handleMessageEvent({ conversationId: conv.id, message: assistantData });
+          return true;
+        }
+
+        const next = attempt < MAX_FAILOVER_RETRIES
+          ? resolveFailoverTarget(
+              visibleQuestion,
+              routingAttachments,
+              excluded,
+              attemptProviderId,
+              attemptModelId,
+              failure,
+            )
+          : null;
+        if (!next) {
+          if (ipcLevelFailure) {
+            // IPC 级失败：主进程没写 assistant 消息，本地如实渲染一条
+            addMessageLocally(conv.id, {
+              id: `msg_${Date.now()}_screenshot_error`,
+              role: 'assistant',
+              content: errorDisplay,
+              timestamp: Date.now(),
+              status: 'error',
+              error: errorDisplay,
+            });
+          } else if (assistantData) {
+            // 主进程已写入并广播错误回复，这里显式渲染一次（handleMessageEvent 按 id 去重）
+            handleMessageEvent({ conversationId: conv.id, message: assistantData });
+          }
+          ElMessage.error(errorDisplay);
+          return false;
+        }
+
+        // 自动故障转移：排除失败端点，换下一个健康候选，用同一 clientMessageId 重试
+        if (attemptProviderId && attemptModelId) {
+          excluded.push({ providerId: attemptProviderId, modelId: attemptModelId });
+        }
+        attemptProviderId = next.providerId;
+        attemptModelId = next.modelId;
+        removeFailedAssistantMessagesLocally(conv.id, attemptStartedAt);
+        updateMessageLocally(conv.id, userMessage.id, {
+          providerId: attemptProviderId,
+          modelId: attemptModelId,
+        });
+        ElMessage.info(`已自动切换到 ${next.providerName} / ${next.modelName}，正在重试…`);
+      }
     } finally {
       sending.value = false;
       isGenerating.value = false;
@@ -860,10 +1208,10 @@ export const useChatStore = defineStore('chat', () => {
    */
   async function stopGeneration(): Promise<void> {
     if (!currentConversationId.value) return;
-    
+
     try {
       await electronAPI?.chat?.stopGeneration(currentConversationId.value);
-      
+
       // 更新最后一条助手消息状态
       const conv = currentConversation.value;
       if (conv && conv.messages.length > 0) {
@@ -874,7 +1222,7 @@ export const useChatStore = defineStore('chat', () => {
           });
         }
       }
-      
+
       isGenerating.value = false;
       sending.value = false;
     } catch (err) {
@@ -887,7 +1235,12 @@ export const useChatStore = defineStore('chat', () => {
    */
   async function continueGeneration(): Promise<void> {
     if (!currentConversationId.value || sending.value) return;
-    
+
+    if (currentRecoverableRun.value?.requiresReconciliation) {
+      ElMessage.warning('上次工具执行结果尚未核对，系统不会自动重放');
+      return;
+    }
+
     const conv = currentConversation.value;
     if (!conv || conv.messages.length === 0) return;
 
@@ -900,6 +1253,7 @@ export const useChatStore = defineStore('chat', () => {
     sending.value = true;
     try {
       await electronAPI?.chat?.continueGeneration(currentConversationId.value);
+      await fetchRecoverableRuns(currentConversationId.value);
     } catch (err: any) {
       console.error('继续生成失败:', err);
       ElMessage.error(err.message || '继续生成失败');
@@ -943,7 +1297,7 @@ export const useChatStore = defineStore('chat', () => {
 
   /**
    * 更新当前会话的模型
-   * 
+   *
    * 核心逻辑：
    * - 更新当前会话绑定的模型
    * - 同时更新全局最后使用的模型
@@ -959,11 +1313,11 @@ export const useChatStore = defineStore('chat', () => {
 
     // 更新当前会话的模型
     const success = await updateConversation(conv.id, { providerId, modelId });
-    
+
     if (success) {
       console.log('[ChatStore] 设置模型:', providerId, modelId, '会话:', conv.id);
     }
-    
+
     return success;
   }
 
@@ -985,18 +1339,18 @@ export const useChatStore = defineStore('chat', () => {
 
   /**
    * 选择会话
-   * 
+   *
    * 核心逻辑：
    * - 切换到指定会话
    * - 如果会话没有模型配置，自动继承全局最后使用的模型
    */
   function selectConversation(id: string): void {
     currentConversationId.value = id;
-    
+
     const conv = conversations.value.find(c => c.id === id);
     if (conv) {
       console.log('[ChatStore] 切换到会话:', id, '当前模型:', conv.providerId, conv.modelId);
-      
+
       // 如果会话没有模型但全局有最后使用的模型，自动同步
       if ((!conv.providerId || !conv.modelId) && lastProviderId.value && lastModelId.value) {
         console.log('[ChatStore] 会话缺少模型配置，自动继承全局模型');
@@ -1066,7 +1420,7 @@ export const useChatStore = defineStore('chat', () => {
    */
   function handleMessageEvent(data: { conversationId: string; message: ChatMessage }): void {
     const { conversationId, message } = data;
-    
+
     // 查找会话
     const conv = conversations.value.find(c => c.id === conversationId);
     if (!conv) {
@@ -1078,31 +1432,31 @@ export const useChatStore = defineStore('chat', () => {
 
     // 检查消息是否已存在（ID相同）
     const existingMsgIndex = conv.messages.findIndex(m => m.id === message.id);
-    
+
     if (existingMsgIndex !== -1) {
       // 消息已存在，执行更新操作
       console.log('[ChatStore] 更新已有消息:', message.id, '内容长度:', message.content.length);
       conv.messages.splice(existingMsgIndex, 1, message);
     } else {
       // 消息不存在，先检查是否有需要替换的临时消息（包括 msg_ 开头的）
-      const tempMsgIndex = conv.messages.findIndex(m => 
-        (m.id.startsWith('tmp_') || m.id.startsWith('msg_')) && 
+      const tempMsgIndex = conv.messages.findIndex(m =>
+        (m.id.startsWith('tmp_') || m.id.startsWith('msg_')) &&
         m.role === message.role &&
         m.content === message.content
       );
-      
+
       if (tempMsgIndex !== -1) {
         // 找到临时消息，替换为真实消息
         console.log('[ChatStore] 替换临时消息:', conv.messages[tempMsgIndex].id, '->', message.id);
         conv.messages.splice(tempMsgIndex, 1, message);
       } else {
         // 额外检查：是否有内容相同且角色相同的消息（防止重复）
-        const duplicateMsgIndex = conv.messages.findIndex(m => 
-          m.role === message.role && 
+        const duplicateMsgIndex = conv.messages.findIndex(m =>
+          m.role === message.role &&
           m.content === message.content &&
           Math.abs(m.timestamp - message.timestamp) < 5000 // 5秒内
         );
-        
+
         if (duplicateMsgIndex !== -1) {
           console.log('[ChatStore] 发现重复消息，跳过添加:', message.id);
         } else {
@@ -1219,6 +1573,10 @@ export const useChatStore = defineStore('chat', () => {
   let unsubscribeTaskStep: (() => void) | null = null;
   /** 【M1-C】agent 工具调用事件 */
   let unsubscribeAgentEvent: (() => void) | null = null;
+  /** confirm 级工具执行确认 */
+  let unsubscribeToolConfirm: (() => void) | null = null;
+  /** inc-142: 全局快捷键新建会话事件(托盘「新建会话」+ Ctrl+Alt+N 默认加速键,此前无消费者零效果) */
+  let unsubscribeShortcut: (() => void) | null = null;
 
   /**
    * 初始化 Store
@@ -1232,7 +1590,7 @@ export const useChatStore = defineStore('chat', () => {
     // 加载数据
     fetchConversations();
     fetchSettings();
-    
+
     // 加载最后使用的模型（从后端）
     fetchLastModel();
 
@@ -1252,6 +1610,14 @@ export const useChatStore = defineStore('chat', () => {
     if (unsubscribeUsage) {
       unsubscribeUsage();
       console.log('[ChatStore] 清理旧的 usage 监听器');
+    }
+    if (unsubscribeToolConfirm) {
+      unsubscribeToolConfirm();
+      unsubscribeToolConfirm = null;
+    }
+    if (unsubscribeShortcut) {
+      unsubscribeShortcut();
+      unsubscribeShortcut = null;
     }
 
     // 注册 IPC 事件监听
@@ -1274,7 +1640,14 @@ export const useChatStore = defineStore('chat', () => {
     // 主进程 dispatchToAgent 完成后广播, 与 CostTracker 记账同源。
     unsubscribeUsage = electronAPI?.chat?.onUsage?.((data: {
       conversationId: string;
-      usage: { promptTokens: number; completionTokens: number; totalTokens: number; reasoningTokens?: number; model: string };
+      usage: {
+        promptTokens: number;
+        completionTokens: number;
+        totalTokens: number;
+        reasoningTokens?: number;
+        model: string;
+        contextWindow?: number;
+      };
     }) => {
       if (data?.conversationId !== currentConversationId.value || !data?.usage) return;
       import('@/stores/orb').then(({ useOrbStore }) => {
@@ -1284,6 +1657,7 @@ export const useChatStore = defineStore('chat', () => {
           totalTokens: data.usage.totalTokens,
           model: data.usage.model,
           reasoningTokens: data.usage.reasoningTokens,
+          contextWindow: data.usage.contextWindow,
         });
       }).catch(() => { /* orb store 不可用静默降级 */ });
     }) || null;
@@ -1359,26 +1733,86 @@ export const useChatStore = defineStore('chat', () => {
       }
 
       if (ev.type === 'tool_call') {
-        const toolName = String((ev.data as { name?: string })?.name ?? '');
+        const d = ev.data as { name?: string; toolCallId?: string; args?: Record<string, unknown> }
+        const toolName = String(d.name ?? '');
         agentTrace.value.push({
           type: 'tool_call',
           runId: ev.runId,
           name: toolName,
-          args: ((ev.data as { args?: Record<string, unknown> })?.args ?? {}) as Record<string, unknown>,
+          ...(d.toolCallId ? { toolCallId: d.toolCallId } : {}),
+          args: (d.args ?? {}) as Record<string, unknown>,
         });
         // 【v4.16】Agent 用 browser 工具时自动显示应用内浏览器面板，用户可见可介入
         if (toolName === 'browser') useBrowserStore().show();
+      } else if (ev.type === 'tool_progress') {
+        const d = ev.data as {
+          name?: string
+          toolCallId?: string
+          progress?: number
+          total?: number
+          message?: string
+        }
+        const toolName = String(d.name ?? '')
+        const toolCallId = d.toolCallId
+        let index = -1
+        for (let i = agentTrace.value.length - 1; i >= 0; i--) {
+          const entry = agentTrace.value[i]
+          if (entry.type !== 'tool_call' || entry.runId !== ev.runId) continue
+          if (toolCallId ? entry.toolCallId === toolCallId : entry.name === toolName) {
+            index = i
+            break
+          }
+        }
+        if (index >= 0) {
+          const current = agentTrace.value[index]
+          agentTrace.value[index] = {
+            ...current,
+            ...(typeof d.progress === 'number' ? { progress: d.progress } : {}),
+            ...(typeof d.total === 'number' ? { total: d.total } : {}),
+            ...(d.message ? { message: d.message } : {}),
+          }
+        }
       } else if (ev.type === 'tool_result') {
+        const d = ev.data as {
+          name?: string
+          toolCallId?: string
+          ok?: boolean
+          durationMs?: number
+          error?: string
+        }
         agentTrace.value.push({
           type: 'tool_result',
           runId: ev.runId,
-          name: String((ev.data as { name?: string })?.name ?? ''),
-          ok: !!(ev.data as { ok?: boolean })?.ok,
-          durationMs: Number((ev.data as { durationMs?: number })?.durationMs ?? 0),
-          error: (ev.data as { error?: string })?.error,
+          name: String(d.name ?? ''),
+          ...(d.toolCallId ? { toolCallId: d.toolCallId } : {}),
+          ok: !!d.ok,
+          durationMs: Number(d.durationMs ?? 0),
+          error: d.error,
         });
       }
       agentTrace.value = [...agentTrace.value];
+    }) || null;
+
+    unsubscribeToolConfirm = electronAPI?.chat?.onToolConfirm?.((data: PendingToolConfirmation) => {
+      if (data?.conversationId !== currentConversationId.value) return;
+      // 同一时刻只展示一个。新请求到来时先显式拒绝旧请求，避免它一直挂到超时。
+      const previous = pendingToolConfirmation.value;
+      if (previous && previous.requestId !== data.requestId) {
+        void Promise.resolve(
+          electronAPI?.chat?.confirmToolRequest?.(previous.requestId, false),
+        ).catch(() => {
+          // 主进程可能已因 run 结束拒绝该请求；本地仍继续展示新请求。
+        });
+      }
+      pendingToolConfirmation.value = data;
+      showToolConfirmDialog.value = true;
+    }) || null;
+
+    // ===== inc-142: 全局快捷键新建会话事件(托盘「新建会话」+ Ctrl+Alt+N 默认加速键) =====
+    // 主进程只向聚焦窗口发送;复用 createConversation(继承全局最后使用模型并自动选中新会话)。
+    unsubscribeShortcut = electronAPI?.shortcut?.onNewConversation?.(() => {
+      console.log('[ChatStore] 收到 shortcut:newConversation 事件,创建新会话');
+      void createConversation();
     }) || null;
 
     console.log('[ChatStore] 初始化完成，监听器已注册');
@@ -1391,6 +1825,8 @@ export const useChatStore = defineStore('chat', () => {
     conversations,
     currentConversationId,
     currentConversation,
+    recoverableRuns,
+    currentRecoverableRun,
     activeConversations,
     pinnedConversations,
     settings,
@@ -1406,6 +1842,8 @@ export const useChatStore = defineStore('chat', () => {
 
     // 会话管理
     fetchConversations,
+    fetchRecoverableRuns,
+    abandonRecoverableRun,
     getConversation,
     createConversation,
     updateConversation,
@@ -1420,6 +1858,7 @@ export const useChatStore = defineStore('chat', () => {
 
     // 消息发送
     sendMessage,
+    sendScreenshotMessage,
     stopGeneration,
     continueGeneration,
 
@@ -1438,11 +1877,11 @@ export const useChatStore = defineStore('chat', () => {
 
     // Phase 7: 会话管理增强
     archivedConversations,
-    searchResults,
+    searchHits,
+    searching,
     searchKeyword,
     quotedMessage,
     selectedConversations,
-    searchConversations: setSearchKeyword,
     setSearchKeyword,
     quoteMessage,
     clearQuotedMessage,
@@ -1459,11 +1898,15 @@ export const useChatStore = defineStore('chat', () => {
     isGenerating,
     showTaskConfirmDialog,
     pendingTaskPlan,
+    showToolConfirmDialog,
+    pendingToolConfirmation,
     agentTrace,
     subtaskTrace,
     resetAgentTrace,
     rejectExecuteTask,
     cancelExecuteTask,
-    confirmExecuteTask
+    confirmExecuteTask,
+    confirmToolRequest,
+    rejectToolRequest
   };
 });

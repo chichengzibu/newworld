@@ -78,6 +78,7 @@ export class BootOrchestrator {
   start(
     stageFactories: Partial<Record<BootStage, () => unknown>>,
     revealMain: () => void,
+    options: { bypass?: boolean } = {},
   ): void {
     if (this.started) return;
     this.started = true;
@@ -85,6 +86,7 @@ export class BootOrchestrator {
     this.director = new BootDirector({ stageFactories, log: this.log });
 
     const skipEnv =
+      options.bypass === true ||
       process.env.NW_SKIP_SPLASH === '1' ||
       process.env.NW_E2E === '1';
 

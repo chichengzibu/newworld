@@ -71,6 +71,7 @@
 | `EmbeddingService.ts` | embedding 生成 (stub-deterministic / ollama / openai) |
 | `HermesAdapter.ts` | facade (store/recall/curate/evolve, 休眠但接口已对齐) |
 | `KeywordRetriever.ts` | keyword 检索 (fallback, 不受向量层影响) |
+| `MemoryConsolidation.ts` | 语义归并纯函数 (长期记忆闭环 v2: 余弦相似度检出换措辞重复 + 贪心归并方案; stub 伪向量下由 HermesAdapter 跳过) |
 
 ## 容量遗忘 (B.2)
 

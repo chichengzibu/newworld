@@ -1,7 +1,8 @@
 import { LogManager } from '../core/LogManager'
-import { ConfigStore } from '../core/ConfigStore'
 import { createHash } from 'node:crypto'
 import type { Memory } from '../contracts/types'
+import { isLoopbackOpenAiCompatibleEndpoint } from '../llm/providerCredentials'
+import { EmbeddingConfigStore } from './EmbeddingConfigStore'
 
 export type EmbeddingModel = 'stub-deterministic' | 'ollama-nomic' | 'openai-ada' | 'zhipu-embedding'
 
@@ -11,7 +12,7 @@ export interface EmbeddingOptions {
 }
 
 /**
- * 嵌入配置(从 ConfigStore `hermes.embedding` 读取):
+ * 嵌入配置(从加密的 EmbeddingConfigStore 读取):
  * {
  *   provider: 'ollama' | 'openai' | 'zhipu',
  *   apiKey?: string,
@@ -80,7 +81,8 @@ export interface OllamaEmbeddingModels {
  * - openai-ada: OpenAI / OpenAI 兼容 embeddings(默认 api.openai.com)
  * - zhipu-embedding: 智谱 embedding(OpenAI 兼容格式,默认 open.bigmodel.cn)
  *
- * 真实后端需要对应服务可用 / API Key 配置;不可用时自动降级 stub 并告警。
+ * 真实后端需要对应服务可用;云厂商需要 API Key,本机 OpenAI-compatible
+ * 服务允许在回环地址无密钥使用。不可用时自动降级 stub 并告警。
  *
  * 【M3-A 要点】
  * ① ollama 走**现代接口** `/api/embed`(支持批量:一次请求多条文本),
@@ -100,7 +102,7 @@ export class EmbeddingService {
 
   private static instance: EmbeddingService
   private log = LogManager.getInstance()
-  private configStore = ConfigStore.getInstance()
+  private configStore = EmbeddingConfigStore.getInstance()
   private cache: Map<string, number[]> = new Map()
   private dimension: number = 64
 
@@ -228,7 +230,10 @@ export class EmbeddingService {
 
   /** OpenAI / 智谱(OpenAI 兼容)embeddings:POST {base}/embeddings */
   private async embedOpenAiCompatible(text: string, model: EmbeddingModel, cfg: EmbeddingConfig): Promise<number[]> {
-    if (!cfg.apiKey) {
+    const apiKey = cfg.apiKey?.trim() ?? ''
+    const keylessLocal = model === 'openai-ada'
+      && isLoopbackOpenAiCompatibleEndpoint(cfg.baseUrl)
+    if (!apiKey && !keylessLocal) {
       throw new Error('缺少 API Key(配置 hermes.embedding.apiKey)')
     }
     // 默认 base: openai → api.openai.com/v1; zhipu → open.bigmodel.cn/api/paas/v4
@@ -241,7 +246,7 @@ export class EmbeddingService {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${cfg.apiKey}`,
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       },
       body: JSON.stringify({ model: modelName, input: text }),
     })
@@ -355,9 +360,24 @@ export class EmbeddingService {
     return this.getEmbeddingConfig()
   }
 
+  /** 渲染层只拿到非敏感字段；已保存的密钥不回传。 */
+  getRedactedConfig(): EmbeddingConfig & { apiKeyConfigured: boolean } {
+    const { apiKey, ...config } = this.getEmbeddingConfig()
+    return { ...config, apiKeyConfigured: !!apiKey }
+  }
+
   /** 写入配置 —— 换后端/换模型后必须清缓存(旧向量不可复用) */
   setConfig(cfg: EmbeddingConfig): void {
-    this.configStore.set('hermes.embedding', cfg)
+    const current = this.configStore.get()
+    let next: EmbeddingConfig
+    if (!cfg.provider) {
+      next = {}
+    } else if (current.provider === cfg.provider && sameCredentialScope(current, cfg)) {
+      next = { ...current, ...cfg }
+    } else {
+      next = { ...cfg, provider: cfg.provider }
+    }
+    this.configStore.set(next)
     this.clearCache()
   }
 
@@ -383,8 +403,7 @@ export class EmbeddingService {
   }
 
   private getEmbeddingConfig(): EmbeddingConfig {
-    const cfg = (this.configStore.get('hermes.embedding') as EmbeddingConfig | undefined) ?? {}
-    return cfg
+    return this.configStore.get()
   }
 
   private ollamaBase(cfg: EmbeddingConfig): string {
@@ -464,4 +483,10 @@ function cosine(a: number[], b: number[]): number {
 
 function round(v: number): number {
   return Math.round(v * 10000) / 10000
+}
+
+function sameCredentialScope(a: EmbeddingConfig, b: EmbeddingConfig): boolean {
+  const endpoint = (config: EmbeddingConfig): string =>
+    (config.baseUrl ?? '').trim().replace(/\/+$/, '')
+  return endpoint(a) === endpoint(b)
 }

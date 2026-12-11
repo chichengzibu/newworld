@@ -35,7 +35,8 @@ import { ModelManager } from '../models/ModelManager'
 import { LlmConfigStore } from '../llm/LlmConfigStore'
 import { ChatConfig } from '../chat/ChatConfig'
 import type { LlmProvider } from '../llm/types'
-import type { MemoryItem } from './HermesMemory'
+import { parseConflictVerdict } from './MemoryConflict'
+import type { ConflictPlan } from './MemoryConflict'
 
 /** 提炼出的记忆（LLM 输出的结构化结果） */
 export interface DistilledMemory {
@@ -66,6 +67,44 @@ importance 打分标准：
 
 只返回 JSON，不要任何解释：
 {"memories":[{"content":"...","importance":60,"kind":"preference"}]}`
+
+/** 冲突裁决超时 —— 比提炼更短(裁决是单步判断)。 */
+const CONFLICT_JUDGE_TIMEOUT_MS = 10_000
+
+/**
+ * 冲突裁决提示词(inc-207, 对齐 mem0 的 ADD/UPDATE/DELETE/NOOP)。
+ * 安全默认: 拿不准 keep-both —— 宁多记不误删。
+ */
+const CONFLICT_SYSTEM_PROMPT = `
+你是记忆冲突裁决器。给定一条新记忆和若干条既有记忆候选, 判断新记忆与最相关的既有记忆的关系。
+
+裁决四值:
+- supersede: 新记忆纠正或取代旧的(旧的已过时或错误) → 删除旧的, 存入新的
+- reinforce: 新记忆与旧的说同一件事, 或新记忆是旧记忆的证据 → 不存新的, 旧记忆重要性上调
+- keep-both: 两条相关但描述的是不同的事, 都值得保留 → 正常存入
+- noop: 新记忆是旧记忆的纯重复, 没有新增信息 → 不存入
+
+规则:
+- 只输出一个裁决。supersede 与 reinforce 必须给出 targetId(既有记忆候选的 id)。
+- 拿不准时输出 keep-both。
+
+只返回 JSON, 不要任何解释:
+{"verdict":"keep-both","targetId":"","reason":"一句话"}
+`
+
+/** 反思合成提示词(inc-207, Generative Agents 的 reflection)。 */
+const REFLECTION_SYSTEM_PROMPT = `
+你是记忆反思器。下面是一组关于用户的同主题记忆, 请合成更高阶的洞察 —— 单条记忆之上, 被多条记忆共同支持的模式, 偏好或结论。
+
+规则:
+- 只合成至少被其中 2 条记忆支持的洞察。
+- 每条洞察是一句独立可读的陈述句, 不超过 60 字。
+- 最多 2 条。无法可靠合成时返回空数组。
+- importance 打 50-80: 合成结论比单条记忆更高价值, 但低于明确的偏好或纠正。
+
+只返回 JSON, 不要任何解释:
+{"memories":[{"content":"...","importance":65,"kind":"fact"}]}
+`
 
 export class MemoryDistiller {
   private static instance: MemoryDistiller
@@ -190,6 +229,85 @@ export class MemoryDistiller {
    */
   toMemoryTags(d: DistilledMemory, extra?: string[]): string[] {
     return [d.kind, 'distilled', ...(extra ?? [])]
+  }
+
+  /**
+   * 写入冲突裁决(inc-207, 对齐 mem0 的 ADD/UPDATE/DELETE/NOOP)。
+   *
+   * LLM 不可用/超时/解析失败一律返回 null —— 调用方回退 keep-both
+   * (宁多记不误删)。绝不抛, 绝不阻塞写入主链(红线同 distill)。
+   */
+  async adjudicateConflict(
+    incoming: { content: string },
+    candidates: ReadonlyArray<{ id: string; content: string; importance?: number; relation: string }>,
+  ): Promise<ConflictPlan | null> {
+    const resolved = this.resolveModel()
+    if (!resolved || candidates.length === 0) return null
+    if (this.inFlight >= MemoryDistiller.MAX_CONCURRENT) return null
+    this.inFlight += 1
+    try {
+      const lines = ['## 新记忆', (incoming.content ?? '').trim(), '', '## 既有记忆候选']
+      for (const c of candidates) {
+        lines.push('- id: ' + c.id + ' | importance: ' + (c.importance ?? 50) + ' | 关联度: ' + c.relation)
+        lines.push('  内容: ' + (c.content ?? '').trim().slice(0, 200))
+      }
+      const res = await this.withTimeout(
+        LlmClient.getInstance().chat({
+          model: resolved.model,
+          messages: [
+            { role: 'system', content: CONFLICT_SYSTEM_PROMPT },
+            { role: 'user', content: lines.join('\n') },
+          ],
+          temperature: 0,
+          maxTokens: 200,
+          ...(resolved.inline ? { config: resolved.inline } : {}),
+          ...(resolved.provider ? { provider: resolved.provider } : {}),
+        }),
+        CONFLICT_JUDGE_TIMEOUT_MS,
+      )
+      if (!res.ok || !res.content) return null
+      return parseConflictVerdict(res.content, candidates.map((c) => c.id))
+    } catch (e) {
+      this.log.warn('[MemoryDistiller] 冲突裁决失败(回退 keep-both)', e)
+      return null
+    } finally {
+      this.inFlight -= 1
+    }
+  }
+
+  /**
+   * 反思合成(inc-207, Generative Agents 的 reflection)。
+   * 从一组同主题记忆里合成更高阶洞察; 失败/无 LLM 返回 [](静默降级)。
+   */
+  async synthesizeReflection(topic: { contents: readonly string[] }): Promise<DistilledMemory[]> {
+    const resolved = this.resolveModel()
+    if (!resolved || !topic?.contents?.length) return []
+    if (this.inFlight >= MemoryDistiller.MAX_CONCURRENT) return []
+    this.inFlight += 1
+    try {
+      const payload = topic.contents.map((c, i) => (i + 1) + '. ' + (c ?? '').trim().slice(0, 200)).join('\n')
+      const res = await this.withTimeout(
+        LlmClient.getInstance().chat({
+          model: resolved.model,
+          messages: [
+            { role: 'system', content: REFLECTION_SYSTEM_PROMPT },
+            { role: 'user', content: payload },
+          ],
+          temperature: 0.2,
+          maxTokens: 300,
+          ...(resolved.inline ? { config: resolved.inline } : {}),
+          ...(resolved.provider ? { provider: resolved.provider } : {}),
+        }),
+        DISTILL_TIMEOUT_MS,
+      )
+      if (!res.ok || !res.content) return []
+      return this.parse(res.content).slice(0, 2)
+    } catch (e) {
+      this.log.warn('[MemoryDistiller] 反思合成失败(不阻塞策展)', e)
+      return []
+    } finally {
+      this.inFlight -= 1
+    }
   }
 
   private resolveModel(): { model: string; provider?: LlmProvider; inline?: { provider: LlmProvider; apiKey?: string; apiBaseUrl?: string } } | null {

@@ -5,16 +5,19 @@
  * 【口径】规则按顺序匹配，先命中先生效；remove 只删规则不动历史消息。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 routingChannels(inc-122),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { IMMessageRouter } from '../channel/IMMessageRouter'
 import type { RouteRule } from '../channel/ChannelTypes'
+import { routingChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerRoutingIpc(ctx: IpcContext): void {
     // P0-04 路由规则 CRUD
-    ipcMain.handle('routing:list', () => {
+    ipcMain.handle(routingChannels.list, () => {
       try {
         const router = IMMessageRouter.getInstance()
         return { success: true, data: router.listRules() }
@@ -24,7 +27,7 @@ export function registerRoutingIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('routing:add', (_, rule: RouteRule) => {
+    ipcMain.handle(routingChannels.add, (_, rule: RouteRule) => {
       try {
         const router = IMMessageRouter.getInstance()
         router.addRule(rule)
@@ -35,7 +38,7 @@ export function registerRoutingIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('routing:remove', (_, id: string) => {
+    ipcMain.handle(routingChannels.remove, (_, id: string) => {
       try {
         const router = IMMessageRouter.getInstance()
         const ok = router.removeRule(id)

@@ -3,7 +3,7 @@
  *
  * 核心能力：
  * 1. 基于Node.js http模块创建HTTP服务，监听18789端口
- * 2. 对接已有的OpenClawExecutor执行器
+ * 2. 对接 OpenClawGateway 执行网关(独立 HTTP 服务链路)
  * 3. 集成权限校验中间件
  * 4. 健康检查接口
  * 5. 完整的启动/停止/重启方法
@@ -22,6 +22,12 @@ import { join } from 'path';
 import { OpenClawGateway } from './OpenClawGateway';
 import { PermissionManager } from '../permissions/PermissionManager';
 import { LogManager } from '../core/LogManager';
+import {
+  DEFAULT_MAX_OPENCLAW_BODY_BYTES,
+  OpenClawHttpBodyError,
+  readOpenClawJsonBody,
+} from './OpenClawHttpBody';
+import { getOpenClawOperationPermission } from './OpenClawOperationPolicy';
 
 // ========== 类型定义 ==========
 
@@ -40,6 +46,8 @@ export interface ServerConfig {
    * 设为 false 可禁用鉴权(不推荐,仅 dev/test 用)。
    */
   tokenFile?: string | false;
+  /** Maximum accepted JSON request body size for POST endpoints. */
+  maxRequestBodyBytes?: number;
 }
 
 export interface ApiRequest {
@@ -138,6 +146,7 @@ export class OpenClawServer {
         'app://newworld',           // Electron 自定义协议
         'file://',                   // 本地文件 (renderer 走 file:// 的兜底)
       ],
+      maxRequestBodyBytes: DEFAULT_MAX_OPENCLAW_BODY_BYTES,
       ...config
     };
 
@@ -195,9 +204,9 @@ export class OpenClawServer {
       // 启动监听
       await new Promise<void>((resolve, reject) => {
         this.server!.listen(this.config.port, this.config.host, () => {
-          this.log.info('[OpenClawServer] 网关服务启动成功', { 
-            host: this.config.host, 
-            port: this.config.port 
+          this.log.info('[OpenClawServer] 网关服务启动成功', {
+            host: this.config.host,
+            port: this.config.port
           });
           resolve();
         });
@@ -351,8 +360,21 @@ export class OpenClawServer {
       return;
     }
 
-    // 解析URL
-    const parsedUrl = new URL(req.url || '', `http://${req.headers.host}`);
+    // 解析URL(畸形请求行/Host 头会让 new URL 抛 ERR_INVALID_URL:
+    // 未捕获异常会进全局 uncaughtException 通道 —— 生产环境弹错误框且污染错误台账,
+    // 任何本地进程单包即可触发;这里 fail-closed 回 400,不让畸形输入触达全局错误路径)
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(req.url || '', `http://${req.headers.host}`);
+    } catch {
+      this.sendResponse(res, 400, {
+        success: false,
+        error: '请求行或 Host 头无法解析',
+        errorCode: 'INVALID_REQUEST',
+        timestamp: Date.now()
+      });
+      return;
+    }
     const path = parsedUrl.pathname;
 
     // Token 鉴权: /health 放行(用于健康检查/监控),其他端点要求鉴权
@@ -365,7 +387,7 @@ export class OpenClawServer {
           success: false,
           error: authErr.message,
           errorCode: 'UNAUTHORIZED',
-          guidance: '请在请求头加 Authorization: Bearer <token>(token 在 userData/openclaw-token.json)',
+          guidance: '请在请求头加 Authorization: Bearer <token>(token 可在应用设置「基础设置→网关访问令牌」查看;token 文件在系统加密存储下为密文,直接读取无效)',
           timestamp: Date.now()
         });
         return;
@@ -424,15 +446,40 @@ export class OpenClawServer {
   private async handleExecute(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       const body = await this.parseRequestBody(req);
-      const request: ApiRequest = body;
+      const operation = body.operation;
+      const params = body.params;
+      if (typeof operation !== 'string' || !isRecord(params)) {
+        throw new OpenClawHttpBodyError(
+          400,
+          'INVALID_OPERATION_REQUEST',
+          'operation 必须是字符串，params 必须是 JSON 对象',
+        );
+      }
+      const request: ApiRequest = {
+        operation,
+        params,
+        timestamp: typeof body.timestamp === 'number' ? body.timestamp : Date.now(),
+      };
 
-      this.log.info('[OpenClawServer] 收到执行请求', { 
+      const permissionConfig = getOpenClawOperationPermission(operation);
+      if (!permissionConfig) {
+        this.sendResponse(res, 400, {
+          success: false,
+          error: `不支持的操作类型: ${operation}`,
+          errorCode: 'UNSUPPORTED_OPERATION',
+          guidance: '请使用 OpenClaw 支持的操作类型',
+          timestamp: Date.now(),
+        });
+        return;
+      }
+
+      this.log.info('[OpenClawServer] 收到执行请求', {
         operation: request.operation,
         timestamp: request.timestamp
       });
 
       // 权限校验
-      const permissionCheck = await this.checkOperationPermission(request);
+      const permissionCheck = await this.checkOperationPermission(request, permissionConfig);
       if (!permissionCheck.allowed) {
         this.sendResponse(res, 403, {
           success: false,
@@ -462,14 +509,7 @@ export class OpenClawServer {
       this.sendResponse(res, result.success ? 200 : 500, response);
 
     } catch (error: any) {
-      this.log.error('[OpenClawServer] 执行请求失败', error);
-      this.sendResponse(res, 500, {
-        success: false,
-        error: error.message || '执行失败',
-        errorCode: 'EXECUTION_ERROR',
-        guidance: '请检查参数是否正确',
-        timestamp: Date.now()
-      });
+      this.sendRequestError(res, error, '执行请求失败');
     }
   }
 
@@ -479,13 +519,22 @@ export class OpenClawServer {
   private async handlePermissionCheck(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       const body = await this.parseRequestBody(req);
+      const category = body.category;
+      const action = body.action;
+      if (typeof category !== 'string' || typeof action !== 'string' || !action.trim()) {
+        throw new OpenClawHttpBodyError(
+          400,
+          'INVALID_PERMISSION_REQUEST',
+          'category 和 action 必须是非空字符串',
+        );
+      }
       const check = this.permissionManager.checkPermission({
-        category: body.category,
-        action: body.action,
-        resource: body.resource
+        category: category as any,
+        action,
+        resource: typeof body.resource === 'string' ? body.resource : undefined
       });
 
-      const guidance = check.allowed ? undefined : `请在权限管理中启用「${body.category}」的「${body.action}」权限`;
+      const guidance = check.allowed ? undefined : `请在权限管理中启用「${category}」的「${action}」权限`;
 
       this.sendResponse(res, 200, {
         success: true,
@@ -498,45 +547,31 @@ export class OpenClawServer {
       });
 
     } catch (error: any) {
-      this.log.error('[OpenClawServer] 权限检查失败', error);
-      this.sendResponse(res, 500, {
-        success: false,
-        error: error.message || '检查失败',
-        timestamp: Date.now()
-      });
+      this.sendRequestError(res, error, '权限检查失败');
     }
   }
 
   /**
    * 检查操作权限
    */
-  private async checkOperationPermission(request: ApiRequest): Promise<{
+  private async checkOperationPermission(
+    request: ApiRequest,
+    permissionConfig = getOpenClawOperationPermission(request.operation),
+  ): Promise<{
     allowed: boolean;
     reason?: string;
     guidance?: string;
   }> {
-    // 简化的权限映射
-    const operationToPermission: Record<string, { category: string; action: string }> = {
-      'read_file': { category: 'filesystem', action: 'read' },
-      'write_file': { category: 'filesystem', action: 'write' },
-      'create_file': { category: 'filesystem', action: 'write' },
-      'delete_file': { category: 'filesystem', action: 'delete' },
-      'list_directory': { category: 'filesystem', action: 'list' },
-      'create_directory': { category: 'filesystem', action: 'create' },
-      'delete_directory': { category: 'filesystem', action: 'delete' },
-      'run_command': { category: 'shell', action: 'execute' },
-      'open_url': { category: 'system', action: 'read' },
-      'clipboard_read': { category: 'clipboard', action: 'read' },
-      'clipboard_write': { category: 'clipboard', action: 'write' }
-    };
-
-    const permissionConfig = operationToPermission[request.operation];
     if (!permissionConfig) {
-      return { allowed: true }; // 未知操作，默认允许（实际项目中应该拒绝）
+      return {
+        allowed: false,
+        reason: `不支持的操作类型: ${request.operation}`,
+        guidance: '请使用 OpenClaw 支持的操作类型',
+      };
     }
 
     const check = this.permissionManager.checkPermission({
-      category: permissionConfig.category as any,
+      category: permissionConfig.category,
       action: permissionConfig.action,
       resource: request.params?.path || request.params?.resource
     });
@@ -553,23 +588,30 @@ export class OpenClawServer {
   /**
    * 解析请求体
    */
-  private parseRequestBody(req: IncomingMessage): Promise<any> {
-    return new Promise((resolve, reject) => {
-      let body = '';
+  private parseRequestBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+    return readOpenClawJsonBody(req, this.config.maxRequestBodyBytes);
+  }
 
-      req.on('data', (chunk) => {
-        body += chunk.toString();
+  private sendRequestError(res: ServerResponse, error: unknown, context: string): void {
+    if (error instanceof OpenClawHttpBodyError) {
+      res.setHeader('Connection', 'close');
+      this.sendResponse(res, error.statusCode, {
+        success: false,
+        error: error.message,
+        errorCode: error.errorCode,
+        guidance: error.guidance,
+        timestamp: Date.now(),
       });
+      return;
+    }
 
-      req.on('end', () => {
-        try {
-          resolve(JSON.parse(body));
-        } catch (error) {
-          reject(error);
-        }
-      });
-
-      req.on('error', reject);
+    this.log.error(`[OpenClawServer] ${context}`, error);
+    this.sendResponse(res, 500, {
+      success: false,
+      error: error instanceof Error ? error.message : context,
+      errorCode: 'EXECUTION_ERROR',
+      guidance: '请检查参数是否正确',
+      timestamp: Date.now(),
     });
   }
 
@@ -634,4 +676,8 @@ function timingSafeEqual(a: string, b: string): boolean {
     diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
   return diff === 0;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

@@ -35,7 +35,6 @@ export class TaskExecutor {
    * 调用点:
    *   ChatManager.sendMessage → taskExecutor.executeTask(task, 'ui')         (commit B)
    *   ScheduleTask.executeTask → taskExecutor.executeTask(task, 'scheduler')
-   *   IpcServer.task:execute → taskExecutor.executeTask(task, 'ui')
    */
   public async executeTask(
     task: Task,
@@ -46,6 +45,7 @@ export class TaskExecutor {
     error?: string;
     result?: { steps: Array<{ status: string; result?: any; error?: string }> };
     duration: number;
+    cancelled: boolean;
   }> {
     const startTime = Date.now();
     this.log.info(`[TaskExecutor] 开始执行任务: ${task.instruction} (source=${source})`);
@@ -146,7 +146,8 @@ export class TaskExecutor {
       success: allSuccess,
       summary,
       result: { steps: results },
-      duration
+      duration,
+      cancelled
     };
   }
 
@@ -315,8 +316,7 @@ export class TaskExecutor {
         return await this.gateway.executeOperation({
           operationType: 'browser_navigate',
           params: {
-            url: params.url,
-            sessionId: params.sessionId
+            url: params.url
           }
         });
       }
@@ -326,8 +326,7 @@ export class TaskExecutor {
         return await this.gateway.executeOperation({
           operationType: 'browser_click',
           params: {
-            selector: params.selector,
-            sessionId: params.sessionId
+            ref: params.ref
           }
         });
       }
@@ -337,9 +336,8 @@ export class TaskExecutor {
         return await this.gateway.executeOperation({
           operationType: 'browser_type',
           params: {
-            selector: params.selector,
-            text: params.text,
-            sessionId: params.sessionId
+            ref: params.ref,
+            text: params.text
           }
         });
       }
@@ -348,10 +346,7 @@ export class TaskExecutor {
         this.log.debug('[TaskExecutor] browser_get_text 准备执行');
         return await this.gateway.executeOperation({
           operationType: 'browser_get_text',
-          params: {
-            selector: params.selector,
-            sessionId: params.sessionId
-          }
+          params: {}
         });
       }
 
@@ -360,9 +355,10 @@ export class TaskExecutor {
         return await this.gateway.executeOperation({
           operationType: 'browser_wait_for',
           params: {
-            selector: params.selector,
-            timeout: params.timeout,
-            sessionId: params.sessionId
+            condition: params.condition,
+            value: params.value,
+            ref: params.ref,
+            timeout: params.timeout
           }
         });
       }
@@ -372,8 +368,7 @@ export class TaskExecutor {
         return await this.gateway.executeOperation({
           operationType: 'browser_screenshot',
           params: {
-            path: params.path,
-            sessionId: params.sessionId
+            path: params.path
           }
         });
       }
@@ -417,10 +412,10 @@ export class TaskExecutor {
       { name: 'clipboard_write', description: '写入剪贴板' },
       { name: 'browser_open', description: '打开浏览器' },
       { name: 'browser_navigate', description: '导航到URL' },
-      { name: 'browser_click', description: '点击元素' },
-      { name: 'browser_type', description: '输入文本' },
-      { name: 'browser_get_text', description: '获取文本' },
-      { name: 'browser_wait_for', description: '等待元素' },
+      { name: 'browser_click', description: '点击 snapshot ref' },
+      { name: 'browser_type', description: '向 snapshot ref 输入文本' },
+      { name: 'browser_get_text', description: '获取页面正文' },
+      { name: 'browser_wait_for', description: '等待文本、URL 或 ref' },
       { name: 'browser_screenshot', description: '截图' }
     ];
   }

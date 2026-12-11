@@ -82,7 +82,7 @@ describe('NOVA #003-C BootDirector 纯逻辑', () => {
   });
 
   it('T5: 真就绪即关 — 默认 minShowMs=0, rendererReady 后 t=0 立即点亮(无人为等待)', () => {
-    let t = 0;
+    const t = 0;
     const bd = new BootDirector({ now: () => t });
     expect(BootDirector.MIN_SHOW_MS_DEFAULT).toBe(0);
     bd.markSplashShown(); // t=0

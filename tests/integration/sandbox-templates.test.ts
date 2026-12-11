@@ -16,7 +16,7 @@ vi.mock('electron-log', () => ({
  *
  * 4 个 SandboxBuilder 模板 + WebContainerRunner + JupyterRunner + PortForwarder
  * 本 spec 验证 4 个 SandboxBuilder 模板的"file 落盘 + 关键文件存在",
- * 其余 3 个 runtime 由各自的 unit test 覆盖(WebContainerRunner.test.ts / 
+ * 其余 3 个 runtime 由各自的 unit test 覆盖(WebContainerRunner.test.ts /
  * JupyterRunner.test.ts / PortForwarder.test.ts),在 acceptance 中引用。
  *
  * 目标:5 分钟内启动 + 200 状态码(本 spec 只验证"5 分钟内 build 成功",

@@ -112,6 +112,26 @@ describe('LlmConfigStore', () => {
     expect(active?.provider).toBe('anthropic')
   })
 
+  it('getActive accepts an enabled keyless local OpenAI-compatible provider', async () => {
+    const s = await freshStore()
+    s.set('openai-compatible', {
+      apiKey: '',
+      apiBaseUrl: 'http://localhost:11434/v1',
+      enabled: true,
+    })
+    expect(s.getActive()?.provider).toBe('openai-compatible')
+  })
+
+  it('getActive rejects a keyless remote OpenAI-compatible provider', async () => {
+    const s = await freshStore()
+    s.set('openai-compatible', {
+      apiKey: '',
+      apiBaseUrl: 'https://api.example.com/v1',
+      enabled: true,
+    })
+    expect(s.getActive()).toBeUndefined()
+  })
+
   it('getActive returns undefined when nothing is enabled', async () => {
     const s = await freshStore()
     s.set('openai', { apiKey: 'sk-1', enabled: false })
@@ -172,9 +192,25 @@ describe('LlmConfigStore', () => {
 
     const s = await freshStore()
     expect(s.get('openai')?.apiKey).toBe('legacy-key')
+    expect(s.getPersistenceHealth()?.status).toBe('migrated')
+    expect(s.getPersistenceHealth()?.sourceSchemaVersion).toBe(1)
     expect(fs.existsSync(legacyPath)).toBe(false)
     const encPath = path.join(TEST_USER_DATA, 'llm-config.json.enc')
     expect(fs.existsSync(encPath)).toBe(true)
+  })
+
+  it('corrupted legacy plaintext is preserved and blocks empty overwrite', async () => {
+    const legacyPath = path.join(TEST_USER_DATA, 'llm-config.json')
+    fs.mkdirSync(TEST_USER_DATA, { recursive: true })
+    fs.writeFileSync(legacyPath, '[{"provider":"openai","apiKey":', 'utf-8')
+
+    const s = await freshStore()
+    expect(s.list()).toHaveLength(0)
+    expect(s.getPersistenceHealth()?.status).toBe('protected')
+    expect(s.getPersistenceHealth()?.preservedPath).toBeTruthy()
+    expect(() => s.set('openai', { apiKey: 'replacement', enabled: true })).toThrow('保护')
+    expect(fs.existsSync(legacyPath)).toBe(true)
+    expect(fs.existsSync(path.join(TEST_USER_DATA, 'llm-config.json.enc'))).toBe(false)
   })
 
   it('handles missing legacy file gracefully (no crash)', async () => {
@@ -190,6 +226,44 @@ describe('LlmConfigStore', () => {
 
     const s = await freshStore()
     expect(s.list()).toHaveLength(0)
+    expect(s.getPersistenceHealth()?.status).toBe('recovered')
+    expect(fs.readdirSync(TEST_USER_DATA).some(name => name.includes('corrupt'))).toBe(true)
+  })
+
+  it('future encrypted schema is protected from downgrade overwrite', async () => {
+    fs.mkdirSync(TEST_USER_DATA, { recursive: true })
+    const electron = await import('electron')
+    const encPath = path.join(TEST_USER_DATA, 'llm-config.json.enc')
+    const future = electron.safeStorage.encryptString(JSON.stringify({
+      schemaVersion: 99,
+      configs: [{ provider: 'openai', apiKey: 'future-key', enabled: true }],
+    }))
+    fs.writeFileSync(encPath, future)
+    const original = fs.readFileSync(encPath)
+
+    const s = await freshStore()
+    expect(s.getPersistenceHealth()?.status).toBe('protected')
+    expect(() => s.set('openai', { apiKey: 'downgrade-key', enabled: false })).toThrow('更高版本')
+    expect(fs.readFileSync(encPath)).toEqual(original)
+    expect(fs.readdirSync(TEST_USER_DATA).some(name => name.includes('future-v99'))).toBe(true)
+  })
+
+  it('encrypted file is not clobbered when secure storage is temporarily unavailable', async () => {
+    const electron = await import('electron')
+    const s1 = await freshStore()
+    s1.set('openai', { apiKey: 'keep-key', enabled: true })
+
+    const encPath = path.join(TEST_USER_DATA, 'llm-config.json.enc')
+    const original = fs.readFileSync(encPath)
+    ;(electron.safeStorage.isEncryptionAvailable as any).mockReturnValue(false)
+    try {
+      const s2 = await freshStore()
+      expect(s2.getPersistenceHealth()?.status).toBe('protected')
+      expect(() => s2.set('openai', { apiKey: 'replace', enabled: true })).toThrow('不可读环境保护')
+      expect(fs.readFileSync(encPath)).toEqual(original)
+    } finally {
+      ;(electron.safeStorage.isEncryptionAvailable as any).mockReturnValue(true)
+    }
   })
 
   it('storePath is under userData/llm-config.json.enc', async () => {

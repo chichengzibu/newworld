@@ -33,12 +33,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # 【P0 工程规范】依赖审计硬门禁(2026-11-24):
-      # 只审生产依赖(--omit=dev) —— dev 链(vitest/tinypool 等)不随安装包发布。
-      # 级别定 critical: 当前生产面 0 critical / 7 high(已知, 见 docs/adr/0004-dependency-audit-baseline.md),
-      # intlify 9→11 等 high 修复属 breaking 升级, 由 Dependabot 持续提案 + 专项升级消化。
-      - name: Dependency audit (production deps, hard gate)
-        run: npm audit --omit=dev --audit-level=critical
+      # 【P0 工程规范】依赖门禁:
+      # 生产运行面当前 0 漏洞；完整树仍有 dev/build-only moderate，因此 high/critical
+      # 硬失败，同时用 npm ls 防止 override 或 lockfile 产生结构损坏。
+      - name: Dependency tree (hard gate)
+        run: npm ls --all
+
+      - name: Dependency audit (full tree, hard gate)
+        run: npm audit --audit-level=high --registry=https://registry.npmjs.org
+
+      - name: Production dependency audit (zero known vulnerabilities)
+        run: npm audit --omit=dev --registry=https://registry.npmjs.org
 
       # Linux rpm target 需要 rpmbuild(默认 ubuntu runner 不带)
       - name: Install rpm tooling (linux only)
@@ -122,19 +127,24 @@ jobs:
       #
       # 两个前置:
       #   ① xvfb —— Linux runner 没有 X server,Electron 起不来
-      #   ② mock LLM 顶在 11434 —— 依赖 LLM 端点的 spec(error-recovery /
-      #      network-failure / …)用仓库自带的 mock,**不装 6GB 真模型**(也不下载)，
-      #      断言保持确定性
-      - name: Playwright e2e - FULL suite (ubuntu only, hard-fail)
+      #   ② mock LLM 顶在 11434 —— 跨平台启动器统一拉起并回收
+      - name: Install Playwright Chromium (ubuntu)
         if: matrix.os == 'ubuntu-latest'
         run: |
           npx playwright install --with-deps chromium
           sudo apt-get update && sudo apt-get install -y xvfb
-          # mock LLM:让依赖 LLM 端点的 spec 有确定性响应
-          node scripts/mock-llm-server.mjs 11434 &
-          sleep 3
-          xvfb-run -a env E2E_ELECTRON=1 npx playwright test --reporter=line
-          # mock LLM 不用主动杀 —— job 结束即回收
+
+      - name: Install Playwright Chromium (windows)
+        if: matrix.os == 'windows-latest'
+        run: npx playwright install chromium
+
+      - name: Playwright e2e - FULL suite (ubuntu, hard-fail)
+        if: matrix.os == 'ubuntu-latest'
+        run: xvfb-run -a npm run test:e2e:ci -- --reporter=line
+
+      - name: Playwright e2e - FULL suite (windows, hard-fail)
+        if: matrix.os == 'windows-latest'
+        run: npm run test:e2e:ci -- --reporter=line
 
 
   # 【P1 迭代】夜间真实模型 e2e: ubuntu runner 装 Ollama + 拉 qwen3.5:9b,

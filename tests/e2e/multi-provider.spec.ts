@@ -20,12 +20,13 @@ test.describe('T+630 多 Provider 切换', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
   test.skip(!process.env.OLLAMA_URL, 'set OLLAMA_URL=http://localhost:11434 to run')
 
-  test('MP1: 注入 2 个 providers(qwen3.5:9b + qwen3:14b)', async ({ window }) => {
+  async function seedProviders(window: any): Promise<{
+    fastId: string
+    qualityId: string
+  }> {
     await window.waitForSelector('#app', { timeout: 10_000 })
     await window.waitForTimeout(800)
-
-    // 清旧
-    await window.evaluate(async () => {
+    return window.evaluate(async () => {
       const api = (window as any).electronAPI
       const list = await api.models.list()
       if (list?.success && list.data) {
@@ -33,11 +34,7 @@ test.describe('T+630 多 Provider 切换', () => {
           if (p.name.startsWith('MP ')) await api.models.delete(p.id)
         }
       }
-    })
-
-    const result = await window.evaluate(async () => {
-      const api = (window as any).electronAPI
-      await api.models.add({
+      const fast = await api.models.add({
         name: 'MP Fast (qwen3.5:9b)',
         type: 'openai',
         baseUrl: 'http://127.0.0.1:11434/v1',
@@ -46,7 +43,7 @@ test.describe('T+630 多 Provider 切换', () => {
         timeout: 30000,
         models: [{ id: 'qwen3.5:9b', name: 'qwen3.5:9b', capabilities: ['chat'] }]
       })
-      const r2 = await api.models.add({
+      const quality = await api.models.add({
         name: 'MP Quality (qwen3:14b)',
         type: 'openai',
         baseUrl: 'http://127.0.0.1:11434/v1',
@@ -55,14 +52,22 @@ test.describe('T+630 多 Provider 切换', () => {
         timeout: 30000,
         models: [{ id: 'qwen3:14b', name: 'qwen3:14b', capabilities: ['chat'] }]
       })
-      return { ok: r2?.success }
+      if (!fast?.success || !quality?.success || !fast.data?.id || !quality.data?.id) {
+        throw new Error(`seed providers failed: ${JSON.stringify({ fast, quality })}`)
+      }
+      return { fastId: fast.data.id, qualityId: quality.data.id }
     })
-    expect(result.ok).toBe(true)
+  }
+
+  test('MP1: 注入 2 个 providers(qwen3.5:9b + qwen3:14b)', async ({ window }) => {
+    const ids = await seedProviders(window)
+    expect(ids.fastId).toBeTruthy()
+    expect(ids.qualityId).toBeTruthy()
+    expect(ids.fastId).not.toBe(ids.qualityId)
   })
 
   test('MP2: 2 个 provider 都在 list,enabled 状态正确', async ({ window }) => {
-    await window.waitForSelector('#app', { timeout: 10_000 })
-    await window.waitForTimeout(800)
+    await seedProviders(window)
 
     const result = await window.evaluate(async () => {
       const api = (window as any).electronAPI
@@ -84,14 +89,14 @@ test.describe('T+630 多 Provider 切换', () => {
   })
 
   test('MP3: 用不同 providerId 创建 conversation,绑定正确', async ({ window }) => {
-    await window.waitForSelector('#app', { timeout: 10_000 })
-    await window.waitForTimeout(800)
+    await seedProviders(window)
 
     const result = await window.evaluate(async () => {
       const api = (window as any).electronAPI
       const list = await api.models.list()
       const mpFast = list.data.find((p: any) => p.name === 'MP Fast (qwen3.5:9b)')
       const mpQuality = list.data.find((p: any) => p.name === 'MP Quality (qwen3:14b)')
+      if (!mpFast || !mpQuality) throw new Error('seeded providers missing')
 
       // 用 MP Fast 创建
       const r1 = await api.chat.createConversation({
@@ -131,8 +136,7 @@ test.describe('T+630 多 Provider 切换', () => {
   })
 
   test('MP4: 快速创建 5 个不同 provider 的 conversation,都成功', async ({ window }) => {
-    await window.waitForSelector('#app', { timeout: 10_000 })
-    await window.waitForTimeout(800)
+    await seedProviders(window)
 
     const result = await window.evaluate(async () => {
       const api = (window as any).electronAPI
@@ -140,6 +144,7 @@ test.describe('T+630 多 Provider 切换', () => {
       const providers = list.data
         .filter((p: any) => p.name.startsWith('MP '))
         .map((p: any) => ({ id: p.id, modelId: p.models?.[0]?.id }))
+      if (providers.length === 0) throw new Error('seeded providers missing')
       let created = 0
       for (let i = 0; i < 5; i++) {
         const p = providers[i % providers.length]
@@ -157,8 +162,20 @@ test.describe('T+630 多 Provider 切换', () => {
   })
 
   test('MP5: 清理 MP providers 和 stress conversations', async ({ window }) => {
-    await window.waitForSelector('#app', { timeout: 10_000 })
-    await window.waitForTimeout(800)
+    const ids = await seedProviders(window)
+    await window.evaluate(async ({ fastId, qualityId }) => {
+      const api = (window as any).electronAPI
+      await api.chat.createConversation({
+        title: 'T+630 cleanup fixture',
+        providerId: fastId,
+        modelId: 'qwen3.5:9b',
+      })
+      await api.chat.createConversation({
+        title: 'T+630 cleanup fixture 2',
+        providerId: qualityId,
+        modelId: 'qwen3:14b',
+      })
+    }, ids)
 
     const result = await window.evaluate(async () => {
       const api = (window as any).electronAPI

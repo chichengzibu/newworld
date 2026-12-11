@@ -14,6 +14,11 @@
  * 对比 Hermes Agent（Nous Research）：它每 2 小时自动跑一次 memory nudge，
  * 把短期信号摘要后晋升为长期记忆。差距不在算法，在**有没有定时触发**。
  *
+ * 【演化阶段（长期记忆闭环 v2 接线）】
+ * HermesAdapter.evolve()（词面归并 + 语义归并 + 强化）此前在生产是零调用 ——
+ * 与本文件头描述的 curate「引擎装好钥匙没插」是同一种病。现在策展成功后
+ * 顺势驱动演化：演化为增量阶段，失败只记日志，不计入策展退避、不改变本轮 ran。
+ *
  * 【触发策略：不是简单定时器】
  * 纯 setInterval 有两个问题：
  *   · 用户没在用的时候也跑，纯浪费（可能是 LLM 调用）
@@ -49,6 +54,16 @@ export interface CuratorRunReport {
   reason: string
   removed?: number
   promoted?: number
+  /** 使用反馈修正：importance 被上调的记忆条数（长期记忆闭环 v1） */
+  boosted?: number
+  /** 使用反馈修正：陈旧低分记忆被缓降的条数 */
+  cooled?: number
+  /** 演化阶段（v2 接线）：归并/强化改动的记忆条数 */
+  evolved?: number
+  /** 演化阶段（v2）：其中语义归并的条数 */
+  semanticMerged?: number
+  /** 反思合成阶段（v2 接线, inc-207）：话题数与合成条数；未触发或失败时缺省 */
+  reflection?: { topics: number; synthesized: number }
   durationMs?: number
 }
 
@@ -75,7 +90,7 @@ export class MemoryCuratorScheduler {
   private consecutiveFailures = 0
 
   constructor(
-    private adapter: Pick<HermesAdapter, 'curate'>,
+    private adapter: Pick<HermesAdapter, 'curate'> & Partial<Pick<HermesAdapter, 'evolve' | 'reflect'>>,
     options: CuratorOptions = {},
   ) {
     const { now, ...rest } = options
@@ -143,6 +158,33 @@ export class MemoryCuratorScheduler {
     const startedAt = this.now()
     try {
       const report = await this.adapter.curate()
+
+      // 演化阶段（v2 接线）：词面/语义归并 + 强化。增量阶段 —— 失败只记日志，
+      // 不计入策展退避（curate 已成功），不改变本轮 ran。
+      let evolved: number | undefined
+      let semanticMerged: number | undefined
+      if (typeof this.adapter.evolve === 'function') {
+        try {
+          const evolution = await this.adapter.evolve()
+          evolved = evolution.mutated
+          semanticMerged = evolution.semanticMerged
+        } catch (e) {
+          this.log.warn('[MemoryCurator] 演化失败（不影响本轮策展结果）', { error: String(e) })
+        }
+      }
+
+      // 反思合成阶段（v2 接线, inc-207, Generative Agents）：增量阶段 ——
+      // 失败只记日志, 不计入策展退避, 不改变本轮 ran。
+      let reflection: { topics: number; synthesized: number } | undefined
+      if (typeof this.adapter.reflect === 'function') {
+        try {
+          const reflectionReport = await this.adapter.reflect()
+          if (reflectionReport.ran) reflection = { topics: reflectionReport.topics, synthesized: reflectionReport.synthesized }
+        } catch (e) {
+          this.log.warn('[MemoryCurator] 反思合成失败（不影响本轮策展结果）', { error: String(e) })
+        }
+      }
+
       this.lastCuratedAt = this.now()
       this.consecutiveFailures = 0
       const durationMs = this.lastCuratedAt - startedAt
@@ -150,11 +192,16 @@ export class MemoryCuratorScheduler {
       this.log.info('[MemoryCurator] 策展完成', {
         removed: report.removed,
         promoted: report.promoted,
+        boosted: report.boosted,
+        cooled: report.cooled,
+        evolved,
+        semanticMerged,
+        reflection,
         durationMs,
       })
       void EventBus.getInstance().publish(
         'memory:curated',
-        { removed: report.removed, promoted: report.promoted, durationMs },
+        { removed: report.removed, promoted: report.promoted, boosted: report.boosted, cooled: report.cooled, evolved, semanticMerged, reflection, durationMs },
         'MemoryCuratorScheduler',
       )
 
@@ -163,6 +210,11 @@ export class MemoryCuratorScheduler {
         reason: 'ok',
         removed: report.removed,
         promoted: report.promoted,
+        boosted: report.boosted,
+        cooled: report.cooled,
+        evolved,
+        semanticMerged,
+        reflection,
         durationMs,
       }
     } catch (e) {

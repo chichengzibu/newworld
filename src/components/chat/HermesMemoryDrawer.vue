@@ -72,12 +72,17 @@
           </div>
         </div>
       </div>
+
+      <div class="memory-section">
+        <MemoryAuditPanel />
+      </div>
     </div>
   </el-drawer>
 </template>
 
 <script setup lang="ts">
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
+import MemoryAuditPanel from '@/components/settings/MemoryAuditPanel.vue';
 
 const hermesMemoryStore = useHermesMemoryStore();
 

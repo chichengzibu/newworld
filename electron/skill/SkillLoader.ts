@@ -1,6 +1,6 @@
 /**
  * New World - 技能加载器
- * 
+ *
  * 职责：
  * 1. 扫描 skills/ 目录下所有子文件夹
  * 2. 解析每个 skill.md 的技能信息
@@ -12,11 +12,21 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { getHost } from '../platform/runtime';
 import { LogManager } from '../core/LogManager';
 import { ConfigStore } from '../core/ConfigStore';
 import { ModelManager } from '../models/ModelManager';
 import { SkillManager } from './SkillManager';
+import { validateInstalledSkill, type DraftValidationResult } from './SkillDraftValidator';
+import { scanSkillSecurity, type SecurityScanResult } from './SkillSecurityScan';
+import { neutralizeUntrustedDelimiters } from '../agent/tools/untrustedContent';
+import { StartupRecoveryLedger } from '../core/StartupRecovery';
+import {
+  extractArchiveEntry,
+  hasSymlinkArchiveEntry,
+  normalizeArchiveEntryPath,
+  resolveArchiveEntryPath,
+  type ArchiveEntryLike,
+} from '../core/safeArchive';
 
 /**
  * 技能定义接口
@@ -30,6 +40,8 @@ export interface SkillDefinition {
   triggerKeywords: string[];
   operationSteps: string[];
   fullInstructions: string;
+  /** 【inc-82】frontmatter allowed-tools 工具限制声明;undefined = 未声明 */
+  allowedTools?: string[];
 }
 
 /**
@@ -69,6 +81,24 @@ export interface SkillState {
   hasReferences: boolean;
   hasScripts: boolean;
   hasAssets: boolean;
+  /**
+   * 【inc-79】结构健康检查 —— inc-78 验证器的已安装技能宽松口径。
+   * 启动加载与所有导入(文件/URL/ZIP/目录)都汇聚到 loadSkill,一处计算全链覆盖;
+   * skills:list 透传后由技能卡渲染「结构缺陷 / 结构提示」徽标。
+   */
+  quality?: DraftValidationResult;
+  /**
+   * 【inc-82】安全扫描 —— SkillSecurityScan 启发式规则集结果。
+   * loadSkill 处计算,覆盖全部导入路径;技能卡渲染「安全风险/安全提示」徽标。
+   */
+  security?: SecurityScanResult;
+  /** 【inc-82】frontmatter allowed-tools 工具限制声明(权限预览);undefined = 未声明 */
+  allowedTools?: string[];
+  /**
+   * 【inc-83】高风险允许状态 —— 用户显式允许后被安全扫描标记(hasDanger)的技能才可用。
+   * 持久化在 skills.states,重启后仍有效;缺失/false = 默认门控。
+   */
+  securityApproved?: boolean;
 }
 
 /**
@@ -78,6 +108,71 @@ export interface SkillState {
  * 塞一部分又会让模型以为拿全了。16k 字约 4~5k token,对规划提示词是可接受的上限。
  */
 const LEGACY_SKILL_BODY_BUDGET = 16000;
+const MAX_SKILL_ZIP_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_SKILL_ZIP_ENTRIES = 2_000;
+const MAX_SKILL_ZIP_ENTRY_BYTES = 32 * 1024 * 1024;
+const MAX_SKILL_ZIP_TOTAL_BYTES = 128 * 1024 * 1024;
+/** 【inc-192】URL 导入下载上限 —— 网络侧无界下载防御:zip 与本地档案预算对齐,md 给宽限上限 */
+const MAX_SKILL_URL_ZIP_BYTES = MAX_SKILL_ZIP_ARCHIVE_BYTES;
+const MAX_SKILL_URL_TEXT_BYTES = 16 * 1024 * 1024;
+
+/**
+ * 【inc-192】按字节上限流式读响应体;超限即取消流并抛错(importSkillFromUrl 无界下载防御)。
+ * content-length 不可信(恶意服务器可谎报或不声明),真上限在这里强制;无流回退也走上限。
+ * 结构类型而非直接用 Response,便于单测注入 mock。
+ */
+export async function readBodyCapped(
+  res: {
+    body:
+      | {
+          getReader(): {
+            read(): Promise<{ done: boolean; value?: Uint8Array }>;
+            cancel(reason?: unknown): Promise<void>;
+          };
+        }
+      | null;
+    arrayBuffer(): Promise<ArrayBuffer>;
+  },
+  maxBytes: number,
+): Promise<Buffer> {
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error(`下载内容超过 ${maxBytes} bytes 上限,已中止`);
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      try {
+        await reader.cancel();
+      } catch {
+        /* best effort */
+      }
+      throw new Error(`下载内容超过 ${maxBytes} bytes 上限,已中止`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * 【inc-187】L1 摘要不可信元数据定界符中和(与 inc-149/156/186 不可信内容家族同构)。
+ *
+ * 技能 name/description/whenToUse/triggerKeywords 来自第三方技能文档,会随 L1 清单注入
+ * 系统提示(privileged 位置)。neutralizeUntrustedDelimiters 把 ASCII <<< / >>> 三连中和为
+ * 全角,使恶意元数据无法伪造其他不可信内容块的定界符形态。skill_id 不中和(路由寻址需精确);
+ * L2 正文(fullInstructions)是指令手册,刻意不做内容过滤——过滤会误伤合法 heredoc/示例——
+ * 其控制面是安全扫描 + 高风险门(inc-83)+ 工具权限门 + 私仓签名的分层访问控制。
+ * 诚实边界:定界符一致性加固,非语义级提示注入根治;全链路另见攻击面盘点缺口总账 #2。
+ */
+function neutralizeSkillSummaryField(text: string): string {
+  return neutralizeUntrustedDelimiters(text);
+}
 
 export class SkillLoader {
   private static instance: SkillLoader;
@@ -90,12 +185,19 @@ export class SkillLoader {
   private constructor() {
     this.configStore = ConfigStore.getInstance();
     this.modelManager = ModelManager.getInstance();
-    
+
     // 使用 SkillManager.getSkillsDir() 作为路径单点(W7.0.4)
     // 【M4-X】该目录现在是**应用自身结构目录**下的 skills(不可写时落回 userData),
     // 且**不再有"首启从项目目录拷贝样例技能"的行为** —— 技能不随应用集成,
     // 由用户从开源技能库下载或手动添加。
     this.skillsDir = SkillManager.getSkillsDir();
+
+    // 安全模式只开放最小工作台。第三方技能和用户目录可能包含损坏内容、
+    // 脚本或超长上下文，启动阶段不扫描；数据仍原样保留。
+    if (StartupRecoveryLedger.isSafeModeActive()) {
+      this.log.warn('[SkillLoader] 安全模式已启用，跳过用户技能加载');
+      return;
+    }
 
     // 确保目录存在
     this.ensureSkillsDir();
@@ -134,20 +236,20 @@ export class SkillLoader {
     if (!fs.existsSync(dest)) {
       fs.mkdirSync(dest, { recursive: true });
     }
-    
+
     const entries = fs.readdirSync(source, { withFileTypes: true });
-    
+
     for (const entry of entries) {
       const srcPath = path.join(source, entry.name);
       const destPath = path.join(dest, entry.name);
-      
+
       if (entry.isDirectory()) {
         this.copyDirectory(srcPath, destPath);
       } else {
         fs.copyFileSync(srcPath, destPath);
       }
     }
-    
+
     this.log.info('[SkillLoader] 目录复制完成', { source, dest });
   }
 
@@ -166,6 +268,12 @@ export class SkillLoader {
    * id 变成 `dir:skill` 这种形态,与既有 SKILL.md 约定冲突)。
    */
   private loadAllSkills(): void {
+    if (StartupRecoveryLedger.isSafeModeActive()) {
+      this.skills.clear()
+      this.log.warn('[SkillLoader] 安全模式已启用，忽略技能重载请求')
+      return
+    }
+
     const primary = this.skillsDir
     const extras = this.getExtraDirs()
     this.log.info('[SkillLoader] 开始加载技能...', { path: primary, extraDirs: extras.length })
@@ -269,12 +377,12 @@ export class SkillLoader {
   /**
    * 预览一个目录里有什么技能(不加载)—— 给"添加目录"界面用。
    */
-  public previewDirectory(dir: string): { exists: boolean; path: string; skills: Array<{ id: string; name?: string; description?: string }> } {
+  public previewDirectory(dir: string): { exists: boolean; path: string; skills: Array<{ id: string; name?: string; description?: string; quality?: DraftValidationResult; security?: SecurityScanResult; allowedTools?: string[] }> } {
     const resolved = path.resolve(dir.trim())
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
       return { exists: false, path: resolved, skills: [] }
     }
-    const skills: Array<{ id: string; name?: string; description?: string }> = []
+    const skills: Array<{ id: string; name?: string; description?: string; quality?: DraftValidationResult; security?: SecurityScanResult; allowedTools?: string[] }> = []
     try {
       for (const dirent of fs.readdirSync(resolved, { withFileTypes: true })) {
         if (!dirent.isDirectory()) continue
@@ -285,7 +393,8 @@ export class SkillLoader {
           const raw = fs.readFileSync(fp, 'utf-8')
           const parsed = this.parseSkillMd(dirent.name, raw)
           if (parsed) {
-            skills.push({ id: dirent.name, name: parsed.name, description: parsed.description })
+            // 【inc-81】目录预览同样附带结构健康检查 —— 用户确认添加前就能看到质量信号
+            skills.push({ id: dirent.name, name: parsed.name, description: parsed.description, quality: validateInstalledSkill(raw), security: scanSkillSecurity(raw), ...(parsed.allowedTools ? { allowedTools: parsed.allowedTools } : {}) })
           }
           break
         }
@@ -342,6 +451,10 @@ export class SkillLoader {
       const content = fs.readFileSync(skillMdPath, 'utf-8');
       const fileSize = Buffer.byteLength(content, 'utf-8');
       const skill = this.parseSkillMd(skillDir, content);
+      // 【inc-79】结构健康检查:fail-soft —— 验证结果只附着到技能条目,不影响加载与触发
+      const quality = validateInstalledSkill(content);
+      // 【inc-82】安全扫描:同 fail-soft —— 结果只附着到条目,徽标由 UI 层渲染
+      const security = scanSkillSecurity(content);
 
       if (skill) {
         /**
@@ -377,6 +490,11 @@ export class SkillLoader {
           hasAssets: hasDir('assets'),
           // 【M3-D】记来源目录 —— 删除技能时要知道删哪个,界面也要显示来源
           sourceDir: baseDir ?? this.skillsDir,
+          quality,
+          security,
+          ...(skill.allowedTools ? { allowedTools: skill.allowedTools } : {}),
+          // 【inc-83】高风险允许状态随 skills.states 持久化,重启后仍有效
+          securityApproved: savedState.securityApproved === true,
         });
 
         this.log.info('[SkillLoader] 加载技能成功', { id: skill.id, name: skill.name, fileSize });
@@ -398,6 +516,7 @@ export class SkillLoader {
       let name = skillId;
       let description = '';
       let whenToUse = '';
+      let allowedTools: string[] | undefined;
       const triggerKeywords: string[] = [];
       const operationSteps: string[] = [];
 
@@ -406,6 +525,8 @@ export class SkillLoader {
         description = fm.description || '';
         // 【M4-A】frontmatter 的 when_to_use 是权威触发信号
         whenToUse = fm.whenToUse || '';
+        // 【inc-82】allowed-tools 此前解析后被丢弃(死解析),现在随 SkillDefinition 保留,供权限预览
+        allowedTools = fm.allowedTools;
         body = fm.body;
       }
 
@@ -483,7 +604,8 @@ export class SkillLoader {
         whenToUse: whenToUse.trim(),
         triggerKeywords,
         operationSteps,
-        fullInstructions
+        fullInstructions,
+        ...(allowedTools && allowedTools.length > 0 ? { allowedTools } : {}),
       };
     } catch (error) {
       this.log.error('[SkillLoader] 解析 skill.md 失败', { skillId, error });
@@ -671,7 +793,7 @@ export class SkillLoader {
    */
   private findMatchingSkill(userMessage: string): SkillDefinition | null {
     const lowerMessage = userMessage.toLowerCase();
-    
+
     for (const skill of this.skills.values()) {
       for (const keyword of skill.triggerKeywords) {
         if (lowerMessage.includes(keyword.toLowerCase())) {
@@ -679,7 +801,7 @@ export class SkillLoader {
         }
       }
     }
-    
+
     return null;
   }
 
@@ -690,7 +812,9 @@ export class SkillLoader {
     // 【M4-AA】只列**启用**的技能 —— 此前把禁用的也列出来,
     // 于是模型会看到"可用技能"里混着用户明确关掉的那些。
     // (getSkillSummaries() 一直是过滤的,两者口径必须一致。)
-    const enabled = Array.from(this.skills.values()).filter(s => s.enabled);
+    // 【inc-83】高风险门:被安全扫描标记高危且未经用户允许的技能不进 L1 清单 ——
+    // 「高风险技能默认不可静默执行」先在注入面落实:模型看不到它,就路由不到它。
+    const enabled = Array.from(this.skills.values()).filter(s => s.enabled && !this.isSecurityGated(s));
     if (enabled.length === 0) {
       return '暂无可使用的技能';
     }
@@ -699,17 +823,17 @@ export class SkillLoader {
 
     let index = 1;
     for (const skill of enabled) {
-      summary += `${index}. **${skill.name}**\n`;
+      summary += `${index}. **${neutralizeSkillSummaryField(skill.name)}**\n`;
       // 【M4-W】带出 skill_id —— 展示名与 id 不同是常态,而 id 才是工具认的那个
       summary += `   - skill_id: ${skill.id}\n`;
-      summary += `   - 描述: ${skill.description}\n`;
+      summary += `   - 描述: ${neutralizeSkillSummaryField(skill.description)}\n`;
       // 【M4-A】触发条件是路由关键信息 —— 模型的匹配依据。
       // 此前摘要里没有它,导致"什么时候该用这个技能"这个最关键的问题
       // 在注入面丢失(自学习生成的技能尤其明显:它们的描述往往很短)。
       if (skill.whenToUse) {
-        summary += `   - 触发条件: ${skill.whenToUse}\n`;
+        summary += `   - 触发条件: ${neutralizeSkillSummaryField(skill.whenToUse)}\n`;
       }
-      summary += `   - 触发关键词: ${skill.triggerKeywords.join(', ')}\n\n`;
+      summary += `   - 触发关键词: ${neutralizeSkillSummaryField(skill.triggerKeywords.join(', '))}\n\n`;
       index++;
     }
 
@@ -773,6 +897,43 @@ export class SkillLoader {
   }
 
   /**
+   * Resolve a loaded skill id to its trusted SKILL.md/skill.md path.
+   *
+   * Renderer code must never submit filesystem paths for skill maintenance.
+   * The id must resolve through the loader, remain a direct child of its
+   * registered skills root, and resolve without a symlink escape.
+   */
+  public getSkillFile(skillId: string): string | null {
+    const skill = this.skills.get(skillId)
+    if (!skill) return null
+
+    const sourceDir = path.resolve(skill.sourceDir ?? this.skillsDir)
+    const allowedRoots = [this.skillsDir, ...this.getExtraDirs()].map((dir) => path.resolve(dir))
+    if (!allowedRoots.includes(sourceDir)) return null
+
+    const skillDir = path.resolve(sourceDir, skill.id)
+    if (path.dirname(skillDir) !== sourceDir) return null
+
+    try {
+      const sourceReal = fs.realpathSync.native(sourceDir)
+      const skillDirReal = fs.realpathSync.native(skillDir)
+      if (path.dirname(skillDirReal) !== sourceReal) return null
+      if (!fs.lstatSync(skillDir).isDirectory()) return null
+
+      for (const fileName of ['SKILL.md', 'skill.md']) {
+        const candidate = path.join(skillDirReal, fileName)
+        if (!fs.existsSync(candidate)) continue
+        if (!fs.lstatSync(candidate).isFile()) continue
+        const fileReal = fs.realpathSync.native(candidate)
+        if (path.dirname(fileReal) === skillDirReal) return fileReal
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+
+  /**
    * 重新加载所有技能
    */
   public reloadSkills(): void {
@@ -791,10 +952,10 @@ export class SkillLoader {
     }
 
     skill.enabled = enabled;
-    
+
     // 保存状态
     this.saveSkillStates();
-    
+
     this.log.info('[SkillLoader] 技能状态已更新', { skillId, enabled });
     return true;
   }
@@ -807,14 +968,54 @@ export class SkillLoader {
     if (!skill) return;
 
     skill.usageCount += 1;
-    
+
     // 更新成功率
     if (skill.usageCount > 0) {
       const successCount = (skill.successRate * (skill.usageCount - 1) + (success ? 100 : 0)) / skill.usageCount;
       skill.successRate = Math.round(successCount);
     }
-    
+
     this.saveSkillStates();
+  }
+
+  /**
+   * 【inc-84】技能是否被用户显式禁用(skills:toggle)。
+   * 「用户关掉的」必须真的关掉:L1 清单不列,load_skill / getSkillBody 也拒绝。
+   */
+  public isSkillDisabled(skillId: string): boolean {
+    const s = this.findSkillByIdOrName(skillId);
+    return s ? !s.enabled : false;
+  }
+
+  /**
+   * 【inc-83】高风险技能门控判定 —— 被安全扫描标记高危(hasDanger)且未经用户允许的技能。
+   *
+   * 「高风险技能默认不可静默执行」的门槛口径:
+   *   - L1 清单(getAllSkillSummaries / getSkillSummaries)不列 —— 模型看不到就路由不到
+   *   - 旧管道 getSkillContext 不注入
+   *   - load_skill / getSkillBody 明确拒绝
+   *   - UI 仍如实显示并提供「允许使用」入口 —— 拦截 ≠ 隐藏,允许权在用户
+   */
+  public isSkillGated(skillId: string): boolean {
+    const s = this.findSkillByIdOrName(skillId);
+    return s ? this.isSecurityGated(s) : false;
+  }
+
+  private isSecurityGated(s: SkillState): boolean {
+    return Boolean(s.security?.hasDanger && !s.securityApproved);
+  }
+
+  /**
+   * 【inc-83】设置/撤销高风险允许(用户在技能面板的显式动作)。
+   * 持久化到 skills.states,重启后仍有效;撤销即恢复默认门控。
+   */
+  public setSecurityApproval(skillId: string, approved: boolean): { ok: boolean; error?: string } {
+    const s = this.skills.get(skillId);
+    if (!s) return { ok: false, error: `技能不存在: ${skillId}` };
+    s.securityApproved = approved;
+    this.saveSkillStates();
+    this.log.info('[SkillLoader] 高风险技能授权变更', { id: skillId, approved });
+    return { ok: true };
   }
 
   /**
@@ -826,7 +1027,9 @@ export class SkillLoader {
       skillStates[id] = {
         enabled: skill.enabled,
         usageCount: skill.usageCount,
-        successRate: skill.successRate
+        successRate: skill.successRate,
+        // 【inc-83】高风险允许只在 true 时写入 —— 配置保持干净,不铺 false
+        ...(skill.securityApproved ? { securityApproved: true } : {}),
       };
     });
     this.configStore.set('skills.states', skillStates);
@@ -842,32 +1045,32 @@ export class SkillLoader {
       }
 
       const content = fs.readFileSync(filePath, 'utf-8');
-      
+
       // 生成技能ID
       const fileName = path.basename(filePath, path.extname(filePath));
       const skillId = `imported_${fileName}_${Date.now()}`;
-      
+
       // 解析技能
       const skill = this.parseSkillMd(skillId, content);
       if (!skill) {
         return { success: false, error: '技能文件解析失败' };
       }
-      
+
       // 创建技能目录
       const skillDir = path.join(this.skillsDir, skillId);
       if (!fs.existsSync(skillDir)) {
         fs.mkdirSync(skillDir, { recursive: true });
       }
-      
+
       // 保存技能文件
       const skillMdPath = path.join(skillDir, 'skill.md');
       fs.writeFileSync(skillMdPath, content, 'utf-8');
-      
+
       // 加载新技能
       this.loadSkill(skillId);
-      
+
       this.log.info('[SkillLoader] 技能导入成功', { skillId, name: skill.name });
-      
+
       return { success: true, skillId };
     } catch (error: any) {
       this.log.error('[SkillLoader] 技能导入失败', error);
@@ -900,9 +1103,16 @@ export class SkillLoader {
         return { success: false, error: `下载失败: HTTP ${res.status} ${res.statusText}` };
       }
 
+      // 【inc-192】网络侧无界下载防御:content-length 只做提前拒绝(省带宽),
+      // 真上限由流式 readBodyCapped 强制(服务器谎报也绕不过)。
       const isZip = /\.zip(\?.*)?$/i.test(url);
+      const downloadCap = isZip ? MAX_SKILL_URL_ZIP_BYTES : MAX_SKILL_URL_TEXT_BYTES;
+      const declaredLength = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declaredLength) && declaredLength > downloadCap) {
+        return { success: false, error: `下载内容超过 ${downloadCap} bytes 上限,已中止` };
+      }
       if (isZip) {
-        const buf = Buffer.from(await res.arrayBuffer());
+        const buf = await readBodyCapped(res, downloadCap);
         const tmpZip = path.join(os.tmpdir(), `newworld-url-${Date.now()}.zip`);
         fs.writeFileSync(tmpZip, buf);
         try {
@@ -912,7 +1122,7 @@ export class SkillLoader {
         }
       }
 
-      const content = await res.text();
+      const content = (await readBodyCapped(res, downloadCap)).toString('utf-8');
       if (!content || !content.trim()) {
         return { success: false, error: '链接内容为空，确认是否为技能 .md 文件' };
       }
@@ -948,6 +1158,9 @@ export class SkillLoader {
    * - 整包保留附带脚本/资源，可吃下 OpenClaw / Claude Code 的技能包
    */
   public async importSkillFromZip(zipPath: string): Promise<{ success: boolean; error?: string; skillId?: string }> {
+    let tmpRoot = '';
+    let skillDir = '';
+    let committed = false;
     try {
       if (!fs.existsSync(zipPath)) {
         return { success: false, error: '压缩包不存在' };
@@ -955,30 +1168,57 @@ export class SkillLoader {
       if (!/\.zip$/i.test(zipPath)) {
         return { success: false, error: '仅支持 .zip 格式的技能包' };
       }
+      const archiveSize = fs.statSync(zipPath).size;
+      if (archiveSize > MAX_SKILL_ZIP_ARCHIVE_BYTES) {
+        return {
+          success: false,
+          error: `技能包超过 ${MAX_SKILL_ZIP_ARCHIVE_BYTES} bytes 压缩大小上限`,
+        };
+      }
 
       const JSZip = (await import('jszip')).default;
       const buffer = fs.readFileSync(zipPath);
       const zip = await JSZip.loadAsync(buffer);
 
-      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-skill-'));
+      const entries = Object.entries(zip.files).filter(([, file]) => !file.dir);
+      if (entries.length > MAX_SKILL_ZIP_ENTRIES) {
+        return {
+          success: false,
+          error: `技能包条目数 ${entries.length} 超过 ${MAX_SKILL_ZIP_ENTRIES} 上限`,
+        };
+      }
 
-      const writes: Promise<void>[] = [];
-      zip.forEach((relativePath, file) => {
-        if (file.dir) return;
-        const dest = path.join(tmpRoot, relativePath);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        writes.push(file.async('nodebuffer').then((buf: Buffer) => fs.writeFileSync(dest, buf)));
-      });
-      await Promise.all(writes);
+      tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-skill-'));
+      const targets: Array<{ file: ArchiveEntryLike; dest: string }> = [];
+      for (const [relativePath, file] of entries) {
+        // JSZip 的类型声明停留在遗留 NodeJS.ReadableStream;运行时 nodeStream 返回 stream.Readable
+        const entry = file as unknown as ArchiveEntryLike;
+        const originalName = entry.unsafeOriginalName ?? relativePath;
+        if (hasSymlinkArchiveEntry(entry)) {
+          throw new Error(`技能包不允许符号链接: ${originalName.slice(0, 160)}`);
+        }
+        const normalized = normalizeArchiveEntryPath(originalName);
+        targets.push({ file: entry, dest: resolveArchiveEntryPath(tmpRoot, normalized) });
+      }
+
+      let extractedBytes = 0;
+      for (const target of targets) {
+        fs.mkdirSync(path.dirname(target.dest), { recursive: true });
+        extractedBytes += await extractArchiveEntry(
+          target.file,
+          target.dest,
+          MAX_SKILL_ZIP_TOTAL_BYTES - extractedBytes,
+          { maxEntryBytes: MAX_SKILL_ZIP_ENTRY_BYTES, maxTotalBytes: MAX_SKILL_ZIP_TOTAL_BYTES },
+        );
+      }
 
       const skillDoc = this.findSkillDoc(tmpRoot);
       if (!skillDoc) {
-        fs.rmSync(tmpRoot, { recursive: true, force: true });
         return { success: false, error: '压缩包中未找到 skill.md / SKILL.md 技能文档' };
       }
 
       const skillId = this.resolveSkillId(skillDoc);
-      const skillDir = path.join(this.skillsDir, skillId);
+      skillDir = path.join(this.skillsDir, skillId);
       fs.mkdirSync(skillDir, { recursive: true });
 
       // 复制整包（含脚本/资源），以技能文档所在目录为根
@@ -987,8 +1227,6 @@ export class SkillLoader {
       const content = fs.readFileSync(skillDoc, 'utf-8');
       const skill = this.parseSkillMd(skillId, content);
       if (!skill) {
-        fs.rmSync(skillDir, { recursive: true, force: true });
-        fs.rmSync(tmpRoot, { recursive: true, force: true });
         return { success: false, error: '技能文档解析失败' };
       }
 
@@ -996,13 +1234,23 @@ export class SkillLoader {
       fs.writeFileSync(path.join(skillDir, 'skill.md'), content, 'utf-8');
 
       this.loadSkill(skillId);
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      if (!this.skills.has(skillId)) {
+        return { success: false, error: '技能文件已解包，但未通过加载校验' };
+      }
+      committed = true;
 
       this.log.info('[SkillLoader] 压缩包技能导入成功', { skillId, name: skill.name });
       return { success: true, skillId };
     } catch (error: any) {
       this.log.error('[SkillLoader] 压缩包技能导入失败', error);
       return { success: false, error: error.message || '导入失败' };
+    } finally {
+      if (tmpRoot) {
+        try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+      }
+      if (!committed && skillDir) {
+        try { fs.rmSync(skillDir, { recursive: true, force: true }); } catch { /* best effort */ }
+      }
     }
   }
 
@@ -1058,7 +1306,7 @@ export class SkillLoader {
 
       const existingSkillDir = path.join(this.skillsDir, existingSkillId);
       const existingSkillMdPath = path.join(existingSkillDir, 'skill.md');
-      
+
       // 备份原文件
       const backupPath = `${existingSkillMdPath}.backup_${Date.now()}`;
       if (fs.existsSync(existingSkillMdPath)) {
@@ -1068,7 +1316,7 @@ export class SkillLoader {
 
       // 合并触发关键词
       const mergedKeywords = [...new Set([...existingSkill.triggerKeywords, ...(proposal.keywords || [])])];
-      
+
       // 合并操作步骤
       const mergedSteps = [...new Set([...existingSkill.operationSteps, ...(proposal.operationSteps || [])])];
 
@@ -1113,7 +1361,8 @@ export class SkillLoader {
    * 这个技能的正文。when_to_use 是额外的触发上下文,一并给出。
    */
   public getSkillSummaries(): string {
-    const enabled = Array.from(this.skills.values()).filter(s => s.enabled);
+    // 【inc-83】与 getAllSkillSummaries 同一高风险门口径 —— 两个摘要方法必须一致
+    const enabled = Array.from(this.skills.values()).filter(s => s.enabled && !this.isSecurityGated(s));
     if (enabled.length === 0) return '';
     const lines: string[] = [];
     for (const s of enabled) {
@@ -1127,8 +1376,8 @@ export class SkillLoader {
       // 实跑(M4-W 路由基准):**每次加载都先失败一次**。
       //
       // 故:摘要里把 id 写出来 —— 它才是模型该传给工具的东西。
-      const parts = [`- ${s.name} (skill_id: ${s.id}): ${s.description}`];
-      if (s.whenToUse) parts.push(`  (适用:${s.whenToUse})`);
+      const parts = [`- ${neutralizeSkillSummaryField(s.name)} (skill_id: ${s.id}): ${neutralizeSkillSummaryField(s.description)}`];
+      if (s.whenToUse) parts.push(`  (适用:${neutralizeSkillSummaryField(s.whenToUse)})`);
       lines.push(parts.join(''));
     }
     return lines.join('\n');
@@ -1145,10 +1394,23 @@ export class SkillLoader {
     if (!s) {
       // 【M4-W】错误信息里写清"该传什么" —— 原来的「可用技能:xxx」只列 id,
       // 模型得自己猜哪个是展示名、哪个是 id。直接给出 id + 名称对照。
+      // 【inc-84】只列「当前真能用」的技能(启用且未被安全门控) ——
+      // 把禁用的也列出来等于引导模型去撞拒绝。
       const available = Array.from(this.skills.values())
+        .filter(x => x.enabled && !this.isSecurityGated(x))
         .map(x => `${x.id}（${x.name}）`)
         .join(', ');
       return `技能 "${skillId}" 不存在。可用技能的 skill_id:${available || '(无)'}。请用上面括号前的 skill_id 调用。`;
+    }
+    // 【inc-84】用户显式禁用 = 最高优先:「用户关掉的」必须真的关掉 ——
+    // 从 L1 清单消失不够,模型知道 id 来取正文同样明确拒绝。
+    if (!s.enabled) {
+      return `技能 "${s.name}" 已被用户禁用，不允许加载。请告知用户该技能当前处于禁用状态；不要重试或绕行。`;
+    }
+    // 【inc-83】纵深防御:L1 清单与 load_skill 工具都已门控高风险技能,
+    // 正文出口这里再拦一次 —— 其他调用方同样绕不过。
+    if (this.isSecurityGated(s)) {
+      return `技能 "${s.name}" 被安全扫描标记为高风险，默认不允许加载。请告知用户该技能存在高风险信号，需要用户在技能面板中明确允许后才能使用；不要重试。`;
     }
     const extra: string[] = [];
     if (s.hasReferences) extra.push('  references/ 目录含详细文档,需要时用 Read 读取对应文件。');
@@ -1224,7 +1486,8 @@ export class SkillLoader {
    */
   public async getSkillContext(_userMessage: string): Promise<string> {
     try {
-      const enabledSkills = Array.from(this.skills.values()).filter(s => s.enabled);
+      // 【inc-83】旧管道同样不注入未允许的高风险技能(全量正文注入比清单更静默)
+      const enabledSkills = Array.from(this.skills.values()).filter(s => s.enabled && !this.isSecurityGated(s));
       if (enabledSkills.length === 0) return '';
 
       const summaries = this.getSkillSummaries();

@@ -121,9 +121,9 @@ export class CostTracker {
    * 【口径提醒】本地模型记 0 美元是对的;对本地用户,真正有用的信号是
    * **token 数按模型的分布**(上下文预算),不是美元。
    */
-  private lookupPricing(model: string): ModelPricing {
+  private resolvePricing(model: string): { pricing: ModelPricing; known: boolean } {
     const exact = this.pricing.get(model)
-    if (exact) return exact
+    if (exact) return { pricing: exact, known: true }
 
     const norm = (s: string): string =>
       s.toLowerCase()
@@ -135,14 +135,29 @@ export class CostTracker {
 
     const target = norm(model)
     for (const [key, p] of this.pricing) {
-      if (norm(key) === target) return p
+      if (norm(key) === target) return { pricing: p, known: true }
     }
     // 前缀命中('qwen3.5' 命中 'qwen3.5-9b' 之类)
     for (const [key, p] of this.pricing) {
       const nk = norm(key)
-      if (nk && target.startsWith(nk)) return p
+      if (nk && target.startsWith(nk)) return { pricing: p, known: true }
     }
-    return { inputPer1kUsd: 0, outputPer1kUsd: 0 }
+    return {
+      pricing: { inputPer1kUsd: 0, outputPer1kUsd: 0 },
+      known: false,
+    }
+  }
+
+  private lookupPricing(model: string): ModelPricing {
+    return this.resolvePricing(model).pricing
+  }
+
+  /**
+   * Distinguishes a real zero-cost local model from an unpriced model.
+   * UI/reporting must not silently treat both as a trustworthy zero cost.
+   */
+  hasPricing(model: string): boolean {
+    return this.resolvePricing(model).known
   }
 
   recordUsage(

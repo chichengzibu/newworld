@@ -184,7 +184,7 @@
         </div>
 
         <div class="detail-empty" v-else>
-          <el-empty :description="t('permissions.selectSetPrompt')" />
+          <EmptyState :icon="Lock" :title="t('permissions.selectSetPrompt')" />
         </div>
       </div>
     </div>
@@ -240,7 +240,8 @@ import { ref, reactive, onMounted, computed } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useI18n } from 'vue-i18n';
-import { Plus, InfoFilled, Lock, Promotion, Unlock, EditPen, Document, Folder, Connection, Operation, Monitor, Lightning, Tools, Box } from '@element-plus/icons-vue';
+import { Plus, InfoFilled, Operation, Lock } from '@element-plus/icons-vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 import { usePermissionsStore, type PermissionSet, type PermissionLevel } from '@/stores/permissions';
 
 /** v4.9：内嵌进设置页配置中心时隐藏自带页头，交由外层滚动 */

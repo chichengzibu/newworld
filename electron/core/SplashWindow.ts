@@ -1,6 +1,7 @@
 import { BrowserWindow, app, shell } from 'electron';
 import * as path from 'node:path';
 import { LogManager } from './LogManager';
+import { getBundledResourcePath } from './bundledResource';
 
 export interface SplashOptions {
   /**
@@ -28,7 +29,7 @@ export interface SplashOptions {
  *   - splash 只展示主进程真实 boot 日志流(pushBootLog); 跳过入口已全部移除
  *   - 页面未加载完成前的日志先缓冲, did-finish-load 后按序回放, 不丢行
  *
- * 命名/事件流交叉引用(只读不改): electron/preload.ts:1228 / IpcServer.ts:2463
+ * 命名/事件流交叉引用(只读不改): electron/preload/api/imIntegration.ts / IpcServer.ts:2463
  *   既有 webcontainer:renderer-ready 与本组件 nova:* 命名空间分属, 不冲突。
  */
 export class SplashWindow {
@@ -76,7 +77,7 @@ export class SplashWindow {
     if ((process.platform as string) === 'test') return false;
     if (this.win && !this.win.isDestroyed()) return true;
 
-    const splashPath = path.join(app.getAppPath(), 'resources', 'splash.html');
+    const splashPath = getBundledResourcePath('splash.html');
     let fs: typeof import('node:fs') | null = null;
     try {
       fs = require('node:fs') as typeof import('node:fs');
@@ -124,7 +125,7 @@ export class SplashWindow {
       return { action: 'deny' };
     });
 
-    const filePath = path.join(app.getAppPath(), 'resources', 'splash.html');
+    const filePath = splashPath;
     this.win.once('ready-to-show', () => {
       try {
         this.win?.center();

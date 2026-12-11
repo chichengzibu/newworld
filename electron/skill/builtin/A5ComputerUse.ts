@@ -3,21 +3,21 @@
  *
  * Computer Use 技能入口。
  *
- * 【v4.14 现状 —— 如实标注边界】
+ * 【v4.15 现状 —— Windows 单显示器真实执行】
  *   · 截屏可用（ScreenVision.captureOnce）
  *   · 屏幕理解 / OCR 已接视觉模型（v4.14，需配置 nova.vision.*）
- *   · 但动作执行仍只能作用于本应用窗口，无法操作其它程序 —— 这是剩余的真边界
+ *   · autoExecute=true 时每个动作都会弹出单次系统确认，并绑定当前前台窗口
+ *   · 多显示器、敏感系统进程、Alt 组合、窗口切换和超时均失败关闭
  *
- * 因此：视觉模型未配好时 run() 返回 ok:false + 明确原因（不跑空循环）；
- * 配好后能"看懂屏幕并决策"，但点击类动作作用范围仍限本窗口。
- * 要操作网页请优先用 browser 工具（DOM 级、可靠）；要"看屏幕"用 screen 工具。
+ * 生产 Agent 入口使用 computer_use 工具与聊天审批桥；本文件保留为开发演示
+ * 和 A5 多步循环。网页操作优先用 browser，整屏理解优先用 screen。
  */
 
 import { LogManager } from '../../core/LogManager'
 import { ComputerUseHandler, ComputerUseResult } from '../../computeruse/ComputerUseHandler'
 import { EventBus } from '../../runtime/bridge/EventBus'
-import { ActionExecutor } from '../../computeruse/ActionExecutor'
 import { ScreenVision } from '../../computeruse/ScreenVision'
+import { approveSingleComputerUseAction } from '../../computeruse/ComputerUseApprovalDialog'
 // 静态 import：registerA5Skill() 注册时要拿 SkillRuntime 单例。
 // 原先用方法内 require，打包后相对路径失效 → skill 注册不上（静默失败）。
 // SkillRuntime 只依赖 LogManager/EventBus/Scheduler/Context/Invocation，
@@ -41,17 +41,12 @@ export interface A5Input {
 export async function runA5(input: A5Input): Promise<{ ok: boolean; result?: ComputerUseResult; error?: string }> {
   const log = LogManager.getInstance()
   const handler = ComputerUseHandler.getInstance()
-  const executor = ActionExecutor.getInstance()
   const vision = ScreenVision.getInstance()
 
   try {
     log.info(`A5ComputerUse: 启动 (${input.instruction.slice(0, 30)})`)
-    if (input.autoExecute) {
-      executor.setAutoExecute(true)
-      log.warn('A5ComputerUse: autoExecute=true, 真实执行键盘鼠标')
-    } else {
-      log.info('A5ComputerUse: autoExecute=false,只记录(沙箱模式)')
-    }
+    if (input.autoExecute) log.warn('A5ComputerUse: autoExecute=true, 每个动作都需要单次系统确认')
+    else log.info('A5ComputerUse: autoExecute=false, dry-run 只记录决策')
 
     // 截屏能力可用，先真实截一帧确认环境（也顺带验证屏幕录制权限）
     const frame = await vision.captureOnce()
@@ -63,7 +58,13 @@ export async function runA5(input: A5Input): Promise<{ ok: boolean; result?: Com
     }
     void EventBus.getInstance().publish('a5:start', { instruction: input.instruction, frameWidth: frame.width, frameHeight: frame.height })
 
-    const result = await handler.run({ id: `a5-${Date.now()}`, instruction: input.instruction, maxSteps: input.maxSteps ?? 5, autoExecute: input.autoExecute })
+    const result = await handler.run({
+      id: `a5-${Date.now()}`,
+      instruction: input.instruction,
+      maxSteps: input.maxSteps ?? 5,
+      autoExecute: input.autoExecute,
+      approval: input.autoExecute ? approveSingleComputerUseAction : undefined,
+    })
     void EventBus.getInstance().publish('a5:done', { taskId: result.taskId, stepCount: result.steps.length, hitMaxSteps: result.hitMaxSteps })
 
     // handler 因能力缺失返回 ok:false 时，如实向上透传，不要吞掉
@@ -79,7 +80,7 @@ export async function runA5(input: A5Input): Promise<{ ok: boolean; result?: Com
 
 export const a5SkillHandler = {
   name: A5_SKILL_NAME,
-  description: 'Computer Use：需先配置视觉模型；可理解屏幕并决策，但点击动作仅作用于本应用窗口，无法操作其它程序。操作网页请用 browser 工具，看屏幕请用 screen 工具。',
+  description: 'Computer Use（Windows 单显示器演示）：每个桌面动作都需要单次人工确认并绑定前台窗口。操作网页优先用 browser，整屏理解优先用 screen。',
   requiresPermission: true,
   async execute(args: A5Input) {
     return runA5(args)
@@ -91,6 +92,7 @@ export function registerA5Skill(): void {
   SkillRuntime.getInstance().register({
     name: A5_SKILL_NAME,
     description: 'Computer Use v1 最小 demo',
+    requiresPermission: true,
     handler: async (args: any) => runA5(args as A5Input),
   })
 }

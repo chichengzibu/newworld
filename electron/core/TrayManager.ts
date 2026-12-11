@@ -1,14 +1,13 @@
 /**
  * New World - 系统托盘管理器
- * 
+ *
  * 职责：
  * 1. 创建和管理系统托盘图标
  * 2. 处理托盘菜单
  * 3. 窗口关闭时最小化到托盘
  */
 
-import { Tray, Menu, nativeImage, app, BrowserWindow } from 'electron';
-import { join } from 'path';
+import { Tray, Menu, nativeImage, BrowserWindow } from 'electron';
 import { LogManager } from './LogManager';
 // 静态 import 替换原先 3 处 require('./WindowManager')(与 IpcServer.ts 同一约定):
 // 主进程产物若切到 ESM(Electron 28+ 支持,鸿蒙 34.6.x runtime 同样),裸 require 会 ReferenceError。
@@ -16,6 +15,7 @@ import { LogManager } from './LogManager';
 import { WindowManager } from './WindowManager';
 import { isOhos } from '../platform/detect';
 import { getHost } from '../platform/runtime';
+import { getBundledResourcePath } from './bundledResource';
 
 export class TrayManager {
   private static instance: TrayManager;
@@ -59,9 +59,9 @@ export class TrayManager {
 
       this.tray = new Tray(icon);
       this.tray.setToolTip('New World - 桌面AI助手');
-      
+
       this.updateContextMenu();
-      
+
       this.tray.on('click', () => {
         this.toggleMainWindow();
       });
@@ -80,11 +80,7 @@ export class TrayManager {
    * 获取图标路径
    */
   private getIconPath(): string {
-    const isDev = !app.isPackaged;
-    if (isDev) {
-      return join(__dirname, '../../resources/icon.png');
-    }
-    return join(process.resourcesPath, 'icon.png');
+    return getBundledResourcePath('icon.png');
   }
 
   /**
@@ -93,16 +89,16 @@ export class TrayManager {
   private createDefaultIcon(): Electron.NativeImage {
     const size = 16;
     const canvas = Buffer.alloc(size * size * 4);
-    
+
     for (let i = 0; i < size * size; i++) {
       const x = i % size;
       const y = Math.floor(i / size);
       const idx = i * 4;
-      
+
       const centerX = size / 2;
       const centerY = size / 2;
       const distance = Math.sqrt((x - centerX) ** 2 + (y - centerY) ** 2);
-      
+
       if (distance < size / 2 - 1) {
         canvas[idx] = 102;
         canvas[idx + 1] = 126;

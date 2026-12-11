@@ -37,9 +37,15 @@ describe('CommandConfirmDialog · 越界警告上线', () => {
     expect(hasNetAlert).toBe(true)
   })
 
+  it('任意执行风险也有独立告警块', () => {
+    expect(src).toMatch(/current\?\.executionWarning/)
+    expect(src).toMatch(/<el-alert\s+v-if="current\?\.executionWarning"/)
+  })
+
   it('ConfirmRequest 类型接收这两个字段（否则 TS 会拦住赋值）', () => {
     expect(src).toMatch(/workspaceWarning\?:\s*string/)
     expect(src).toMatch(/networkWarning\?:\s*string/)
+    expect(src).toMatch(/executionWarning\?:\s*string/)
   })
 
   it('工作区越界用 error 级提示（比普通警告更醒目）', () => {

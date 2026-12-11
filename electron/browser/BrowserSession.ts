@@ -22,10 +22,11 @@
  *   不受主帧同源策略限制。shadowRoot 递归遍历（closed 无法从外部访问，诚实跳过）。
  *   frame 列表随导航失效 → 旧 ref 返回 STALE_REF，逼模型重新 snapshot。
  *
- * 【与 ActionExecutor（跨进程桌面点击）的边界】
- *   ActionExecutor 只作用本应用窗口，做不了真实桌面自动化。
+ * 【与 Computer Use 的边界】
+ *   computer_use 只负责 Windows 单显示器前台窗口的单步输入；
+ *   browser 负责应用内浏览器 / CDP 的 DOM 级可靠操作。
  *   本模块操作的是自己 view 里的网页 DOM（data-nw-ref），不依赖屏幕坐标。
- *   浏览器操作 ✅，跨进程桌面点击 ❌，对外表述分开。
+ *   浏览器操作与应用内外桌面输入是两条不同能力，不互相冒充。
  *
  * 【安全】
  *   · 仅 http/https；拒绝 file:/data: 等本地协议。
@@ -164,6 +165,16 @@ export class BrowserSession {
   isOpen(): boolean {
     const wc = this.getContents()
     return !!wc && !wc.isDestroyed()
+  }
+
+  /** Ensure the visible panel exists without navigating to a page. */
+  open(): BrowserActionResult {
+    try {
+      this.ensureView()
+      return { ok: true, action: 'open', message: '浏览器面板已打开' }
+    } catch (e) {
+      return { ok: false, action: 'open', error: (e as Error).message }
+    }
   }
 
   /**

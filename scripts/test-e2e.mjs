@@ -34,10 +34,6 @@ const PORT = 4173
 // 必须用 'localhost'(Node http 与 Chromium 均会走 Happy Eyeballs 落到 ::1)
 const BASE = `http://localhost:${PORT}`
 
-function log(msg) {
-  console.log('[test:e2e] ' + msg)
-}
-
 function waitReady(base, timeoutMs) {
   const started = Date.now()
   return new Promise((resolve, reject) => {

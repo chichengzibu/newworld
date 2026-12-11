@@ -31,6 +31,7 @@ import type { ReplyGenerator } from '../../electron/channel/InboundBridge'
 import { IMMessageStore } from '../../electron/channel/IMMessageStore'
 import { IMPermissionManager } from '../../electron/channel/IMPermissionManager'
 import { IMMessageRouter } from '../../electron/channel/IMMessageRouter'
+import { IMInboundGuard } from '../../electron/channel/IMInboundGuard'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
 import { LlmClient } from '../../electron/llm/LlmClient'
 import type { ChannelMetadata } from '../../electron/channel/ChannelTypes'
@@ -120,6 +121,7 @@ beforeEach(() => {
   // 各单例隔离，避免跨用例串数据
   ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
   ;(IMPermissionManager as unknown as { instance: IMPermissionManager | null }).instance = null
+  IMInboundGuard.reset()
   ;(IMMessageRouter as unknown as { instance: IMMessageRouter | null }).instance = null
   InboundBridge.reset()
   EventBus.getInstance().clear()
@@ -176,6 +178,7 @@ function wire(): { tg: TelegramChannel; p: TelegramPoller } {
 describe('RT-1: 入站 → LLM → 出站 真 HTTP 往返', () => {
   it('一条 Telegram 文本消息走完全链路，两端都产生真实网络请求', async () => {
     const { p } = wire()
+    IMPermissionManager.getInstance().grant('im-telegram', String(USER_ID))
     updates = [makeUpdate(1, USER_TEXT)]
 
     await p.pollOnce()
@@ -210,7 +213,7 @@ describe('RT-1: 入站 → LLM → 出站 真 HTTP 往返', () => {
 
   it('权限拒绝时链路在 permission 处终止，不调用 LLM、不发送', async () => {
     const { p } = wire()
-    // 白名单非空即启用校验；isAllowed 检查 message.to(chat_id)，此处只授权别人
+    // 默认拒绝；此处只授权别人，当前发送者 USER_ID 不应触发 Agent。
     IMPermissionManager.getInstance().grant('im-telegram', 'some-other-user')
     updates = [makeUpdate(2, '这条应该被拒绝')]
 
@@ -224,6 +227,7 @@ describe('RT-1: 入站 → LLM → 出站 真 HTTP 往返', () => {
 
   it('危险内容被 security 拦截，不生成回复', async () => {
     const { p } = wire()
+    IMPermissionManager.getInstance().grant('im-telegram', String(USER_ID))
     updates = [makeUpdate(3, '<script>alert(1)</script>')]
 
     await p.pollOnce()

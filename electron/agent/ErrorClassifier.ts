@@ -24,6 +24,7 @@ export type ErrorKind =
   | 'transient'      // 网络抖动 / 5xx / 超时 → 重试
   | 'rate-limit'     // 429 配额耗尽 → 退避重试(但要尊重 Retry-After)
   | 'overloaded'     // provider 容量不足(Anthropic overloaded_error)→ 退避重试
+  | 'partial-stream' // 输出已开始,重放会重复内容/计费 → 不重试
   | 'permanent'      // 400/404/422 等 → 不重试
   | 'permission'     // 401/403 → 不重试
   | 'context-overflow' // 上下文超限 → 压缩后重试(同输入重试无意义)
@@ -65,6 +66,21 @@ export function classifyError(e: unknown): ClassifiedError {
   const lower = msg.toLowerCase()
   const status = extractStatus(msg)
   const retryAfterMs = extractRetryAfter(msg)
+
+  // A caller may know that replay is unsafe even when the underlying error is
+  // normally transient. Streaming output is the main example: replaying it can
+  // duplicate user-visible text and provider billing.
+  if (
+    e !== null
+    && typeof e === 'object'
+    && (e as { retryable?: unknown }).retryable === false
+  ) {
+    return {
+      kind: 'partial-stream',
+      retryable: false,
+      hint: '请求已产生输出或副作用,禁止自动重放',
+    }
+  }
 
   // ── 1. 状态码优先(最可靠) ──
   // 529 = Anthropic 的 overloaded(容量不足),语义上不同于普通 5xx:

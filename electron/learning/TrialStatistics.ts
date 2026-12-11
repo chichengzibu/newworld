@@ -169,6 +169,16 @@ export function requiredPairsForDelta(
  * - 本函数:**开跑前**规划(输入是"想检出多大",输出"要几个任务")
  * - requiredPairsForDelta:**跑完后**解释(输入是已经观测到的不一致对,输出"还差多少")
  */
+function normalUpperQuantile(tailProbability: number): number {
+  const p = Math.min(Math.max(tailProbability, 1e-12), 0.5)
+  const t = Math.sqrt(-2 * Math.log(p))
+  return t - (
+    2.515517 + 0.802853 * t + 0.010328 * t * t
+  ) / (
+    1 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t
+  )
+}
+
 export function requiredPairsForPower(
   delta: number,
   discordanceRate = 0.4,
@@ -179,8 +189,8 @@ export function requiredPairsForPower(
   const t = Math.max(d, Math.min(1, discordanceRate)) // t 至少要 ≥ |Δ|
   if (d < 1e-9) return Infinity
   if (d >= 1) return 2 // Δ=1 时极致分离,最少 2 对即可(不过实际仍要更多才稳)
-  const zA = 1.959963984540054 // 双侧 0.05
-  const zB = 0.8416212335729143 // 80% 功效
+  const zA = normalUpperQuantile(alpha / 2)
+  const zB = normalUpperQuantile(1 - power)
   const nd = Math.pow(zA * Math.sqrt(t) + zB * Math.sqrt(Math.max(0, t - d * d)), 2) / (d * d)
   return Math.max(2, Math.ceil(nd / t))
 }

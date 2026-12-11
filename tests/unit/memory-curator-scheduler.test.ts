@@ -150,6 +150,43 @@ describe('MemoryCuratorScheduler', () => {
     expect(r1.ran).toBe(true)
   })
 
+  it('策展成功后驱动演化阶段（v2 接线：evolve 此前生产零调用）', async () => {
+    const curate = vi.fn().mockResolvedValue({ removed: 1, promoted: 0 })
+    const evolve = vi.fn().mockResolvedValue({ newMemories: 0, mutated: 3, semanticMerged: 2 })
+    const s = new MemoryCuratorScheduler({ curate, evolve }, { now: clock.now, idleMs: 1 * MIN, minIntervalMs: 1 * HOUR })
+
+    clock.advance(5 * MIN)
+    const r = await s.tick()
+    expect(r.ran).toBe(true)
+    expect(curate).toHaveBeenCalledTimes(1)
+    expect(evolve).toHaveBeenCalledTimes(1)
+    expect(r.evolved).toBe(3)
+    expect(r.semanticMerged).toBe(2)
+  })
+
+  it('演化失败不拖累本轮策展结果（增量阶段 fail-soft，不计退避）', async () => {
+    const curate = vi.fn().mockResolvedValue({ removed: 0, promoted: 0 })
+    const evolve = vi.fn().mockRejectedValue(new Error('vector store down'))
+    const s = new MemoryCuratorScheduler({ curate, evolve }, { now: clock.now, idleMs: 1 * MIN, minIntervalMs: 1 * HOUR })
+
+    clock.advance(5 * MIN)
+    const r = await s.tick()
+    expect(r.ran).toBe(true)
+    expect(r.reason).toBe('ok')
+    expect(s.getState().consecutiveFailures).toBe(0)
+    expect(r.evolved).toBeUndefined()
+    expect(r.semanticMerged).toBeUndefined()
+  })
+
+  it('兼容不带 evolve 的旧式适配器（可选接线，不强制）', async () => {
+    const curate = vi.fn().mockResolvedValue({ removed: 0, promoted: 0 })
+    const s = new MemoryCuratorScheduler({ curate }, { now: clock.now, idleMs: 1 * MIN, minIntervalMs: 1 * HOUR })
+
+    clock.advance(5 * MIN)
+    const r = await s.tick()
+    expect(r.ran).toBe(true)
+    expect(r.evolved).toBeUndefined()
+  })
   it('start/stop 不泄漏定时器', () => {
     const curate = vi.fn().mockResolvedValue({ removed: 0, promoted: 0 })
     const s = new MemoryCuratorScheduler({ curate }, { now: clock.now, tickMs: 1000 })

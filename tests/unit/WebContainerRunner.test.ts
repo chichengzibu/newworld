@@ -23,17 +23,17 @@ describe('WebContainerRunner', () => {
     expect(WebContainerRunner.getInstance()).toBe(runner)
   })
 
-  it('boot returns ok with stub=true in W11', async () => {
+  it('boot fails closed while WebContainer is unavailable', async () => {
     const r = await runner.boot()
-    expect(r.ok).toBe(true)
+    expect(r.ok).toBe(false)
     expect(r.stub).toBe(true)
   })
 
   it('boot is idempotent', async () => {
     const r1 = await runner.boot()
     const r2 = await runner.boot()
-    expect(r1.ok).toBe(true)
-    expect(r2.ok).toBe(true)
+    expect(r1.ok).toBe(false)
+    expect(r2.ok).toBe(false)
   })
 
   it('mount unknown workspace returns ok=false', async () => {
@@ -42,20 +42,22 @@ describe('WebContainerRunner', () => {
     expect(r.fileCount).toBe(0)
   })
 
-  it('mount existing workspace returns ok=true with fileCount', async () => {
+  it('mount existing workspace still fails closed without a real runtime', async () => {
     const { WorkspaceManager } = await import('../../electron/sandbox/workspace')
     const ws = WorkspaceManager.getInstance().createWorkspace({ name: 'wc-test' })
     const r = await runner.mount(ws.id)
-    expect(r.ok).toBe(true)
+    expect(r.ok).toBe(false)
     expect(r.fileCount).toBeGreaterThanOrEqual(0)
     expect(r.stub).toBe(true)
   })
 
-  it('onServerReady registers handler that receives event', async () => {
+  it('does not emit a server-ready URL before a real boot and mount', async () => {
     let received: any = null
     runner.onServerReady((e) => { received = e })
-    runner.simulateServerReady?.(3000)
-    expect(received === null || typeof received === 'object').toBe(true)
+    const result = runner.__emitServerReady(3000)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('not booted')
+    expect(received).toBeNull()
   })
 
   it('boot publishes webcontainer:ipc-request for renderer to handle', async () => {
@@ -72,5 +74,27 @@ describe('WebContainerRunner', () => {
     await runner.spawn('npm', ['install'])
     expect(events.some(e => e.action === 'spawn' && e.cmd === 'npm')).toBe(true)
     off()
+  })
+
+  it('spawn never reports exitCode 0 when no command executed', async () => {
+    const result = await runner.spawn('npm', ['install'])
+    expect(result.ok).toBe(false)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stub).toBe(true)
+    expect(result.stderr).toContain('no command was executed')
+  })
+
+  it('does not publish booted or mounted success events for stub operations', async () => {
+    const events: string[] = []
+    const bus = (runner as any).bus
+    const offBooted = bus.subscribe('webcontainer:booted', () => events.push('booted'))
+    const offMounted = bus.subscribe('webcontainer:mounted', () => events.push('mounted'))
+    const { WorkspaceManager } = await import('../../electron/sandbox/workspace')
+    const ws = WorkspaceManager.getInstance().createWorkspace({ name: 'wc-events' })
+    await runner.boot()
+    await runner.mount(ws.id)
+    expect(events).toEqual([])
+    offBooted()
+    offMounted()
   })
 })

@@ -1,6 +1,6 @@
 /**
  * New World - Vue Router路由配置
- * 
+ *
  * 职责：
  * 1. 定义应用路由
  * 2. 配置路由守卫
@@ -77,11 +77,10 @@ const routes: RouteRecordRaw[] = [
     redirect: '/clawhub'
   },
   {
+    // 【inc-173】远程控制页已下架 — 原页面为纯剧场(保存/测试只弹成功提示,无后端无持久化),
+    // 真实远程控制能力由 /im-management 承载(IM 通道入站 → LLM 回复 → 出站闭环)。
     path: '/remote-control',
-    name: 'RemoteControl',
-    component: () => import('@/views/Settings.vue'),
-    props: { initialConfigPath: '/remote-control' },
-    meta: { title: '远程控制', icon: 'Connection' }
+    redirect: '/im-management'
   },
   {
     path: '/schedule',

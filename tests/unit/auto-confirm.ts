@@ -45,6 +45,16 @@ export function installAutoConfirm(): void {
         })()
       }, 0)
     }
+    if (channel === 'chat:onToolConfirm' && payload?.requestId) {
+      setTimeout(() => {
+        void (async () => {
+          try {
+            const { ChatManager } = await import('../../electron/chat/ChatManager')
+            ChatManager.getInstance().resolveToolConfirmation(payload.requestId, true)
+          } catch { /* 单例未就绪则忽略 */ }
+        })()
+      }, 0)
+    }
     return originalSend?.(channel, payload)
   })
 

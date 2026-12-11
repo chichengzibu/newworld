@@ -1,6 +1,6 @@
 import {
   test, expect, shouldRunElectronE2E,
-  gotoBySideNav, gotoByMore, gotoViaSettings, gotoRoute,
+  gotoBySideNav, gotoViaSettings, gotoRoute,
 } from './helpers/electron-app'
 
 /**
@@ -12,40 +12,38 @@ import {
  *   1. 工作对象  rail 常驻        /chat /skills /schedule  (+ 底部 /settings)
  *   2. 输入能力  ChatInput 工具条  /search /voice
  *   3. 配置容器  Settings 配置中心 /models /im-management /permissions
- *                                 /remote-control /settings/im-accounts
- *   4. 内容浏览  「更多」面板      /clawhub（模型对比/帮助中心 v4.9 已下线）
+ *                                 /settings/im-accounts
+ *   4. 内容浏览  rail 常驻         /clawhub（模型对比/帮助中心 v4.9 已下线）
  *
- * 四层加起来恰好覆盖 12 个生产路由。清单与 nav-config.ts 的一致性由
+ * 四层加起来恰好覆盖 11 个生产路由。清单与 nav-config.ts 的一致性由
  * tests/unit/nav-ia.test.ts 锁定,这里验证真实 Electron 里的四层行为。
  */
 const RAIL_ROUTES = [
-  '/chat', '/skills', '/schedule', '/settings',
+  '/chat', '/skills', '/schedule', '/clawhub', '/settings',
 ] as const
 
 const INPUT_TOOL_ROUTES = ['/search', '/voice'] as const
 
 const CONFIG_CENTER_ROUTES = [
-  '/im-management', '/permissions', '/remote-control', '/settings/im-accounts',
+  '/im-management', '/permissions', '/settings/im-accounts',
 ] as const
 /** 模型管理是设置页内建 tab，不在配置中心重复列出 */
 const SETTINGS_EMBEDDED_ROUTES = ['/models'] as const
 const SETTINGS_ROUTES = [...CONFIG_CENTER_ROUTES, ...SETTINGS_EMBEDDED_ROUTES] as const
 
-const MORE_ROUTES = ['/clawhub'] as const
-
 /** 四类之外、不该平铺在 rail 上的所有路径 */
-const NON_RAIL_ROUTES = [...INPUT_TOOL_ROUTES, ...SETTINGS_ROUTES, ...MORE_ROUTES] as const
+const NON_RAIL_ROUTES = [...INPUT_TOOL_ROUTES, ...SETTINGS_ROUTES] as const
 
-test.describe('Navigation IA (v4.7 four-layer)', () => {
+test.describe('Navigation IA (v4.8 four-layer)', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
-  test('rail 只保留 3 个工作对象 + 底部设置，其余分层收纳', async ({ window }) => {
+  test('rail 保留 3 个工作对象 + 浏览项 + 底部设置，其余分层收纳', async ({ window }) => {
     await window.waitForSelector('nav.sidenav a.nav-icon', { timeout: 10_000 })
 
     const hrefs = await window.locator('nav.sidenav a.nav-icon').evaluateAll((els) =>
       els.map((el) => el.getAttribute('href') ?? ''),
     )
-    expect(hrefs, 'rail 上应恰好是 3 个工作对象 + 1 个设置').toHaveLength(RAIL_ROUTES.length)
+    expect(hrefs, 'rail 上应恰好是 4 个工作对象/浏览 + 1 个设置').toHaveLength(RAIL_ROUTES.length)
     for (const route of RAIL_ROUTES) {
       expect(hrefs.some((h) => h.endsWith(`#${route}`)), `rail 缺少 ${route}`).toBe(true)
     }
@@ -53,25 +51,9 @@ test.describe('Navigation IA (v4.7 four-layer)', () => {
       expect(hrefs.some((h) => h.endsWith(`#${route}`)), `${route} 不应平铺在 rail 上`).toBe(false)
     }
 
-    // 分组分隔线 + 更多触发器都在
+    // 分组分隔线仍在;v4.8 抽屉退役,不应再出现「更多」触发器
     await expect(window.locator('nav.sidenav .nav-divider')).toHaveCount(1)
-    const trigger = window.locator('[data-testid="nav-more-trigger"]')
-    await expect(trigger).toBeVisible()
-    await expect(window.locator('[data-testid="nav-more-panel"]')).toHaveCount(0)
-
-    // 「更多」现在只剩 3 个同质的内容浏览项
-    await trigger.click()
-    const panel = window.locator('[data-testid="nav-more-panel"]')
-    await expect(panel).toBeVisible({ timeout: 8_000 })
-    await expect(panel.locator('a.nav-more-item')).toHaveCount(MORE_ROUTES.length)
-    for (const route of MORE_ROUTES) {
-      await expect(
-        panel.locator(`a.nav-more-item[href$="#${route}"]`),
-        `更多面板缺 ${route}`,
-      ).toHaveCount(1)
-    }
-    const labels = await panel.locator('.nav-more-item-title').allTextContents()
-    expect(labels.every((s) => s.trim().length > 0), '每个入口都要有可读文案').toBe(true)
+    await expect(window.locator('[data-testid="nav-more-trigger"]')).toHaveCount(0)
   })
 
   test('ChatInput：联网搜索是开关，语音是跳转入口', async ({ window }) => {
@@ -92,7 +74,7 @@ test.describe('Navigation IA (v4.7 four-layer)', () => {
     await window.waitForURL(/#\/voice/, { timeout: 10_000 })
   })
 
-  test('Settings 配置中心 4 个入口，模型管理只在内嵌 tab（不重复）', async ({ window }) => {
+  test('Settings 配置中心 3 个入口，模型管理只在内嵌 tab（不重复）', async ({ window }) => {
     await gotoRoute(window, '/settings')
     const configNav = window.locator('[data-testid="settings-config-nav"]')
     await expect(configNav).toBeVisible({ timeout: 8_000 })
@@ -108,7 +90,7 @@ test.describe('Navigation IA (v4.7 four-layer)', () => {
     await expect(window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")')).toHaveCount(1)
   })
 
-  test('全部 12 个生产路由按四层真实路径可达，且无 JS 错误', async ({ window }) => {
+  test('全部 11 个生产路由按四层真实路径可达，且无 JS 错误', async ({ window }) => {
     test.setTimeout(180_000)
     const errors: string[] = []
     window.on('console', (msg) => {
@@ -163,9 +145,9 @@ test.describe('Navigation IA (v4.7 four-layer)', () => {
     await window.waitForTimeout(250)
     await verifyRoute('/models')
 
-    // 第 4 层：内容浏览 —— 通过「更多」面板
-    for (const route of MORE_ROUTES) {
-      await gotoByMore(window, route)
+    // 第 4 层：内容浏览 —— v4.8 起直接 rail 直达
+    for (const route of ['/clawhub']) {
+      await gotoBySideNav(window, route)
       await window.waitForURL(new RegExp(`#${route.replace('/', '\\/')}`), { timeout: 10_000 })
       await window.waitForTimeout(250)
       await verifyRoute(route)

@@ -11,7 +11,7 @@
  *
  * 本测试锁住 catch 分支必须：
  *   ① 明说"没有真正处理你的请求"
- *   ② 给出可操作下一步（去哪配 provider / API Key）
+ *   ② 给出可操作下一步（服务地址、模型名、凭据）
  *   ③ 带 stub 标记，让会话层能把它标成占位答复
  */
 import { describe, it, expect, vi } from 'vitest'
@@ -46,10 +46,12 @@ describe('v4.8 无模型时的兜底必须诚实', () => {
     expect(payload.text).not.toMatch(/^\[LlmAgentBrain error\]/)
   })
 
-  it('要给出可操作的下一步（去哪配 provider / API Key）', async () => {
+  it('要给出可操作的下一步，并说明本地回环端点可无密钥', async () => {
     const d = await brainThatThrows().think({ content: '你好', conversationId: 'c2' } as never)
     const payload = d.payload as { text: string }
     expect(payload.text).toMatch(/模型管理|API Key|provider/i)
+    expect(payload.text).toMatch(/服务地址|模型名/)
+    expect(payload.text).toMatch(/本机|回环|OpenAI-compatible/i)
   })
 
   it('带 stub 标记 —— 让会话层能把它标成「占位答复」而不是正常消息', async () => {

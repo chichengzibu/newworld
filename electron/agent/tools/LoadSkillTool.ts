@@ -43,6 +43,7 @@ export const LoadSkillToolMetadata = {
     required: ['skill_id'],
   },
   requiresPermission: false,
+  sideEffect: false,
   domain: 'skill',
 }
 
@@ -81,6 +82,29 @@ export class LoadSkillTool implements PiPiTool {
         ok: false,
         result: '',
         error: `技能 "${canonicalId ?? skillId}" 在本次运行中被禁用(对照实验分组),请直接完成任务`,
+      }
+    }
+
+    // 【inc-84】用户禁用的技能:「用户关掉的」必须真的关掉 —— L1 清单不列它还不够,
+    // 模型知道 id 来加载也会在这里得到明确拒绝(与高风险门同一语义,禁用优先)。
+    if (loader.isSkillDisabled(skillId)) {
+      this.log.warn(`LoadSkillTool: 用户禁用技能被门控 ${skillId}`)
+      return {
+        ok: false,
+        result: '',
+        error: `技能 "${skillId}" 已被用户禁用，不允许加载。请告知用户该技能当前处于禁用状态；不要重试或绕行。`,
+      }
+    }
+
+    // 【inc-83】高风险技能门:被安全扫描标记高危的技能默认不允许加载(需用户在技能面板显式允许)。
+    // 这是「高风险技能默认不可静默执行」的强制面 —— L1 清单已不列它,
+    // 模型即使猜出 id 来加载,也会在这里得到明确拒绝,并被告知应转告用户而不是重试。
+    if (loader.isSkillGated(skillId)) {
+      this.log.warn(`LoadSkillTool: 高风险技能被门控 ${skillId}`)
+      return {
+        ok: false,
+        result: '',
+        error: `技能 "${skillId}" 被安全扫描标记为高风险，默认不允许加载。请告知用户该技能存在高风险信号，需要用户在技能面板中明确允许后才能使用；不要重试加载。`,
       }
     }
     try {

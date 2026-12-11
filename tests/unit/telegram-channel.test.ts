@@ -177,7 +177,6 @@ describe('TG-3: 共享请求管线的超时与取消', () => {
         const t = setTimeout(() => reject(new Error('unexpected resolve')), 5000)
         const onAbort = () => { clearTimeout(t); reject(new Error('cancelled')) }
         init.signal?.addEventListener('abort', onAbort, { once: true })
-        ctrl.signal.addEventListener('abort', () => init.signal?.dispatchEvent(new Event('abort')), { once: true })
       })) as unknown as typeof fetch
 
     const p = callTelegramApi(baseUrl, '123456:ABC-DEF', 'getMe', {

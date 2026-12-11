@@ -1,0 +1,746 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import * as http from 'node:http'
+import { createCipheriv, createHash, randomBytes } from 'node:crypto'
+import {
+  FEISHU_CALLBACK_PATH,
+  FeishuCallbackServer,
+  resolveFeishuCallbackConfig,
+} from '../../electron/channel/vendor/FeishuCallbackServer'
+import type { IMConfig } from '../../electron/channel/IMConfigStore'
+import type { ChannelMessage } from '../../electron/contracts/types'
+
+const ENCRYPT_KEY = 'test key'
+const VERIFICATION_TOKEN = 'vtoken-abc'
+
+/** 按官方加密原理五步的测试侧加密(自动 PKCS#7 填充;与内核手动严格去填充机制不同,属独立验证) */
+function encryptForTest(plaintext: string, encryptKey: string): string {
+  const key = createHash('sha256').update(encryptKey, 'utf8').digest()
+  const iv = randomBytes(16)
+  const cipher = createCipheriv('aes-256-cbc', key, iv)
+  const encrypted = Buffer.concat([iv, cipher.update(plaintext, 'utf8'), cipher.final()])
+  return encrypted.toString('base64')
+}
+
+/** 官方签名公式(独立以 node:crypto 计算,不走内核 verify 路径) */
+function signForTest(timestamp: string, nonce: string, encryptKey: string, rawBody: string): string {
+  return createHash('sha256').update(timestamp + nonce + encryptKey + rawBody, 'utf8').digest('hex')
+}
+
+interface SignedRequestOptions {
+  encryptKey?: string
+  tamper?: boolean
+  omitHeaders?: boolean
+}
+
+/** 构造自洽加密请求体 + 签名请求头(与端点验签口径一致) */
+function signedEncryptedRequest(
+  payload: object,
+  overrides: SignedRequestOptions = {},
+): { body: string; headers: Record<string, string> } {
+  const encryptKey = overrides.encryptKey ?? ENCRYPT_KEY
+  const rawBody = JSON.stringify({ encrypt: encryptForTest(JSON.stringify(payload), encryptKey) })
+  const timestamp = '1700000000'
+  const nonce = 'nonce-abc'
+  if (overrides.omitHeaders) return { body: rawBody, headers: {} }
+  let signature = signForTest(timestamp, nonce, encryptKey, rawBody)
+  if (overrides.tamper) {
+    signature = signature.slice(0, -1) + (signature.endsWith('a') ? 'b' : 'a')
+  }
+  return {
+    body: rawBody,
+    headers: {
+      'content-type': 'application/json',
+      'x-lark-request-timestamp': timestamp,
+      'x-lark-request-nonce': nonce,
+      'x-lark-signature': signature,
+    },
+  }
+}
+
+/** v2.0 文本事件(schema/header/event;token 在 header) */
+function v2TextEvent(overrides: {
+  eventId?: string
+  token?: string
+  openId?: string
+  text?: string
+  messageType?: string
+  content?: string
+} = {}): Record<string, unknown> {
+  return {
+    schema: '2.0',
+    header: {
+      event_id: overrides.eventId ?? 'evt-001',
+      token: overrides.token ?? VERIFICATION_TOKEN,
+      create_time: '1700000000000',
+      event_type: 'im.message.receive_v1',
+      tenant_key: 'tenant-1',
+      app_id: 'cli_1',
+    },
+    event: {
+      sender: { sender_id: { open_id: overrides.openId ?? 'ou_sender_1', union_id: 'on_1' }, sender_type: 'user' },
+      message: {
+        message_id: 'om_1',
+        chat_id: 'oc_1',
+        chat_type: 'p2p',
+        message_type: overrides.messageType ?? 'text',
+        content: overrides.content ?? JSON.stringify({ text: overrides.text ?? 'hello feishu' }),
+      },
+    },
+  }
+}
+
+/** v1.0 文本事件(ts/uuid/token/type/event;token 在顶层) */
+function v1TextEvent(overrides: {
+  uuid?: string
+  token?: string
+  openId?: string
+  text?: string
+} = {}): Record<string, unknown> {
+  return {
+    ts: '1700000000.000123',
+    uuid: overrides.uuid ?? 'uuid-001',
+    token: overrides.token ?? VERIFICATION_TOKEN,
+    type: 'event_callback',
+    event: {
+      sender: { sender_id: { open_id: overrides.openId ?? 'ou_sender_1' } },
+      message: {
+        message_id: 'om_1',
+        chat_id: 'oc_1',
+        message_type: 'text',
+        content: JSON.stringify({ text: overrides.text ?? 'hello v1' }),
+      },
+    },
+  }
+}
+
+function urlVerificationBody(token?: string, challenge = 'chal-123'): Record<string, unknown> {
+  const body: Record<string, unknown> = { challenge, type: 'url_verification' }
+  if (token !== undefined) body.token = token
+  return body
+}
+let activeServer: FeishuCallbackServer | null = null
+let activePort = 0
+
+interface HarnessOptions {
+  /** null = getConfig 返回 undefined(未配置/请求时已移除) */
+  config?: { encryptKey?: string; verificationToken?: string } | null
+  push?: (message: ChannelMessage) => void | Promise<void>
+  /** true = 不提供注入点(503 路径) */
+  noPush?: boolean
+  maxBodyBytes?: number
+  port?: number
+}
+
+interface Harness {
+  port: number
+  pushed: ChannelMessage[]
+  server: FeishuCallbackServer
+}
+
+async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
+  const pushed: ChannelMessage[] = []
+  const config = options.config === null ? undefined : options.config
+  const server = new FeishuCallbackServer({
+    getConfig: () => config,
+    ...(options.noPush
+      ? {}
+      : { pushMessage: options.push ?? ((message: ChannelMessage) => { pushed.push(message) }) }),
+    host: '127.0.0.1',
+    port: options.port ?? 0,
+    ...(options.maxBodyBytes !== undefined ? { maxBodyBytes: options.maxBodyBytes } : {}),
+  })
+  const result = await server.start()
+  if (!result.ok) throw new Error('harness start failed: ' + result.error)
+  activeServer = server
+  activePort = server.getStatus().port
+  return { port: activePort, pushed, server }
+}
+
+afterEach(async () => {
+  if (activeServer) {
+    await activeServer.stop()
+    activeServer = null
+  }
+  activePort = 0
+})
+
+function request(options: {
+  method: string
+  path: string
+  body?: string
+  headers?: Record<string, string>
+}): Promise<{ status: number; text: string; contentType?: string; allow?: string }> {
+  return new Promise((resolve, reject) => {
+    const { method, path, body, headers = {} } = options
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: activePort,
+      path,
+      method,
+      agent: false,
+      headers: body !== undefined
+        ? { 'content-length': Buffer.byteLength(body), ...headers }
+        : headers,
+    }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk) => chunks.push(Buffer.from(chunk)))
+      res.on('end', () => resolve({
+        status: res.statusCode ?? 0,
+        text: Buffer.concat(chunks).toString('utf8'),
+        ...(res.headers['content-type']
+          ? { contentType: String(res.headers['content-type']) }
+          : {}),
+        ...(res.headers.allow ? { allow: String(res.headers.allow) } : {}),
+      }))
+    })
+    req.on('error', reject)
+    if (body !== undefined) req.write(body)
+    req.end()
+  })
+}
+
+function imFeishuConfig(patch: Partial<IMConfig>): IMConfig {
+  return {
+    channelKind: 'im-feishu',
+    enabled: true,
+    updatedAt: Date.now(),
+    ...patch,
+  }
+}
+
+describe('resolveFeishuCallbackConfig —— 启动门槛', () => {
+  it('未启用返回 undefined', () => {
+    expect(resolveFeishuCallbackConfig(imFeishuConfig({
+      enabled: false,
+      callbackToken: VERIFICATION_TOKEN,
+    }))).toBeUndefined()
+  })
+
+  it('两凭证均缺失返回 undefined(失败关闭)', () => {
+    expect(resolveFeishuCallbackConfig(imFeishuConfig({}))).toBeUndefined()
+  })
+
+  it('仅 Verification Token 可用(明文模式)', () => {
+    expect(resolveFeishuCallbackConfig(imFeishuConfig({
+      callbackToken: VERIFICATION_TOKEN,
+    }))).toEqual({ verificationToken: VERIFICATION_TOKEN })
+  })
+
+  it('仅 Encrypt Key 可用(加密模式)', () => {
+    expect(resolveFeishuCallbackConfig(imFeishuConfig({
+      callbackEncryptKey: ENCRYPT_KEY,
+    }))).toEqual({ encryptKey: ENCRYPT_KEY })
+  })
+
+  it('双凭证齐全并去空白', () => {
+    expect(resolveFeishuCallbackConfig(imFeishuConfig({
+      callbackToken: '  ' + VERIFICATION_TOKEN + ' ',
+      callbackEncryptKey: ' ' + ENCRYPT_KEY,
+    }))).toEqual({ encryptKey: ENCRYPT_KEY, verificationToken: VERIFICATION_TOKEN })
+  })
+
+  it('全空白凭证视为未配置', () => {
+    expect(resolveFeishuCallbackConfig(imFeishuConfig({
+      callbackToken: '   ',
+      callbackEncryptKey: '\t',
+    }))).toBeUndefined()
+  })
+})
+describe('URL 验证 —— 明文与加密双模式', () => {
+  it('明文挑战:token 一致时 1 秒内明文 challenge 应答', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(urlVerificationBody(VERIFICATION_TOKEN, 'chal-plain')),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(res.contentType).toContain('application/json')
+    expect(JSON.parse(res.text)).toEqual({ challenge: 'chal-plain' })
+  })
+
+  it('明文挑战:token 不一致拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(urlVerificationBody('wrong-token')),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.text)).toEqual({ error: 'TOKEN_MISMATCH' })
+  })
+
+  it('明文挑战:缺 token 字段拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(urlVerificationBody(undefined)),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(403)
+  })
+
+  it('加密挑战:验签 + 解密后明文 challenge 应答(两种模式响应均为明文)', async () => {
+    await startHarness({
+      config: { encryptKey: ENCRYPT_KEY, verificationToken: VERIFICATION_TOKEN },
+    })
+    const signed = signedEncryptedRequest(urlVerificationBody(VERIFICATION_TOKEN, 'chal-enc'))
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: signed.body,
+      headers: signed.headers,
+    })
+    expect(res.status).toBe(200)
+    expect(JSON.parse(res.text)).toEqual({ challenge: 'chal-enc' })
+  })
+
+  it('加密挑战:仅配置 Encrypt Key(无 token)时签名即保证来源,challenge 正常应答', async () => {
+    await startHarness({ config: { encryptKey: ENCRYPT_KEY } })
+    const signed = signedEncryptedRequest(urlVerificationBody(undefined, 'chal-no-token'))
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: signed.body,
+      headers: signed.headers,
+    })
+    expect(res.status).toBe(200)
+    expect(JSON.parse(res.text)).toEqual({ challenge: 'chal-no-token' })
+  })
+
+  it('加密挑战:配置 token 时解密后 token 不一致拒绝', async () => {
+    await startHarness({
+      config: { encryptKey: ENCRYPT_KEY, verificationToken: VERIFICATION_TOKEN },
+    })
+    const signed = signedEncryptedRequest(urlVerificationBody('wrong-token'))
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: signed.body,
+      headers: signed.headers,
+    })
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.text)).toEqual({ error: 'TOKEN_MISMATCH' })
+  })
+
+  it('加密请求:签名被篡改拒绝', async () => {
+    await startHarness({
+      config: { encryptKey: ENCRYPT_KEY, verificationToken: VERIFICATION_TOKEN },
+    })
+    const signed = signedEncryptedRequest(urlVerificationBody(VERIFICATION_TOKEN), { tamper: true })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: signed.body,
+      headers: signed.headers,
+    })
+    expect(res.status).toBe(401)
+    expect(JSON.parse(res.text)).toEqual({ error: 'INVALID_SIGNATURE' })
+  })
+
+  it('加密请求:缺签名请求头拒绝', async () => {
+    await startHarness({
+      config: { encryptKey: ENCRYPT_KEY, verificationToken: VERIFICATION_TOKEN },
+    })
+    const signed = signedEncryptedRequest(urlVerificationBody(VERIFICATION_TOKEN), {
+      omitHeaders: true,
+    })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: signed.body,
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(401)
+    expect(JSON.parse(res.text)).toEqual({ error: 'MISSING_SIGNATURE_HEADERS' })
+  })
+
+  it('加密体但仅配置 token:ENCRYPT_KEY_NOT_CONFIGURED 拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const signed = signedEncryptedRequest(urlVerificationBody(VERIFICATION_TOKEN))
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: signed.body,
+      headers: signed.headers,
+    })
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.text)).toEqual({ error: 'ENCRYPT_KEY_NOT_CONFIGURED' })
+  })
+
+  it('明文体但仅配置 Encrypt Key:VERIFICATION_TOKEN_NOT_CONFIGURED 拒绝', async () => {
+    await startHarness({ config: { encryptKey: ENCRYPT_KEY } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(urlVerificationBody(VERIFICATION_TOKEN)),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.text)).toEqual({ error: 'VERIFICATION_TOKEN_NOT_CONFIGURED' })
+  })
+})
+describe('事件接收 —— 映射、幂等与注入', () => {
+  it('v2.0 明文文本事件:200 应答并注入标准消息', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(res.text).toBe('{}')
+    expect(harness.pushed).toEqual([
+      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'hello feishu' },
+    ])
+    expect(harness.server.getStatus().accepted).toBe(1)
+  })
+
+  it('v1.0 明文文本事件:顶层 token 校验并注入', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v1TextEvent({ text: 'hello v1 event' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toEqual([
+      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'hello v1 event' },
+    ])
+  })
+
+  it('v2.0 加密文本事件:验签 + 解密 + 注入全链路', async () => {
+    const harness = await startHarness({
+      config: { encryptKey: ENCRYPT_KEY, verificationToken: VERIFICATION_TOKEN },
+    })
+    const signed = signedEncryptedRequest(v2TextEvent({ text: 'encrypted hello' }))
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: signed.body,
+      headers: signed.headers,
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toEqual([
+      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'encrypted hello' },
+    ])
+  })
+
+  it('幂等:同 event_id 重复推送只注入一次,均 200 止重试', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const body = JSON.stringify(v2TextEvent({ eventId: 'evt-dup' }))
+    const first = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body,
+      headers: { 'content-type': 'application/json' },
+    })
+    const second = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body,
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(harness.pushed).toHaveLength(1)
+    expect(harness.server.getStatus().accepted).toBe(2)
+  })
+
+  it('幂等:v1.0 uuid 同样去重', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const body = JSON.stringify(v1TextEvent({ uuid: 'uuid-dup' }))
+    await request({ method: 'POST', path: FEISHU_CALLBACK_PATH, body, headers: { 'content-type': 'application/json' } })
+    await request({ method: 'POST', path: FEISHU_CALLBACK_PATH, body, headers: { 'content-type': 'application/json' } })
+    expect(harness.pushed).toHaveLength(1)
+  })
+
+  it('首投失败(500)的重试不被误判为重复,再次注入成功', async () => {
+    const delivered: ChannelMessage[] = []
+    let calls = 0
+    const harness = await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+      push: (message) => {
+        calls += 1
+        if (calls === 1) throw new Error('transient downstream failure')
+        delivered.push(message)
+      },
+    })
+    const body = JSON.stringify(v2TextEvent({ eventId: 'evt-retry' }))
+    const first = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body,
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(first.status).toBe(500)
+    const retry = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body,
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(retry.status).toBe(200)
+    expect(delivered).toHaveLength(1)
+  })
+
+  it('非文本消息(image)200 应答不注入', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        messageType: 'image',
+        content: JSON.stringify({ image_key: 'img_1' }),
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(0)
+  })
+
+  it('无 event 字段的事件 200 应答不注入', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify({
+        schema: '2.0',
+        header: { event_id: 'evt-other', token: VERIFICATION_TOKEN, event_type: 'application.bot.created' },
+      }),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(0)
+  })
+
+  it('v2.0 header.token 不一致拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ token: 'wrong' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.text)).toEqual({ error: 'TOKEN_MISMATCH' })
+  })
+
+  it('v1.0 顶层 token 不一致拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v1TextEvent({ token: 'wrong' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(403)
+  })
+
+  it('文本消息缺 open_id 判 malformed 拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const event = v2TextEvent() as { event: Record<string, unknown> }
+    const innerEvent = event.event as Record<string, unknown>
+    innerEvent.sender = { sender_id: {} }
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(event),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(400)
+    expect(JSON.parse(res.text)).toEqual({ error: 'INVALID_EVENT' })
+  })
+
+  it('content 非法 JSON 判 malformed 拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ content: 'not-json' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(400)
+  })
+
+  it('文本超 64KiB 上限判 malformed 拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ text: 'x'.repeat(64 * 1024 + 1) })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(400)
+  })
+
+  it('无注入点时文本事件 503(如实失败,不吞消息)', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN }, noPush: true })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(503)
+    expect(JSON.parse(res.text)).toEqual({ error: 'DELIVERY_UNAVAILABLE' })
+  })
+
+  it('注入抛错 500 且记 rejected', async () => {
+    const harness = await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+      push: () => { throw new Error('downstream down') },
+    })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(500)
+    expect(JSON.parse(res.text)).toEqual({ error: 'DELIVERY_FAILED' })
+    expect(harness.server.getStatus().rejected).toBe(1)
+  })
+
+  it('加密体密文非法(签名正确)报 DECRYPT_* 400', async () => {
+    await startHarness({
+      config: { encryptKey: ENCRYPT_KEY, verificationToken: VERIFICATION_TOKEN },
+    })
+    // 确定性无效填充:随机 IV 对 0x00 结尾的 32 字节「明文」做 AES-CBC 加密(关自动填充),
+    // 服务端严格 pkcs7Unpad 必判 invalid-ciphertext;旧版用随机密文依赖填充「几乎必然」非法,
+    // 约 1/256 概率意外合法填充会走 INVALID_PLAINTEXT 路径,造成概率性测试失败(inc-188 全量复跑暴露)。
+    const decryptKey = createHash('sha256').update(ENCRYPT_KEY, 'utf8').digest()
+    const iv = randomBytes(16)
+    const badPlain = Buffer.concat([randomBytes(31), Buffer.from([0x00])])
+    const padOffCipher = createCipheriv('aes-256-cbc', decryptKey, iv)
+    padOffCipher.setAutoPadding(false)
+    const garbage = Buffer.concat([iv, padOffCipher.update(badPlain), padOffCipher.final()]).toString('base64')
+    const rawBody = JSON.stringify({ encrypt: garbage })
+    const signature = signForTest('1700000000', 'nonce-abc', ENCRYPT_KEY, rawBody)
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: rawBody,
+      headers: {
+        'content-type': 'application/json',
+        'x-lark-request-timestamp': '1700000000',
+        'x-lark-request-nonce': 'nonce-abc',
+        'x-lark-signature': signature,
+      },
+    })
+    expect(res.status).toBe(400)
+    expect(JSON.parse(res.text).error).toMatch(/^DECRYPT_/)
+  })
+})
+describe('请求边界与状态', () => {
+  it('非法 JSON 体拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: '{not json',
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(400)
+    expect(JSON.parse(res.text)).toEqual({ error: 'INVALID_BODY' })
+  })
+
+  it('空 body 拒绝', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({ method: 'POST', path: FEISHU_CALLBACK_PATH, body: '' })
+    expect(res.status).toBe(400)
+  })
+
+  it('路径不匹配 404', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: '/wrong/path',
+      body: '{}',
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(404)
+  })
+
+  it('非 POST 方法 405 并携带 Allow', async () => {
+    await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({ method: 'GET', path: FEISHU_CALLBACK_PATH })
+    expect(res.status).toBe(405)
+    expect(res.allow).toBe('POST')
+  })
+
+  it('请求时配置已移除 403 CALLBACK_DISABLED', async () => {
+    let config: { verificationToken?: string } | undefined = { verificationToken: VERIFICATION_TOKEN }
+    const server = new FeishuCallbackServer({
+      getConfig: () => config,
+      host: '127.0.0.1',
+      port: 0,
+    })
+    const result = await server.start()
+    if (!result.ok) throw new Error('start failed: ' + result.error)
+    activeServer = server
+    activePort = server.getStatus().port
+    config = undefined
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(urlVerificationBody(VERIFICATION_TOKEN)),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.text)).toEqual({ error: 'CALLBACK_DISABLED' })
+  })
+
+  it('超过 body 上限 413', async () => {
+    await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+      maxBodyBytes: 128,
+    })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(urlVerificationBody(VERIFICATION_TOKEN, 'x'.repeat(200))),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(413)
+  })
+
+  it('状态形状:running/host/port/path/portSource 与计数如实', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(urlVerificationBody(VERIFICATION_TOKEN)),
+      headers: { 'content-type': 'application/json' },
+    })
+    await request({ method: 'POST', path: FEISHU_CALLBACK_PATH, body: '{bad' })
+    const status = harness.server.getStatus()
+    expect(status.running).toBe(true)
+    expect(status.host).toBe('127.0.0.1')
+    expect(status.port).toBe(harness.port)
+    expect(status.path).toBe(FEISHU_CALLBACK_PATH)
+    expect(status.portSource).toBe('ephemeral')
+    expect(status.accepted).toBe(1)
+    expect(status.rejected).toBe(1)
+    expect(status.lastError).toBe('INVALID_BODY')
+    expect(typeof status.lastAcceptedAt).toBe('number')
+  })
+
+  it('固定端口:释放临时端口后按固定端口重启,portSource=configured', async () => {
+    const probe = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const fixedPort = probe.port
+    await probe.server.stop()
+    activeServer = null
+    const rebound = await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+      port: fixedPort,
+    })
+    expect(rebound.port).toBe(fixedPort)
+    expect(rebound.server.getStatus().portSource).toBe('configured')
+  })
+})

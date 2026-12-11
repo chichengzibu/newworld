@@ -44,7 +44,7 @@
           </div>
         </div>
       </el-tab-pane>
-      
+
       <el-tab-pane label="从 ClawHub 导入" name="url">
         <div class="url-area">
           <el-input
@@ -57,7 +57,7 @@
               <el-icon><Link /></el-icon>
             </template>
           </el-input>
-          
+
           <div class="url-hint">
             <el-icon><InfoFilled /></el-icon>
             <span>从 ClawHub 社区导入分享的技能模板</span>
@@ -65,7 +65,7 @@
         </div>
       </el-tab-pane>
     </el-tabs>
-    
+
     <template #footer>
       <div class="dialog-footer">
         <el-button @click="visible = false">取消</el-button>
@@ -86,6 +86,7 @@
 import { ref, computed } from 'vue';
 import { Upload, Document, Close, Link, InfoFilled, Folder } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
+import { describeSkillQualityIssues, describeSecurityIssues } from '@/utils/skillQuality';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -197,6 +198,22 @@ const handleImport = async () => {
 
     if (result?.success) {
       ElMessage.success('技能导入成功');
+      // 【inc-81】导入技能的结构健康反馈 —— quality 在加载时已计算(inc-79),
+      // 这里把该技能的结构问题如实提示,用户可立即修正或重新导入;
+      // 找不到该技能或无质量数据时保持静默(fail-soft,不阻塞成功路径)。
+      // 【inc-82】安全扫描发现(security)并入同一条提示。
+      const imported = Array.isArray(result?.data) && result?.skillId
+        ? result.data.find((s: any) => s?.id === result.skillId)
+        : undefined;
+      const qualityText = describeSkillQualityIssues(imported?.quality);
+      const securityText = describeSecurityIssues(imported?.security);
+      const issueText = [qualityText, securityText].filter(Boolean).join('；');
+      if (issueText) {
+        ElMessage.warning({
+          message: `技能「${imported?.name ?? result.skillId}」存在问题：${issueText}`,
+          duration: 8000,
+        });
+      }
       visible.value = false;
 
       if (result?.data) {

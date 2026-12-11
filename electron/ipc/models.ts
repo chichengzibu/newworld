@@ -10,10 +10,13 @@
  * 两者名字只差一个 s，但职责完全不同，别混。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 modelsChannels(inc-128),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { ModelManager } from '../models/ModelManager'
+import { modelsChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 
@@ -21,7 +24,7 @@ import type { IpcContext } from './types'
 export function registerModelsIpc(ctx: IpcContext): void {
     // ========== 模型管理 ==========
 
-    ipcMain.handle('models:list', () => {
+    ipcMain.handle(modelsChannels.list, () => {
       try {
         const modelManager = ModelManager.getInstance();
         const providers = modelManager.getAllProviders();
@@ -32,7 +35,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:get', (_, id: string) => {
+    ipcMain.handle(modelsChannels.get, (_, id: string) => {
       try {
         const modelManager = ModelManager.getInstance();
         const provider = modelManager.getProvider(id);
@@ -43,7 +46,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:add', (_, data: any) => {
+    ipcMain.handle(modelsChannels.add, (_, data: any) => {
       try {
         const modelManager = ModelManager.getInstance();
         const provider = modelManager.addProvider(data);
@@ -54,7 +57,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:update', (_, id: string, updates: any) => {
+    ipcMain.handle(modelsChannels.update, (_, id: string, updates: any) => {
       try {
         const modelManager = ModelManager.getInstance();
         const provider = modelManager.updateProvider(id, updates);
@@ -65,7 +68,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:delete', (_, id: string) => {
+    ipcMain.handle(modelsChannels.delete, (_, id: string) => {
       try {
         const modelManager = ModelManager.getInstance();
         const deleted = modelManager.deleteProvider(id);
@@ -76,7 +79,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:toggle', (_, id: string, enabled: boolean) => {
+    ipcMain.handle(modelsChannels.toggle, (_, id: string, enabled: boolean) => {
       try {
         const modelManager = ModelManager.getInstance();
         const result = modelManager.setProviderEnabled(id, enabled);
@@ -87,7 +90,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:test', async (_, providerId: string, modelId?: string) => {
+    ipcMain.handle(modelsChannels.test, async (_, providerId: string, modelId?: string) => {
       try {
         const modelManager = ModelManager.getInstance();
         const result = await modelManager.testProvider(providerId, modelId);
@@ -98,7 +101,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:syncOllama', async (_, providerId: string) => {
+    ipcMain.handle(modelsChannels.syncOllama, async (_, providerId: string) => {
       try {
         const modelManager = ModelManager.getInstance();
         const models = await modelManager.syncOllamaModels(providerId);
@@ -109,7 +112,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:fetch', async (_, providerId: string) => {
+    ipcMain.handle(modelsChannels.fetch, async (_, providerId: string) => {
       try {
         const modelManager = ModelManager.getInstance();
         const result = await modelManager.fetchModels(providerId);
@@ -120,7 +123,7 @@ export function registerModelsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('models:getTemplates', () => {
+    ipcMain.handle(modelsChannels.getTemplates, () => {
       try {
         ctx.log.info('models:getTemplates 被调用');
         const modelManager = ModelManager.getInstance();

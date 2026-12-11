@@ -12,8 +12,9 @@
  *
  * Usage:
  *   node scripts/perf-benchmark.mjs        # 仅 B + C(默认,1s 内完成)
- *   PERF_FULL=1 node scripts/perf-benchmark.mjs  # 含 A(vite build)
- *   PERF_SSE=1 node scripts/perf-benchmark.mjs   # 含 D(mock SSE)
+ *   node scripts/perf-benchmark.mjs --full # 含 A(vite build)
+ *   node scripts/perf-benchmark.mjs --sse  # 含 D(mock SSE)
+ *   node scripts/perf-benchmark.mjs --output-dir=.tmp-build-logs/perf
  *
  * 输出: docs/perf/baseline.md + docs/perf/baseline.json
  */
@@ -26,13 +27,16 @@ import {
   writeFileSync,
   mkdirSync,
 } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
-
-const PERF_DIR = join(ROOT, 'docs/perf')
+const args = process.argv.slice(2)
+const valueArg = (prefix) => args.find((arg) => arg.startsWith(prefix))?.slice(prefix.length)
+const PERF_FULL = args.includes('--full') || process.env.PERF_FULL === '1'
+const PERF_SSE = args.includes('--sse') || process.env.PERF_SSE === '1'
+const PERF_DIR = resolve(ROOT, valueArg('--output-dir=') || process.env.PERF_OUTPUT_DIR || 'docs/perf')
 
 if (!existsSync(PERF_DIR)) mkdirSync(PERF_DIR, { recursive: true })
 
@@ -60,7 +64,7 @@ console.log('📊 New World Performance Benchmark')
 console.log('==================================\n')
 
 // 维度 A — build 性能(可选,默认跳过)
-if (process.env.PERF_FULL === '1') {
+if (PERF_FULL) {
   console.log('A. Build performance...')
   const t0 = Date.now()
   try {
@@ -74,7 +78,7 @@ if (process.env.PERF_FULL === '1') {
   }
   console.log('')
 } else {
-  console.log('A. Build performance... (skipped, set PERF_FULL=1 to enable)')
+  console.log('A. Build performance... (skipped, use --full to enable)')
   console.log('')
 }
 
@@ -122,6 +126,9 @@ console.log('C. Bundle size...')
       .map((f) => ({ f, size: statSync(join(assetsDir, f)).size }))
     const totalJsKB = Math.round(jsFiles.reduce((s, x) => s + x.size, 0) / 1024)
     const totalCssKB = Math.round(cssFiles.reduce((s, x) => s + x.size, 0) / 1024)
+    const nonVendorJs = jsFiles.filter(({ f }) => !f.startsWith('vendor-'))
+    const largestNonVendorJs = nonVendorJs[0]
+    const largestVendorJs = jsFiles.find(({ f }) => f.startsWith('vendor-'))
 
     console.log(`   Top 5 largest .js:`)
     for (const { f, size } of jsFiles.slice(0, 5)) {
@@ -129,21 +136,22 @@ console.log('C. Bundle size...')
     }
     console.log(`   Total renderer JS: ${totalJsKB}KB, CSS: ${totalCssKB}KB`)
 
-    record('C1.renderer js total', totalJsKB, 'KB', { min: 1, max: 16384 })
+    record('C1.renderer js total', totalJsKB, 'KB', { min: 1, max: 3072 })
     record('C2.renderer css total', totalCssKB, 'KB', { min: 1, max: 4096 })
-    record('C3.largest chunk size', Math.round((jsFiles[0]?.size ?? 0) / 1024), 'KB', { min: 1, max: 4096 })
-    record('C4.js chunk count', jsFiles.length, '个', { min: 1, max: 200 })
+    record('C3.largest non-vendor chunk', Math.round((largestNonVendorJs?.size ?? 0) / 1024), 'KB', { min: 1, max: 600 })
+    record('C4.largest vendor chunk', Math.round((largestVendorJs?.size ?? 0) / 1024), 'KB', null)
+    record('C5.js chunk count', jsFiles.length, '个', { min: 1, max: 200 })
   }
   console.log('')
 }
 
 // 维度 D — mock SSE 延迟(可选,默认跳过,留 Phase 5 stretch)
-if (process.env.PERF_SSE === '1') {
+if (PERF_SSE) {
   console.log('D. SSE latency...')
   console.log('   ℹ️  not implemented in current scope, see Phase 5 plan')
   console.log('')
 } else {
-  console.log('D. SSE latency... (skipped, set PERF_SSE=1 to enable, Phase 5 stretch)')
+  console.log('D. SSE latency... (skipped, use --sse to enable, Phase 5 stretch)')
   console.log('')
 }
 
@@ -176,7 +184,8 @@ const md = [
   '',
   '- **IPC surface** 是 Phase 2 / 3 / 4 / 5 累积的 IPC handler / invoke 总数,反映 Electron 主进程复杂度',
   '- **bundle size** 反映渲染端初始下载成本,gzip 前估算',
-  '- **build time** 是 vite cold cache 完整 build 耗时(CI 默认 skip,需要 PERF_FULL=1)',
+  '- **largest non-vendor chunk** 与构建报告的单 JS 预算同口径；vendor chunk 单独展示，不混入应用入口预算',
+  '- **build time** 是 vite cold cache 完整 build 耗时(CI 默认 skip,使用 --full 启用)',
   '- **SSE latency** 需要 mock LLM server,留 Phase 5 stretch',
   '',
   '## 性能门禁策略',
@@ -196,5 +205,5 @@ writeFileSync(
   ),
 )
 
-console.log(`\n📄 Written: docs/perf/baseline.md + baseline.json`)
+console.log(`\n📄 Written: ${join(PERF_DIR, 'baseline.md')} + ${join(PERF_DIR, 'baseline.json')}`)
 console.log('🎉 Done')

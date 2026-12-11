@@ -91,24 +91,6 @@ export interface OpenClawOperationResult {
   };
 }
 
-// ========== 批量执行请求 ==========
-export interface OpenClawBatchRequest {
-  operations: OpenClawOperationRequest[];
-  failFast?: boolean;
-  parallel?: boolean;
-}
-
-// ========== 批量执行结果 ==========
-export interface OpenClawBatchResult {
-  success: boolean;
-  total: number;
-  completed: number;
-  failed: number;
-  results: OpenClawOperationResult[];
-  summary?: string;
-  duration?: number;
-}
-
 // ========== 权限校验请求 ==========
 export interface OpenClawPermissionCheckRequest {
   operationType: OpenClawOperationType;

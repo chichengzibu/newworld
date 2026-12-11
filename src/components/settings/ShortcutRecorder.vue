@@ -57,7 +57,7 @@ function handleKeyDown(e: KeyboardEvent): void {
   if (!recording.value) return;
   e.preventDefault();
   e.stopPropagation();
-  
+
   const key = normalizeKey(e.key);
   if (!currentKeys.value.includes(key)) {
     currentKeys.value.push(key);
@@ -69,7 +69,7 @@ function handleKeyUp(e: KeyboardEvent): void {
   if (!recording.value) return;
   e.preventDefault();
   e.stopPropagation();
-  
+
   if (currentKeys.value.length > 0) {
     const accelerator = currentKeys.value.join('+');
     emit('update:modelValue', accelerator);

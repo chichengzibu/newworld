@@ -233,4 +233,50 @@ describe('WorkspacePolicy · 真实实现', () => {
       }
     })
   })
+
+  describe('G. NTFS 交换数据流（ADS）失败关闭（inc-99）', () => {
+    const isWin = process.platform === 'win32'
+    const sandbox = path.join(getHost().getPath('userData'), 'sandbox')
+
+    it.skipIf(!isWin)('工作区内绝对路径携带 :stream 判定越界', () => {
+      expect(policy.checkPath(path.join(sandbox, 'report.xlsx:payload')).inside).toBe(false)
+    })
+
+    it.skipIf(!isWin)('::$DATA 默认流形式同样拒绝', () => {
+      expect(policy.checkPath(path.join(sandbox, 'report.xlsx::$DATA')).inside).toBe(false)
+    })
+
+    it.skipIf(!isWin)('\\?...\\ 扩展长度前缀 + ADS 同样拒绝', () => {
+      expect(policy.checkPath('\\\\?\\' + path.join(sandbox, 'x.txt:payload')).inside).toBe(false)
+    })
+
+    it.skipIf(!isWin)('resolveAgentPath 对绝对 ADS 路径显式抛错', () => {
+      expect(() => policy.resolveAgentPath(path.join(sandbox, 'report.xlsx:payload'))).toThrow(/交换数据流/)
+    })
+
+    it.skipIf(!isWin)('resolveAgentPath 对相对 ADS 路径显式抛错', () => {
+      expect(() => policy.resolveAgentPath('notes.txt:hidden')).toThrow(/交换数据流/)
+    })
+
+    it.skipIf(!isWin)('真实 NTFS 隐藏流不可被解析为工作区路径（主文件零误伤）', () => {
+      const f = path.join(sandbox, 'ads-probe.txt')
+      try {
+        fs.writeFileSync(f, 'main')
+        fs.writeFileSync(f + ':adsdata', 'SECRET')
+      } catch {
+        try { fs.unlinkSync(f) } catch { /* ignore */ }
+        return // 非 NTFS 或系统策略禁止 ADS：跳过真实写入部分
+      }
+      try {
+        expect(() => policy.resolveAgentPath(f + ':adsdata')).toThrow(/交换数据流/)
+        expect(policy.resolveAgentPath(f)).toBeTruthy()
+      } finally {
+        try { fs.unlinkSync(f) } catch { /* ignore */ }
+      }
+    })
+
+    it('普通工作区路径不受影响（无冒号零误伤）', () => {
+      expect(policy.checkPath(path.join(sandbox, 'normal file (1).txt')).inside).toBe(true)
+    })
+  })
 })

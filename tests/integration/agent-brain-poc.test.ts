@@ -126,6 +126,86 @@ describe('LlmAgentBrain v0.1 端到端 (mock LLM)', () => {
     }
   }, 30000)
 
+  it('工具 progress 通过同一 toolCallId 进入 agent 事件链', async () => {
+    let callCount = 0
+    const mockStream = async function* () {
+      callCount++
+      if (callCount === 1) {
+        const tc: LlmToolCall = {
+          id: 'call_progress_1',
+          type: 'function',
+          function: { name: 'progress_tool', arguments: '{}' },
+        }
+        yield { type: 'tool_call', toolCall: tc, provider: 'openai-compatible', model: 'qwen3.5:9b' } as LlmStreamChunk
+        yield { type: 'done', provider: 'openai-compatible', model: 'qwen3.5:9b' } as LlmStreamChunk
+      } else {
+        const text = '进度任务完成'
+        yield { type: 'content', delta: text, accumulated: text, provider: 'openai-compatible', model: 'qwen3.5:9b' } as LlmStreamChunk
+        yield { type: 'done', provider: 'openai-compatible', model: 'qwen3.5:9b' } as LlmStreamChunk
+      }
+    }
+    const origStream = LlmClient.prototype.streamChat
+    // @ts-ignore
+    LlmClient.prototype.streamChat = mockStream
+
+    const events: LlmAgentEvent[] = []
+    const unsubscribe = LlmAgentBrainEvents.subscribe(event => events.push(event))
+    const brain = LlmAgentBrain.getInstance()
+    ;(brain as any).tools.set('progress_tool', {
+      metadata: {
+        name: 'progress_tool',
+        description: 'emit progress',
+        parametersJson: { type: 'object', properties: {} },
+        requiresPermission: false,
+        sideEffect: false,
+      },
+      async execute(_args: Record<string, unknown>, ctx?: { onProgress?: (event: any) => void }) {
+        ctx?.onProgress?.({ progress: 1, total: 4, message: 'quarter' })
+        ctx?.onProgress?.({ progress: 4, total: 4 })
+        return { ok: true, result: 'progress complete' }
+      },
+    })
+
+    try {
+      const result = await brain.run('执行进度任务', {
+        provider: 'openai-compatible',
+        model: 'qwen3.5:9b',
+        tools: ['progress_tool'],
+        maxIterations: 3,
+        contextKind: 'ui',
+        requestToolConfirmation: CONFIRM_ALL,
+      })
+
+      expect(result.toolCalls[0]).toMatchObject({ name: 'progress_tool', ok: true })
+      const call = events.find(event => event.type === 'tool_call')
+      const resultEvent = events.find(event => event.type === 'tool_result')
+      const progress = events.filter(event => event.type === 'tool_progress')
+      expect(call).toMatchObject({ toolCallId: 'call_progress_1', name: 'progress_tool' })
+      expect(resultEvent).toMatchObject({ toolCallId: 'call_progress_1', ok: true })
+      expect(progress).toEqual([
+        expect.objectContaining({
+          runId: result.runId,
+          toolCallId: 'call_progress_1',
+          name: 'progress_tool',
+          progress: 1,
+          total: 4,
+          message: 'quarter',
+        }),
+        expect.objectContaining({
+          runId: result.runId,
+          toolCallId: 'call_progress_1',
+          progress: 4,
+          total: 4,
+        }),
+      ])
+    } finally {
+      ;(brain as any).tools.delete('progress_tool')
+      // @ts-ignore
+      LlmClient.prototype.streamChat = origStream
+      unsubscribe()
+    }
+  }, 30000)
+
   it('run → mock LLM 返 Read tool_call → 调 Read tool → 返文件内容', async () => {
     let callCount = 0
     const mockStream = async function* (this: LlmClient) {
@@ -296,7 +376,7 @@ describe('LlmAgentBrain v0.1 端到端 (mock LLM)', () => {
 })
 
 describe('LlmAgentBrain v0.1 工具列表', () => {
-  it('listTools 返 14 工具 metadata (+ browser/screen, + memory_read/write v4.18)', () => {
+  it('listTools 返 38 工具 metadata (+ browser/screen, memory_read/write, computer_use, create_artifact_batch, read_email/read_calendar/find_calendar_free_slots, send_email, read_webdav_files/read_webdav_file, write_webdav_file, read_github_repos/read_github_issues/read_github_issue, create_github_issue/comment_github_issue, read_github_pulls/read_github_pull, merge_github_pull/close_github_pull/reopen_github_pull, close_github_issue/reopen_github_issue, download_email_attachment, delete_webdav_file, create_webdav_folder)', () => {
     const brain = LlmAgentBrain.getInstance()
     const tools = brain.listTools()
     // 【M4-A】load_skill 渐进披露；【P3】parallel_subtasks 多 agent 编排；
@@ -304,9 +384,24 @@ describe('LlmAgentBrain v0.1 工具列表', () => {
     // 【v4.11】web_fetch 网页正文抓取（与 web_search 共用联网开关）
     // 【v4.14】browser 应用内浏览器 + screen 多模态屏幕理解
     // 【v4.18】memory_read 记忆渐进披露（按 id 取全文）
-    expect(tools).toHaveLength(14)
+    // 【v4.19】computer_use Windows 前台桌面输入（逐次审批）
+    // 【v4.20】create_artifact_batch 批量套版（模板 + 数据 → N 份成品）
+    // 【inc-41】read_email / read_calendar 连接器只读能力进入 agent 工具环
+    // 【inc-42】send_email 邮件发送（confirm 门控）
+    // 【inc-46】read_webdav_files / read_webdav_file 云盘只读能力进入 agent 工具环
+    // 【inc-47】write_webdav_file 云盘写入进入 agent 工具环（confirm 门控）
+    // 【inc-50】read_github_repos / read_github_issues / read_github_issue GitHub 只读能力进入 agent 工具环
+    // 【inc-51】create_github_issue / comment_github_issue GitHub 写入进入 agent 工具环（confirm 门控）
+    // 【inc-52】find_calendar_free_slots 日历闲忙查询进入 agent 工具环（只读计算）
+    // 【inc-55】read_github_pulls / read_github_pull GitHub PR 只读能力进入 agent 工具环
+    // 【inc-56】merge_github_pull / close_github_pull / reopen_github_pull GitHub PR 写入进入 agent 工具环（confirm 门控）
+    // 【inc-57】close_github_issue / reopen_github_issue GitHub issue 关闭/重开进入 agent 工具环（confirm 门控）
+    // 【inc-58】download_email_attachment 邮件附件下载落盘进入 agent 工具环（confirm 门控）
+    // 【inc-60】delete_webdav_file 云盘文件删除进入 agent 工具环（confirm 门控，高危不可恢复）
+    // 【inc-61】create_webdav_folder 云盘目录创建进入 agent 工具环（confirm 门控）
+    expect(tools).toHaveLength(38)
     const names = tools.map(t => t.name).sort()
-    expect(names).toEqual(['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'browser', 'create_artifact', 'load_skill', 'memory_read', 'memory_write', 'parallel_subtasks', 'screen', 'web_fetch', 'web_search'])
+    expect(names).toEqual(['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'browser', 'close_github_issue', 'close_github_pull', 'comment_github_issue', 'computer_use', 'create_artifact', 'create_artifact_batch', 'create_github_issue', 'create_webdav_folder', 'delete_webdav_file', 'download_email_attachment', 'find_calendar_free_slots', 'load_skill', 'memory_read', 'memory_write', 'merge_github_pull', 'parallel_subtasks', 'read_calendar', 'read_email', 'read_github_issue', 'read_github_issues', 'read_github_pull', 'read_github_pulls', 'read_github_repos', 'read_webdav_file', 'read_webdav_files', 'reopen_github_issue', 'reopen_github_pull', 'screen', 'send_email', 'web_fetch', 'web_search', 'write_webdav_file'])
     // 验证每个有 description + parameters
     for (const t of tools) {
       expect(t.description).toBeTruthy()

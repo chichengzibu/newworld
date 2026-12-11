@@ -14,10 +14,15 @@ import { EventBus } from '../runtime/bridge/EventBus'
 import { LlmConfigStore } from './LlmConfigStore'
 import { OpenAiAdapter } from './adapters/openai'
 import { OpenAiCompatibleAdapter } from './adapters/openai-compatible'
+import { isOllamaConfig, OllamaAdapter } from './adapters/ollama'
 import { AnthropicAdapter } from './adapters/anthropic'
 import { ZhipuAdapter } from './adapters/zhipu'
 import type { LlmConfig, LlmRequest, LlmResponse, LlmProvider, LlmStreamChunk, LlmMessage } from './types'
 import { hasImages } from './multimodal'
+import { createAbortLease } from './abortLease'
+import { isProviderReadyForRequest } from './providerCredentials'
+
+const DEFAULT_LLM_TIMEOUT_MS = 60_000
 
 export class LlmClient {
   private static instance: LlmClient
@@ -26,6 +31,7 @@ export class LlmClient {
   private configStore = LlmConfigStore.getInstance()
   private openai = new OpenAiAdapter()
   private compat = new OpenAiCompatibleAdapter()
+  private ollama = new OllamaAdapter()
   private anthropic = new AnthropicAdapter()
   private zhipu = new ZhipuAdapter()
 
@@ -51,19 +57,37 @@ export class LlmClient {
     let config: LlmConfig;
     if (inline) {
       // 显式配置 = 用户已经配好了,不再要求 LlmConfigStore 里有同名 enabled 条目
-      config = { provider: inline.provider, apiKey: inline.apiKey ?? '', apiBaseUrl: inline.apiBaseUrl, enabled: true, updatedAt: Date.now() };
+      config = {
+        provider: inline.provider,
+        apiKey: inline.apiKey ?? '',
+        apiBaseUrl: inline.apiBaseUrl,
+        apiFlavor: inline.apiFlavor,
+        contextWindow: inline.contextWindow,
+        timeoutMs: inline.timeoutMs,
+        enabled: true,
+        updatedAt: Date.now(),
+      };
     } else {
       const stored = this.configStore.get(provider);
-      if (!stored?.enabled || !stored.apiKey) {
+      if (!stored || !isProviderReadyForRequest(stored)) {
         return { ok: false, provider, content: '', model: req.model, durationMs: 0, error: `provider ${provider} not enabled or apiKey missing` };
       }
       config = stored;
     }
     void this.bus.publish('llm:request', { provider, model: req.model, msgCount: req.messages.length })
-    const response = provider === 'openai' ? await this.openai.chat(config, req)
-      : provider === 'openai-compatible' ? await this.compat.chat(config, req)
-      : provider === 'anthropic' ? await this.anthropic.chat(config, req)
-      : await this.zhipu.chat(config, req)
+    const lease = createAbortLease(undefined, config.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS)
+    let response: LlmResponse
+    try {
+      const useOllama = (provider === 'openai' || provider === 'openai-compatible')
+        && isOllamaConfig(config)
+      response = useOllama ? await this.ollama.chat(config, req, lease.signal)
+        : provider === 'openai' ? await this.openai.chat(config, req, lease.signal)
+        : provider === 'openai-compatible' ? await this.compat.chat(config, req, lease.signal)
+        : provider === 'anthropic' ? await this.anthropic.chat(config, req, lease.signal)
+        : await this.zhipu.chat(config, req, lease.signal)
+    } finally {
+      lease.dispose()
+    }
     void this.bus.publish(response.ok ? 'llm:response' : 'llm:error', { provider, model: response.model, durationMs: response.durationMs })
     return response
   }
@@ -82,47 +106,65 @@ export class LlmClient {
     }
     let config: LlmConfig;
     if (inline) {
-      config = { provider: inline.provider, apiKey: inline.apiKey ?? '', apiBaseUrl: inline.apiBaseUrl, enabled: true, updatedAt: Date.now() };
+      config = {
+        provider: inline.provider,
+        apiKey: inline.apiKey ?? '',
+        apiBaseUrl: inline.apiBaseUrl,
+        apiFlavor: inline.apiFlavor,
+        contextWindow: inline.contextWindow,
+        timeoutMs: inline.timeoutMs,
+        enabled: true,
+        updatedAt: Date.now(),
+      };
     } else {
       const stored = this.configStore.get(provider);
-      if (!stored?.enabled || !stored.apiKey) {
+      if (!stored || !isProviderReadyForRequest(stored)) {
         yield { type: 'error', error: `provider ${provider} not enabled or apiKey missing`, provider, model: req.model };
         return;
       }
       config = stored;
     }
-    if (!config?.enabled || !config.apiKey) {
-      yield { type: 'error', error: `provider ${provider} not enabled or apiKey missing`, provider, model: req.model }
-      return
-    }
     void this.bus.publish('llm:request', { provider, model: req.model, msgCount: req.messages.length, stream: true })
 
-    if (provider === 'openai') {
-      yield* this.openai.streamChat(config, req, signal)
-      return
-    }
-    if (provider === 'openai-compatible') {
-      yield* this.compat.streamChat(config, req, signal)
-      return
-    }
-    // anthropic / zhipu: 暂走非流式 chat 然后 yield 一次性 chunk (后续 M2 接 SSE)
-    const res = provider === 'anthropic' ? await this.anthropic.chat(config, req) : await this.zhipu.chat(config, req)
-    if (!res.ok) {
-      yield { type: 'error', error: res.error, provider, model: res.model }
-      return
-    }
-    if (res.content) {
-      yield { type: 'content', delta: res.content, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
-    }
-    if (res.toolCalls && res.toolCalls.length > 0) {
-      for (const tc of res.toolCalls) {
-        yield { type: 'tool_call', toolCall: tc, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
+    const lease = createAbortLease(signal, config.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS)
+    try {
+      const useOllama = (provider === 'openai' || provider === 'openai-compatible')
+        && isOllamaConfig(config)
+      if (useOllama) {
+        yield* this.ollama.streamChat(config, req, lease.signal)
+        return
       }
+      if (provider === 'openai') {
+        yield* this.openai.streamChat(config, req, lease.signal)
+        return
+      }
+      if (provider === 'openai-compatible') {
+        yield* this.compat.streamChat(config, req, lease.signal)
+        return
+      }
+      // anthropic / zhipu: 暂走非流式 chat 然后 yield 一次性 chunk (后续 M2 接 SSE)
+      const res = provider === 'anthropic'
+        ? await this.anthropic.chat(config, req, lease.signal)
+        : await this.zhipu.chat(config, req, lease.signal)
+      if (!res.ok) {
+        yield { type: 'error', error: res.error, provider, model: res.model }
+        return
+      }
+      if (res.content) {
+        yield { type: 'content', delta: res.content, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
+      }
+      if (res.toolCalls && res.toolCalls.length > 0) {
+        for (const tc of res.toolCalls) {
+          yield { type: 'tool_call', toolCall: tc, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
+        }
+      }
+      if (res.usage) {
+        yield { type: 'usage', usage: res.usage, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
+      }
+      yield { type: 'done', finishReason: res.finishReason, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
+    } finally {
+      lease.dispose()
     }
-    if (res.usage) {
-      yield { type: 'usage', usage: res.usage, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
-    }
-    yield { type: 'done', finishReason: res.finishReason, accumulated: { content: res.content, reasoning: res.reasoning ?? '' }, provider, model: res.model }
   }
 
   /**

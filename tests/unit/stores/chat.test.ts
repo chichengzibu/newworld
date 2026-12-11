@@ -34,9 +34,13 @@ const { api } = vi.hoisted(() => {
     deleteConversation: vi.fn(),
     archiveConversation: vi.fn(),
     pinConversation: vi.fn(),
+    searchConversations: vi.fn(),
     sendMessage: vi.fn(),
+    sendScreenshotMessage: vi.fn(),
     stopGeneration: vi.fn(),
     continueGeneration: vi.fn(),
+    listRecoverableRuns: vi.fn(),
+    abandonRecoverableRun: vi.fn(),
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
     getLastModel: vi.fn(),
@@ -49,12 +53,13 @@ const { api } = vi.hoisted(() => {
     onTaskPlan: vi.fn(() => () => {}),
     onTaskStep: vi.fn(() => () => {}),
     onAgentEvent: vi.fn(() => () => {}),
+    onToolConfirm: vi.fn(() => () => {}),
+    confirmToolRequest: vi.fn(),
   }
   api.task = {
     execute: vi.fn(),
     cancel: vi.fn(),
     cancelExecution: vi.fn(),
-    executeTool: vi.fn(),
     getTools: vi.fn(),
     isGatewayRunning: vi.fn(),
   }
@@ -90,12 +95,17 @@ const { api } = vi.hoisted(() => {
     onStatusChange: vi.fn(() => () => {}),
     onLog: vi.fn(() => () => {}),
   }
+  api.shortcut = {
+    onNewConversation: vi.fn(() => () => {}),
+  }
   ;(globalThis as any).window = (globalThis as any).window || {}
   ;(globalThis as any).window.electronAPI = api
   return { api }
 })
 
 import { useChatStore, type Conversation, type ChatMessage } from '../../../src/stores/chat'
+import { useModelRouterStore } from '../../../src/stores/modelRouter'
+import { useModelsStore } from '../../../src/stores/models'
 
 const now = 1700000000000
 
@@ -115,6 +125,7 @@ describe('useChatStore', () => {
     setActivePinia(createPinia())
     // 不 resetAllMocks,因为 onMessage 的 mock 实现包含返回值
     vi.clearAllMocks()
+    localStorage.clear()
   })
 
   it('initializes with empty conversations and default settings', () => {
@@ -130,7 +141,7 @@ describe('useChatStore', () => {
     expect(store.pinnedConversations).toEqual([])
     expect(store.recentConversations).toEqual([])
     expect(store.archivedConversations).toEqual([])
-    expect(store.searchResults).toEqual([])
+    expect(store.searchHits).toEqual([])
     expect(store.lastProviderId).toBeNull()
     expect(store.lastModelId).toBeNull()
     expect(store.selectedConversations).toEqual([])
@@ -352,19 +363,31 @@ describe('useChatStore', () => {
     expect(store.quotedMessage).toBeNull()
   })
 
-  it('searchKeyword and searchResults filter by title and message content', () => {
-    const store = useChatStore()
-    const a = makeConv({ id: 'a', title: 'OpenAI 配置', messages: [] })
-    const b = makeConv({ id: 'b', title: '闲聊', messages: [
-      { id: 'm1', role: 'user', content: '今天聊聊 GPT-4', timestamp: now, status: 'sent' },
-    ] })
-    store.conversations = [a, b]
-    store.setSearchKeyword('gpt')
-    expect(store.searchResults.map(c => c.id)).toEqual(['b'])
-    store.setSearchKeyword('配置')
-    expect(store.searchResults.map(c => c.id)).toEqual(['a'])
-    store.setSearchKeyword('')
-    expect(store.searchResults).toEqual([])
+  it('searchKeyword triggers a debounced backend search into searchHits', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useChatStore()
+      api.chat.searchConversations.mockResolvedValue({
+        success: true,
+        data: [
+          { conversationId: 'b', title: '闲聊', snippet: '…GPT-4…', timestamp: now, matchCount: 1, score: 10 },
+        ],
+      })
+      store.setSearchKeyword('gpt')
+      // 防抖窗口内不触发检索
+      expect(api.chat.searchConversations).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(api.chat.searchConversations).toHaveBeenCalledWith('gpt')
+      expect(store.searchHits).toHaveLength(1)
+      expect(store.searchHits[0].conversationId).toBe('b')
+
+      // 清空关键词立即清空结果，且不再触发新的检索
+      store.setSearchKeyword('')
+      expect(store.searchHits).toEqual([])
+      expect(api.chat.searchConversations).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('toggleConversationSelection toggles selection membership', () => {
@@ -520,6 +543,143 @@ describe('useChatStore', () => {
     expect(api.chat.onMessage).toHaveBeenCalledTimes(1)
     expect(api.chat.onConversationUpdate).toHaveBeenCalledTimes(1)
     expect(api.chat.onStreamUpdate).toHaveBeenCalledTimes(1)
+    expect(api.chat.onToolConfirm).toHaveBeenCalledTimes(1)
+  })
+
+  it('inc-142: shortcut:newConversation 事件接线 createConversation(托盘/加速键零效果缺陷修复)', async () => {
+    const store = useChatStore()
+    let onNewConversationCb: any = null
+    api.shortcut.onNewConversation.mockImplementation((cb: any) => {
+      onNewConversationCb = cb
+      return () => {}
+    })
+    api.chat.createConversation.mockResolvedValue({ success: true, data: makeConv({ id: 'conv-new', providerId: 'p', modelId: 'm' }) })
+    store.initialize()
+    expect(api.shortcut.onNewConversation).toHaveBeenCalledTimes(1)
+    expect(onNewConversationCb).not.toBeNull()
+    onNewConversationCb()
+    await vi.waitFor(() => {
+      expect(api.chat.createConversation).toHaveBeenCalledTimes(1)
+    })
+    expect(store.currentConversationId).toBe('conv-new')
+  })
+
+  it('ToolConfirm 事件只展示当前会话，并回传允许/拒绝结果', async () => {
+    const store = useChatStore()
+    let onToolConfirmCb: any = null
+    api.chat.onToolConfirm.mockImplementation((cb: any) => {
+      onToolConfirmCb = cb
+      return () => {}
+    })
+    store.initialize()
+    store.currentConversationId = 'conv-1'
+
+    onToolConfirmCb({
+      requestId: 'req-1',
+      conversationId: 'other',
+      runId: 'run-1',
+      toolName: 'Write',
+      prompt: 'write other',
+      createdAt: now,
+      timeoutMs: 1000,
+    })
+    expect(store.showToolConfirmDialog).toBe(false)
+
+    onToolConfirmCb({
+      requestId: 'req-2',
+      conversationId: 'conv-1',
+      runId: 'run-1',
+      toolName: 'Write',
+      prompt: 'write file',
+      createdAt: now,
+      timeoutMs: 1000,
+    })
+    expect(store.showToolConfirmDialog).toBe(true)
+    expect(store.pendingToolConfirmation?.requestId).toBe('req-2')
+
+    api.chat.confirmToolRequest.mockResolvedValue({ success: true })
+    await store.confirmToolRequest()
+    expect(api.chat.confirmToolRequest).toHaveBeenCalledWith('req-2', true)
+    expect(store.pendingToolConfirmation).toBeNull()
+    expect(store.showToolConfirmDialog).toBe(false)
+  })
+
+  it('新 ToolConfirm 请求会显式拒绝被替换的旧请求', () => {
+    const store = useChatStore()
+    let onToolConfirmCb: any = null
+    api.chat.onToolConfirm.mockImplementation((cb: any) => {
+      onToolConfirmCb = cb
+      return () => {}
+    })
+    store.initialize()
+    store.currentConversationId = 'conv-1'
+    api.chat.confirmToolRequest.mockResolvedValue({ success: true })
+
+    const base = {
+      conversationId: 'conv-1',
+      runId: 'run-1',
+      toolName: 'Write',
+      prompt: 'write file',
+      createdAt: now,
+      timeoutMs: 1000,
+    }
+    onToolConfirmCb({ ...base, requestId: 'req-old' })
+    onToolConfirmCb({ ...base, requestId: 'req-new' })
+
+    expect(api.chat.confirmToolRequest).toHaveBeenCalledWith('req-old', false)
+    expect(store.pendingToolConfirmation?.requestId).toBe('req-new')
+  })
+
+  it('tool_progress 按 toolCallId 更新原工具调用，不新增轨迹', () => {
+    const store = useChatStore()
+    let onAgentEventCb: any = null
+    api.chat.onAgentEvent.mockImplementation((cb: any) => {
+      onAgentEventCb = cb
+      return () => {}
+    })
+    store.initialize()
+    store.currentConversationId = 'conv-1'
+
+    onAgentEventCb({
+      conversationId: 'conv-1',
+      event: {
+        type: 'tool_call',
+        runId: 'run-1',
+        data: { name: 'mcp__sync', toolCallId: 'call-1', args: { repo: 'a' } },
+      },
+    })
+    onAgentEventCb({
+      conversationId: 'conv-1',
+      event: {
+        type: 'tool_call',
+        runId: 'run-1',
+        data: { name: 'mcp__sync', toolCallId: 'call-2', args: { repo: 'b' } },
+      },
+    })
+    onAgentEventCb({
+      conversationId: 'conv-1',
+      event: {
+        type: 'tool_progress',
+        runId: 'run-1',
+        data: {
+          name: 'mcp__sync',
+          toolCallId: 'call-2',
+          progress: 3,
+          total: 10,
+          message: 'syncing',
+        },
+      },
+    })
+
+    expect(store.agentTrace).toHaveLength(2)
+    expect(store.agentTrace[0].progress).toBeUndefined()
+    expect(store.agentTrace[1]).toMatchObject({
+      type: 'tool_call',
+      toolCallId: 'call-2',
+      progress: 3,
+      total: 10,
+      message: 'syncing',
+    })
   })
 
   it('cancelExecuteTask resets all task flags and calls task.cancelExecution IPC', async () => {
@@ -630,7 +790,7 @@ describe('useChatStore', () => {
     api.chat.sendMessage.mockResolvedValue({ success: true })
     const ok = await store.sendMessage('hello world', 'prov-1', 'model-1')
     expect(ok).toBe(true)
-    expect(api.chat.sendMessage).toHaveBeenCalledWith('conv-1', 'hello world', 'prov-1', 'model-1')
+    expect(api.chat.sendMessage).toHaveBeenCalledWith('conv-1', 'hello world', 'prov-1', 'model-1', expect.any(String))
     expect(store.conversations[0].messages.length).toBe(2)
     expect(store.conversations[0].messages[0].role).toBe('user')
     expect(store.conversations[0].messages[1].role).toBe('assistant')
@@ -655,7 +815,7 @@ describe('useChatStore', () => {
     api.chat.sendMessage.mockResolvedValue({ success: true })
     await store.sendMessage('hi', 'p', 'm')
     expect(api.chat.createConversation).toHaveBeenCalled()
-    expect(api.chat.sendMessage).toHaveBeenCalledWith('auto', 'hi', 'p', 'm')
+    expect(api.chat.sendMessage).toHaveBeenCalledWith('auto', 'hi', 'p', 'm', expect.any(String))
   })
 
   it('sendMessage marks assistant as error on electronAPI failure', async () => {
@@ -669,6 +829,299 @@ describe('useChatStore', () => {
     expect(assistant.status).toBe('error')
     expect(assistant.error).toBe('network')
     expect(store.sending).toBe(false)
+  })
+
+  it('sendMessage treats a provider error message as a failed turn', async () => {
+    const store = useChatStore()
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.sendMessage.mockResolvedValue({
+      success: true,
+      data: {
+        id: 'assistant-error',
+        role: 'assistant',
+        content: 'provider unavailable',
+        timestamp: now,
+        status: 'error',
+        error: 'HTTP 503 overloaded',
+      },
+    })
+
+    const ok = await store.sendMessage('hi', 'p', 'm')
+
+    expect(ok).toBe(false)
+    const assistant = store.conversations[0].messages.find(m => m.role === 'assistant')!
+    expect(assistant.status).toBe('error')
+    expect(assistant.error).toBe('HTTP 503 overloaded')
+  })
+
+  it('records auto-routing model failures for cooldown', async () => {
+    const store = useChatStore()
+    const router = useModelRouterStore()
+    router.setAutoMode(true)
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.sendMessage.mockResolvedValue({
+      success: true,
+      data: {
+        id: 'assistant-error',
+        role: 'assistant',
+        content: 'rate limited',
+        timestamp: now,
+        status: 'error',
+        error: 'HTTP 429 rate limit',
+      },
+    })
+
+    await store.sendMessage('hi', 'p', 'm')
+
+    expect(router.getFeedback()[0]).toMatchObject({
+      providerId: 'p',
+      modelId: 'm',
+      failureCount: 1,
+      consecutiveFailures: 1,
+    })
+    expect(router.getFeedback()[0].cooldownUntil).toBeGreaterThan(Date.now() - 1)
+  })
+
+  const makeFailoverProvider = (modelIds: string[], costBase = 1) => ({
+    id: 'prov-fail',
+    name: 'Failover Provider',
+    type: 'openai',
+    enabled: true,
+    baseUrl: 'https://failover.example.com/v1',
+    apiKey: 'k',
+    models: modelIds.map((id, index) => ({
+      id,
+      name: id.toUpperCase(),
+      provider: 'prov-fail',
+      capabilities: ['chat'],
+      inputCost: costBase + index,
+    })),
+    defaultModel: modelIds[0],
+    timeout: 60000,
+    maxRetries: 3,
+    createdAt: now,
+    updatedAt: now,
+  })
+
+  const mockEndpointFailure = () => api.chat.sendMessage.mockResolvedValue({
+    success: true,
+    data: {
+      id: 'a-err',
+      role: 'assistant',
+      content: '',
+      timestamp: now,
+      status: 'error',
+      error: 'HTTP 429 rate limit',
+    },
+  })
+
+  it('fails over to the next healthy model and retries with the same clientMessageId', async () => {
+    const store = useChatStore()
+    const router = useModelRouterStore()
+    const models = useModelsStore()
+    router.setAutoMode(true)
+    models.providers = [makeFailoverProvider(['m-cheap', 'm-solid'])] as any
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.sendMessage
+      .mockResolvedValueOnce({
+        success: true,
+        data: { id: 'a-err', role: 'assistant', content: '', timestamp: now, status: 'error', error: 'HTTP 429 rate limit' },
+      })
+      .mockResolvedValue({
+        success: true,
+        data: { id: 'a-ok', role: 'assistant', content: 'ok', timestamp: now, status: 'sent' },
+      })
+
+    const ok = await store.sendMessage('hi', 'prov-fail', 'm-cheap')
+
+    expect(ok).toBe(true)
+    expect(api.chat.sendMessage).toHaveBeenCalledTimes(2)
+    const firstCall = api.chat.sendMessage.mock.calls[0]
+    const secondCall = api.chat.sendMessage.mock.calls[1]
+    expect(secondCall[2]).toBe('prov-fail')
+    expect(secondCall[3]).toBe('m-solid')
+    // 幂等契约：重试用同一 clientMessageId（等于本地用户消息 id）
+    expect(secondCall[4]).toBe(firstCall[4])
+    expect(firstCall[4]).toMatch(/^msg_/)
+    // 占位消息已切到新模型并保持 streaming
+    const placeholder = store.conversations[0].messages.find(m => m.role === 'assistant')!
+    expect(placeholder.modelId).toBe('m-solid')
+    expect(placeholder.status).toBe('streaming')
+  })
+
+  it('does not fail over for non-endpoint failures', async () => {
+    const store = useChatStore()
+    const router = useModelRouterStore()
+    const models = useModelsStore()
+    router.setAutoMode(true)
+    models.providers = [makeFailoverProvider(['m-cheap', 'm-solid'])] as any
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.sendMessage.mockResolvedValue({
+      success: true,
+      data: { id: 'a-err', role: 'assistant', content: '', timestamp: now, status: 'error', error: 'Permission denied by sandbox' },
+    })
+
+    const ok = await store.sendMessage('hi', 'prov-fail', 'm-cheap')
+
+    expect(ok).toBe(false)
+    expect(api.chat.sendMessage).toHaveBeenCalledTimes(1)
+    expect(router.getFeedback()).toEqual([])
+  })
+
+  it('does not fail over when manual model selection is used', async () => {
+    const store = useChatStore()
+    const models = useModelsStore()
+    models.providers = [makeFailoverProvider(['m-cheap', 'm-solid'])] as any
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.sendMessage.mockResolvedValue({
+      success: false,
+      error: 'HTTP 503 overloaded',
+    })
+
+    const ok = await store.sendMessage('hi', 'prov-fail', 'm-cheap')
+
+    expect(ok).toBe(false)
+    expect(api.chat.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops failing over when no other healthy candidate exists', async () => {
+    const store = useChatStore()
+    const router = useModelRouterStore()
+    const models = useModelsStore()
+    router.setAutoMode(true)
+    models.providers = [makeFailoverProvider(['m-only'])] as any
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    mockEndpointFailure()
+
+    const ok = await store.sendMessage('hi', 'prov-fail', 'm-only')
+
+    expect(ok).toBe(false)
+    // 唯一候选已被排除，不重试同一死端点
+    expect(api.chat.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails over at most twice then surfaces the error', async () => {
+    const store = useChatStore()
+    const router = useModelRouterStore()
+    const models = useModelsStore()
+    router.setAutoMode(true)
+    models.providers = [makeFailoverProvider(['m1', 'm2', 'm3'])] as any
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    mockEndpointFailure()
+
+    const ok = await store.sendMessage('hi', 'prov-fail', 'm1')
+
+    expect(ok).toBe(false)
+    expect(api.chat.sendMessage).toHaveBeenCalledTimes(3)
+    expect(api.chat.sendMessage.mock.calls.map(c => c[3])).toEqual(['m1', 'm2', 'm3'])
+  })
+
+  // ===== 截图问答故障转移（与普通聊天同一套路由/幂等契约） =====
+
+  const SCREENSHOT_DATA_URL = 'data:image/png;base64,iVBORw0KGgo='
+
+  const makeVisionProvider = (modelIds: string[], capabilities: string[] = ['chat', 'vision']) => ({
+    id: 'prov-vision',
+    name: 'Vision Provider',
+    type: 'openai',
+    enabled: true,
+    baseUrl: 'https://vision.example.com/v1',
+    apiKey: 'k',
+    models: modelIds.map((id, index) => ({
+      id,
+      name: id.toUpperCase(),
+      provider: 'prov-vision',
+      capabilities,
+      inputCost: 1 + index,
+    })),
+    defaultModel: modelIds[0],
+    timeout: 60000,
+    maxRetries: 3,
+    createdAt: now,
+    updatedAt: now,
+  })
+
+  it('截图问答故障转移：端点失败换下一个视觉模型并用同一 clientMessageId 重试', async () => {
+    const store = useChatStore()
+    const router = useModelRouterStore()
+    const models = useModelsStore()
+    router.setAutoMode(true)
+    models.providers = [makeVisionProvider(['m-cheap', 'm-solid'])] as any
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.sendScreenshotMessage
+      .mockResolvedValueOnce({
+        success: true,
+        data: { id: 'ss-err', role: 'assistant', content: '', timestamp: now, status: 'error', error: 'HTTP 429 rate limit' },
+      })
+      .mockResolvedValue({
+        success: true,
+        data: { id: 'ss-ok', role: 'assistant', content: '画面是一个设置页面', timestamp: now, status: 'sent' },
+      })
+
+    const ok = await store.sendScreenshotMessage('读一下按钮', SCREENSHOT_DATA_URL, 'prov-vision', 'm-cheap')
+
+    expect(ok).toBe(true)
+    expect(api.chat.sendScreenshotMessage).toHaveBeenCalledTimes(2)
+    const firstCall = api.chat.sendScreenshotMessage.mock.calls[0]
+    const secondCall = api.chat.sendScreenshotMessage.mock.calls[1]
+    expect(secondCall[3]).toBe('prov-vision')
+    expect(secondCall[4]).toBe('m-solid')
+    // 幂等契约：重试用同一 clientMessageId（等于本地用户消息 id）
+    expect(secondCall[5]).toBe(firstCall[5])
+    expect(firstCall[5]).toMatch(/^msg_.*_screenshot_user$/)
+    // 成功回复渲染到本地会话
+    expect(store.conversations[0].messages.some(m => m.id === 'ss-ok')).toBe(true)
+  })
+
+  it('截图问答对非端点失败不故障转移', async () => {
+    const store = useChatStore()
+    const router = useModelRouterStore()
+    const models = useModelsStore()
+    router.setAutoMode(true)
+    models.providers = [makeVisionProvider(['m-cheap', 'm-solid'])] as any
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.sendScreenshotMessage.mockResolvedValue({
+      success: true,
+      data: { id: 'ss-err', role: 'assistant', content: '', timestamp: now, status: 'error', error: 'Permission denied by sandbox' },
+    })
+
+    const ok = await store.sendScreenshotMessage('读一下按钮', SCREENSHOT_DATA_URL, 'prov-vision', 'm-cheap')
+
+    expect(ok).toBe(false)
+    expect(api.chat.sendScreenshotMessage).toHaveBeenCalledTimes(1)
+    // 主进程错误回复如实渲染，不伪造成功
+    expect(store.conversations[0].messages.some(
+      m => m.role === 'assistant' && m.status === 'error',
+    )).toBe(true)
+  })
+
+  it('截图问答故障转移候选限定支持视觉的模型', async () => {
+    const store = useChatStore()
+    const router = useModelRouterStore()
+    const models = useModelsStore()
+    router.setAutoMode(true)
+    // 只有 chat 能力的模型接不了图 —— 没有可用候选就不转移，不拿纯文本模型硬试
+    models.providers = [makeVisionProvider(['m-chat-only'], ['chat'])] as any
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.sendScreenshotMessage.mockResolvedValue({
+      success: true,
+      data: { id: 'ss-err', role: 'assistant', content: '', timestamp: now, status: 'error', error: 'HTTP 429 rate limit' },
+    })
+
+    const ok = await store.sendScreenshotMessage('读一下按钮', SCREENSHOT_DATA_URL, 'prov-vision', 'm-chat-only')
+
+    expect(ok).toBe(false)
+    expect(api.chat.sendScreenshotMessage).toHaveBeenCalledTimes(1)
   })
 
   it('stopGeneration marks streaming assistant message as stopped', async () => {
@@ -717,6 +1170,79 @@ describe('useChatStore', () => {
     await store.continueGeneration()
     expect(api.chat.continueGeneration).toHaveBeenCalledWith('conv-1')
     expect(store.sending).toBe(true)
+  })
+
+  it('fetchRecoverableRuns exposes the current conversation recovery state', async () => {
+    const store = useChatStore()
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    api.chat.listRecoverableRuns.mockResolvedValue({
+      success: true,
+      data: [{
+        runId: 'run-interrupted',
+        conversationId: 'conv-1',
+        iteration: 3,
+        messageCount: 7,
+        status: 'interrupted',
+        requiresReconciliation: false,
+      }, {
+        runId: 'run-latest',
+        conversationId: 'conv-1',
+        iteration: 5,
+        messageCount: 9,
+        status: 'interrupted',
+        requiresReconciliation: false,
+      }],
+    })
+
+    await store.fetchRecoverableRuns('conv-1')
+
+    expect(api.chat.listRecoverableRuns).toHaveBeenCalledWith('conv-1')
+    expect(store.currentRecoverableRun?.runId).toBe('run-latest')
+  })
+
+  it('abandonRecoverableRun closes an uncertain checkpoint and refreshes recovery state', async () => {
+    const store = useChatStore()
+    store.conversations = [makeConv()]
+    store.currentConversationId = 'conv-1'
+    store.recoverableRuns = [{
+      runId: 'run-reconcile',
+      conversationId: 'conv-1',
+      iteration: 1,
+      messageCount: 2,
+      status: 'interrupted',
+      requiresReconciliation: true,
+    }]
+    api.chat.listRecoverableRuns.mockResolvedValue({ success: true, data: [] })
+    api.chat.abandonRecoverableRun.mockResolvedValue({ success: true, data: true })
+
+    const abandoned = await store.abandonRecoverableRun('run-reconcile')
+
+    expect(abandoned).toBe(true)
+    expect(api.chat.abandonRecoverableRun).toHaveBeenCalledWith('conv-1', 'run-reconcile')
+    expect(store.currentRecoverableRun).toBeNull()
+  })
+
+  it('continueGeneration refuses to replay a checkpoint that needs reconciliation', async () => {
+    const store = useChatStore()
+    store.conversations = [{
+      ...makeConv(),
+      messages: [{ id: 'a1', role: 'assistant', content: 'partial', timestamp: now, status: 'stopped' }],
+    }]
+    store.currentConversationId = 'conv-1'
+    store.recoverableRuns = [{
+      runId: 'run-reconcile',
+      conversationId: 'conv-1',
+      iteration: 1,
+      messageCount: 2,
+      status: 'interrupted',
+      requiresReconciliation: true,
+    }]
+
+    await store.continueGeneration()
+
+    expect(api.chat.continueGeneration).not.toHaveBeenCalled()
+    expect(store.sending).toBe(false)
   })
 
   it('handleMessageEvent appends new assistant message and auto-generates title', () => {

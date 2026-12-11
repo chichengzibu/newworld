@@ -343,10 +343,12 @@ describe('⑤ IMPermissionManager 修 from/to 语义 + 持久化', () => {
     expect(data['im-discord']).toContain('user-abc')
   })
 
-  it('空白名单仍为全放行（保持既有语义）', async () => {
+  it('空白名单默认拒绝，缺少发送者 ID 也拒绝', async () => {
     const { IMPermissionManager } = await import('../../electron/channel/IMPermissionManager')
     const m = IMPermissionManager.getInstance()
     m.clearAll()
-    expect(m.isAllowed({ to: 'x', from: 'y', text: 'hi' } as any, 'im-slack' as any)).toBe(true)
+    expect(m.isAllowed({ to: 'x', from: 'y', text: 'hi' } as any, 'im-slack' as any)).toBe(false)
+    m.grant('im-slack' as any, 'x')
+    expect(m.isAllowed({ to: 'x', text: 'hi' } as any, 'im-slack' as any)).toBe(false)
   })
 })

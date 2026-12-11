@@ -5,7 +5,7 @@
  *       kind 计数聚合 / registerIpcHandlers 通道注册与 handler 行为。
  * electron 以 vi.mock 注入(app.getPath 指向每用例独立的 temp 目录)。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 import { mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -30,6 +30,11 @@ vi.mock('electron', () => ({
 }))
 
 const ledgerFile = join(userDataDir, 'error-ledger.json')
+
+// 测试进程结束后递归清理临时目录，避免在工作树遗留 .tmp-error-ledger-test-<pid>
+afterAll(() => {
+  rmSync(userDataDir, { recursive: true, force: true })
+})
 
 async function freshLedger() {
   // 动态 import: 每次拿到全新实例(模块级单例状态通过 vi.resetModules 隔离)

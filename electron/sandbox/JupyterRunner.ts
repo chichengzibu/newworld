@@ -8,8 +8,8 @@
  * 4. executeCode() 走 HTTP POST 到 jupyter server REST API
  * 5. close() / listKernels() 生命周期
  *
- * 真接 fallback:jupyterAvailable=false 时,executeCode 仍返回 stub result(stdout 空,
- * hasError=false,stub=true),保持 W11 调用方语义。
+ * 真接 fallback:jupyterAvailable=false 时,executeCode 返回显式失败
+ * (ok=false,hasError=true,stub=true),避免调用方把"没有执行"误当成成功。
  */
 
 import { LogManager } from '../core/LogManager'
@@ -114,7 +114,7 @@ export class JupyterRunner {
     return kernel
   }
 
-  /** 真接:走 jupyter REST API /api/execute(W13 自定义轻量协议);fallback: stub result */
+  /** 真接:走 jupyter REST API /api/execute;不可用时失败关闭 */
   async executeCode(kernelId: string, code: string): Promise<ExecuteResult> {
     const kernel = this.kernels.get(kernelId)
     if (!kernel) {
@@ -124,17 +124,17 @@ export class JupyterRunner {
     kernel.status = 'busy'
     void this.bus.publish('jupyter:cell:executing', { kernelId, codeLen: code.length })
 
-    // fallback: jupyter 不可用
+    // Jupyter 不可用时不能返回成功：代码没有执行，也没有可消费的输出。
     if (!this.jupyterAvailable || !this.serverUrl) {
-      const sr = {
-        ok: true,
+      const sr: ExecuteResult = {
+        ok: false,
         stdout: '',
-        stderr: `jupyter unavailable: ${code.slice(0, 80)}`,
-        hasError: false,
-        executionCount: 1,
+        stderr: 'Jupyter is unavailable; no code was executed.',
+        hasError: true,
+        executionCount: 0,
         durationMs: Date.now() - startMs,
         stub: true,
-      } as ExecuteResult
+      }
       kernel.status = 'idle'
       return sr
     }

@@ -6,6 +6,7 @@ import { BrowserWindow, screen, app } from 'electron';
 import { join } from 'path';
 import { LogManager } from './LogManager';
 import { ConfigStore } from './ConfigStore';
+import { getBundledResourcePath } from './bundledResource';
 
 export class WindowManager {
   // NOVA #003-C · M2(第②笔): 主窗显示由 BootDirector 收口调度(设计稿 §5 / F5)。
@@ -47,6 +48,8 @@ export class WindowManager {
   private edgeHideEnabled = false;
   private alwaysOnTop = false;
   private hideTimer: NodeJS.Timeout | null = null;
+  /** inc-166: move 监听器只注册一次(setupEdgeHide 幂等);启停由 edgeHideEnabled 逐次 move 时判定 */
+  private edgeHideListenerRegistered = false;
 
   private constructor() {
     this.configStore = ConfigStore.getInstance();
@@ -118,7 +121,7 @@ export class WindowManager {
       !app.isPackaged &&
       process.env.NW_E2E !== '1' &&
       !process.env.CI;
-    
+
     const primaryDisplay = screen.getPrimaryDisplay();
     const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
 
@@ -149,7 +152,7 @@ export class WindowManager {
         sandbox: false,
         webSecurity: true
       },
-      icon: join(__dirname, '../resources/icon.ico')
+      icon: getBundledResourcePath('icon.ico')
     });
 
     // 【M4-N】初次缩放(窗口初宽可能已经小于设计宽度)
@@ -284,12 +287,16 @@ export class WindowManager {
 
   public setupEdgeHide(): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    // inc-166: 幂等——启动应用(main.ts)与设置页开关(每次启用)都会调用本方法,
+    // 旧版每次调用叠加一个 move 监听器;监听器内部已按 edgeHideEnabled 逐次判定,
+    // 注册一次即可,重复注册只会累积闭包。
+    if (this.edgeHideListenerRegistered) return;
 
     const EDGE_THRESHOLD = 10;
 
     this.mainWindow.on('move', () => {
       if (!this.edgeHideEnabled) return;
-      
+
       if (this.hideTimer) {
         clearTimeout(this.hideTimer);
       }
@@ -328,6 +335,7 @@ export class WindowManager {
         }
       }, 100);
     });
+    this.edgeHideListenerRegistered = true;
   }
 
   public destroy(): void {

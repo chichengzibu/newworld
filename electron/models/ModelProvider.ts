@@ -139,7 +139,11 @@ export const PROVIDER_ICONS: Record<ProviderType, string> = {
  * 同类型的多个用户 provider 会互相覆盖。
  */
 
-import type { InlineLlmConfig, LlmProvider } from '../llm/types';
+import {
+  DEFAULT_OLLAMA_CONTEXT_WINDOW,
+  type InlineLlmConfig,
+  type LlmProvider,
+} from '../llm/types';
 
 /** ModelManager 的 provider 类型 → LlmClient 的 provider 类型 */
 export function toLlmProviderType(type: ProviderType): LlmProvider {
@@ -169,16 +173,35 @@ export function toLlmProviderType(type: ProviderType): LlmProvider {
  *   · ollama 的 baseUrl 常写成 `http://localhost:11434`(不带 /v1)→ 补上
  *   · 其它类型用户通常自己带 /v1 → 原样用
  */
-export function toLlmProviderConfig(provider: ProviderConfig): InlineLlmConfig {
+export function toLlmProviderConfig(provider: ProviderConfig, modelId?: string): InlineLlmConfig {
   const raw = (provider.baseUrl || '').trim().replace(/\/+$/, '');
   let apiBaseUrl = raw;
   if (provider.type === 'ollama') {
     apiBaseUrl = raw || 'http://localhost:11434';
     if (!/\/v\d+$/.test(apiBaseUrl)) apiBaseUrl = `${apiBaseUrl}/v1`;
   }
+  const configuredRetries = Number.isFinite(provider.maxRetries)
+    ? Math.max(0, Math.trunc(provider.maxRetries as number))
+    : 2;
+  const models = provider.models ?? [];
+  const model = modelId
+    ? models.find((candidate) => candidate.id === modelId)
+    : models.find((candidate) => !candidate.disabled);
+  const declaredContext = Number(model?.contextWindow);
+  const contextWindow = Number.isFinite(declaredContext) && declaredContext >= 2048
+    ? Math.min(32_768, Math.trunc(declaredContext))
+    : DEFAULT_OLLAMA_CONTEXT_WINDOW;
   return {
     provider: toLlmProviderType(provider.type),
     apiKey: provider.apiKey ?? '',
     apiBaseUrl: apiBaseUrl || undefined,
+    ...(provider.type === 'ollama' ? {
+      apiFlavor: 'ollama' as const,
+      contextWindow,
+    } : {}),
+    timeoutMs: provider.timeout,
+    // maxRetries means retries after the first attempt. RetryPolicy consumes
+    // a total-attempt budget, so the first request is added explicitly.
+    maxAttempts: Math.min(configuredRetries + 1, 6),
   };
 }

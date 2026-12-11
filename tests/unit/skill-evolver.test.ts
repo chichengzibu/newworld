@@ -137,6 +137,7 @@ describe('SkillEvolver', () => {
     expect(r.error).toContain('没有要补充')
     // revision 没变
     expect(evolver.read(skillFile)!.meta.revision).toBe(1)
+    expect(evolver.listHistory(skillFile)).toHaveLength(0)
   })
 
   it('没有操作步骤小节时新建一个', () => {
@@ -151,5 +152,33 @@ describe('SkillEvolver', () => {
     const r = parseFrontmatter('纯文本没有 frontmatter')
     expect(r.meta).toEqual({})
     expect(r.body).toBe('纯文本没有 frontmatter')
+  })
+
+  it('修订与回滚都保留未解析的 frontmatter 字段', () => {
+    writeFileSync(skillFile, `---
+name: guarded-skill
+description: 保留权限字段
+when_to_use: 用户要求受控操作时
+allowed-tools: [Read, Bash]
+user-invocable: true
+custom-owner: team-a
+---
+
+## 操作步骤
+1. 原步骤
+`, 'utf8')
+
+    expect(evolver.revise(skillFile, ['新增步骤'], '补充').ok).toBe(true)
+    let raw = readFileSync(skillFile, 'utf8')
+    expect(raw).toContain('allowed-tools: [Read, Bash]')
+    expect(raw).toContain('user-invocable: true')
+    expect(raw).toContain('custom-owner: team-a')
+
+    const history = evolver.listHistory(skillFile)
+    expect(evolver.rollback(skillFile, history[0].file).ok).toBe(true)
+    raw = readFileSync(skillFile, 'utf8')
+    expect(raw).toContain('allowed-tools: [Read, Bash]')
+    expect(raw).toContain('user-invocable: true')
+    expect(raw).toContain('custom-owner: team-a')
   })
 })

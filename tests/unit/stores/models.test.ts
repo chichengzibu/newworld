@@ -88,6 +88,7 @@ import {
   type ModelTestResult,
   type ProviderFormData,
 } from '../../../src/stores/models'
+import { useModelRouterStore } from '../../../src/stores/modelRouter'
 
 const now = 1700000000000
 
@@ -324,6 +325,25 @@ describe('useModelsStore', () => {
     const got = await store.testProvider('p1')
     expect(got).toBeNull()
     expect(store.isTesting('p1')).toBe(false)
+  })
+
+  it('feeds probe results into routing health end to end', async () => {
+    localStorage.clear()
+    const store = useModelsStore()
+    const router = useModelRouterStore()
+    store.providers = [makeProvider()]
+
+    router.recordOutcome('p1', 'gpt-4', false, 500, 'HTTP 429 rate limit')
+    expect(router.getFeedback()[0].cooldownUntil).toBeGreaterThan(Date.now())
+
+    api.models.test.mockResolvedValue({ success: true, data: { success: true, latency: 88 } })
+    const got = await store.testProvider('p1', 'gpt-4')
+    expect(got).toEqual({ success: true, latency: 88 })
+    // 探测回流经动态 import 异步写账，等宏任务队列排空
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(router.getFeedback()[0].cooldownUntil).toBeNull()
+    expect(router.getFeedback()[0].latencyMs).toBe(88)
+    expect(router.getFeedback()[0].successCount).toBe(1)
   })
 
   it('syncOllamaModels tracks syncing state and refetches', async () => {

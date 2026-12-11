@@ -1,11 +1,10 @@
 /**
  * New World - Channel / IMPermissionManager (W7.1)
  *
- * 校验"谁可以对该通道说话 / 该通道可对谁说话"。W7 阶段:简单白名单。
+ * 校验"谁可以对该通道说话 / 该通道可对谁说话"。
  */
 
 import { LogManager } from '../core/LogManager'
-import { EventBus } from '../runtime/bridge/EventBus'
 import { getHost } from '../platform/runtime'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -14,12 +13,12 @@ import type { ChannelKind } from './ChannelTypes'
 
 /**
  * IMPermissionManager: 校验"谁可以对该通道说话/该通道可对谁说话"
- * W7 阶段:简单白名单(在内存 set 里)
+ *
+ * 安全策略：默认拒绝。只有显式授权的发送者才能触发 Agent。
  */
 export class IMPermissionManager {
   private static instance: IMPermissionManager
   private log = LogManager.getInstance()
-  private bus = EventBus.getInstance()
   /** channelKind → 允许的 userId/openId 列表 */
   private whitelist: Map<string, Set<string>> = new Map()
 
@@ -34,9 +33,7 @@ export class IMPermissionManager {
 
   // ── 持久化（M4.9）───────────────────────────────────────────────
   //
-  // 【修真实缺陷】白名单此前**纯内存**，重启即清空 → 回到"空白名单=全允许"，
-  // 等于每次重启都把授权撤销、又退回零鉴权状态。对一个能触发 LLM 调用与
-  // 出站发消息的功能，这不可接受。
+  // 白名单必须持久化：重启后授权不能丢失，撤销也不能因重启而被绕过。
   private storePath(): string {
     return path.join(getHost().getPath('userData'), 'im-permissions.json')
   }
@@ -48,7 +45,11 @@ export class IMPermissionManager {
       const data = JSON.parse(fs.readFileSync(p, 'utf-8')) as Record<string, unknown>
       for (const [kind, list] of Object.entries(data ?? {})) {
         if (!Array.isArray(list)) continue
-        const set = new Set(list.filter((x): x is string => typeof x === 'string' && x.length > 0))
+        const set = new Set(
+          list
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map((x) => x.trim()),
+        )
         if (set.size > 0) this.whitelist.set(kind, set)
       }
       this.log.info('[IMPermissionManager] 白名单已加载', { channels: this.whitelist.size })
@@ -67,40 +68,45 @@ export class IMPermissionManager {
   }
 
   grant(channelKind: ChannelKind, userId: string): void {
+    const normalized = userId.trim()
+    if (!normalized) return
     const set = this.whitelist.get(channelKind) ?? new Set<string>()
-    set.add(userId)
+    set.add(normalized)
     this.whitelist.set(channelKind, set)
     this.persist()
-    this.log.info(`IMPermissionManager: ${channelKind} 授权 ${userId}`)
+    this.log.info(`IMPermissionManager: ${channelKind} 授权 ${normalized}`)
   }
 
   revoke(channelKind: ChannelKind, userId: string): boolean {
+    const normalized = userId.trim()
+    if (!normalized) return false
     const set = this.whitelist.get(channelKind)
     if (!set) return false
-    const ok = set.delete(userId)
-    if (ok) this.persist()
+    const ok = set.delete(normalized)
+    if (ok) {
+      if (set.size === 0) this.whitelist.delete(channelKind)
+      this.persist()
+    }
     return ok
   }
 
   check(channelKind: ChannelKind, userId: string): boolean {
+    const normalized = userId.trim()
+    if (!normalized) return false
     const set = this.whitelist.get(channelKind)
-    if (!set || set.size === 0) return true // 空白名单 = 全允许
-    return set.has(userId)
+    return set?.has(normalized) ?? false
   }
 
   /**
    * 入站鉴权。
    *
-   * 【M4.9 修语义错位】旧实现用 `message.to` 做主体判定，但 `to` 是
-   * **接收方/会话**（Telegram 里是 chat_id，Discord 里是 channel_id），
-   * 而 `from` 才是**发送者**（user_id）。后果：
-   *   · 白名单里填 user_id 永远匹配不上
-   *   · 群聊里表现为"按群授权"而不是按人授权 —— 群里任何成员都能触发
-   * 现在优先用 `from`（发送者），缺失时才回退到 `to`（部分平台私聊里两者相同）。
+   * `from` 是发送者，`to` 是接收方/会话。群聊里同一个 `to` 可能对应许多
+   * 成员，因此缺少 `from` 时必须拒绝，不能退回按群授权。
    */
   isAllowed(message: ChannelMessage, channelKind: ChannelKind): boolean {
-    const subject = (message.from ?? '').trim() || (message.to ?? '').trim()
-    return this.check(channelKind, subject)
+    const sender = (message.from ?? '').trim()
+    if (!sender) return false
+    return this.check(channelKind, sender)
   }
 
   listWhitelist(channelKind: ChannelKind): string[] {
@@ -149,12 +155,12 @@ export class IMPermissionManager {
       }
       const set = this.whitelist.get(channel) ?? new Set<string>()
       for (const u of users) {
-        if (typeof u === 'string' && u.length > 0) {
-          set.add(u)
+        if (typeof u === 'string' && u.trim().length > 0) {
+          set.add(u.trim())
           imported += 1
         }
       }
-      this.whitelist.set(channel, set)
+      if (set.size > 0) this.whitelist.set(channel, set)
     }
     this.persist()
     this.log.info(`IMPermissionManager: 导入 ${imported} entries, mode=${mode}`)

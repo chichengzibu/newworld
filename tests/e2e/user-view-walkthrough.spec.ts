@@ -45,8 +45,8 @@ type PageStat = {
   screenshot: string
 }
 
-/** 生产可见的全部 12 个页面（devOnly demo 已由 router 守卫重定向，不纳入；
- *  v4.9 模型对比 / 帮助中心已下线） */
+/** 生产可见的全部 11 个页面（devOnly demo 已由 router 守卫重定向，不纳入；
+ *  v4.9 模型对比 / 帮助中心已下线；inc-173 远程控制剧场页已下架） */
 const ROUTES = [
   { path: '/chat', slug: 'chat' },
   { path: '/models', slug: 'models' },
@@ -56,7 +56,6 @@ const ROUTES = [
   { path: '/search', slug: 'search' },
   { path: '/voice', slug: 'voice' },
   { path: '/clawhub', slug: 'clawhub' },
-  { path: '/remote-control', slug: 'remote-control' },
   { path: '/permissions', slug: 'permissions' },
   { path: '/settings', slug: 'settings' },
   { path: '/settings/im-accounts', slug: 'im-accounts' },
@@ -215,8 +214,8 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     await window.screenshot({ path: `${DIR}/09-chat-dark.png` })
   })
 
-  /** U3 —— 12 个生产页面逐页走查：截图 + 量化健康报告 */
-  test('U3: 逐页走查 12 个生产页面 —— 截图 + 量化报告', async ({ window }) => {
+  /** U3 —— 11 个生产页面逐页走查：截图 + 量化健康报告 */
+  test('U3: 逐页走查 11 个生产页面 —— 截图 + 量化报告', async ({ window }) => {
     test.setTimeout(240_000)
     const errors = attachErrorCollector(window)
 

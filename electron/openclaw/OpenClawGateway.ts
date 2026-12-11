@@ -1,6 +1,6 @@
 /**
  * New World - OpenClaw 核心网关执行引擎
- * 
+ *
  * 职责：
  * 1. 本地文件系统操作
  * 2. 系统命令执行（安全）
@@ -17,13 +17,16 @@ import { LogManager } from '../core/LogManager';
 import { PermissionManager } from '../permissions/PermissionManager';
 import { Document, Packer, Paragraph, TextRun } from 'docx';
 import { OpenClawServer } from './OpenClawServer';
-import { BrowserManager } from '../browser/BrowserManager';
+import { BrowserSessionRouter } from '../browser/BrowserSessionRouter';
 import { execCommand } from '../agent/tools/commandDecide';
 import type { ContextKind } from '../agent/tools/constants';
+import {
+  getOpenClawOperationPermission,
+  isOpenClawOperationType,
+} from './OpenClawOperationPolicy';
 
 const DEFAULT_OPENCLAW_PORT = 18789;
 import type {
-  OpenClawOperationType,
   OpenClawOperationRequest,
   OpenClawOperationResult,
   OpenClawPermissionCheckRequest,
@@ -51,39 +54,12 @@ export interface GatewayStatus {
   version: string | null;
 }
 
-/**
- * 操作类型到权限类别的映射
- */
-const PERMISSION_MAP: Record<OpenClawOperationType, { category: string; action: string }> = {
-  read_file: { category: 'filesystem', action: 'read' },
-  write_file: { category: 'filesystem', action: 'write' },
-  create_file: { category: 'filesystem', action: 'write' },
-  delete_file: { category: 'filesystem', action: 'delete' },
-  rename_file: { category: 'filesystem', action: 'write' },
-  list_directory: { category: 'filesystem', action: 'list' },
-  create_directory: { category: 'filesystem', action: 'create' },
-  delete_directory: { category: 'filesystem', action: 'delete' },
-  file_exists: { category: 'filesystem', action: 'read' },
-  run_command: { category: 'shell', action: 'execute' },
-  open_url: { category: 'system', action: 'read' },
-  clipboard_read: { category: 'clipboard', action: 'read' },
-  clipboard_write: { category: 'clipboard', action: 'write' },
-  // 浏览器操作
-  browser_open: { category: 'system', action: 'execute' },
-  browser_click: { category: 'system', action: 'execute' },
-  browser_type: { category: 'system', action: 'execute' },
-  browser_navigate: { category: 'system', action: 'execute' },
-  browser_screenshot: { category: 'system', action: 'read' },
-  browser_get_text: { category: 'system', action: 'read' },
-  browser_wait_for: { category: 'system', action: 'execute' }
-};
-
 export class OpenClawGateway {
   private static instance: OpenClawGateway;
   private log = LogManager.getInstance();
   private permissionManager = PermissionManager.getInstance();
   private auditLogs: OpenClawAuditLogEntry[] = [];
-  private browserManager!: BrowserManager;
+  private browserSession = BrowserSessionRouter.getInstance();
 
   // 网关状态管理
   private server!: OpenClawServer;
@@ -95,17 +71,12 @@ export class OpenClawGateway {
   private restartAttempts: number = 0;
   private maxRestartAttempts: number = 3;
   private healthCheckInterval: NodeJS.Timeout | null = null;
-  
-  // 当前活动的浏览器会话
-  private activeBrowserSessionId: string | null = null;
 
   private constructor() {
     this.log.info('[OpenClawGateway] 初始化中...');
     // 不在这里初始化 OpenClawServer，避免循环依赖
     // 默认端口（v2：移除对 electron/gateway/GatewayConfig 的依赖，原 gateway 模块已删除）
     this.port = DEFAULT_OPENCLAW_PORT;
-    // 初始化浏览器管理器
-    this.browserManager = BrowserManager.getInstance();
     this.log.info('[OpenClawGateway] 初始化完成');
   }
 
@@ -283,18 +254,29 @@ export class OpenClawGateway {
    */
   public checkPermission(request: OpenClawPermissionCheckRequest): OpenClawPermissionCheckResult {
     const { operationType, resource } = request;
-    const permConfig = PERMISSION_MAP[operationType];
-    
+    const permConfig = getOpenClawOperationPermission(operationType);
+
     this.log.info(`[OpenClawGateway] 权限校验: ${operationType}, 资源: ${resource || 'N/A'}`);
 
+    if (!permConfig) {
+      return {
+        allowed: false,
+        category: 'system',
+        action: 'unknown',
+        resource,
+        reason: `不支持的操作类型: ${String(operationType)}`,
+        guidance: '请使用 OpenClaw 支持的操作类型',
+      };
+    }
+
     const result = this.permissionManager.checkPermission({
-      category: permConfig.category as any,
+      category: permConfig.category,
       action: permConfig.action,
       resource
     });
 
-    const guidance = result.allowed 
-      ? undefined 
+    const guidance = result.allowed
+      ? undefined
       : `请在权限管理中启用「${permConfig.category}」的「${permConfig.action}」权限`;
 
     return {
@@ -391,6 +373,24 @@ export class OpenClawGateway {
     this.log.info(`[OpenClawGateway] 开始执行操作: ${operationType}, ID: ${id}`);
     this.log.debug('[OpenClawGateway] 操作参数:', params);
 
+    if (!isOpenClawOperationType(operationType)) {
+      const result: OpenClawOperationResult = {
+        success: false,
+        operationType,
+        operationId: id,
+        status: 'failed',
+        error: `不支持的操作类型: ${String(operationType)}`,
+        errorCode: 'UNSUPPORTED_OPERATION',
+        guidance: '请使用 OpenClaw 支持的操作类型',
+        duration: Date.now() - startTime,
+        startTime,
+        endTime: Date.now(),
+      };
+      this.logAudit(result);
+      this.log.warn(`[OpenClawGateway] 拒绝未知操作: ${String(operationType)}`);
+      return result;
+    }
+
     // 1. 权限校验
     const permCheck = this.checkPermission({
       operationType,
@@ -444,9 +444,9 @@ export class OpenClawGateway {
             case 'open_url':
               return await this.openUrl(params as any);
             case 'clipboard_read':
-              return this.readClipboard();
+              return await this.readClipboard();
             case 'clipboard_write':
-              return this.writeClipboard(params as any);
+              return await this.writeClipboard(params as any);
             // 浏览器操作
             case 'browser_open':
               return await this.openBrowser(params as any);
@@ -457,7 +457,7 @@ export class OpenClawGateway {
             case 'browser_type':
               return await this.typeBrowser(params as any);
             case 'browser_get_text':
-              return await this.getBrowserText(params as any);
+              return await this.getBrowserText();
             case 'browser_wait_for':
               return await this.waitBrowserElement(params as any);
             case 'browser_screenshot':
@@ -550,7 +550,7 @@ export class OpenClawGateway {
   private async writeFile(params: FileOperationParams): Promise<{ filePath: string; wasFallback: boolean }> {
     const { path: filePath, content = '', encoding = 'utf-8' } = params;
     const resolvedPath = this.resolvePath(filePath);
-    
+
     // 详细日志
     this.log.info('[OpenClawGateway] writeFile 开始执行');
     this.log.debug('[OpenClawGateway] writeFile 原始 filePath:', filePath);
@@ -558,19 +558,19 @@ export class OpenClawGateway {
     this.log.debug('[OpenClawGateway] writeFile content:', content);
     this.log.debug('[OpenClawGateway] writeFile content 长度:', content.length);
     this.log.debug('[OpenClawGateway] writeFile 完整 params:', params);
-    
+
     // 检查路径是否可写
     const pathCheck = await this.checkPathWritable(resolvedPath);
     if (!pathCheck.writable) {
       this.log.error('[OpenClawGateway] writeFile 路径不可写:', pathCheck);
       throw new Error(pathCheck.error, { cause: { guidance: pathCheck.guidance } });
     }
-    
+
     // 确保目录存在
     const dir = path.dirname(resolvedPath);
     this.log.debug('[OpenClawGateway] writeFile 确保目录存在:', dir);
     await fs.promises.mkdir(dir, { recursive: true });
-    
+
     // 检查是否是 docx 文件
     const ext = path.extname(resolvedPath).toLowerCase();
     if (ext === '.docx') {
@@ -584,8 +584,8 @@ export class OpenClawGateway {
         const txtPath = resolvedPath.replace(/\.docx$/i, '.txt');
         await fs.promises.writeFile(txtPath, content, encoding);
         throw new Error(`DOCX生成失败，已自动保存为TXT文件：${txtPath}。原因：${docxError.message}`, {
-          cause: { 
-            guidance: '您可以使用其他文本编辑器打开TXT文件，或尝试再次生成DOCX文件' 
+          cause: {
+            guidance: '您可以使用其他文本编辑器打开TXT文件，或尝试再次生成DOCX文件'
           }
         });
       }
@@ -605,7 +605,7 @@ export class OpenClawGateway {
   private async createDocxFile(filePath: string, content: string): Promise<void> {
     // 将文本内容按行分割
     const lines = content.split(/\r?\n/);
-    
+
     // 创建段落
     const paragraphs: Paragraph[] = lines.map(line => {
       if (!line.trim()) {
@@ -620,7 +620,7 @@ export class OpenClawGateway {
         ]
       });
     });
-    
+
     // 创建文档
     const doc = new Document({
       sections: [{
@@ -628,7 +628,7 @@ export class OpenClawGateway {
         children: paragraphs
       }]
     });
-    
+
     // 生成并写入文件
     const buffer = await Packer.toBuffer(doc);
     await fs.promises.writeFile(filePath, buffer);
@@ -644,14 +644,14 @@ export class OpenClawGateway {
   private async renameFile(params: FileOperationParams): Promise<void> {
     const { path: oldPath, newPath } = params;
     if (!newPath) throw new Error('缺少新路径参数');
-    
+
     const resolvedOldPath = this.resolvePath(oldPath);
     const resolvedNewPath = this.resolvePath(newPath);
-    
+
     // 确保目标目录存在
     const dir = path.dirname(resolvedNewPath);
     await fs.promises.mkdir(dir, { recursive: true });
-    
+
     this.log.debug('[OpenClawGateway] 重命名文件:', resolvedOldPath, '→', resolvedNewPath);
     await fs.promises.rename(resolvedOldPath, resolvedNewPath);
   }
@@ -740,7 +740,7 @@ export class OpenClawGateway {
 
   private async openUrl(params: { url: string }): Promise<void> {
     const { url } = params;
-    
+
     // 安全限制：只允许http/https协议
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       throw new Error('仅支持http/https协议的URL');
@@ -750,126 +750,136 @@ export class OpenClawGateway {
     await shell.openExternal(url);
   }
 
-  private readClipboard(): string {
+  private async readClipboard(): Promise<string> {
     this.log.debug('[OpenClawGateway] 读取剪贴板');
-    return clipboard.readText();
+    return await clipboard.readText();
   }
 
-  private writeClipboard(params: { text: string }): void {
+  private async writeClipboard(params: { text: string }): Promise<void> {
     const { text } = params;
     this.log.debug('[OpenClawGateway] 写入剪贴板');
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
   }
 
   // ========== 浏览器操作 ==========
 
   /**
-   * 打开新浏览器会话
+   * 打开应用内浏览器面板。浏览器会话由 BrowserSessionRouter 统一管理，
+   * gateway、agent 工具和设置页不再各自维护 Playwright/WebContents 两套状态。
    */
-  private async openBrowser(params: { url?: string }): Promise<{ sessionId: string; url: string }> {
+  private async openBrowser(params: { url?: string }): Promise<{ url: string; backend: string }> {
     this.log.info('[OpenClawGateway] 打开浏览器');
-    const sessionId = await this.browserManager.createSession();
-    this.activeBrowserSessionId = sessionId;
-    
+    const opened = this.browserSession.open();
+    if (!opened.ok) throw new Error(opened.error);
+
     if (params.url) {
-      await this.browserManager.navigate(sessionId, params.url);
+      const navigated = await this.browserSession.navigate(params.url);
+      if (!navigated.ok) throw new Error(navigated.error);
     }
-    
-    return { 
-      sessionId, 
-      url: params.url || 'about:blank' 
+
+    const state = this.browserSession.getPanelState();
+    return {
+      url: state.url || 'about:blank',
+      backend: this.browserSession.getBackendKind(),
     };
   }
 
   /**
    * 导航到网址
    */
-  private async navigateBrowser(params: { url: string; sessionId?: string }): Promise<{ title: string; url: string }> {
-    const sessionId = params.sessionId || this.activeBrowserSessionId;
-    if (!sessionId) {
-      throw new Error('没有活动的浏览器会话，请先调用 browser_open');
-    }
-    
+  private async navigateBrowser(params: { url: string }): Promise<{ title: string; url: string }> {
+    if (!params.url) throw new Error('browser_navigate 缺少 url');
     this.log.info('[OpenClawGateway] 导航到:', params.url);
-    await this.browserManager.navigate(sessionId, params.url);
-    
-    const title = await this.browserManager.getTitle(sessionId);
-    const url = await this.browserManager.getUrl(sessionId);
-    
-    return { title, url };
+    const result = await this.browserSession.navigate(params.url);
+    if (!result.ok) throw new Error(result.error);
+    const state = this.browserSession.getPanelState();
+    return { title: state.title, url: state.url };
   }
 
   /**
-   * 点击元素
+   * 点击 snapshot 返回的元素 ref。
    */
-  private async clickBrowser(params: { selector: string; sessionId?: string }): Promise<void> {
-    const sessionId = params.sessionId || this.activeBrowserSessionId;
-    if (!sessionId) {
-      throw new Error('没有活动的浏览器会话，请先调用 browser_open');
-    }
-    
-    this.log.info('[OpenClawGateway] 点击元素:', params.selector);
-    await this.browserManager.click(sessionId, params.selector);
+  private async clickBrowser(params: { ref?: string; selector?: string }): Promise<void> {
+    const ref = this.requireBrowserRef(params.ref, params.selector, 'browser_click');
+    this.log.info('[OpenClawGateway] 点击元素:', ref);
+    const result = await this.browserSession.click(ref);
+    if (!result.ok) throw new Error(result.error);
   }
 
   /**
-   * 输入文本
+   * 向 snapshot 返回的输入元素 ref 填值。
    */
-  private async typeBrowser(params: { selector: string; text: string; sessionId?: string }): Promise<void> {
-    const sessionId = params.sessionId || this.activeBrowserSessionId;
-    if (!sessionId) {
-      throw new Error('没有活动的浏览器会话，请先调用 browser_open');
-    }
-    
-    this.log.info('[OpenClawGateway] 输入文本:', params.selector);
-    await this.browserManager.type(sessionId, params.selector, params.text);
+  private async typeBrowser(params: { ref?: string; selector?: string; text: string }): Promise<void> {
+    const ref = this.requireBrowserRef(params.ref, params.selector, 'browser_type');
+    this.log.info('[OpenClawGateway] 输入文本:', ref);
+    const result = await this.browserSession.fill(ref, String(params.text ?? ''));
+    if (!result.ok) throw new Error(result.error);
   }
 
   /**
-   * 获取文本
+   * 读取当前页面正文。
    */
-  private async getBrowserText(params: { selector: string; sessionId?: string }): Promise<{ text: string }> {
-    const sessionId = params.sessionId || this.activeBrowserSessionId;
-    if (!sessionId) {
-      throw new Error('没有活动的浏览器会话，请先调用 browser_open');
-    }
-    
-    const text = await this.browserManager.getText(sessionId, params.selector);
-    return { text };
+  private async getBrowserText(): Promise<{ text: string; url: string; title: string }> {
+    const result = await this.browserSession.snapshot({ withScreenshot: false });
+    if (!result.ok || !result.snapshot) throw new Error(result.ok ? '页面快照为空' : result.error);
+    return {
+      text: result.snapshot.text,
+      url: result.snapshot.url,
+      title: result.snapshot.title,
+    };
   }
 
   /**
-   * 等待元素
+   * 等待文本、URL 或 snapshot ref 出现。
    */
-  private async waitBrowserElement(params: { selector: string; timeout?: number; sessionId?: string }): Promise<void> {
-    const sessionId = params.sessionId || this.activeBrowserSessionId;
-    if (!sessionId) {
-      throw new Error('没有活动的浏览器会话，请先调用 browser_open');
+  private async waitBrowserElement(params: {
+    condition?: 'text' | 'url' | 'element';
+    value?: string;
+    ref?: string;
+    selector?: string;
+    timeout?: number;
+  }): Promise<void> {
+    const legacySelector = params.selector?.trim();
+    if (legacySelector && !params.ref) {
+      throw new Error('browser_wait_for 不再接受 selector；请先 snapshot，再传 condition="element" 和 ref');
     }
-    
-    this.log.info('[OpenClawGateway] 等待元素:', params.selector);
-    await this.browserManager.waitForSelector(sessionId, params.selector, params.timeout);
+    const condition = params.condition ?? (params.ref ? 'element' : 'text');
+    const value = params.ref ?? params.value ?? '';
+    if (!value) throw new Error('browser_wait_for 缺少 value 或 ref');
+    this.log.info('[OpenClawGateway] 等待页面条件:', condition, value);
+    const result = await this.browserSession.waitFor(condition, value, params.timeout);
+    if (!result.ok) throw new Error(result.error);
   }
 
   /**
    * 截图
    */
-  private async takeScreenshot(params: { path?: string; sessionId?: string }): Promise<{ path?: string; saved: boolean }> {
-    const sessionId = params.sessionId || this.activeBrowserSessionId;
-    if (!sessionId) {
-      throw new Error('没有活动的浏览器会话，请先调用 browser_open');
-    }
-    
+  private async takeScreenshot(params: { path?: string }): Promise<{ path?: string; saved: boolean }> {
     this.log.info('[OpenClawGateway] 截图');
-    await this.browserManager.screenshot(sessionId, params.path);
-    
-    return { 
-      path: params.path, 
-      saved: !!params.path 
-    };
+    const result = await this.browserSession.snapshot({ withScreenshot: true });
+    if (!result.ok || !result.snapshot?.screenshotDataUrl) {
+      throw new Error(result.ok ? '页面截图为空' : result.error);
+    }
+    if (!params.path) return { saved: false };
+
+    const match = /^data:image\/png;base64,(.+)$/i.exec(result.snapshot.screenshotDataUrl);
+    if (!match) throw new Error('页面截图格式无效');
+    const target = this.resolvePath(params.path);
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.writeFile(target, Buffer.from(match[1], 'base64'));
+    return { path: target, saved: true };
   }
 
   // ========== 工具方法 ==========
+
+  private requireBrowserRef(ref: unknown, legacySelector: unknown, operation: string): string {
+    const normalized = String(ref ?? '').trim();
+    if (normalized) return normalized;
+    if (String(legacySelector ?? '').trim()) {
+      throw new Error(`${operation} 不再接受 selector；请先 snapshot，再使用返回的 ref`);
+    }
+    throw new Error(`${operation} 缺少 ref；请先 snapshot 获取元素编号`);
+  }
 
   /**
    * 检查路径是否可写
@@ -877,34 +887,34 @@ export class OpenClawGateway {
   private async checkPathWritable(filePath: string): Promise<{ writable: boolean; error?: string; guidance?: string }> {
     try {
       const dir = path.dirname(filePath);
-      
+
       // 确保目录存在
       await fs.promises.mkdir(dir, { recursive: true });
-      
+
       // 尝试写入测试文件
       const testPath = path.join(dir, `.write_test_${Date.now()}`);
       await fs.promises.writeFile(testPath, 'test');
       await fs.promises.unlink(testPath);
-      
+
       return { writable: true };
     } catch (error: any) {
       if (error.code === 'EACCES') {
-        return { 
-          writable: false, 
-          error: '权限不足：没有写入该路径的权限', 
-          guidance: '请检查文件或文件夹的权限设置，或尝试使用其他路径' 
+        return {
+          writable: false,
+          error: '权限不足：没有写入该路径的权限',
+          guidance: '请检查文件或文件夹的权限设置，或尝试使用其他路径'
         };
       } else if (error.code === 'ENOENT') {
-        return { 
-          writable: false, 
-          error: '路径不存在：无法找到该目录', 
-          guidance: '请确保路径正确，或使用其他路径' 
+        return {
+          writable: false,
+          error: '路径不存在：无法找到该目录',
+          guidance: '请确保路径正确，或使用其他路径'
         };
       } else {
-        return { 
-          writable: false, 
-          error: `路径不可写：${error.message}`, 
-          guidance: '请检查路径是否正确，或尝试使用其他路径' 
+        return {
+          writable: false,
+          error: `路径不可写：${error.message}`,
+          guidance: '请检查路径是否正确，或尝试使用其他路径'
         };
       }
     }
@@ -916,7 +926,7 @@ export class OpenClawGateway {
   private resolvePath(inputPath: string): string {
     // Windows/macOS兼容
     let resolved = inputPath;
-    
+
     // 扩展~
     if (resolved.startsWith('~')) {
       const home = process.env.HOME || process.env.USERPROFILE || '';
@@ -945,7 +955,7 @@ export class OpenClawGateway {
 
     // 规范化路径
     resolved = path.normalize(resolved);
-    
+
     this.log.debug('[OpenClawGateway] 路径解析:', inputPath, '→', resolved);
     return resolved;
   }

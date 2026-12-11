@@ -53,7 +53,8 @@ function runVitestFile(testFile, label) {
       timeout: 60_000,
     })
     const elapsed = Date.now() - start
-    // 去掉 ANSI color codes 后提取测试数
+    // 去掉 ANSI color codes 后提取测试数(ANSI 转义是有意匹配的控制字符)
+    // eslint-disable-next-line no-control-regex
     const clean = out.replace(/\u001b\[[0-9;]*m/g, '')
     const passMatch = clean.match(/Tests\s+(\d+)\s+passed/)
     const failMatch = clean.match(/(\d+)\s+failed/)

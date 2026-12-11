@@ -150,7 +150,7 @@ export const useModelsStore = defineStore('models', () => {
       console.log('ModelsStore - 开始调用 getTemplates');
       const result = await (window as any).electronAPI?.models?.getTemplates();
       console.log('ModelsStore - getTemplates 返回结果:', result);
-      
+
       if (result?.success && result.data && result.data.length > 0) {
         providerTemplates.value = result.data;
         console.log('ModelsStore - providerTemplates 已更新:', providerTemplates.value);
@@ -173,7 +173,7 @@ export const useModelsStore = defineStore('models', () => {
       }
     } catch (err) {
       console.error('获取模型提供商模板失败:', err);
-      
+
       // 出错时也回退到本地默认配置
       const defaultTemplates = Object.entries(PROVIDER_DEFAULTS).map(([type, defaults]) => ({
         name: defaults.name || type,
@@ -295,15 +295,42 @@ export const useModelsStore = defineStore('models', () => {
     return false;
   }
 
+  /**
+   * 把探测结果回流进路由健康（advisory）。动态 import 避免 models ↔ modelRouter
+   * 静态循环依赖；异步回写失败不影响测试流程本身。
+   */
+  function feedProbeIntoRouting(
+    providerId: string,
+    modelId: string | undefined,
+    result: ModelTestResult,
+  ): void {
+    void import('@/stores/modelRouter')
+      .then(({ useModelRouterStore }) => {
+        useModelRouterStore().recordProbeOutcome(providerId, modelId ?? null, result);
+      })
+      .catch(() => {
+        // Routing feedback is advisory; router/store unavailability must not block.
+      });
+  }
+
   async function testProvider(providerId: string, modelId?: string): Promise<ModelTestResult | null> {
     testingProviders.value.add(providerId);
     try {
       const result = await (window as any).electronAPI?.models?.test(providerId, modelId);
       if (result?.success && result.data) {
+        feedProbeIntoRouting(providerId, modelId, result.data);
         return result.data;
       }
+      feedProbeIntoRouting(providerId, modelId, {
+        success: false,
+        error: typeof result?.error === 'string' ? result.error : '连接测试失败',
+      });
     } catch (err) {
       console.error('测试模型连接失败:', err);
+      feedProbeIntoRouting(providerId, modelId, {
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       testingProviders.value.delete(providerId);
     }

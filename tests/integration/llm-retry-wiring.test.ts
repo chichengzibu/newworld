@@ -66,4 +66,31 @@ describe('M3-B LLM 调用重试接线', () => {
     // maxAttempts=3(默认) → 首次 + 2 次重试
     expect(calls).toBe(3)
   })
+
+  it('R4: 已输出部分内容后失败不重放 —— 避免重复内容和计费', async () => {
+    let calls = 0
+    LlmClient.prototype.streamChat = (async function* () {
+      calls++
+      yield {
+        type: 'content',
+        delta: 'partial',
+        accumulated: { content: 'partial', reasoning: '' },
+      } as LlmStreamChunk
+      yield { type: 'error', error: 'HTTP 503: stream reset' } as LlmStreamChunk
+    }) as never
+
+    const brain = LlmAgentBrain.getInstance()
+    await expect(brain.run('测试部分输出失败', {
+      maxIterations: 1,
+      provider: 'openai',
+      config: {
+        provider: 'openai',
+        apiKey: 'test',
+        apiBaseUrl: 'https://partial-stream.example/v1',
+        maxAttempts: 3,
+      },
+    })).rejects.toThrow(/interrupted after partial output/)
+
+    expect(calls).toBe(1)
+  })
 })

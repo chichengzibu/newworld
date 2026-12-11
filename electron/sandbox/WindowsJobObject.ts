@@ -1,0 +1,568 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+export interface WindowsJobLimits {
+  maxMemoryMB: number
+  maxProcesses: number
+}
+
+export interface WindowsJobRunnerStatus {
+  available: boolean
+  path?: string
+  reason?: string
+}
+
+export interface WindowsJobWrapResult {
+  command: string
+  args: string[]
+  applied: boolean
+  runnerPath?: string
+  fallbackReason?: string
+  appContainer?: boolean
+  appContainerNetwork?: boolean
+}
+
+export interface WindowsJobProbe {
+  ok: boolean
+  memoryMb: number
+  jobMemoryMb: number
+  processes: number
+  killOnClose: boolean
+  flags: number
+}
+
+export interface WindowsAppContainerProbe {
+  ok: boolean
+  sid: string
+  network: boolean
+}
+
+export interface WindowsAppContainerCleanupResult {
+  ok: boolean
+  name?: string
+  profile: 'deleted' | 'missing' | 'partial'
+  revoked: number
+  failed?: number
+  reason?: string
+}
+
+export interface WindowsAppContainerPurgeResult {
+  ok: boolean
+  profiles: number
+  revoked: number
+  failed?: number
+  reason?: string
+}
+
+export interface WindowsAppContainerOrphanCleanupResult {
+  ok: boolean
+  profiles: number
+  revoked: number
+  kept: number
+  failed?: number
+  reason?: string
+}
+
+export interface WindowsAppContainerOptions {
+  workspace: string
+  networkAccess?: boolean
+  name?: string
+  grantPaths?: string[]
+  /** Read-only directory grants for bundled runtimes and other immutable resources. */
+  readOnlyGrantPaths?: string[]
+  /**
+   * Skip DACL writes on executable ancestors. Use only when those ancestors
+   * already provide traverse access; writing an explicit ACE triggers costly
+   * inherited-DACL propagation across large trees such as node_modules.
+   */
+  skipExecutableAncestorGrants?: boolean
+  /**
+   * Electron's Chromium sandbox rejects executable directories that have a
+   * package-specific ACE but omit ALL APPLICATION PACKAGES. Only enable this
+   * for the application's own runtime directory, never for user data or
+   * arbitrary executable trees.
+   */
+  allowAllAppPackages?: boolean
+}
+
+export const DEFAULT_WINDOWS_JOB_LIMITS: WindowsJobLimits = {
+  maxMemoryMB: 4096,
+  maxProcesses: 64,
+}
+
+export const DEFAULT_APP_CONTAINER_NAME = 'NewWorld.Agent.Sandbox'
+
+const APP_CONTAINER_STARTED_AT = Math.floor(Date.now() - process.uptime() * 1000)
+export const APP_CONTAINER_OWNER_TOKEN =
+  `${process.pid.toString(36)}.${APP_CONTAINER_STARTED_AT.toString(36)}`
+
+/**
+ * Build a stable AppContainer identity from a logical namespace and owner.
+ * Hashing avoids user-controlled profile names while keeping one SID per
+ * command scope or MCP server. The final owner token lets startup cleanup
+ * distinguish a dead application instance from a concurrent live one.
+ */
+export function deriveAppContainerName(namespace: string, identity: string): string {
+  const safeNamespace = namespace
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 24) || 'Sandbox'
+  const digest = createHash('sha256').update(identity).digest('hex').slice(0, 24)
+  return `NewWorld.${safeNamespace}.${digest}.${APP_CONTAINER_OWNER_TOKEN}`
+}
+
+function existingFile(candidate: string | undefined): string | null {
+  if (!candidate) return null
+  try {
+    return fs.statSync(candidate).isFile() ? candidate : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolve the packaged helper without importing Electron so this boundary can
+ * also be exercised by plain Node tests.
+ */
+export function resolveWindowsJobRunnerPath(): WindowsJobRunnerStatus {
+  if (process.platform !== 'win32') {
+    return { available: false, reason: 'Windows Job Object is unavailable on this platform' }
+  }
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  const candidates = [
+    process.env.NW_JOB_RUNNER_PATH,
+    resourcesPath ? path.join(resourcesPath, 'resources', 'win-job-runner.exe') : undefined,
+    path.join(process.cwd(), 'resources', 'win-job-runner.exe'),
+  ]
+  for (const candidate of candidates) {
+    const found = existingFile(candidate)
+    if (found) return { available: true, path: found }
+  }
+  return {
+    available: false,
+    reason: 'win-job-runner.exe is missing; run `npm run build:win-job-runner`',
+  }
+}
+
+export function wrapWithWindowsJobObject(
+  command: string,
+  args: string[],
+  limits: Partial<WindowsJobLimits> = {},
+  runnerPath?: string,
+  appContainer?: WindowsAppContainerOptions,
+): WindowsJobWrapResult {
+  if (process.platform !== 'win32') {
+    return { command, args, applied: false, fallbackReason: 'non-Windows platform' }
+  }
+  const status = runnerPath
+    ? existingFile(runnerPath)
+      ? { available: true, path: runnerPath }
+      : { available: false, reason: `missing runner: ${runnerPath}` }
+    : resolveWindowsJobRunnerPath()
+  if (!status.available || !status.path) {
+    return {
+      command,
+      args,
+      applied: false,
+      fallbackReason: status.reason || 'Windows Job Object runner unavailable',
+    }
+  }
+
+  const memory = Math.max(64, Math.floor(limits.maxMemoryMB ?? DEFAULT_WINDOWS_JOB_LIMITS.maxMemoryMB))
+  const processes = Math.max(2, Math.floor(limits.maxProcesses ?? DEFAULT_WINDOWS_JOB_LIMITS.maxProcesses))
+  const appContainerArgs = appContainer
+    ? [
+        '--app-container', appContainer.name ?? DEFAULT_APP_CONTAINER_NAME,
+        '--skip-ancestor-grants',
+        '--workspace', appContainer.workspace,
+        ...(appContainer.networkAccess ? ['--network'] : []),
+        ...(appContainer.grantPaths ?? []).flatMap((grantPath) => ['--grant-path', grantPath]),
+        ...(appContainer.readOnlyGrantPaths ?? []).flatMap((grantPath) => [
+          '--read-only-path',
+          grantPath,
+        ]),
+        ...(appContainer.skipExecutableAncestorGrants
+          ? ['--skip-executable-ancestor-grants']
+          : []),
+        ...(appContainer.allowAllAppPackages ? ['--allow-all-app-packages'] : []),
+      ]
+    : []
+  return {
+    command: status.path,
+    args: [
+      ...appContainerArgs,
+      '--memory-mb', String(memory),
+      '--processes', String(processes),
+      '--',
+      command,
+      ...args,
+    ],
+    applied: true,
+    runnerPath: status.path,
+    ...(appContainer
+      ? {
+          appContainer: true,
+          appContainerNetwork: appContainer.networkAccess === true,
+        }
+      : {}),
+  }
+}
+
+export function probeWindowsJobObject(
+  runnerPath = resolveWindowsJobRunnerPath().path,
+  limits: Partial<WindowsJobLimits> = {},
+): WindowsJobProbe | null {
+  if (!runnerPath || !existingFile(runnerPath)) return null
+  const memory = Math.max(64, Math.floor(limits.maxMemoryMB ?? 1024))
+  const processes = Math.max(2, Math.floor(limits.maxProcesses ?? DEFAULT_WINDOWS_JOB_LIMITS.maxProcesses))
+  try {
+    const output = execFileSync(
+      runnerPath,
+      ['--probe', '--memory-mb', String(memory), '--processes', String(processes)],
+      { encoding: 'utf8', timeout: 5000, windowsHide: true },
+    )
+    const fields = new Map<string, string>()
+    for (const token of output.trim().split(/\s+/)) {
+      const index = token.indexOf('=')
+      if (index > 0) fields.set(token.slice(0, index), token.slice(index + 1))
+    }
+    if (fields.get('v') !== '1') return null
+    const flags = Number(fields.get('flags'))
+    return {
+      ok: true,
+      memoryMb: Number(fields.get('memoryMb')),
+      jobMemoryMb: Number(fields.get('jobMemoryMb')),
+      processes: Number(fields.get('processes')),
+      killOnClose: fields.get('killOnClose') === '1',
+      flags,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function probeWindowsAppContainer(
+  runnerPath = resolveWindowsJobRunnerPath().path,
+  workspace = process.cwd(),
+  options: Omit<WindowsAppContainerOptions, 'workspace'> = {},
+): WindowsAppContainerProbe | null {
+  if (!runnerPath || !existingFile(runnerPath)) return null
+  try {
+    const output = execFileSync(
+      runnerPath,
+      [
+        '--probe',
+        '--app-container', options.name ?? DEFAULT_APP_CONTAINER_NAME,
+        '--workspace', workspace,
+        ...(options.networkAccess ? ['--network'] : []),
+      ],
+      { encoding: 'utf8', timeout: 10000, windowsHide: true },
+    )
+    const line = output
+      .split(/\r?\n/)
+      .find((candidate) => candidate.startsWith('NW_APP_CONTAINER_PROBE '))
+    if (!line) return null
+    const fields = new Map<string, string>()
+    for (const token of line.trim().split(/\s+/)) {
+      const index = token.indexOf('=')
+      if (index > 0) fields.set(token.slice(0, index), token.slice(index + 1))
+    }
+    if (fields.get('v') !== '1' || fields.get('appContainer') !== '1') return null
+    return {
+      ok: true,
+      sid: fields.get('sid') ?? '',
+      network: fields.get('network') === '1',
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Remove the ACLs recorded for one AppContainer profile and delete the
+ * profile itself. Missing profiles are treated as already clean.
+ */
+export function cleanupWindowsAppContainer(
+  name: string,
+  runnerPath = resolveWindowsJobRunnerPath().path,
+): WindowsAppContainerCleanupResult {
+  if (!runnerPath || !existingFile(runnerPath)) {
+    return { ok: false, profile: 'partial', revoked: 0, reason: 'win-job-runner.exe is unavailable' }
+  }
+  try {
+    const output = execFileSync(
+      runnerPath,
+      ['--cleanup-app-container', name],
+      { encoding: 'utf8', timeout: 120_000, windowsHide: true },
+    )
+    const line = output
+      .split(/\r?\n/)
+      .find((candidate) => candidate.startsWith('NW_APP_CONTAINER_CLEANUP '))
+    if (!line) {
+      return { ok: false, profile: 'partial', revoked: 0, reason: 'cleanup result missing' }
+    }
+    return parseAppContainerCleanupLine(line, name)
+  } catch (error) {
+    return {
+      ok: false,
+      profile: 'partial',
+      revoked: 0,
+      reason: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+function parseAppContainerCleanupLine(line: string, fallbackName: string): WindowsAppContainerCleanupResult {
+  const fields = parseProbeFields(line)
+  const profile = fields.get('profile')
+  const failed = Number(fields.get('failed') ?? 0)
+  return {
+    ok: (profile === 'deleted' || profile === 'missing') && failed === 0,
+    name: fields.get('name') || fallbackName,
+    profile: profile === 'deleted' || profile === 'missing' ? profile : 'partial',
+    revoked: Number(fields.get('revoked') ?? 0),
+    failed,
+  }
+}
+
+/**
+ * Async twin of cleanupWindowsAppContainer for callers that must not block
+ * the event loop (MCP stdio exit hooks). Same runner invocation and result
+ * contract; never rejects.
+ */
+export function cleanupWindowsAppContainerAsync(
+  name: string,
+  runnerPath = resolveWindowsJobRunnerPath().path,
+): Promise<WindowsAppContainerCleanupResult> {
+  if (!runnerPath || !existingFile(runnerPath)) {
+    return Promise.resolve({ ok: false, profile: 'partial', revoked: 0, reason: 'win-job-runner.exe is unavailable' })
+  }
+  return new Promise((resolve) => {
+    let timer: NodeJS.Timeout | null = null
+    let settled = false
+    const finish = (result: WindowsAppContainerCleanupResult) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve(result)
+    }
+    const child = spawn(runnerPath, ['--cleanup-app-container', name], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', (error) => {
+      finish({ ok: false, profile: 'partial', revoked: 0, reason: error.message })
+    })
+    child.on('close', (code) => {
+      const line = stdout
+        .split(/\r?\n/)
+        .find((candidate) => candidate.startsWith('NW_APP_CONTAINER_CLEANUP '))
+      if (code !== 0 || !line) {
+        finish({
+          ok: false,
+          profile: 'partial',
+          revoked: 0,
+          reason: (stderr || stdout || `helper exited with code ${code ?? 'null'}`).trim(),
+        })
+        return
+      }
+      finish(parseAppContainerCleanupLine(line, name))
+    })
+    timer = setTimeout(() => {
+      try { child.kill() } catch { /* already exited */ }
+      finish({ ok: false, profile: 'partial', revoked: 0, reason: 'cleanup timed out' })
+    }, 120_000)
+    timer.unref?.()
+  })
+}
+
+/**
+ * Remove every ACL recorded in the active grant cache and delete all New
+ * World AppContainer profiles. Intended for uninstall, never for updates.
+ */
+export function purgeWindowsAppContainers(
+  runnerPath = resolveWindowsJobRunnerPath().path,
+): WindowsAppContainerPurgeResult {
+  if (!runnerPath || !existingFile(runnerPath)) {
+    return { ok: false, profiles: 0, revoked: 0, reason: 'win-job-runner.exe is unavailable' }
+  }
+  try {
+    const output = execFileSync(
+      runnerPath,
+      ['--purge-app-containers'],
+      { encoding: 'utf8', timeout: 180_000, windowsHide: true },
+    )
+    const line = output
+      .split(/\r?\n/)
+      .find((candidate) => candidate.startsWith('NW_APP_CONTAINER_PURGE '))
+    if (!line) {
+      return { ok: false, profiles: 0, revoked: 0, reason: 'purge result missing' }
+    }
+    const fields = parseProbeFields(line)
+    const failed = Number(fields.get('failed') ?? 0)
+    return {
+      ok: failed === 0,
+      profiles: Number(fields.get('profiles') ?? 0),
+      revoked: Number(fields.get('revoked') ?? 0),
+      failed,
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      profiles: 0,
+      revoked: 0,
+      reason: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+/**
+ * Remove AppContainer profiles whose owning application process is gone.
+ * Profiles belonging to live processes are preserved by matching both PID and
+ * process start time encoded in the profile name.
+ */
+export async function cleanupOrphanWindowsAppContainers(
+  runnerPath = resolveWindowsJobRunnerPath().path,
+): Promise<WindowsAppContainerOrphanCleanupResult> {
+  if (!runnerPath || !existingFile(runnerPath)) {
+    return { ok: false, profiles: 0, revoked: 0, kept: 0, reason: 'win-job-runner.exe is unavailable' }
+  }
+  return await new Promise((resolve) => {
+    const child = spawn(
+      runnerPath,
+      ['--cleanup-orphan-app-containers'],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+    )
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    let timer: NodeJS.Timeout | null = null
+    const finish = (result: WindowsAppContainerOrphanCleanupResult) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve(result)
+    }
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', (error) => {
+      finish({ ok: false, profiles: 0, revoked: 0, kept: 0, reason: error.message })
+    })
+    child.on('close', (code) => {
+      const line = stdout
+        .split(/\r?\n/)
+        .find((candidate) => candidate.startsWith('NW_APP_CONTAINER_ORPHAN_CLEANUP '))
+      if (code !== 0 || !line) {
+        finish({
+          ok: false,
+          profiles: 0,
+          revoked: 0,
+          kept: 0,
+          reason: (stderr || stdout || `helper exited with code ${code ?? 'null'}`).trim(),
+        })
+        return
+      }
+      const fields = parseProbeFields(line)
+      const failed = Number(fields.get('failed') ?? 0)
+      finish({
+        ok: failed === 0,
+        profiles: Number(fields.get('profiles') ?? 0),
+        revoked: Number(fields.get('revoked') ?? 0),
+        kept: Number(fields.get('kept') ?? 0),
+        failed,
+      })
+    })
+    timer = setTimeout(() => {
+      try { child.kill() } catch { /* already exited */ }
+      finish({ ok: false, profiles: 0, revoked: 0, kept: 0, reason: 'orphan cleanup timed out' })
+    }, 180_000)
+    timer.unref?.()
+  })
+}
+
+function parseProbeFields(line: string): Map<string, string> {
+  const fields = new Map<string, string>()
+  for (const token of line.trim().split(/\s+/)) {
+    const index = token.indexOf('=')
+    if (index > 0) fields.set(token.slice(0, index), token.slice(index + 1))
+  }
+  return fields
+}
+
+/**
+ * Populate the AppContainer profile and workspace ACL cache before the first
+ * user command. The first grant walks the directory ancestry and can take
+ * roughly 10-15 seconds; subsequent launches hit the helper's local cache.
+ */
+export async function prewarmWindowsAppContainer(
+  workspace: string,
+  runnerPath = resolveWindowsJobRunnerPath().path,
+  options: Omit<WindowsAppContainerOptions, 'workspace'> = {},
+  executable?: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  if (process.platform !== 'win32') return { ok: false, reason: 'non-Windows platform' }
+  if (!runnerPath || !existingFile(runnerPath)) {
+    return { ok: false, reason: 'win-job-runner.exe is unavailable' }
+  }
+  try {
+    fs.mkdirSync(workspace, { recursive: true })
+  } catch (error) {
+    return { ok: false, reason: String(error) }
+  }
+
+  return await new Promise((resolve) => {
+    const child = spawn(
+      runnerPath,
+      [
+        '--prepare-app-container',
+        '--skip-ancestor-grants',
+        '--workspace', workspace,
+        ...(options.networkAccess ? ['--network'] : []),
+        ...(options.grantPaths ?? []).flatMap((grantPath) => ['--grant-path', grantPath]),
+        ...(options.readOnlyGrantPaths ?? []).flatMap((grantPath) => [
+          '--read-only-path',
+          grantPath,
+        ]),
+        ...(options.skipExecutableAncestorGrants
+          ? ['--skip-executable-ancestor-grants']
+          : []),
+        ...(options.allowAllAppPackages ? ['--allow-all-app-packages'] : []),
+        ...(options.name ? ['--app-container', options.name] : []),
+        ...(executable ? ['--', executable] : []),
+      ],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+    )
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const finish = (result: { ok: boolean; reason?: string }) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(result)
+    }
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', (error) => finish({ ok: false, reason: error.message }))
+    child.on('close', (code) => {
+      if (code === 0 && stdout.includes('NW_APP_CONTAINER_PREPARED')) {
+        finish({ ok: true })
+      } else {
+        finish({
+          ok: false,
+          reason: (stderr || stdout || `helper exited with code ${code ?? 'null'}`).trim(),
+        })
+      }
+    })
+    const timer = setTimeout(() => {
+      try { child.kill() } catch { /* already exited */ }
+      finish({ ok: false, reason: 'AppContainer prewarm timed out' })
+    }, 60_000)
+    timer.unref?.()
+  })
+}

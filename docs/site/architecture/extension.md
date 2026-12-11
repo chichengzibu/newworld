@@ -1,15 +1,128 @@
 # New World 扩展开发
 
-> 如何扩展 New World:添加新 LLM provider / 新 IM channel / 新权限规则 / 新视图。
+> 如何扩展 New World:插件 SDK（第三方首选，不改源码）/ 添加新 LLM provider / 新 IM channel / 新权限规则 / 新视图。
 
 ## 总览
 
-扩展 New World 主要有 4 类入口:
+扩展 New World 主要有 5 类入口:
 
-1. **LLM provider** — `electron/llm/adapters/`
-2. **IM channel** — `electron/channel/`
-3. **Permission 规则类型** — `electron/permissions/`
-4. **Renderer 视图** — `src/views/`
+1. **插件 SDK** — `electron/plugin/`（第三方首选：放目录 + 用户启用，不改源码，见下方专节）
+2. **LLM provider** — `electron/llm/adapters/`
+3. **IM channel** — `electron/channel/`
+4. **Permission 规则类型** — `electron/permissions/`
+5. **Renderer 视图** — `src/views/`
+
+---
+
+## 插件 SDK（第三方扩展首选）
+
+插件是唯一**不需要改源码**的扩展方式：第三方把目录放到 `userData/plugins/`，用户在设置里启用后，工具即进入 Agent 的工具表。核心实现在 `electron/plugin/`，IPC 在 `electron/ipc/plugin.ts`。
+
+### 信任模型（先读这段）
+
+**启用后的插件代码缺省在专属 Node 子进程（进程沙箱）里执行，主进程只通过 JSON-lines 协议接收工具声明与结果消息。** v1 沙箱提供：进程边界、消息尺寸上限（4 MiB/条）、激活与调用超时、并发上限（16）、Windows Job Object 内存/进程限额（缺省 1024 MB / 16，`KILL_ON_JOB_CLOSE` 整树回收）、崩溃隔离（子进程崩溃 → 插件置 error、工具移除、不自动复活）。
+
+它**不提供**：AppContainer 级文件/网络边界、按 `permissions` token 的细粒度拦截、插件市场审查。风险仍靠以下几层控制：
+
+1. 用户必须显式安装并启用，不会自动加载；
+2. 清单 `plugin.json` 走 fail-closed 校验，任何字段不合法整包拒绝；
+3. 清单 `contributes.tools` 声明与运行时 `registerTool` 实现交叉校验，未声明的工具一律拒绝；
+4. 插件工具一律 `requiresPermission=true` / `sideEffect=true`，仍走 ToolGate 确认门；
+5. 每个插件激活互相隔离，一个坏插件不影响其他插件与宿主；
+6. 沙箱不可用（bootstrap 缺失、协议违规、进程异常退出）时激活失败关闭，不回退主进程内执行。
+
+不要对外宣传「强隔离」「企业级安全沙箱」。
+
+**插件作者须知（stdout 纪律）**：子进程的 stdout 是协议通道，`console.*` 会被重定向为宿主日志；直接写 `process.stdout` 的插件代码可能污染协议并被宿主按违规终止。进度回调经 `ctx.onProgress` 跨边界转发；`AbortSignal` 不跨进程，中止以 cancel 消息尽力传达。实现见 `electron/plugin/sandbox/`（协议纯函数层 / 子进程引导 / 宿主运行时）。
+
+### 插件结构
+
+```
+userData/plugins/
+  my-plugin/
+    plugin.json      # 清单（必需）
+    index.js         # 入口模块（路径由清单 main 指定）
+```
+
+### 清单 plugin.json
+
+```json
+{
+  "id": "my-plugin",
+  "name": "My Plugin",
+  "version": "1.0.0",
+  "description": "这个插件做什么",
+  "author": "your-name",
+  "license": "MIT",
+  "main": "index.js",
+  "permissions": ["network"],
+  "contributes": {
+    "tools": [
+      {
+        "name": "hello",
+        "description": "Say hello",
+        "parameters": { "type": "object", "properties": { "name": { "type": "string" } } }
+      }
+    ]
+  }
+}
+```
+
+校验规则：`id` 小写字母/数字开头，可含 `.` 与 `-`；`version` 为 semver（x.y.z）；`main` 必须是插件目录内相对路径（拒绝 `..`、绝对路径与盘符）；工具名仅限字母/数字/下划线/连字符，不得重复，最多 64 个；`__proto__` 等原型污染键拒绝；清单上限 64 KiB。
+
+### 入口模块
+
+```js
+// index.js（CommonJS 或 ESM 皆可，宿主优先取 default 导出）
+module.exports = {
+  async activate(ctx) {
+    // ctx: { pluginId, pluginDir, config, registerTool, log }
+    ctx.registerTool('hello', async (args, toolCtx) => {
+      // toolCtx: { pluginId, signal?, onProgress? }
+      return { ok: true, result: `Hello, ${args.name ?? 'world'}` }
+    })
+  },
+  async deactivate() {
+    // 可选：停用时清理
+  },
+}
+```
+
+TS 作者可用 `electron/plugin` 的 `definePlugin()` 作身份辅助。声明与实现必须一一对应：注册了清单未声明的工具、或声明了却没提供实现，宿主都会把该插件置为 `error` 并拒绝。
+
+### 生命周期与 agent 集成
+
+- **扫描**：宿主扫描 `userData/plugins/`，解析清单；清单无效的目录也会以 `state=error` 列出，不静默消失。
+- **激活**：加载入口模块 → `activate(ctx)` → 收集工具 → 对照清单交叉校验 → 适配成 `PiPiTool`（命名空间 `plugin__<id>__<tool>`）。
+- **同步**：启用/停用/启动后由 `LlmAgentBrain.syncPluginTools()` 把激活工具同步进 agent 工具表（内置优先，同名跳过）。
+- **停用**：调用 `deactivate()` 并按命名空间前缀从工具表移除该插件工具。
+
+### 管理面板
+
+### 安装方式
+
+两种：
+
+- **zip 包导入**：设置页「插件」页签点「导入插件」选择 zip 包。安装器先解压到临时目录并校验（符号链接与 `..` 路径越界拒绝、`plugin.json` 清单必须唯一、清单声明的入口模块必须存在、id 重复拒绝且不覆盖已有插件），校验通过才提交到 `userData/plugins/<id>/`；任一步失败都清理临时与目标目录，不留半安装插件。
+- **手动放置**：把插件目录放到 `userData/plugins/<id>/` 后，在设置页点「重新扫描目录」。
+
+解压复用与技能包导入共用的 `electron/core/safeArchive.ts`（路径规范化、流式大小预算、不覆盖写）。包限额：压缩 ≤8 MiB、条目 ≤200、单文件 ≤4 MiB、解压总量 ≤16 MiB。
+
+### 管理面板
+
+设置页「插件」页签（`src/components/settings/PluginPanel.vue`）：列出插件与四态标签（未启用/已启用/清单错误/已停用）、一键启用停用、zip 包导入、重新扫描目录；空态、加载失败与 API 不可用状态如实显示，清单错误的插件标红且不可启用。
+
+### IPC 与类型
+
+- 通道：`plugin:list` / `plugin:get` / `plugin:enable` / `plugin:disable` / `plugin:refresh` / `plugin:install`（`electron/ipc/plugin.ts`，6 个）。
+- 渲染层类型：`src/types/electron-api.d.ts` 的 `plugin` 命名空间与 `PluginRecord` 等类型。
+- 测试：`tests/unit/plugin-*.test.ts`（清单 / SDK / 适配器 / 宿主 / 管理器 / 安装器 / 沙箱协议 / 沙箱运行时，共 131 例，其中沙箱相关 46 例用真实子进程跑全链路）与 `tests/unit/components/PluginPanel.test.ts`（13 个管理面板组件测试）。
+
+### 边界（v1 如实）
+
+- 安装方式是 zip 包导入或手动放置目录；尚未做破坏性卸载。
+- 进程沙箱 v1 已落地（子进程隔离 + 协议边界 + Job Object 限额 + 崩溃隔离）；尚无 AppContainer 文件/网络边界与按 permissions token 的细粒度拦截，权限模型仍依赖 ToolGate + 用户确认。
+- 暂无 CPU 配额与插件市场；非 Windows 平台的等价隔离未实现。
 
 ---
 

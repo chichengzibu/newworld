@@ -1,0 +1,815 @@
+import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { compileWindowsJobRunner } from '../../scripts/build-win-job-runner.mjs'
+import {
+  deriveAppContainerName,
+  cleanupWindowsAppContainer,
+  cleanupOrphanWindowsAppContainers,
+  prewarmWindowsAppContainer,
+  probeWindowsAppContainer,
+  probeWindowsJobObject,
+  wrapWithWindowsJobObject,
+} from '../../electron/sandbox/WindowsJobObject'
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function waitDead(pid: number, timeoutMs = 5000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (!alive(pid)) return true
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return !alive(pid)
+}
+
+function runHelper(
+  runnerPath: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(runnerPath, args, {
+      windowsHide: true,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', reject)
+    child.on('close', (code) => resolve({ code, stdout, stderr }))
+  })
+}
+
+function aclRuleCount(target: string): number {
+  const result = spawnSync('icacls.exe', [target], { encoding: 'utf8', windowsHide: true })
+  if (result.status !== 0) {
+    throw new Error(`icacls failed for ${target}: ${result.stderr}`)
+  }
+  const count = result.stdout.split(/\r?\n/).filter(line => line.includes(':(')).length
+  if (count === 0) {
+    throw new Error(`unexpected icacls output for ${target}: ${result.stdout}`)
+  }
+  return count
+}
+
+describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () => {
+  let tempDir = ''
+  let runnerPath = ''
+
+  beforeAll(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-job-runner-test-'))
+    runnerPath = path.join(tempDir, 'win-job-runner.exe')
+    compileWindowsJobRunner({ outputPath: runnerPath })
+  }, 120_000)
+
+  afterAll(() => {
+    if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  it('probes aggregate memory, process and kill-on-close limits', () => {
+    const probe = probeWindowsJobObject(runnerPath, {
+      maxMemoryMB: 1024,
+      maxProcesses: 12,
+    })
+    expect(probe).toMatchObject({
+      ok: true,
+      memoryMb: 1024,
+      jobMemoryMb: 1024,
+      processes: 12,
+      killOnClose: true,
+    })
+    expect(probe?.flags).toBeGreaterThan(0)
+  })
+
+  it('creates a real AppContainer profile and reports network off by default', () => {
+    const probe = probeWindowsAppContainer(runnerPath, REPO_ROOT)
+    expect(probe).toMatchObject({
+      ok: true,
+      network: false,
+    })
+    expect(probe?.sid).toMatch(/^S-1-15-2-/)
+  })
+
+  it('wraps the actual command after an option separator', () => {
+    const wrapped = wrapWithWindowsJobObject(
+      process.execPath,
+      ['-e', 'process.stdout.write("ok")'],
+      { maxMemoryMB: 512, maxProcesses: 8 },
+      runnerPath,
+    )
+    expect(wrapped.applied).toBe(true)
+    expect(wrapped.command).toBe(runnerPath)
+    expect(wrapped.args).toEqual([
+      '--memory-mb', '512',
+      '--processes', '8',
+      '--',
+      process.execPath,
+      '-e',
+      'process.stdout.write("ok")',
+    ])
+  })
+
+  it('passes workspace and network policy to the AppContainer runner', () => {
+    const wrapped = wrapWithWindowsJobObject(
+      process.execPath,
+      ['-e', 'process.stdout.write("ok")'],
+      { maxMemoryMB: 512, maxProcesses: 8 },
+      runnerPath,
+      {
+        workspace: REPO_ROOT,
+        name: 'NewWorld.Test.Network',
+        networkAccess: true,
+      },
+    )
+    expect(wrapped.appContainer).toBe(true)
+    expect(wrapped.appContainerNetwork).toBe(true)
+    expect(wrapped.args.slice(0, 8)).toEqual([
+      '--app-container', 'NewWorld.Test.Network',
+      '--skip-ancestor-grants',
+      '--workspace', REPO_ROOT,
+      '--network',
+      '--memory-mb', '512',
+    ])
+  })
+
+  it('only requests app-wide executable access through the explicit runtime flag', () => {
+    const wrapped = wrapWithWindowsJobObject(
+      process.execPath,
+      ['-e', 'process.stdout.write("ok")'],
+      { maxMemoryMB: 512, maxProcesses: 8 },
+      runnerPath,
+      {
+        workspace: REPO_ROOT,
+        name: 'NewWorld.Test.Runtime',
+        allowAllAppPackages: true,
+      },
+    )
+    expect(wrapped.args).toContain('--allow-all-app-packages')
+  })
+
+  it('can skip executable ancestor DACL propagation for known runtime paths', () => {
+    const wrapped = wrapWithWindowsJobObject(
+      process.execPath,
+      ['-e', 'process.stdout.write("ok")'],
+      { maxMemoryMB: 512, maxProcesses: 8 },
+      runnerPath,
+      {
+        workspace: REPO_ROOT,
+        name: 'NewWorld.Test.MinimalGrants',
+        skipExecutableAncestorGrants: true,
+      },
+    )
+    expect(wrapped.args).toContain('--skip-executable-ancestor-grants')
+  })
+
+  it('does not grow shared runtime ACLs for every AppContainer SID', async () => {
+    const runtimeDirectory = path.dirname(process.execPath)
+    const cachePath = path.join(tempDir, 'shared-runtime-grants-v1.txt')
+    const previousCache = process.env.NW_APPCONTAINER_CACHE
+    process.env.NW_APPCONTAINER_CACHE = cachePath
+
+    const names: string[] = []
+    try {
+      const prepare = async (index: number) => {
+        const name = deriveAppContainerName(
+          'MCP',
+          `shared-runtime-acl-${process.pid}-${index}-${Date.now()}`,
+        )
+        const workspace = path.join(tempDir, `shared-runtime-workspace-${index}`)
+        fs.mkdirSync(workspace, { recursive: true })
+        names.push(name)
+        await expect(prewarmWindowsAppContainer(
+          workspace,
+          runnerPath,
+          {
+            name,
+            allowAllAppPackages: true,
+            skipExecutableAncestorGrants: true,
+          },
+          process.execPath,
+        )).resolves.toMatchObject({ ok: true })
+      }
+
+      await prepare(0)
+      const afterFirstGrant = aclRuleCount(runtimeDirectory)
+      for (let index = 1; index < 5; index++) {
+        await prepare(index)
+      }
+      expect(aclRuleCount(runtimeDirectory)).toBe(afterFirstGrant)
+    } finally {
+      for (const name of names) {
+        cleanupWindowsAppContainer(name, runnerPath)
+      }
+      if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
+      else process.env.NW_APPCONTAINER_CACHE = previousCache
+    }
+  }, 60_000)
+
+  it('passes read-only runtime grants separately from writable workspace grants', () => {
+    const wrapped = wrapWithWindowsJobObject(
+      process.execPath,
+      ['-e', 'process.stdout.write("ok")'],
+      { maxMemoryMB: 512, maxProcesses: 8 },
+      runnerPath,
+      {
+        workspace: REPO_ROOT,
+        name: 'NewWorld.Test.ReadOnlyRuntime',
+        readOnlyGrantPaths: [path.join(REPO_ROOT, 'resources')],
+      },
+    )
+    expect(wrapped.args).toContain('--read-only-path')
+    expect(wrapped.args).toContain(path.join(REPO_ROOT, 'resources'))
+    expect(wrapped.args).not.toContain('--grant-path')
+  })
+
+  it('does not write read-only resource ancestor ACLs when traversal is skipped', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-readonly-ancestors-'))
+    const workspace = path.join(root, 'workspace')
+    const resources = path.join(root, 'runtime-resources')
+    const cachePath = path.join(root, 'appcontainer-grants-v1.txt')
+    const name = deriveAppContainerName('Test', `readonly-ancestors-${process.pid}`)
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(resources, { recursive: true })
+    const previousCache = process.env.NW_APPCONTAINER_CACHE
+    process.env.NW_APPCONTAINER_CACHE = cachePath
+    try {
+      const parentRulesBefore = aclRuleCount(root)
+      const prepared = await prewarmWindowsAppContainer(
+        workspace,
+        runnerPath,
+        {
+          name,
+          readOnlyGrantPaths: [resources],
+          skipExecutableAncestorGrants: true,
+          allowAllAppPackages: true,
+        },
+        process.execPath,
+      )
+      expect(prepared).toMatchObject({ ok: true })
+      expect(aclRuleCount(root)).toBe(parentRulesBefore)
+    } finally {
+      cleanupWindowsAppContainer(name, runnerPath)
+      if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
+      else process.env.NW_APPCONTAINER_CACHE = previousCache
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('revokes cached ACLs and deletes an AppContainer profile', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-cleanup-'))
+    const workspace = path.join(root, 'workspace')
+    const cachePath = path.join(root, 'appcontainer-grants-v1.txt')
+    const name = `NewWorld.Test.Cleanup.${process.pid}`
+    fs.mkdirSync(workspace, { recursive: true })
+    const previousCache = process.env.NW_APPCONTAINER_CACHE
+    process.env.NW_APPCONTAINER_CACHE = cachePath
+    try {
+      const prepared = spawnSync(
+        runnerPath,
+        [
+          '--app-container', name,
+          '--prepare-app-container',
+          '--skip-ancestor-grants',
+          '--workspace', workspace,
+        ],
+        {
+          encoding: 'utf8',
+          timeout: 30_000,
+          windowsHide: true,
+          env: { ...process.env, NW_APPCONTAINER_CACHE: cachePath },
+        },
+      )
+      expect(prepared.status, prepared.stderr).toBe(0)
+      const sid = /sid=(S-1-15-2-\d+(?:-\d+)+)/.exec(prepared.stdout)?.[1]
+      expect(sid).toBeTruthy()
+      expect(fs.readFileSync(cachePath, 'utf8')).toContain(sid!)
+
+      const cleanup = cleanupWindowsAppContainer(name, runnerPath)
+      expect(cleanup).toMatchObject({
+        ok: true,
+        name,
+        profile: 'deleted',
+        revoked: 1,
+      })
+      expect(fs.existsSync(cachePath)).toBe(false)
+      const acl = spawnSync('icacls.exe', [workspace], {
+        encoding: 'utf8',
+        windowsHide: true,
+      })
+      expect(acl.status).toBe(0)
+      expect(acl.stdout).not.toContain(sid!)
+    } finally {
+      if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
+      else process.env.NW_APPCONTAINER_CACHE = previousCache
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('treats an already-revoked cached ACL as cleanup success', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-already-revoked-'))
+    const workspace = path.join(root, 'workspace')
+    const cachePath = path.join(root, 'appcontainer-grants-v1.txt')
+    const name = `NewWorld.Test.AlreadyRevoked.${process.pid}`
+    fs.mkdirSync(workspace, { recursive: true })
+    const previousCache = process.env.NW_APPCONTAINER_CACHE
+    process.env.NW_APPCONTAINER_CACHE = cachePath
+    try {
+      const prepared = spawnSync(
+        runnerPath,
+        [
+          '--app-container', name,
+          '--prepare-app-container',
+          '--skip-ancestor-grants',
+          '--workspace', workspace,
+        ],
+        {
+          encoding: 'utf8',
+          timeout: 30_000,
+          windowsHide: true,
+          env: { ...process.env, NW_APPCONTAINER_CACHE: cachePath },
+        },
+      )
+      expect(prepared.status, prepared.stderr).toBe(0)
+      const sid = /sid=(S-1-15-2-\d+(?:-\d+)+)/.exec(prepared.stdout)?.[1]
+      expect(sid).toBeTruthy()
+
+      const manualRevoke = spawnSync(
+        'icacls.exe',
+        [workspace, '/remove:g', `*${sid}`, '/Q', '/C'],
+        { encoding: 'utf8', windowsHide: true },
+      )
+      expect(manualRevoke.status, manualRevoke.stderr).toBe(0)
+
+      const cleanup = cleanupWindowsAppContainer(name, runnerPath)
+      expect(cleanup).toMatchObject({
+        ok: true,
+        name,
+        profile: 'deleted',
+        revoked: 1,
+      })
+      expect(fs.existsSync(cachePath)).toBe(false)
+    } finally {
+      if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
+      else process.env.NW_APPCONTAINER_CACHE = previousCache
+      cleanupWindowsAppContainer(name, runnerPath)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('serializes concurrent cleanups across helper processes without losing cache entries', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-concurrent-cleanup-'))
+    const cachePath = path.join(root, 'appcontainer-grants-v1.txt')
+    const env = { ...process.env, NW_APPCONTAINER_CACHE: cachePath }
+    const profiles = ['a', 'b'].map((suffix) => ({
+      name: `NewWorld.Test.ConcurrentCleanup.${suffix}.${process.pid}`,
+      workspace: path.join(root, `workspace-${suffix}`),
+      sid: '',
+    }))
+    try {
+      for (const profile of profiles) {
+        fs.mkdirSync(profile.workspace, { recursive: true })
+        const prepared = spawnSync(
+          runnerPath,
+          [
+            '--app-container', profile.name,
+            '--prepare-app-container',
+            '--skip-ancestor-grants',
+            '--workspace', profile.workspace,
+          ],
+          { encoding: 'utf8', timeout: 30_000, windowsHide: true, env },
+        )
+        expect(prepared.status, prepared.stderr).toBe(0)
+        profile.sid = /sid=(S-1-15-2-\d+(?:-\d+)+)/.exec(prepared.stdout)?.[1] ?? ''
+        expect(profile.sid).toBeTruthy()
+      }
+
+      const results = await Promise.all(
+        profiles.map((profile) => runHelper(
+          runnerPath,
+          ['--cleanup-app-container', profile.name],
+          env,
+        )),
+      )
+      for (const result of results) {
+        expect(result.code, result.stderr).toBe(0)
+        expect(result.stdout).toContain('profile=deleted')
+        expect(result.stdout).toContain('failed=0')
+      }
+      expect(fs.existsSync(cachePath)).toBe(false)
+      for (const profile of profiles) {
+        const acl = spawnSync('icacls.exe', [profile.workspace], {
+          encoding: 'utf8',
+          windowsHide: true,
+        })
+        expect(acl.status).toBe(0)
+        expect(acl.stdout).not.toContain(profile.sid)
+      }
+    } finally {
+      for (const profile of profiles) {
+        cleanupWindowsAppContainer(profile.name, runnerPath)
+      }
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('keeps the profile and grant cache when ACL revocation fails', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-revoke-failure-'))
+    const workspace = path.join(root, 'workspace')
+    const cachePath = path.join(root, 'appcontainer-grants-v1.txt')
+    const fakeIcacls = path.join(path.dirname(runnerPath), 'icacls.exe')
+    const name = `NewWorld.Test.RevokeFailure.${process.pid}`
+    fs.mkdirSync(workspace, { recursive: true })
+    const env = { ...process.env, NW_APPCONTAINER_CACHE: cachePath }
+    try {
+      const prepared = spawnSync(
+        runnerPath,
+        [
+          '--app-container', name,
+          '--prepare-app-container',
+          '--skip-ancestor-grants',
+          '--workspace', workspace,
+        ],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true, env },
+      )
+      expect(prepared.status, prepared.stderr).toBe(0)
+      const sid = /sid=(S-1-15-2-\d+(?:-\d+)+)/.exec(prepared.stdout)?.[1]
+      expect(sid).toBeTruthy()
+      expect(fs.readFileSync(cachePath, 'utf8')).toContain(sid!)
+
+      fs.copyFileSync(
+        path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'where.exe'),
+        fakeIcacls,
+      )
+      const failedCleanup = spawnSync(
+        runnerPath,
+        ['--cleanup-app-container', name],
+        {
+          encoding: 'utf8',
+          timeout: 30_000,
+          windowsHide: true,
+          env,
+        },
+      )
+      expect(failedCleanup.status, failedCleanup.stderr).toBe(0)
+      expect(failedCleanup.stdout).toContain('profile=partial')
+      expect(failedCleanup.stdout).toContain('failed=1')
+      expect(fs.existsSync(cachePath)).toBe(true)
+      expect(fs.readFileSync(cachePath, 'utf8')).toContain(sid!)
+
+      fs.rmSync(fakeIcacls, { force: true })
+      const retry = spawnSync(
+        runnerPath,
+        ['--cleanup-app-container', name],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true, env },
+      )
+      expect(retry.status, retry.stderr).toBe(0)
+      expect(retry.stdout).toContain('profile=deleted')
+      expect(retry.stdout).toContain('revoked=1')
+      expect(retry.stdout).toContain('failed=0')
+      expect(fs.existsSync(cachePath)).toBe(false)
+    } finally {
+      fs.rmSync(fakeIcacls, { force: true })
+      spawnSync(
+        runnerPath,
+        ['--cleanup-app-container', name],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true, env },
+      )
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 45_000)
+
+  it('cleans dead and PID-reused profiles while preserving the live owner profile', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-orphans-'))
+    const workspace = path.join(root, 'workspace')
+    const cachePath = path.join(root, 'appcontainer-grants-v1.txt')
+    const liveName = deriveAppContainerName('MCP', `orphan-cleanup-live-${process.pid}`)
+    const stalePid = 2147483646
+    const staleStartedAt = Date.now() - 86_400_000
+    const staleName =
+      `NewWorld.MCP.${'a'.repeat(24)}.` +
+      `${stalePid.toString(36)}.${staleStartedAt.toString(36)}`
+    const reusedPidName =
+      `NewWorld.MCP.${'c'.repeat(24)}.` +
+      `${process.pid.toString(36)}.${(Date.now() - 86_400_000).toString(36)}`
+    fs.mkdirSync(workspace, { recursive: true })
+    const previousCache = process.env.NW_APPCONTAINER_CACHE
+    process.env.NW_APPCONTAINER_CACHE = cachePath
+    try {
+      for (const name of [liveName, staleName, reusedPidName]) {
+        const prepared = spawnSync(
+          runnerPath,
+          [
+            '--app-container', name,
+            '--prepare-app-container',
+            '--skip-ancestor-grants',
+            '--workspace', workspace,
+          ],
+          {
+            encoding: 'utf8',
+            timeout: 30_000,
+            windowsHide: true,
+            env: { ...process.env, NW_APPCONTAINER_CACHE: cachePath },
+          },
+        )
+        expect(prepared.status, prepared.stderr).toBe(0)
+        expect(prepared.stdout).toContain('NW_APP_CONTAINER_PREPARED')
+      }
+
+      const cleanup = await cleanupOrphanWindowsAppContainers(runnerPath)
+      expect(cleanup.ok).toBe(true)
+      expect(cleanup.profiles).toBeGreaterThanOrEqual(1)
+      expect(cleanup.kept).toBeGreaterThanOrEqual(1)
+      const storageRoot =
+        'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage'
+      const staleRegistry = spawnSync(
+        'reg.exe',
+        ['query', storageRoot, '/f', staleName, '/s'],
+        { encoding: 'utf8', windowsHide: true },
+      )
+      const liveRegistry = spawnSync(
+        'reg.exe',
+        ['query', storageRoot, '/f', liveName, '/s'],
+        { encoding: 'utf8', windowsHide: true },
+      )
+      expect(staleRegistry.status, staleRegistry.stdout).not.toBe(0)
+      const reusedPidRegistry = spawnSync(
+        'reg.exe',
+        ['query', storageRoot, '/f', reusedPidName, '/s'],
+        { encoding: 'utf8', windowsHide: true },
+      )
+      expect(reusedPidRegistry.status, reusedPidRegistry.stdout).not.toBe(0)
+      expect(liveRegistry.status, liveRegistry.stdout).toBe(0)
+      expect(liveRegistry.stdout).toContain(liveName.toLowerCase())
+      expect(cleanupWindowsAppContainer(liveName, runnerPath).profile).toBe('deleted')
+    } finally {
+      cleanupWindowsAppContainer(liveName, runnerPath)
+      cleanupWindowsAppContainer(staleName, runnerPath)
+      cleanupWindowsAppContainer(reusedPidName, runnerPath)
+      if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
+      else process.env.NW_APPCONTAINER_CACHE = previousCache
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 90_000)
+
+  it('derives stable, distinct AppContainer names for independent owners', () => {
+    const first = deriveAppContainerName('MCP', 'server-a')
+    const firstAgain = deriveAppContainerName('MCP', 'server-a')
+    const second = deriveAppContainerName('MCP', 'server-b')
+    expect(first).toBe(firstAgain)
+    expect(first).not.toBe(second)
+    expect(first).toMatch(/^NewWorld\.MCP\.[a-f0-9]{24}\.[a-z0-9]+\.[a-z0-9]+$/)
+  })
+
+  it('blocks filesystem reads outside the granted workspace', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-boundary-'))
+    const workspace = path.join(root, 'workspace')
+    const outside = path.join(root, 'outside')
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(outside, { recursive: true })
+    const insideFile = path.join(workspace, 'inside.txt')
+    const outsideFile = path.join(outside, 'secret.txt')
+    fs.writeFileSync(insideFile, 'inside-ok')
+    fs.writeFileSync(outsideFile, 'outside-secret')
+    const script = [
+      "const fs=require('fs')",
+      "const out={}",
+      "try{out.inside=fs.readFileSync(process.argv[1],'utf8')}catch(e){out.inside='ERR:'+e.code}",
+      "try{out.outside=fs.readFileSync(process.argv[2],'utf8')}catch(e){out.outside='ERR:'+e.code}",
+      "process.stdout.write(JSON.stringify(out))",
+    ].join(';')
+    try {
+      const wrapped = wrapWithWindowsJobObject(
+        process.execPath,
+        ['-e', script, insideFile, outsideFile],
+        { maxMemoryMB: 1024, maxProcesses: 16 },
+        runnerPath,
+        { workspace },
+      )
+      const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+        const child = spawn(wrapped.command, wrapped.args, {
+          cwd: workspace,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let stdout = ''
+        let stderr = ''
+        child.stdout.on('data', (chunk) => { stdout += chunk })
+        child.stderr.on('data', (chunk) => { stderr += chunk })
+        child.on('close', (code) => resolve({ code, stdout, stderr }))
+      })
+      expect(result.code, result.stderr).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual({
+        inside: 'inside-ok',
+        outside: 'ERR:EPERM',
+      })
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  it('grants bundled runtime resources read-only access', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-readonly-'))
+    const workspace = path.join(root, 'workspace')
+    const resources = path.join(root, 'runtime-resources')
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(resources, { recursive: true })
+    const runtime = path.join(resources, 'git-runtime.cjs')
+    fs.writeFileSync(runtime, 'runtime-read-ok')
+    const script = [
+      "const fs=require('fs')",
+      "const out={}",
+      "try{out.read=fs.readFileSync(process.argv[1],'utf8')}catch(e){out.read='ERR:'+e.code}",
+      "try{fs.appendFileSync(process.argv[1],'write');out.write='unexpected'}catch(e){out.write=e.code}",
+      "process.stdout.write(JSON.stringify(out))",
+    ].join(';')
+    try {
+      const wrapped = wrapWithWindowsJobObject(
+        process.execPath,
+        ['-e', script, runtime],
+        { maxMemoryMB: 1024, maxProcesses: 16 },
+        runnerPath,
+        {
+          workspace,
+          readOnlyGrantPaths: [resources],
+        },
+      )
+      const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+        const child = spawn(wrapped.command, wrapped.args, {
+          cwd: workspace,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let stdout = ''
+        let stderr = ''
+        child.stdout.on('data', (chunk) => { stdout += chunk })
+        child.stderr.on('data', (chunk) => { stderr += chunk })
+        child.on('close', (code) => resolve({ code, stdout, stderr }))
+      })
+      expect(result.code, result.stderr).toBe(0)
+      const observed = JSON.parse(result.stdout) as { read: string; write: string }
+      expect(observed.read).toBe('runtime-read-ok')
+      expect(observed.write).toMatch(/^(EPERM|EACCES)$/)
+      expect(fs.readFileSync(runtime, 'utf8')).toBe('runtime-read-ok')
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  it('preserves spaces and embedded quotes in target arguments', async () => {
+    const targetArgs = ['a b', 'quote"inside', 'tail\\']
+    const wrapped = wrapWithWindowsJobObject(
+      process.execPath,
+      ['-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', ...targetArgs],
+      { maxMemoryMB: 1024, maxProcesses: 16 },
+      runnerPath,
+    )
+    const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(wrapped.command, wrapped.args, {
+        cwd: REPO_ROOT,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (chunk) => { stdout += chunk })
+      child.stderr.on('data', (chunk) => { stderr += chunk })
+      child.on('close', (code) => resolve({ code, stdout, stderr }))
+    })
+    expect(result.code).toBe(0)
+    expect(result.stderr).toBe('')
+    expect(JSON.parse(result.stdout)).toEqual(targetArgs)
+  })
+
+  it('terminates grandchildren when the target process exits', async () => {
+    const targetScript = [
+      "const { spawn } = require('node:child_process')",
+      "const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore' })",
+      "process.stdout.write(String(child.pid))",
+      "setTimeout(() => process.exit(0), 100)",
+    ].join('; ')
+    const wrapped = wrapWithWindowsJobObject(
+      process.execPath,
+      ['-e', targetScript],
+      { maxMemoryMB: 1024, maxProcesses: 16 },
+      runnerPath,
+    )
+    const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(wrapped.command, wrapped.args, {
+        cwd: REPO_ROOT,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (chunk) => { stdout += chunk })
+      child.stderr.on('data', (chunk) => { stderr += chunk })
+      child.on('close', (code) => resolve({ code, stdout, stderr }))
+    })
+
+    expect(result.code).toBe(0)
+    expect(result.stderr).toBe('')
+    const grandchildPid = Number(result.stdout)
+    expect(grandchildPid).toBeGreaterThan(0)
+    expect(await waitDead(grandchildPid)).toBe(true)
+  }, 30_000)
+
+  it('rolls back applied grants when a later grant fails', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-rollback-'))
+    const workspace = path.join(root, 'workspace')
+    const cachePath = path.join(root, 'appcontainer-grants-v1.txt')
+    const missingGrant = path.join(root, 'missing-grant-target')
+    const name = deriveAppContainerName('Test', `grant-rollback-${process.pid}-${Date.now()}`)
+    fs.mkdirSync(workspace, { recursive: true })
+    const previousCache = process.env.NW_APPCONTAINER_CACHE
+    process.env.NW_APPCONTAINER_CACHE = cachePath
+    try {
+      const failed = spawnSync(
+        runnerPath,
+        [
+          '--app-container', name,
+          '--prepare-app-container',
+          '--skip-ancestor-grants',
+          '--workspace', workspace,
+          '--grant-path', missingGrant,
+        ],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, NW_APPCONTAINER_CACHE: cachePath } },
+      )
+      expect(failed.status, failed.stderr).toBe(125)
+      expect(failed.stderr).toContain('NW_JOB_ERROR')
+      // The workspace ACE was rolled back, so nothing survived to record.
+      expect(fs.existsSync(cachePath)).toBe(false)
+      const acl = spawnSync('icacls.exe', [workspace], { encoding: 'utf8', windowsHide: true })
+      expect(acl.status).toBe(0)
+      expect(acl.stdout).not.toMatch(/\*?S-1-15-2-\d+(?:-\d+)+/)
+      // The profile still exists and stays cleanly deletable.
+      const cleanup = cleanupWindowsAppContainer(name, runnerPath)
+      expect(cleanup).toMatchObject({ ok: true, profile: 'deleted', revoked: 0 })
+    } finally {
+      if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
+      else process.env.NW_APPCONTAINER_CACHE = previousCache
+      cleanupWindowsAppContainer(name, runnerPath)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 45_000)
+
+  it('keeps dead-owner profiles whose grants are not recorded in the active cache', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-appcontainer-orphan-scope-'))
+    const workspace = path.join(root, 'workspace')
+    const cachePath = path.join(root, 'empty-cache.txt')
+    const recordCache = path.join(root, 'record-cache.txt')
+    const stalePid = 2147483646
+    const staleStartedAt = Date.now() - 86_400_000
+    const staleName =
+      `NewWorld.MCP.${'e'.repeat(24)}.` +
+      `${stalePid.toString(36)}.${staleStartedAt.toString(36)}`
+    fs.mkdirSync(workspace, { recursive: true })
+    const previousCache = process.env.NW_APPCONTAINER_CACHE
+    process.env.NW_APPCONTAINER_CACHE = cachePath
+    try {
+      // Grants are recorded into a different cache file, so the active
+      // (empty) cache has no account of this profile.
+      const prepared = spawnSync(
+        runnerPath,
+        [
+          '--app-container', staleName,
+          '--prepare-app-container',
+          '--skip-ancestor-grants',
+          '--workspace', workspace,
+        ],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, NW_APPCONTAINER_CACHE: recordCache } },
+      )
+      expect(prepared.status, prepared.stderr).toBe(0)
+      const cleanup = await cleanupOrphanWindowsAppContainers(runnerPath)
+      expect(cleanup.ok).toBe(true)
+      const storageRoot =
+        'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage'
+      const registry = spawnSync('reg.exe', ['query', storageRoot, '/f', staleName, '/s'], {
+        encoding: 'utf8',
+        windowsHide: true,
+      })
+      // Cache-scoped reaper: an unrecorded dead profile survives instead of
+      // leaving orphaned ACEs behind.
+      expect(registry.status, registry.stdout).toBe(0)
+    } finally {
+      if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
+      else process.env.NW_APPCONTAINER_CACHE = previousCache
+      cleanupWindowsAppContainer(staleName, runnerPath)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }, 90_000)
+})

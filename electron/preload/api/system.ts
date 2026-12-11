@@ -1,0 +1,117 @@
+/**
+ * NOVA 引导、自动更新、定时任务、内置浏览器（自 electron/preload.ts 拆出；P1-10 模块拆分）
+ */
+
+import { ipcRenderer, IpcRendererEvent } from 'electron';
+
+import { IpcChannels } from '../channels';
+
+import type { IpcCallback, IpcResponse } from '../types';
+
+import type { VoiceSettings } from '../../core/voice/index';
+
+// ========== NOVA #003-C · M2 — Boot handshake(第②笔, 纯追加) ==========
+//   渲染端 Chat 壳首帧后 → window.electronAPI.nova.notifyRendererReady()
+//   splash 只消费 nova:boot-event 真实日志流; 跳过入口已移除
+export const nova = {
+    notifyRendererReady: () => ipcRenderer.invoke(IpcChannels.NOVA_RENDERER_READY),
+    onBootEvent: (handler: (ev: Record<string, unknown>) => void) => {
+      const wrapped = (_e: IpcRendererEvent, payload: Record<string, unknown>) => handler(payload);
+      ipcRenderer.on(IpcChannels.NOVA_BOOT_EVENT, wrapped);
+      return () => ipcRenderer.removeListener(IpcChannels.NOVA_BOOT_EVENT, wrapped);
+    },
+    // ========== NOVA #004-B · M3 — 联网搜索(第②笔, 纯追加) ==========
+    // 入参: { query: string, count?: number, locale?: string }
+    // 出参: { success: boolean, data?: SearchResult[], error?: string, code?: string, elapsedMs?: number }
+    search: (q: { query: string; count?: number; locale?: string }) =>
+      ipcRenderer.invoke(IpcChannels.NOVA_SEARCH, q),
+    // ========== v4.8 — 联网搜索「给模型用」的开关(第②笔, 纯追加) ==========
+    // 语义: 开启后模型可在回答时自主调用 web_search；关闭时工具不进入 LLM schema。
+    searchGetSettings: (): Promise<IpcResponse<{ enabled: boolean }>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_SEARCH_GET_SETTINGS),
+    searchSetSettings: (patch: { enabled: boolean }): Promise<IpcResponse<{ enabled: boolean }>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_SEARCH_SET_SETTINGS, patch),
+    // ========== NOVA #005-B · M4 — 语音设置(第②笔, 纯追加) ==========
+    // 入参: getSettings 无; setSettings(patch) patch = Partial<{ enabled / autoRead / rate / pitch / volume }>
+    // 出参: { success: boolean, data?: VoiceSettings, error?: string }
+    getSettings: (): Promise<IpcResponse<VoiceSettings>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_VOICE_GET_SETTINGS),
+    setSettings: (patch: Partial<VoiceSettings>): Promise<IpcResponse<VoiceSettings>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_VOICE_SET_SETTINGS, patch),
+};
+
+// ========== Phase 4 Task 4: Auto-updater API ==========
+export const autoUpdater = {
+    check: (): Promise<IpcResponse<{ version: string | null }>> =>
+      ipcRenderer.invoke(IpcChannels.AUTO_UPDATER_CHECK),
+
+    download: (): Promise<IpcResponse<void>> =>
+      ipcRenderer.invoke(IpcChannels.AUTO_UPDATER_DOWNLOAD),
+
+    install: (): Promise<IpcResponse<void>> =>
+      ipcRenderer.invoke(IpcChannels.AUTO_UPDATER_INSTALL),
+
+    getVersion: (): Promise<IpcResponse<string>> =>
+      ipcRenderer.invoke(IpcChannels.AUTO_UPDATER_GET_VERSION),
+
+    onUpdateAvailable: (callback: (data: { version: string; releaseDate?: string; releaseNotes?: string | null }) => void) => {
+      const handler: IpcCallback = (_, data) => callback(data);
+      ipcRenderer.on(IpcChannels.AUTO_UPDATER_ON_UPDATE_AVAILABLE, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.AUTO_UPDATER_ON_UPDATE_AVAILABLE, handler);
+    },
+
+    onUpdateDownloaded: (callback: (data: { version: string }) => void) => {
+      const handler: IpcCallback = (_, data) => callback(data);
+      ipcRenderer.on(IpcChannels.AUTO_UPDATER_ON_UPDATE_DOWNLOADED, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.AUTO_UPDATER_ON_UPDATE_DOWNLOADED, handler);
+    },
+
+    onError: (callback: (data: { message: string }) => void) => {
+      const handler: IpcCallback = (_, data) => callback(data);
+      ipcRenderer.on(IpcChannels.AUTO_UPDATER_ON_ERROR, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.AUTO_UPDATER_ON_ERROR, handler);
+    }
+};
+
+// ========== 定时任务 Schedule ==========
+export const schedule = {
+    list: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_LIST),
+    add: (payload: any): Promise<IpcResponse<any>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_ADD, payload),
+    update: (payload: any): Promise<IpcResponse<any>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_UPDATE, payload),
+    remove: (id: string): Promise<IpcResponse<boolean>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_REMOVE, id),
+    setEnabled: (id: string, enabled: boolean): Promise<IpcResponse<boolean>> =>
+      ipcRenderer.invoke(IpcChannels.SCHEDULE_SET_ENABLED, { id, enabled }),
+    history: (taskId?: string): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_HISTORY, taskId)
+};
+
+// ========== 应用内浏览器面板 (v4.16) ==========
+export const browser = {
+    /** 渲染端把占位 div 的 CSS rect 回传，主进程换算 zoom 后 setBounds */
+    setBounds: (rect: { x: number; y: number; width: number; height: number }) =>
+      ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_SET_BOUNDS, rect),
+    /** 查询面板状态（url/title/open），供地址栏显示 */
+    state: () => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_STATE),
+    /** 用户在地址栏手动导航 */
+    go: (url: string) => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_GO, url),
+    /** 用户关闭面板 */
+    close: () => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_CLOSE),
+    /** 接管用户系统 Chrome 的本机调试实例（仅 127.0.0.1） */
+    connectCdp: (endpoint: string) => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_CONNECT_CDP, endpoint),
+    /** 断开 CDP 接管，切回内置面板 */
+    disconnectCdp: () => ipcRenderer.invoke(IpcChannels.BROWSER_PANEL_DISCONNECT_CDP),
+    onShow: (callback: () => void) => {
+      const handler: IpcCallback = () => callback();
+      ipcRenderer.on(IpcChannels.BROWSER_PANEL_SHOW, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.BROWSER_PANEL_SHOW, handler);
+    },
+    onHide: (callback: () => void) => {
+      const handler: IpcCallback = () => callback();
+      ipcRenderer.on(IpcChannels.BROWSER_PANEL_HIDE, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.BROWSER_PANEL_HIDE, handler);
+    },
+    onNavigated: (callback: (info: { url: string; title: string }) => void) => {
+      const handler: IpcCallback = (_e, info) => callback(info);
+      ipcRenderer.on(IpcChannels.BROWSER_PANEL_NAVIGATED, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.BROWSER_PANEL_NAVIGATED, handler);
+    }
+};

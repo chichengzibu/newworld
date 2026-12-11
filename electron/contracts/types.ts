@@ -111,14 +111,6 @@ export interface Connector {
   execute(intent: ConnectorIntent, ctx: ConnectorContext): Promise<ConnectorResult>
 }
 
-/**
- * Insight 域入口(参考 spec 段 4)
- */
-export interface TraceCollector {
-  startSpan(name: string, attrs?: Record<string, unknown>): Span
-  endSpan(span: Span, result?: unknown): void
-}
-
 // ============ 类型占位(后续 W4-W12 填充) ============
 
 export interface AgentContext { conversationId?: string; [k: string]: unknown }
@@ -129,8 +121,20 @@ export interface SubTask { instruction: string; parentTaskId?: string }
 export interface SubAgent { id: string; brain: AgentBrain }
 export interface RecallOptions { topK?: number; minScore?: number }
 export interface Memory { id: string; content: string; score?: number; createdAt: number }
-export interface CuratorReport { removed: number; promoted: number }
-export interface EvolutionReport { newMemories: number; mutated: number }
+export interface CuratorReport {
+  removed: number
+  promoted: number
+  /** 使用反馈修正上调条数（长期记忆闭环 v1，旧实现可省略） */
+  boosted?: number
+  /** 使用反馈修正冷却条数（长期记忆闭环 v1，旧实现可省略） */
+  cooled?: number
+}
+export interface EvolutionReport {
+  newMemories: number
+  mutated: number
+  /** 语义归并条数（长期记忆闭环 v2；词面归并与强化计入 mutated，旧实现可省略） */
+  semanticMerged?: number
+}
 export interface SkillInput { [k: string]: unknown }
 export interface SkillContext { userId?: string; permissionToken?: string }
 export interface SkillOutput { ok: boolean; data?: unknown; error?: string }
@@ -160,4 +164,3 @@ export interface AuditEntry { ts: number; action: string; args?: unknown; result
 export interface ConnectorIntent { verb: string; args: Record<string, unknown> }
 export interface ConnectorContext { userId?: string; permissionToken?: string }
 export interface ConnectorResult { ok: boolean; data?: unknown; error?: string }
-export interface Span { id: string; name: string; startMs: number; endMs?: number; attrs: Record<string, unknown> }

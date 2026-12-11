@@ -13,13 +13,11 @@
 
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
-import * as ElementPlusIcons from '@element-plus/icons-vue';
-import zhCn from 'element-plus/dist/locale/zh-cn.mjs';
-import enUs from 'element-plus/dist/locale/en.mjs';
 
 import App from './App.vue';
 import router from './router';
-import i18n, { setLocale } from './locales';
+import i18n, { initializeLocale, setLocale } from './locales';
+import { registerRuntimeIcons } from './icons/runtimeIcons';
 import { reportToLedger, isBenignWindowError } from './utils/reportLedger';
 import './styles/reset.scss';
 import './styles/global.scss';
@@ -50,25 +48,31 @@ import 'element-plus/theme-chalk/dark/css-vars.css';
 
 const app = createApp(App);
 
-// 全局注册 Element Plus 图标
-// SideNav.vue 使用 <component :is="item.icon" /> 配合字符串名('House' 等),
-// 必须通过 app.component() 全局注册才能解析。
-for (const [name, comp] of Object.entries(ElementPlusIcons)) {
-  app.component(name, comp as never);
-}
+// 只注册以字符串动态引用的图标，避免把整套图标库拉进首屏入口。
+registerRuntimeIcons(app);
 
 app.use(createPinia());
 app.use(router);
-app.use(i18n);
-app.mount('#app');
+
+async function mountApp(): Promise<void> {
+  await initializeLocale();
+  app.use(i18n);
+  app.mount('#app');
+}
 
 // ============ NOVA #003-C · M2 — 渲染端首帧握手(第②笔, 最小 diff: 只发不添逻辑) ============
 //   Vue mount 完成 = 首帧就绪 → 通知主进程 BootDirector(点亮节拍判定之一, 设计稿 F5)
 //   非 Electron 环境(纯浏览器/单测)下 electronAPI 不存在, 静默跳过
-try {
-  const api = (window as unknown as { electronAPI?: { nova?: { notifyRendererReady?: () => Promise<unknown> } } }).electronAPI;
-  void api?.nova?.notifyRendererReady?.();
-} catch { /* 非 Electron 环境或 preload 未就绪, 降级: 主进程 10s 兜底强切(设计稿 F7-d) */ }
+void mountApp()
+  .then(() => {
+    try {
+      const api = (window as unknown as { electronAPI?: { nova?: { notifyRendererReady?: () => Promise<unknown> } } }).electronAPI;
+      void api?.nova?.notifyRendererReady?.();
+    } catch { /* 非 Electron 环境或 preload 未就绪 */ }
+  })
+  .catch((error) => {
+    paintFatalError('bootstrap', error);
+  });
 
 // ============ 渲染错误兜底:把 Vue / 资源错误写到 DOM 上 ============
 // 背景: 白屏问题排查时,普通用户开 DevTools 门槛高,直接挂屏显错更直观。
@@ -91,7 +95,7 @@ function paintFatalError(source: string, payload: unknown) {
 // 业务模块（Voice 等）与这里的全局钩子共用同一条 IPC 路径。
 
 app.config.errorHandler = (err, _instance, info) => {
-   
+
   console.error('[New World] Vue error:', err, info);
   reportToLedger(`vue:${info}`, err);
   // 真实用户监控:Vue 渲染/逻辑错误上报到 Sentry(未配置 DSN 时 no-op)

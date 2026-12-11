@@ -6,7 +6,7 @@ import { toOpenAiMessages } from '../multimodal'
 export class ZhipuAdapter {
   private log = LogManager.getInstance()
 
-  async chat(config: LlmConfig, req: LlmRequest): Promise<LlmResponse> {
+  async chat(config: LlmConfig, req: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
     const startMs = Date.now()
     const baseUrl = config.apiBaseUrl ?? DEFAULT_API_BASE.zhipu
     const model = req.model || config.defaultModel || DEFAULT_MODELS.zhipu
@@ -22,7 +22,9 @@ export class ZhipuAdapter {
           messages: toOpenAiMessages(req.messages),
           temperature: req.temperature ?? 0.7,
           max_tokens: req.maxTokens ?? 2048,
+          ...(req.stop && req.stop.length > 0 ? { stop: req.stop } : {}),
         }),
+        signal,
       })
       if (!res.ok) {
         const errText = await res.text()

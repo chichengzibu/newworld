@@ -30,8 +30,10 @@ beforeEach(() => {
 
 const { HermesMemory } = await import('../../electron/hermes/HermesMemory')
 const { MemoryWriteTool } = await import('../../electron/agent/tools/MemoryWriteTool')
+const { MemoryEditService } = await import('../../electron/hermes/MemoryEditService')
 
 function freshMem() {
+  fs.rmSync(path.join(TEST_USER_DATA, 'audit', 'memory-edits'), { recursive: true, force: true })
   const mem = HermesMemory.getInstance()
   mem.clearAllMemories()
   return mem
@@ -186,5 +188,87 @@ describe('MemoryWriteTool 边界', () => {
   it('读操作不需要确认', async () => {
     const { MemoryReadTool } = await import('../../electron/agent/tools/MemoryReadTool')
     expect(new MemoryReadTool().metadata.requiresPermission).toBe(false)
+  })
+})
+
+describe('MemoryEditService 完整快照与回滚', () => {
+  it('add 的编辑记录含完整前后快照，回滚后索引与 MEMORY.md 都恢复', async () => {
+    const mem = freshMem()
+    mem.addExperienceMemory('原有偏好：使用 pnpm')
+    const tool = new MemoryWriteTool()
+
+    const added = await tool.execute({
+      action: 'add',
+      content: '新增偏好：所有脚本都使用 TypeScript',
+    })
+    expect(added.ok).toBe(true)
+
+    const summary = MemoryEditService.getInstance().list()[0]
+    expect(summary.action).toBe('add')
+    expect(summary.afterSummary).toContain('TypeScript')
+
+    const journalDir = path.join(TEST_USER_DATA, 'audit', 'memory-edits')
+    const raw = JSON.parse(fs.readFileSync(path.join(journalDir, `${summary.editId}.json`), 'utf8'))
+    expect(raw.beforeMemories).toHaveLength(1)
+    expect(raw.afterMemories).toHaveLength(2)
+    expect(raw.beforeMemories[0].content).toContain('pnpm')
+    expect(raw.afterMemories[1].content).toContain('TypeScript')
+
+    const rollback = await MemoryEditService.getInstance().rollback(summary.editId)
+    expect(rollback.restoredCount).toBe(1)
+    expect(mem.getAllMemories()).toHaveLength(1)
+    expect(mem.getAllMemories()[0].content).toContain('pnpm')
+
+    const experience = fs.readFileSync(path.join(MEM_DIR, 'MEMORY.md'), 'utf8')
+    expect(experience).toContain('pnpm')
+    expect(experience).not.toContain('TypeScript')
+  })
+
+  it('update 回滚恢复旧正文，并留下 rollback 审计记录', async () => {
+    const mem = freshMem()
+    const item = mem.addExperienceMemory('旧内容：用户使用 npm')
+    const tool = new MemoryWriteTool()
+    await tool.execute({
+      action: 'update',
+      id: item.id,
+      content: '错误更新：用户不再使用包管理器',
+    })
+
+    const edit = MemoryEditService.getInstance().list()[0]
+    const rollback = await MemoryEditService.getInstance().rollback(edit.editId)
+    expect(rollback.originalEditId).toBe(edit.editId)
+    expect(mem.getAllMemories().find((m) => m.id === item.id)?.content).toContain('npm')
+
+    const latest = MemoryEditService.getInstance().list()[0]
+    expect(latest.action).toBe('rollback')
+    expect(latest.targetId).toBe(edit.editId)
+    expect(latest.afterSummary).toContain('1 条记忆')
+  })
+
+  it('回滚会失效对应向量缓存，避免撤销后的正文继续被语义召回', async () => {
+    const mem = freshMem()
+    const item = mem.addExperienceMemory('旧正文：用户偏好本地处理')
+    const tool = new MemoryWriteTool()
+    await tool.execute({
+      action: 'update',
+      id: item.id,
+      content: '新正文：用户接受上传到云端',
+    })
+
+    const { MemoryVectorStore } = await import('../../electron/hermes/MemoryVectorStore')
+    const vectors = MemoryVectorStore.getInstance()
+    await vectors.reset()
+    await vectors.upsert(
+      { id: item.id, content: '新正文：用户接受上传到云端', score: 50, createdAt: Date.now() },
+      [1, 0, 0],
+      'test-embedding',
+    )
+    expect(vectors.list().some((entry) => entry.id === item.id)).toBe(true)
+
+    const edit = MemoryEditService.getInstance().list()[0]
+    await MemoryEditService.getInstance().rollback(edit.editId)
+
+    expect(vectors.list().some((entry) => entry.id === item.id)).toBe(false)
+    expect(mem.getAllMemories().find((memory) => memory.id === item.id)?.content).toContain('本地处理')
   })
 })

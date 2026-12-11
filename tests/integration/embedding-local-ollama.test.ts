@@ -32,6 +32,12 @@ const OLLAMA_BASE = 'http://localhost:11434'
 let localModel = ''
 let ollamaAvailable = false
 
+function skipWithoutOllama(context: { skip: () => void }): boolean {
+  if (ollamaAvailable) return false
+  context.skip()
+  return true
+}
+
 /** 目标记忆与查询:用词刻意不同,只有语义相近才召得回 */
 const TARGET = '用户习惯把桌面上的 PDF 文档统一归档到 D:/Documents/PDF 目录'
 const OTHER = '用户喜欢在早上八点喝一杯手冲咖啡'
@@ -61,8 +67,8 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
     EmbeddingService.getInstance().setConfig({})
   })
 
-  it('本机 ollama 可用且能探测到嵌入模型', () => {
-    if (!ollamaAvailable) {
+  it('本机 ollama 可用且能探测到嵌入模型', (ctx) => {
+    if (skipWithoutOllama(ctx)) {
       console.warn('[M3-A] 本地 ollama 不可用或未装嵌入模型 —— 跳过真向量集成验证')
       return
     }
@@ -70,8 +76,8 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
     console.log(`[M3-A] 使用本地嵌入模型: ${localModel}`)
   })
 
-  it('真向量:相近文本的余弦明显高于无关文本', async () => {
-    if (!ollamaAvailable) return
+  it('真向量:相近文本的余弦明显高于无关文本', async (ctx) => {
+    if (skipWithoutOllama(ctx)) return
     const svc = EmbeddingService.getInstance()
     svc.setConfig({ provider: 'ollama', baseUrl: OLLAMA_BASE, model: localModel })
 
@@ -89,8 +95,8 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
     console.log(`[M3-A] cos(查询,目标)=${simToTarget.toFixed(4)} cos(查询,无关)=${simToOther.toFixed(4)}`)
   }, 60000)
 
-  it('探测自检:真向量后端 meaningful=true', async () => {
-    if (!ollamaAvailable) return
+  it('探测自检:真向量后端 meaningful=true', async (ctx) => {
+    if (skipWithoutOllama(ctx)) return
     const svc = EmbeddingService.getInstance()
     svc.setConfig({ provider: 'ollama', baseUrl: OLLAMA_BASE, model: localModel })
 
@@ -101,8 +107,8 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
     expect(r.semanticCheck?.meaningful).toBe(true)
   }, 60000)
 
-  it('产品行为:改写过的查询能把目标记忆排到第一(真向量)', async () => {
-    if (!ollamaAvailable) return
+  it('产品行为:改写过的查询能把目标记忆排到第一(真向量)', async (ctx) => {
+    if (skipWithoutOllama(ctx)) return
     const svc = EmbeddingService.getInstance()
     svc.setConfig({ provider: 'ollama', baseUrl: OLLAMA_BASE, model: localModel })
 
@@ -129,8 +135,8 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
    * 旧分词器(按空格/标点切)在中文上把整句当词条 → 命中数为 0;
    * 新分词器(CJK bigram)靠共享字对命中 → 命中率显著上升。
    */
-  it('M3-B: CJK bigram 分词让关键词路在改写查询上重新有效', async () => {
-    if (!ollamaAvailable) return
+  it('M3-B: CJK bigram 分词让关键词路在改写查询上重新有效', async (ctx) => {
+    if (skipWithoutOllama(ctx)) return
     const svc = EmbeddingService.getInstance()
     const adapter = HermesAdapter.getInstance() as any
     const kr = KeywordRetriever.getInstance()
@@ -189,8 +195,8 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
   /**
    * 【M3-B】混合(RRF)不能比纯向量更差 —— 融合的底线是「不添乱」。
    */
-  it('M3-B: 混合检索(RRF)不劣于纯向量路', async () => {
-    if (!ollamaAvailable) return
+  it('M3-B: 混合检索(RRF)不劣于纯向量路', async (ctx) => {
+    if (skipWithoutOllama(ctx)) return
     const svc = EmbeddingService.getInstance()
     const adapter = HermesAdapter.getInstance() as any
 
@@ -240,8 +246,8 @@ describe('M3-A 真向量集成（本地 ollama）', () => {
     expect(hybrid).toBeGreaterThanOrEqual(vecOnly)
   }, 180000)
 
-  it('对照 A/B:真向量的改写召回命中率显著高于伪向量', async () => {
-    if (!ollamaAvailable) return
+  it('对照 A/B:真向量的改写召回命中率显著高于伪向量', async (ctx) => {
+    if (skipWithoutOllama(ctx)) return
     const svc = EmbeddingService.getInstance()
 
     // 8 条记忆,只有 1 条与查询相关;查询是目标记忆的【改写】(用词不同)

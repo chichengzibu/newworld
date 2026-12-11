@@ -15,31 +15,52 @@
  *   POSIX(Linux/macOS): **进程组**隔离
  *     `detached: true` 让子进程成为新会话/新进程组的组长,
  *     杀进程组(`kill(-pgid)`) = 整棵树一起死。
- *   Windows: **tree-kill**
- *     Node 没有 Job Object 的原生 API(需原生模块,与本项目"零原生依赖"的
- *     取向冲突),故用系统自带的 `taskkill /T /F` —— /T 就是"连同子进程"。
- *     语义等价于 Job Object 的 `KILL_ON_JOB_CLOSE`(最后一个句柄关闭时全杀)。
+ *   Windows: **AppContainer + Job Object + tree-kill**
+ *     随包提供一个用系统 .NET Framework 编译的轻量启动器。目标进程以
+ *     suspended 状态创建，先加入 Job Object 再恢复执行。高风险命令使用
+ *     AppContainer 工作区 ACL 与默认断网，普通 Job Object 模式继续可用；
+ *     句柄关闭时内核终止整棵进程树，并施加聚合内存与活动进程上限。
+ *     `taskkill /T /F` 保留为中止和兼容兜底。
  *
- * 【为什么不直接上 Job Object】
- * Job Object 能额外限制内存/CPU/进程数,但需要原生模块(N-API):
- *   - electron-builder 打包时原生模块需为 Electron ABI 重编译
- *   - 跨平台构建链(win/mac/linux/ohos)都要各自编译
- * 本项目 package.json **零原生依赖**,故本批先落地「不产生孤儿进程」这一
- * 最高价值的部分,Job Object 的资源限额能力留作接口扩展点(见 ProcessSandbox)。
+ * 【为什么不是 N-API】
+ * 原生模块需要为 Electron ABI 重编译。Windows 分支改用系统自带编译器
+ * 构建独立 helper，因此仍保持 `package.json` 零原生依赖。AppContainer
+ * 提供 Windows 工作区文件边界与默认断网；Job Object 负责进程生命周期和
+ * 资源上限，两者职责不同。
  *
  * 【接口留出的扩展位】
  * `ProcessSandboxOptions.isolation` 显式声明用哪种隔离,
- * 将来加 Job Object / cgroup 分支时不必改调用方。
+ * 调用方可以按风险场景选择 Job Object、进程组或显式降级。
  */
 import { spawn } from 'node:child_process'
+import path from 'node:path'
 import { LogManager } from '../core/LogManager'
 import { ProcessLimiter } from './ProcessLimiter'
 import { IsolationHardening } from './IsolationHardening'
 import { NetworkAttribution } from './NetworkAttribution'
+import { deriveAppContainerName, wrapWithWindowsJobObject } from './WindowsJobObject'
+import { buildWindowsContainerEnvironment } from './ContainerEnvironment'
+import {
+  resolveWindowsAppContainerCommand,
+  type ResolvedWindowsCommand,
+} from './WindowsCommandResolver'
 
 const log = LogManager.getInstance()
 
-export type IsolationMode = 'process-group' | 'tree-kill' | 'none'
+function isCurrentNodeRuntime(command: string): boolean {
+  try {
+    return path.resolve(command).toLowerCase() === path.resolve(process.execPath).toLowerCase()
+  } catch {
+    return false
+  }
+}
+
+export type IsolationMode =
+  | 'windows-appcontainer'
+  | 'windows-job-object'
+  | 'process-group'
+  | 'tree-kill'
+  | 'none'
 
 export interface ProcessSandboxOptions {
   /** 工作目录 */
@@ -66,6 +87,14 @@ export interface ProcessSandboxOptions {
    * 默认 true；测试可关掉（采样要 spawn 系统命令，单测里没必要）。
    */
   enforceLimits?: boolean
+  /** 测试/集成注入 Job Object helper；生产环境从随包资源解析。 */
+  windowsJobRunnerPath?: string
+  /** 测试/集成注入自包含 Git 运行时；生产环境从 extraResources 解析。 */
+  windowsGitRuntimePath?: string
+  /** AppContainer 默认不授予网络能力；只有明确批准的执行才开启。 */
+  appContainerNetwork?: boolean
+  /** 同一产品使用稳定名称，便于复用 profiles 与工作区 ACL。 */
+  appContainerName?: string
 }
 
 export interface ProcessSandboxResult {
@@ -87,7 +116,7 @@ export interface ProcessSandboxResult {
 
 /** 按平台选默认隔离方式 */
 export function defaultIsolation(): IsolationMode {
-  return process.platform === 'win32' ? 'tree-kill' : 'process-group'
+  return process.platform === 'win32' ? 'windows-job-object' : 'process-group'
 }
 
 /**
@@ -136,10 +165,11 @@ export async function runInSandbox(
   args: string[],
   opts: ProcessSandboxOptions = {},
 ): Promise<ProcessSandboxResult> {
-  const isolation = opts.isolation ?? defaultIsolation()
+  const requestedIsolation = opts.isolation ?? defaultIsolation()
   const timeoutMs = opts.timeoutMs ?? 30_000
   const maxBuffer = opts.maxBuffer ?? 1024 * 1024
   const startedAt = Date.now()
+  const usesWindowsContainer = requestedIsolation === 'windows-appcontainer'
 
   /**
    * 【OS 级资源约束（POSIX）】
@@ -147,10 +177,79 @@ export async function runInSandbox(
    *   ulimit -f 限制单文件大小、-u 限制进程数、-t 限制 CPU 时间。
    * 效果是即使命令内部疯狂 fork 或写超大文件，内核会先拦住。
    *
-   * Windows 上 withUlimit 原样返回（那层靠 tree-kill + ACL），
+   * Windows 上 withUlimit 原样返回（那层靠 Job Object + ACL），
    * 所以这里不需要平台分支 —— 细节收在 IsolationHardening 里。
    */
-  const wrapped = IsolationHardening.getInstance().withUlimit(command, args)
+  const ulimited = IsolationHardening.getInstance().withUlimit(command, args)
+  const resolved: ResolvedWindowsCommand = process.platform === 'win32'
+    ? resolveWindowsAppContainerCommand(
+        ulimited.command,
+        ulimited.args,
+        usesWindowsContainer
+          ? {
+              envPath: opts.env?.PATH ?? process.env.PATH ?? '',
+              gitRuntimePath: opts.windowsGitRuntimePath,
+              appContainer: true,
+            }
+          : { envPath: opts.env?.PATH ?? process.env.PATH ?? '', appContainer: false },
+      )
+    : ulimited
+  if (resolved.unavailableReason) {
+    return {
+      ok: false,
+      stdout: '',
+      stderr: `[隔离不可用，已拒绝执行] ${resolved.unavailableReason}`,
+      exitCode: null,
+      killed: false,
+      durationMs: Date.now() - startedAt,
+      isolation: 'none',
+    }
+  }
+  const limiter = ProcessLimiter.getInstance()
+  if (usesWindowsContainer && !opts.cwd) {
+    return {
+      ok: false,
+      stdout: '',
+      stderr: '[隔离不可用，已拒绝执行] AppContainer requires an explicit workspace cwd',
+      exitCode: null,
+      killed: false,
+      durationMs: Date.now() - startedAt,
+      isolation: 'none',
+    }
+  }
+  const jobWrapped = requestedIsolation === 'windows-job-object' || usesWindowsContainer
+    ? wrapWithWindowsJobObject(resolved.command, resolved.args, {
+        maxMemoryMB: limiter.getLimits().maxMemoryMB,
+        maxProcesses: limiter.getLimits().maxChildProcesses,
+      }, opts.windowsJobRunnerPath, usesWindowsContainer
+        ? {
+            workspace: opts.cwd as string,
+            networkAccess: opts.appContainerNetwork === true,
+            name: opts.appContainerName ?? deriveAppContainerName('CLI', opts.cwd as string),
+            allowAllAppPackages: isCurrentNodeRuntime(resolved.command),
+            skipExecutableAncestorGrants: isCurrentNodeRuntime(resolved.command),
+            readOnlyGrantPaths: resolved.readOnlyGrantPaths,
+          }
+        : undefined)
+    : null
+  if (
+    (requestedIsolation === 'windows-job-object' || usesWindowsContainer) &&
+    !jobWrapped?.applied
+  ) {
+    const reason = jobWrapped?.fallbackReason || 'Windows Job Object helper unavailable'
+    log.error(`[ProcessSandbox] 拒绝执行：${reason}`)
+    return {
+      ok: false,
+      stdout: '',
+      stderr: `[隔离不可用，已拒绝执行] ${reason}`,
+      exitCode: null,
+      killed: false,
+      durationMs: Date.now() - startedAt,
+      isolation: 'none',
+    }
+  }
+  const wrapped = jobWrapped?.applied ? jobWrapped : resolved
+  const isolation: IsolationMode = requestedIsolation
 
   return await new Promise<ProcessSandboxResult>((resolve) => {
     let stdout = ''
@@ -162,12 +261,15 @@ export async function runInSandbox(
     /** 超限被杀时的具体原因（内存/进程数），随结果返回 */
     let limitDetail: string | undefined
 
-    // 用 wrapped 里的命令/参数（POSIX 上多一层 ulimit 包装，Windows 原样）
-    const baseEnv = opts.env ?? {
-      PATH: process.env.PATH ?? '',
-      SYSTEMROOT: process.env.SYSTEMROOT ?? '',
-      USERPROFILE: process.env.USERPROFILE ?? '',
-    }
+    // 用 wrapped 里的命令/参数（POSIX 上多一层 ulimit，Windows 上多一层 Job Object）
+    const baseEnv = usesWindowsContainer && opts.cwd
+      ? buildWindowsContainerEnvironment(opts.cwd, opts.env ?? {})
+      : opts.env ?? {
+          PATH: process.env.PATH ?? '',
+          SYSTEMROOT: process.env.SYSTEMROOT ?? '',
+          USERPROFILE: process.env.USERPROFILE ?? '',
+        }
+    const commandEnv = 'env' in resolved ? resolved.env : undefined
     /**
      * 网络归因：把子进程的 HTTP(S)_PROXY 指向本地代理，让它发出的请求可被记录。
      *
@@ -184,12 +286,14 @@ export async function runInSandbox(
     const child = spawn(wrapped.command, wrapped.args, {
       cwd: opts.cwd,
       // POSIX: 让子进程成为新进程组组长(否则 kill(-pid) 杀不到树)
-      // Windows: 需要新控制台才能用 taskkill /T?—— 不需要,taskkill 按父子关系走
+      // Windows: Job Object helper 是直接子进程，taskkill /T 仍可用作中止兜底
       detached: isolation === 'process-group',
       windowsHide: true,
-      env: attributionEnv
-        ? { ...baseEnv, ...attributionEnv }
-        : baseEnv,
+      env: {
+        ...baseEnv,
+        ...(commandEnv ?? {}),
+        ...attributionEnv,
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
@@ -266,15 +370,14 @@ export async function runInSandbox(
      * 每 sampleIntervalMs 采一次进程树的内存与进程数。
      * 超限 → 杀整棵树，并把具体原因带回给调用方。
      *
-     * 为什么是轮询而不是 OS 限额：Job Object / cgroup 都要 native 依赖或 root，
-     * 桌面应用不现实。轮询精度差一些（最坏晚一个采样周期才发现），
-     * 但足以挡住"跑着跑着把内存吃满"和"fork 出一堆进程"这两类实际事故。
+     * Windows 已有 Job Object 硬上限；轮询仍保留，用于在接近/达到上限时
+     * 给出可读原因并主动终止，而不是只让目标进程收到分配失败错误。
+     * POSIX 侧继续作为进程组与 ulimit 之上的可观测护栏。
      *
      * 采样失败一律放行 —— 限额是护栏，不是安全边界。
      */
     let limitTimer: NodeJS.Timeout | undefined
     if (opts.enforceLimits !== false && child.pid) {
-      const limiter = ProcessLimiter.getInstance()
       const interval = limiter.getLimits().sampleIntervalMs
       limitTimer = setInterval(() => {
         if (settled) return

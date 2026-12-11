@@ -46,26 +46,32 @@
     </div>
 
     <el-scrollbar class="conversations-list">
-      <!-- 搜索结果 -->
-      <template v-if="searchKeyword && chatStore.searchResults.length > 0">
-        <div class="conversation-group">
+      <!-- 搜索结果：命中列表 / 搜索中 / 未找到 三态 -->
+      <template v-if="searchKeyword">
+        <div v-if="chatStore.searchHits.length > 0" class="conversation-group">
           <div class="group-label">搜索结果</div>
           <div
-            v-for="conv in chatStore.searchResults"
-            :key="conv.id"
-            class="conversation-item"
-            :class="{ active: conv.id === chatStore.currentConversationId }"
-            @click="emit('select', conv.id)"
+            v-for="hit in chatStore.searchHits"
+            :key="hit.conversationId"
+            class="conversation-item search-hit"
+            :class="{ active: hit.conversationId === chatStore.currentConversationId }"
+            @click="emit('select', hit.conversationId)"
           >
             <el-checkbox
-              :model-value="chatStore.selectedConversations.includes(conv.id)"
+              :model-value="chatStore.selectedConversations.includes(hit.conversationId)"
               @click.stop
-              @change="chatStore.toggleConversationSelection(conv.id)"
+              @change="chatStore.toggleConversationSelection(hit.conversationId)"
             />
             <el-icon class="conversation-icon" :size="14"><Search /></el-icon>
-            <span class="conversation-title">{{ conv.title }}</span>
+            <div class="search-hit-body">
+              <span class="conversation-title">{{ hit.title }}</span>
+              <span v-if="hit.snippet" class="search-hit-snippet">{{ hit.snippet }}</span>
+            </div>
+            <span class="search-hit-time">{{ formatHitTime(hit.timestamp) }}</span>
           </div>
         </div>
+        <div v-else-if="chatStore.searching" class="search-empty-hint">搜索中…</div>
+        <div v-else class="search-empty-hint">未找到相关会话</div>
       </template>
 
       <!-- 置顶会话 -->
@@ -189,9 +195,19 @@ function handleSearch(): void {
   chatStore.setSearchKeyword(searchKeyword.value);
 }
 
+function formatHitTime(timestamp: number): string {
+  if (!timestamp) return '';
+  const date = new Date(timestamp);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  }
+  return date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+}
+
 // 显示的最近会话: 排除置顶 + 归档 (置顶和归档各自独立分组)
 const displayedConversations = computed(() => {
-  if (searchKeyword.value && chatStore.searchResults.length > 0) return [];
+  if (searchKeyword.value) return [];
   return chatStore.conversations.filter(c => !c.pinned && c.status !== 'archived');
 });
 </script>
@@ -324,6 +340,44 @@ const displayedConversations = computed(() => {
   }
 
   &:hover .more-icon { opacity: 1; }
+}
+
+.search-hit {
+  align-items: flex-start;
+
+  .search-hit-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .conversation-title {
+    flex: none;
+  }
+
+  .search-hit-snippet {
+    font-size: var(--font-size-caption-2);
+    color: var(--fg-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .search-hit-time {
+    flex-shrink: 0;
+    margin-left: var(--space-2);
+    font-size: var(--font-size-caption-2);
+    color: var(--fg-tertiary);
+  }
+}
+
+.search-empty-hint {
+  padding: var(--space-3);
+  text-align: center;
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-tertiary);
 }
 
 /* 【P0 迭代】空态也是设计: 收紧留白 + 主标题/引导文案两级层次 */

@@ -2,11 +2,13 @@
  * IPC 域：文件对话框 + 本地备份
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()（3424 行 /
- * 216 个 handler）。这里承载 dialog:* 与 backup:* 共 8 个 channel。
+ * 216 个 handler）。这里承载 dialog:* 与 backup:* 共 10 个 channel(dialog 3 + backup 7)。
  *
  * 【为什么这两块放一起】它们都围绕「用户选文件 / 落本地备份」，
  * 备份导出路径常直接来自 dialog 选择结果，放同一域便于口径一致
  * （都走 getHost().getPath('userData')）。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 dialogChannels/backupChannels(inc-129),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain, dialog, shell, BrowserWindow } from 'electron'
@@ -14,12 +16,13 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { getHost } from '../platform/runtime'
 import { BackupManager } from '../core/BackupManager'
+import { dialogChannels, backupChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerDialogAndBackupIpc(ctx: IpcContext): void {
     // ========== 文件选择器 ==========
-    
-    ipcMain.handle('dialog:openFile', async (_, options: any) => {
+
+    ipcMain.handle(dialogChannels.openFile, async (_, options: any) => {
       try {
         const result = await dialog.showOpenDialog(options);
         return result;
@@ -33,7 +36,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
      * 【v4.6】选择工作目录 —— 单目录、必须存在（参考 Codex/WorkBuddy 的选文件夹）。
      * 返回绝对路径；用户取消时 canceled=true。
      */
-    ipcMain.handle('dialog:selectDirectory', async (_, options?: { title?: string; defaultPath?: string }) => {
+    ipcMain.handle(dialogChannels.selectDirectory, async (_, options?: { title?: string; defaultPath?: string }) => {
       try {
         const result = await dialog.showOpenDialog({
           title: options?.title || '选择工作目录',
@@ -50,7 +53,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('dialog:saveFile', async (_, options: any) => {
+    ipcMain.handle(dialogChannels.saveFile, async (_, options: any) => {
       try {
         const result = await dialog.showSaveDialog({
           title: options?.title || '保存文件',
@@ -66,7 +69,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
     });
 
     // ========== 本地备份：配置/技能导出导入（无服务器） ==========
-    ipcMain.handle('backup:create', async (_, options?: { includeApiKeys?: boolean }) => {
+    ipcMain.handle(backupChannels.create, async (_, options?: { includeApiKeys?: boolean }) => {
       try {
         return { success: true, data: await BackupManager.getInstance().create(options ?? {}) };
       } catch (error) {
@@ -75,7 +78,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('backup:list', async () => {
+    ipcMain.handle(backupChannels.list, async () => {
       try {
         return { success: true, data: await BackupManager.getInstance().list() };
       } catch (error) {
@@ -84,7 +87,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('backup:restore', async (_, filePath: string) => {
+    ipcMain.handle(backupChannels.restore, async (_, filePath: string) => {
       try {
         const result = await BackupManager.getInstance().restore(filePath);
         // 通知渲染层配置已变；监听方可自行刷新 store
@@ -98,7 +101,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('backup:exportToFile', async (_, filePath: string, options?: { includeApiKeys?: boolean }) => {
+    ipcMain.handle(backupChannels.exportToFile, async (_, filePath: string, options?: { includeApiKeys?: boolean }) => {
       try {
         return { success: true, data: await BackupManager.getInstance().exportToFile(filePath, options ?? {}) };
       } catch (error) {
@@ -107,7 +110,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('backup:exportSkills', async (_, filePath: string) => {
+    ipcMain.handle(backupChannels.exportSkills, async (_, filePath: string) => {
       try {
         return { success: true, data: await BackupManager.getInstance().exportSkills(filePath) };
       } catch (error) {
@@ -117,7 +120,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
     });
 
     // 把已有的一份备份复制到用户指定位置（不是重新生成，内容必须与列表里那份一致）
-    ipcMain.handle('backup:copy', async (_, sourcePath: string, targetPath: string) => {
+    ipcMain.handle(backupChannels.copy, async (_, sourcePath: string, targetPath: string) => {
       try {
         const backupDir = path.join(getHost().getPath('userData'), 'backups');
         const root = fs.realpathSync(backupDir);
@@ -135,7 +138,7 @@ export function registerDialogAndBackupIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('backup:openFolder', async () => {
+    ipcMain.handle(backupChannels.openFolder, async () => {
       try {
         const dir = path.join(getHost().getPath('userData'), 'backups');
         fs.mkdirSync(dir, { recursive: true });

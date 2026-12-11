@@ -75,8 +75,8 @@ describe('P5-UX: New World + Ollama 真链路 e2e', () => {
     const r = await fetch(`${OLLAMA_HOST}/api/version`)
     expect(r.ok).toBe(true)
     const store = LlmConfigStore.getInstance()
-    store.set('openai', {
-      apiKey: 'ollam...ed',
+    store.set('openai-compatible', {
+      apiKey: '',
       apiBaseUrl: OLLAMA_BASE,
       defaultModel: MODEL,
       enabled: true,
@@ -192,45 +192,29 @@ describe('P5-UX: New World + Ollama 真链路 e2e', () => {
     console.log(`  S5 error: ${(r.error || '').slice(0, 150)}`)
   }, 30000)
 
-  it('S6: 流式响应(直接走 Ollama API,带 reasoning 兼容)', async (ctx) => {
+  it('S6: 无密钥本地流式响应(经 LlmClient,带 reasoning 兼容)', async (ctx) => {
     maybeSkipModel(ctx)
     const start = Date.now()
     let firstChunkAt: number | null = null
     let chunks = 0
     let content = ''
     let reasoning = ''
-    const res = await fetch(`${OLLAMA_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    let streamError: string | undefined
+    const client = LlmClient.getInstance()
+    for await (const chunk of client.streamChat({
         model: MODEL,
         messages: [{ role: 'user', content: '写一首 4 句关于秋天的小诗' }],
-        stream: true,
         max_tokens: 500,
-      }),
-    })
-    expect(res.ok).toBe(true)
-    const reader = res.body!.getReader()
-    const decoder = new TextDecoder()
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
+    })) {
       if (firstChunkAt === null) firstChunkAt = Date.now() - start
       chunks++
-      const text = decoder.decode(value, { stream: true })
-      for (const line of text.split('\n').filter(Boolean)) {
-        if (line.startsWith('data: ')) {
-          const payload = line.slice(6)
-          if (payload === '[DONE]') continue
-          try {
-            const j = JSON.parse(payload)
-            const d = j.choices?.[0]?.delta
-            if (d?.content) content += d.content
-            if (d?.reasoning) reasoning += d.reasoning
-          } catch {}
-        }
+      if (chunk.type === 'error') streamError = chunk.error
+      if (chunk.accumulated) {
+        content = chunk.accumulated.content
+        reasoning = chunk.accumulated.reasoning
       }
     }
+    expect(streamError).toBeUndefined()
     const total = content.length + reasoning.length
     console.log(`  S6: TTFB ${firstChunkAt}ms, total ${Date.now() - start}ms, ${chunks} chunks`)
     console.log(`  S6 content: ${content.length} chars, reasoning: ${reasoning.length} chars`)

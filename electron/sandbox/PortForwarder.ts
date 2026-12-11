@@ -1,18 +1,13 @@
 /**
- * New World - PortForwarder (W11.2)
+ * New World - PortForwarder
  *
- * 把容器内端口映射到 host 端口 + URL,
- * 供 renderer iframe 预览。
- *
- * W11 阶段:
- * - host 端口从 4000 开始递增分配
- * - 真转发逻辑 stub(由 SandboxProxy 兜底)
+ * 真实运行时就绪后，这里负责把容器端口映射为 renderer 可访问的 origin。
+ * 当前 WebContainer 和 Docker 都没有接通；在拿到可验证的内部服务地址前，
+ * 不分配 host 端口，也不返回一个没有监听者的 localhost URL。
  */
 
 import { LogManager } from '../core/LogManager'
-import { EventBus } from '../runtime/bridge/EventBus'
-import { SandboxProxy } from './proxy'
-import { randomUUID } from 'node:crypto'
+import { SandboxProxy, type ProxyRequest, type ProxyResponse } from './proxy'
 
 export interface ForwardEntry {
   id: string
@@ -37,13 +32,8 @@ export interface ForwardResult {
 export class PortForwarder {
   private static instance: PortForwarder
   private log = LogManager.getInstance()
-  private bus = EventBus.getInstance()
   private proxy = SandboxProxy.getInstance()
   private entries: Map<string, ForwardEntry> = new Map()
-  /** host 端口计数器 */
-  private nextHostPort = 4000
-  /** 已用 host 端口(避免重复) */
-  private usedHostPorts: Set<number> = new Set()
 
   private constructor() {}
 
@@ -53,22 +43,14 @@ export class PortForwarder {
   }
 
   forwardPort(containerPort: number, workspaceId?: string): ForwardResult {
-    const hostPort = this.allocateHostPort(containerPort)
-    if (!hostPort) return { ok: false, error: `no free host port for container port ${containerPort}` }
-    const id = randomUUID().slice(0, 8)
-    const entry: ForwardEntry = {
-      id,
-      containerPort,
-      hostPort,
-      url: `http://localhost:${hostPort}`,
-      workspaceId,
-      createdAt: Date.now(),
+    this.log.warn(
+      `PortForwarder.forwardPort: runtime unavailable for container port ${containerPort}`,
+      workspaceId ? { workspaceId } : undefined,
+    )
+    return {
+      ok: false,
+      error: '容器运行时和真实端口监听尚未接通，未创建预览 URL。',
     }
-    this.entries.set(id, entry)
-    this.usedHostPorts.add(hostPort)
-    this.log.info(`PortForwarder.forwardPort: ${containerPort} → ${hostPort} (${entry.url})`)
-    void this.bus.publish('port:forwarded', { id, containerPort, hostPort, url: entry.url })
-    return { ok: true, entry }
   }
 
   listForwarded(): ForwardEntry[] {
@@ -82,9 +64,7 @@ export class PortForwarder {
   closeForward(id: string): boolean {
     const e = this.entries.get(id)
     if (!e) return false
-    this.usedHostPorts.delete(e.hostPort)
     this.entries.delete(id)
-    void this.bus.publish('port:closed', { id, hostPort: e.hostPort })
     return true
   }
 
@@ -99,21 +79,17 @@ export class PortForwarder {
     return count
   }
 
-  async proxyRequest(id: string, req: { method: string; url: string; headers: Record<string, string>; body?: string }): Promise<{ statusCode: number; body: string; headers: Record<string, string> }> {
+  async proxyRequest(id: string, req: ProxyRequest): Promise<ProxyResponse> {
     const e = this.entries.get(id)
-    if (!e) return { statusCode: 404, body: 'forward not found', headers: {} }
-    return this.proxy.forward(req, `http://localhost:${e.containerPort}`)
-  }
-
-  private allocateHostPort(_containerPort: number): number | null {
-    let attempt = this.nextHostPort
-    for (let i = 0; i < 1000; i++) {
-      if (!this.usedHostPorts.has(attempt)) {
-        this.nextHostPort = attempt + 1
-        return attempt
+    if (!e) {
+      return {
+        statusCode: 503,
+        body: 'port forwarding is unavailable',
+        headers: { 'content-type': 'text/plain; charset=utf-8' },
+        durationMs: 0,
+        stub: true,
       }
-      attempt += 1
     }
-    return null
+    return this.proxy.forward(req, `http://localhost:${e.containerPort}`)
   }
 }

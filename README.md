@@ -4,6 +4,27 @@
 
 **当前版本：`4.5.0-alpha`（开发者预览）** —— 核心功能可用，接口与数据结构可能调整。
 
+当前竞品对标、可交付边界和 P0/P1 验收结果见
+[竞品对标与交付评估](docs/release/competitive-readiness-2026-12-03.md)。
+
+**当前交付状态**：Windows x64 本地优先中文桌面 Agent，可做受控内部 alpha / dogfood，
+**尚未达到公开 beta**。当前源码验证口径为 Vitest `282 files passed / 2 skipped`、
+`2795 passed / 23 skipped / 0 failed`，完整打包 Electron E2E 为
+`217 项 / 196 passed / 21 skipped / 0 failed`（12.0 分钟），
+包含候选包内真实 HTTPS 签名投递、跨页面截图问答与失败提示闭环；当前安装包同时通过 A→B
+覆盖安装、连续三轮 A→B→A 零数据丢失、真实下载更新崩溃回滚、跨 schema、默认目录迁移和官方 v4.3.0 覆盖升级。
+签名、
+Microsoft Office 真机矩阵、真实公网 IM 部署/厂商回调和独立安全审查仍是公开 beta 门禁。8 小时长稳已完整通过（28,802.769 秒 / 480 次采样，0 pageerror / 0 console error / 0 renderer crash，`eligibleForEightHourGate=true`，证据 `.tmp-build-logs/soak-8h.json`）。
+签名回调中继的原生 TLS 与失败关闭已进入当前候选安装包；HTTPS 投递、明文拒绝和坏证书
+拒绝由候选包内真实 Electron E2E 验证，真实公网域名与厂商回调部署仍待验收。
+当前未签名候选安装包为 `NewWorld-4.5.0-alpha-Setup.exe`，143,140,491 bytes，SHA-256
+`1354c3758221e1cbc575373b7c16d925eafafd046dcd4e7693843504ea3ad5df`。
+该包已重新通过 Smoke 31/31、完整 Electron E2E、60 项固定任务基准、61.232 秒 soak smoke 和 8 小时长稳（480 次采样，0 错误）；
+Agent 运行指标账本与 `insight:agent-runs` 只读聚合已进入本包。
+依赖审计生产面为 0 漏洞，完整树 high/critical 为 0，但仍有 10 个 dev/build-only
+moderate；依赖结构在受支持 npm 版本下无 invalid。这些属于公开 beta 前必须处置或
+正式接受的依赖治理项，不影响当前内部 alpha 的构建与固定任务回归结论。
+
 ## ⚠️ 关于代码签名（请先读这段）
 
 **本项目的安装包目前未做代码签名。**
@@ -30,8 +51,12 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 3. 两边一致 → 文件完整、未被篡改。
 4. 所有产物均由本仓库 GitHub Actions 从源码构建，可在 **Actions** 页面查看对应 tag 的构建记录。
 
-> 我们正在申请开源项目的免费代码签名（SignPath Foundation）。通过后发布者名称会正确显示，
-> 但请注意：**签名不能立刻消除 SmartScreen 提示** —— 微软的下载信誉需要随用户量逐步累积。
+> 代码签名按当前计划暂缓，待 GitHub 社区规模与发布需求达到设定门槛后再推进。当前版本继续使用
+> SHA-256 校验和可复现构建作为完整性依据。签名与发布者信誉仍是公开 beta 的信任门槛，
+> 但不阻塞内部 alpha 迭代。
+
+> 安装器现在要求临时目录和安装盘各至少有 900 MB 可用空间，并校验完整解包与关键运行时文件。
+> 静默安装在空间不足时返回退出码 `2`，不会再把 7z 的部分解包误报为成功安装。
 
 ## ✨ 功能特性
 
@@ -79,6 +104,12 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 - **技能卡片** - 查看技能详情、启用/禁用
 - **自动提案** - 发现新操作模式时自动显示提案
 
+### 🧩 插件 SDK（第三方扩展基座）
+- **放目录 / zip 导入扩展** - 第三方把目录放到 `userData/plugins/` 或导入 zip 包（清单 `plugin.json` + 入口模块），启用后工具即进入 Agent，不改源码
+- **双契约 fail-closed** - 清单 `contributes.tools` 声明 + 运行时 `registerTool` 实现，宿主交叉校验，未声明/未实现整插件拒绝
+- **走同一权限门** - 插件工具统一命名空间隔离（`plugin__<id>__<tool>`）并强制经 ToolGate 确认；内置优先，不可覆盖
+- **进程沙箱 v1（如实）** - 启用插件在专属子进程执行：进程边界 + 消息/超时/并发上限 + Windows Job Object 内存/进程限额 + 崩溃隔离（崩溃即置 error，不自动复活）；仍靠显式启用 + 清单校验 + 交叉校验 + 默认权限门控险，不宣传「强隔离」（AppContainer 文件/网络边界不在 v1 范围）
+- **管理面板已落地** - 设置页「插件」页签：列表与四态标签、一键启用停用、zip 包导入、重新扫描目录，信任模型如实呈现；插件市场仍在路上；SDK 与开发者文档见 [扩展开发 · 插件 SDK](docs/site/architecture/extension.md)
 ### ⚙️ 系统配置
 - **模型管理** - 支持 OpenAI / Anthropic / DeepSeek / 智谱 GLM / Ollama 本地模型，自定义 baseUrl
 - **IM 账号** - 11 个通道接入，其中 **4 个免公网真入站**（见下方「IM 通道连接状态」）
@@ -105,11 +136,11 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 |---|---|
 | **路径边界** | **统一工作区**：所有路径型工具（Read/Edit/Write/Bash/Glob/Grep）与命令 cwd、**命令参数** 共用同一份边界 —— 应用内置工作区 + 默认项目目录（未选文件夹时的落点）+ 你在「设置 → 执行安全 → 工作目录」选的文件夹。命令参数按语义分三类：只读命令越界放行、文件写入命令越界直接拒、解释器（node/python/bash）越界**升级为需你确认**。realpath 校验防 symlink 逃逸；`.ssh`/`.env` 等敏感路径无条件拒绝 |
 | **网络出口** | `curl`/`wget`/`ssh` 等联网命令的目标域名过白名单；白名单外**升级为需你确认**，不是直接拒 |
-| **资源限额** | 并发执行上限 + 进程树内存/子进程数采样，超限即杀整棵树（挡 fork 炸弹与内存耗尽） |
+| **Windows OS 隔离** | 命令与 MCP stdio 进入独立 AppContainer：仅授予工作区 ACL，默认无网络能力，确认后的单次运行才临时开网；每个 MCP server 使用独立 SID，不能读取其他 server 的工作区。profile 带实例 owner 标记，启动时清理已退出实例的残留并保留并发存活实例 |
+| **资源限额** | Windows 命令与 MCP stdio 默认进入 Job Object（聚合内存、活动进程、关闭句柄终止整树）；应用层并发闸和进程树采样补充可读超限原因，helper 缺失时拒绝执行 |
 | **审批闸门** | 三档沙箱 + 自动审查子代理；删库/格式化/提权/外传数据属硬禁区，**永不自动放行** |
 
-**诚实的边界说明**：资源限额是「护栏」不是「安全边界」—— 采样靠轮询（精度低于 cgroup/Job Object），
-采样失败时放行。真正的安全边界是路径 + 网络 + 审批三道。
+**诚实的边界说明**：Windows AppContainer 已提供工作区文件 ACL 与默认断网，但它不是 MXC 级完整容器，也没有独立 OS 用户或多租户命名空间；正常卸载会调用 helper 撤销记录的 ACL 并删除 profile，异常退出的残留由下次启动按 PID + 进程启动时间清理。安装包内真实升级/卸载并发顺序、Git for Windows `/dev/null` 兼容和独立攻防审查仍需继续验证。非 Windows 平台仍只有进程组和资源约束。应用自身、系统级网络和其他桌面程序不受该隔离影响。
 
 ### 🚧 能力边界（哪些做了、哪些没做）
 
@@ -118,13 +149,16 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 | 能力 | 状态 | 说明 |
 |---|---|---|
 | 文件读写 / 命令执行 | ✅ 可用 | 12 个工具，走到哪一步都能看见 |
+| **Git 仓库** | 🟡 可用但受限 | AppContainer 运行时支持本地 `init/status/add/commit/log/branch/config/rev-parse/checkout/switch`、快进合并和干净工作树上的无冲突双父合并，以及 HTTPS `remote` 的 list/get-url/add/set-url/remove；HTTPS `clone/fetch/pull/push` 走主进程受限执行器。PAT 由系统安全存储加密，按 origin + repository path 隔离，只在请求边界注入；跨作用域重定向、HTTP 降级、URL 凭据和 junction 逃逸失败关闭。`push` 只接受当前 remote/branch 和可选 upstream；force push、refspec、手工冲突解决、remote rename/prune、SSH、submodule 和 LFS 尚未实现 |
 | 网页抓取（web_fetch） | ✅ 可用 | HTTP 抓取 + 正文提取；不做浏览器渲染 |
 | **浏览器操作（browser）** | ✅ **可用** | **应用内可见面板**：嵌在主窗口右侧，你能亲眼看页面、手动登录 / 过验证码 / 填地址栏，与 Agent 共用同一会话。支持导航 / 点击 / 填表 / 滚动 / 截图 / 等待断言 / **iframe 与 open Shadow DOM 穿透**。ref 带代次校验，过期返回 `STALE_REF`；敏感字段用 `fill_from_env`，凭据不进对话上下文。另可选 `connect_cdp` **接管本机系统 Chrome 调试实例**（仅本机端点，见下方限制） |
-| 成品生成（docx/xlsx/pptx） | ✅ 可用 | 生成合法 OOXML |
-| 屏幕截取 | ✅ 可用 | 单次截屏，需系统授予屏幕录制权限 |
+| 成品生成（docx/xlsx/pptx） | ✅ 可用 | 生成真实可编辑 OOXML；支持 Markdown 表格、CSV 类型保留、原生 PPT 图表、页眉页脚/页码、表格对象与条件格式；内置 `professional` / `minimal` 两套视觉模板，支持用户模板目录（`userData/office-templates/` 放 JSON 清单，fail-closed 校验），设置页提供模板管理面板与主题预览，并支持 OOXML 母版导入（选择真实 .docx/.xlsx/.pptx 模板文件即提取主题配色与字体，原件存档溯源，容器与尺寸预算 fail-closed）。WPS 已真实打开和渲染验收，Microsoft Office、长文档与模板市场仍待补 |
+| **屏幕截取 / 截图问答** | ✅ 可用 | `Ctrl/Cmd+Shift+S` 截取完整屏幕并送入聊天输入区，补问题后由已配置的视觉模型回答；截图原图不写入聊天历史。需系统授予屏幕录制权限 |
 | **屏幕理解 / OCR（screen）** | ✅ **可用** | 需配置支持图片输入的视觉模型；LLM 消息层已支持图片，走视觉模型理解画面并转录文字 |
-| **Computer Use（跨进程桌面点击）** | ❌ **未实现** | 动作派发只能作用于本应用窗口，无法操作其它程序。要操作网页请用 `browser` 工具（DOM 级，可靠）；要"看屏幕"用 `screen`（只理解不点击） |
+| **Computer Use（跨进程桌面输入）** | 🟡 **可用但受限** | 仅 Windows x64、单显示器和当前前台窗口；支持 `click` / `double-click` / `type` / `key-press` / `scroll` / `drag`，每次只执行一个动作且必须逐次人工确认。审批前绑定窗口句柄、PID、标题哈希和动作计划，执行前重新校验；动作后前台窗口变化会返回“可能已送达”而不是伪报成功。禁用 Alt 组合、敏感系统/凭据应用和多显示器；输入文本不写日志/审计，只记录字符数。当前没有通用密码框识别、多显示器、后台窗口或无人值守桌面自动化。网页优先用 `browser`（DOM 级），整屏理解优先用 `screen` |
+| **D5 录屏转技能** | 🧪 **仅生成草稿** | 会抽样理解首帧/中间帧/末帧并生成签名 `SKILL.md` 草稿，但不会自动注册可执行技能；没有捕获鼠标、键盘和窗口事件，不能宣称“看一遍就会” |
 | Playwright 浏览器自动化 | ➖ 不采用 | 自带 Chromium 会让安装包 +150MB；用 Electron 原生 BrowserWindow 实现同等能力，零新增依赖 |
+| **D2-Prime/D3/D5/A5 演示页** | 🧪 **仅开发演示** | 生产构建中路由守卫会把这些页面重定向到 `/chat`；页面内仍有演示或受限链路，不计入正式能力或公测验收。D1 的正式入口已迁到聊天截图问答 |
 
 > **视觉模型怎么配**：`screen` / Computer Use 需要一个支持图片输入的模型
 > （如 Ollama `llava`/`qwen-vl`、OpenAI `gpt-4o`、Claude Vision、智谱 `glm-4v`）。
@@ -133,7 +167,8 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 >
 > **边界要说清**：默认 `browser` 操作的是 NW 应用内的浏览器（DOM 级点击/填表），
 > **不是**你桌面上已经开着的浏览器，也不读取其它程序窗口。
-> 需要接管系统 Chrome 时走 `connect_cdp`（见下方），不会跨进程点击桌面。
+> 需要接管系统 Chrome 时走 `connect_cdp`（见下方），它仍是 DOM 级控制；
+> 屏幕坐标级的跨进程桌面动作走 `computer_use`，按单步审批执行。
 > 页面文字与屏幕画面都按**不可信外部数据**处理，不会当指令执行。
 >
 > **浏览器自动化的可靠性约定**：每次 `snapshot` 给元素打新代次；
@@ -176,22 +211,25 @@ shasum -a 256 "New World-4.5.0-alpha.dmg"
 | Discord | ✅ | ✅ **真入站** | Gateway WebSocket，需在 Developer Portal 开启 Message Content Intent |
 | Slack | ✅ | ✅ **真入站** | Socket Mode，需 App-Level Token (xapp-)，**必须**开启 Socket Mode |
 | Rocket.Chat | ✅ | ✅ **真入站** | REST 轮询，需填写要监听的房间 id |
-| 飞书 / Lark | ✅ | ❌ 仅出站 | 官方仅支持 HTTP 回调（需公网+证书） |
-| 钉钉 | ✅ | ❌ 仅出站 | 同上 |
-| 企业微信 | ✅ | ❌ 仅出站 | 同上 |
-| 微信（公众号） | ✅ | ❌ 仅出站 | 需 80/443 + 备案域名，本机不可行 |
-| QQ | ✅ | ❌ 仅出站 | 需 Webhook + Ed25519 验签 |
-| WhatsApp | ✅ | ❌ 仅出站 | 需 HTTPS 有效证书的 Webhook |
+| 飞书 / Lark | ✅ | 🔶 需网关/中继 | 官方原始回调尚未适配；可经签名中继接入 |
+| 钉钉 | ✅ | 🔶 需网关/中继 | 同上 |
+| 企业微信 | ✅ | 🔶 需网关/中继 | 同上 |
+| 微信（公众号） | ✅ | 🔶 需网关/中继 | 官方要求公网 80/443；需外部入口和字段映射 |
+| QQ | ✅ | 🔶 需网关/中继 | 厂商 Ed25519 原始验签尚未适配 |
+| WhatsApp | ✅ | 🔶 需网关/中继 | 可接企业网关；厂商原始回调尚未适配 |
 
-> **为什么后 7 个不能真入站**：它们官方只支持「平台反向回调你的服务器」，
-> 必须公网 IP + 域名 + 有效证书。桌面应用跑在用户本机，物理上无法满足。
-> 我们没有假装它们「已连通」—— 需要公网回调的通道，我们会明确告诉你缺什么。
+> **为什么后 7 个仍不算默认真入站**：它们官方只支持「平台反向回调你的服务器」，
+> 桌面应用跑在用户本机，通常需要公网入口、域名和证书。签名中继已支持默认回环监听、
+> 可选原生 TLS、反向代理/企业网关和 HMAC 校验，但各厂商原始验签、挑战响应和字段映射
+> 尚未适配。没有企业网关时，不要把表中的「需网关/中继」理解成开箱即用。
+
+> 4 个免公网入站通道默认拒绝未授权发送者，并对发送者和消息 ID 做限流与重放去重。限流桶和重放表会原子持久化到用户数据目录，只保存 SHA-256 键；应用重启不能重置防重放窗口。状态损坏会隔离恢复，未来 schema 或写入失败时入站 fail-closed。
 
 ### 📊 任务管理
 - **任务历史** - 完整的执行记录
 - **任务重试** - 失败任务一键重试
 - **任务导出** - 导出对话和任务记录
-- **定时任务** - Cron 调度自动化任务
+- **定时任务** - 持久化 next-run 的 Cron 调度；支持启动补跑一次和同任务并发去重，应用需保持运行
 - **实时监控** - 任务执行过程可视化
 
 ## 🚀 快速开始
@@ -306,6 +344,7 @@ npm run build:win
 对话框底部有上下文仪表，显示当前会话占用了模型窗口的多少：
 
 - **数据来源优先真实值**：provider 回传的 `promptTokens` / `contextWindow`；拿不到时才用字符估算兜底，且悬停会**标明当前是哪种**
+- **窗口预算与实际执行一致**：Ollama 使用原生 `/api/chat`，默认 `num_ctx=8192`、`think=false`；模型同步、聊天选择器、usage 事件和上下文仪表共用同一预算，不再把模型文件大小误当上下文窗口
 - `≥85%` 变色提醒；`≥95%` 显示「重置」并提示历史正在被裁剪/摘要
 - 后台 `ContextEngine` 早已在做三级降级（裁剪 → 摘要 → 中止），这个仪表就是让那件事**可见**
 
@@ -346,10 +385,15 @@ npm run build:win
 
 1. 在「设置 → MCP 配置」页面
 2. 点击「添加 MCP 服务器」
-3. 填写服务器名称、命令、参数
-4. 配置环境变量（可选）
-5. 测试连接
+3. 选择传输方式：本地命令用 `stdio`，远程服务用 `streamable-http` 或兼容旧服务的 `sse`
+4. `stdio` 填写命令、参数、环境变量和允许访问的目录；HTTP/SSE 填写 URL 和请求头
+5. 测试连接（会完成 MCP 初始化握手并按需建立会话）
 6. 保存并启用
+
+> MCP 客户端覆盖 tools / resources / prompts、自动重连和三种 transport。
+> server → client 已支持显式授权的 roots、受限 sampling 和安全 elicitation；
+> tools/call 进度通知与 resources subscribe/unsubscribe/update 已接入三种 transport。
+> roots/list_changed 已接入运行时更新；第三方 server 兼容矩阵仍需继续扩大。
 
 ## 📂 项目结构
 
@@ -367,12 +411,12 @@ piclaw/
 │   ├── core/            # 核心基础设施
 │   ├── hermes/          # Hermes 记忆系统(向量召回 + 混合检索 RRF)
 │   ├── learning/        # 自我学习引擎(轨迹观察 / 技能效用)
-│   ├── mcp/             # MCP 客户端(stdio transport)
+│   ├── mcp/             # MCP 客户端(stdio / Streamable HTTP / legacy SSE)
 │   ├── models/          # 模型管理
 │   ├── openclaw/        # OpenClaw 集成
 │   ├── permissions/     # 权限管理
 │   ├── platform/        # 平台抽象(win/mac/linux/ohos)
-│   ├── sandbox/         # 进程沙箱(进程组 / taskkill 树杀)
+│   ├── sandbox/         # 进程沙箱(Job Object / 进程组 / 资源采样)
 │   ├── skill/           # 技能加载器(渐进披露)
 │   ├── task/            # 任务执行引擎
 │   ├── types/           # 类型定义
@@ -412,7 +456,6 @@ piclaw/
 - **权限设置** - 权限与安全档位
 - **IM 管理** - 各通道接入配置
 - **即时通讯账号** - 账号凭据
-- **远程控制** - 远程控制功能
 
 **「更多」面板**
 - **私有技能仓库** - 从开源技能库浏览/安装

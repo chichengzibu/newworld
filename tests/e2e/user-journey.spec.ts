@@ -67,7 +67,7 @@ test.describe('T+0 新用户首次启动旅程', () => {
     if (await greeting.count() > 0) {
       const text = await greeting.textContent()
       // 中文问候含"好"或英文含 good
-      expect(text).toMatch(/好|晚上|早上|下午|深夜|night|morning|afternoon|evening/i)
+      expect(text).toMatch(/好|晚上|早上|下午|深夜|夜深|night|morning|afternoon|evening|late/i)
     }
   })
 
@@ -171,21 +171,15 @@ test.describe('T+0 新用户首次启动旅程', () => {
   })
 
   test('J16: 快捷键提示可见(命令面板入口)', async ({ window }) => {
-    // 【v4.4 起】没有状态栏了 → 快捷键提示在**悬浮命令按钮**上
-    // (标题「命令面板 (Ctrl+K)」+ kbd 提示)。版本号挪到设置页「关于」
-    // (由 auto-updater spec 的 AU3 覆盖)。
-    const cmdBtn = window.locator('button.floating-cmd-btn').first()
-    await expect(cmdBtn).toHaveCount(1)
-    await expect(cmdBtn).toBeVisible()
-    const tip = await cmdBtn.getAttribute('title')
-    expect(tip ?? '').toMatch(/Ctrl\+K|⌘K/i)
+    // 【inc-206】悬浮命令按钮退役 → 快捷键提示落在输入框 placeholder(「Ctrl+K 命令」)
+    await gotoRoute(window, '/chat')
+    const placeholder = await window.locator('.el-textarea__inner').first().getAttribute('placeholder')
+    expect(placeholder ?? '').toMatch(/Ctrl\+K|⌘K/)
   })
 
-  test('J17: 命令面板按钮 — 有"命令"快捷入口', async ({ window }) => {
-    // 悬浮命令按钮(带「命令」文字 + ⌘K 提示)
-    const cmdBtn = window.locator('button.floating-cmd-btn').first()
-    await expect(cmdBtn).toHaveCount(1)
-    await expect(cmdBtn).toBeVisible()
-    await expect(cmdBtn).toContainText(/命令/)
+  test('J17: 命令面板 — 快捷键路径可达', async ({ window }) => {
+    // 悬浮入口退役后, 命令面板走 Ctrl+K 与事件派发路径(零视觉成本兜底)
+    await window.evaluate(() => window.dispatchEvent(new CustomEvent('cmd:open-palette')))
+    await expect(window.locator('.palette')).toBeVisible({ timeout: 5_000 })
   })
 })

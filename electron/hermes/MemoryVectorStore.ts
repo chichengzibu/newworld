@@ -24,6 +24,7 @@
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { createHash } from 'node:crypto'
 import { getHost } from '../platform/runtime'
 import { LogManager } from '../core/LogManager'
 import { EventBus } from '../runtime/bridge/EventBus'
@@ -36,6 +37,7 @@ export interface VectorEntry {
   norm: number
   ts: number
   model?: string
+  contentHash?: string
 }
 
 /**
@@ -55,13 +57,25 @@ const MAX_CACHE_ENTRIES = 200
 /** #006 N2 裁决: debounce 合并写窗口 */
 const PERSIST_DEBOUNCE_MS = 500
 /** 持久化文件版本 */
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 interface PersistedSchema {
   version: number
   model: string | null
   dimension: number
-  entries: Array<{ id: string; vector: number[]; norm: number; model?: string; ts: number }>
+  entries: Array<{
+    id: string
+    vector: number[]
+    norm: number
+    model?: string
+    ts: number
+    contentHash?: string
+  }>
+}
+
+/** 正文指纹只用于判断缓存向量是否仍对应当前文本，不保存正文副本。 */
+export function memoryContentFingerprint(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex')
 }
 
 /**
@@ -163,6 +177,7 @@ export class MemoryVectorStore {
       norm: this.l2Norm(vector),
       ts: Date.now(),
       model,
+      contentHash: memoryContentFingerprint(memory.content),
     }
     this.entries.set(memory.id, entry)
     void this.bus.publish('vector:upsert', { id: memory.id, dim: vector.length, model })
@@ -191,10 +206,39 @@ export class MemoryVectorStore {
     return scored.slice(0, topK)
   }
 
+  // ── 快照读(语义归并候选源等只读消费) ────────────────────────────────
+  /** 只读快照:返回当前内存索引的浅拷贝,调用方不得原地修改条目。 */
+  public entriesSnapshot(): VectorEntry[] {
+    return Array.from(this.entries.values())
+  }
+
   // ── delete (写路径 = N1 串行 + N2 立即落盘) ──────────────────────────
   async delete(id: string): Promise<boolean> {
     const removed = this.entries.delete(id)
     if (removed) void this.flush()
+    return removed
+  }
+
+  /**
+   * 使一组记忆的向量缓存失效。
+   *
+   * 记忆回滚不只是恢复正文：同一 id 的向量若仍来自被回滚版本，语义检索
+   * 会继续召回“已经撤销的内容”。这里先移出内存索引，再统一落盘；即使
+   * 落盘失败，下一次召回也会用 contentHash 识别旧向量并重新嵌入。
+   */
+  async invalidate(ids: readonly string[]): Promise<number> {
+    const unique = new Set(ids.filter((id) => typeof id === 'string' && id))
+    let removed = 0
+    for (const id of unique) {
+      if (this.entries.delete(id)) removed += 1
+    }
+    if (removed === 0) return 0
+    if (this.entries.size === 0) {
+      this.dimension = 0
+      this.activeModel = null
+    }
+    void this.bus.publish('vector:invalidate', { ids: [...unique], removed })
+    await this.flush()
     return removed
   }
 
@@ -271,7 +315,12 @@ export class MemoryVectorStore {
       model: this.activeModel,
       dimension: this.dimension,
       entries: Array.from(this.entries.values()).map(e => ({
-        id: e.id, vector: e.vector, norm: e.norm, model: e.model, ts: e.ts,
+        id: e.id,
+        vector: e.vector,
+        norm: e.norm,
+        model: e.model,
+        ts: e.ts,
+        contentHash: e.contentHash,
       })),
     }
     const tmp = `${file}.tmp`
@@ -329,6 +378,7 @@ export class MemoryVectorStore {
           norm: typeof e.norm === 'number' ? e.norm : this.l2Norm(e.vector),
           ts: e.ts,
           model: e.model,
+          contentHash: typeof e.contentHash === 'string' ? e.contentHash : undefined,
         })
       }
       this.evictIfOverflow()

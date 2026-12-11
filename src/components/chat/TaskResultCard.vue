@@ -3,7 +3,7 @@
   <div class="task-result-card">
     <div class="task-result-header" @click="toggleExpand">
       <el-icon class="result-icon" :size="16" :class="success ? 'is-success' : 'is-failed'">
-        <component :is="success ? 'CircleCheck' : 'CircleClose'" />
+        <component :is="success ? CircleCheck : CircleClose" />
       </el-icon>
       <span class="result-title">
         {{ success ? '任务执行成功' : '任务执行失败' }}
@@ -60,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { ref, watch, type Component } from 'vue';
 import { CircleCheck, CircleClose, Document, EditPen, Lightning, RefreshRight, Connection, Clock, Refresh } from '@element-plus/icons-vue';
 import type { TaskStepResult } from '@/stores/chat';
 
@@ -93,13 +93,13 @@ const getContentPreview = (content: string): string => {
   return content.length > 100 ? content.substring(0, 100) + '...' : content;
 };
 
-/** 步骤状态 → icon 名 */
-function stepStatusIcon(status: string): string {
+/** 步骤状态 → icon 组件 */
+function stepStatusIcon(status: string): Component {
   switch (status) {
-    case 'success': return 'CircleCheck';
-    case 'failed': return 'CircleClose';
-    case 'running': return 'Refresh';
-    default: return 'Clock';
+    case 'success': return CircleCheck;
+    case 'failed': return CircleClose;
+    case 'running': return Refresh;
+    default: return Clock;
   }
 }
 

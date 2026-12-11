@@ -1,13 +1,10 @@
 /**
  * New World - Skill / D1ScreenshotQA (W5.3)
  *
- * Screenshot-Q&A demo skill. Triggered by the Cmd/Ctrl+Shift+S global shortcut
- * registered in GlobalShortcut.ts. Captures the screen via Electron's
- * desktopCapturer, then emits a d1:screenshot:captured IPC event so the
- * renderer can hand it off to the Agent for visual reasoning.
- *
- * W5 ships the capture + IPC + stub answer; W6+W7 wire LLM vision and
- * SelfLearner skill crystallization.
+ * Screenshot-Q&A skill. Triggered by the Cmd/Ctrl+Shift+S global shortcut
+ * registered in GlobalShortcut.ts. It captures a complete frame, hands it to
+ * the chat composer, and runs the real ScreenVision channel after the user
+ * supplies a question.
  */
 
 import { LogManager } from '../../core/LogManager'
@@ -16,8 +13,45 @@ import { SkillRuntime } from '../../runtime/skill/SkillRuntime'
 import type { SkillDefinition } from '../../runtime/skill/SkillRuntime'
 // 真实视觉通道（v4.14 已接入 visionComplete，此处把 D1 接上去）
 import { ScreenVision } from '../../computeruse/ScreenVision'
+import type { InlineLlmConfig } from '../../llm/types'
 
 export const D1_SKILL_NAME = 'd1:screenshot-qa'
+export const D1_SCREENSHOT_CAPTURED_CHANNEL = 'chat:screenshot:captured'
+
+export interface D1ScreenshotPayload {
+  success: boolean
+  ts: number
+  dataUrl?: string
+  width?: number
+  height?: number
+  sizeBytes?: number
+  error?: string
+}
+
+/**
+ * Capture one complete frame for screenshot Q&A.
+ *
+ * The renderer must receive the actual image, not a truncated preview; the
+ * chat composer needs the full data URL to hand it back to the vision model.
+ */
+export async function captureD1Screenshot(): Promise<D1ScreenshotPayload> {
+  const frame = await ScreenVision.getInstance().captureOnce({ width: 1920, height: 1080 })
+  if (!frame) {
+    return {
+      success: false,
+      ts: Date.now(),
+      error: '截屏失败：没有可用的屏幕源，或系统未授予屏幕录制权限',
+    }
+  }
+  return {
+    success: true,
+    ts: frame.ts,
+    dataUrl: frame.dataUrl,
+    width: frame.width,
+    height: frame.height,
+    sizeBytes: frame.byteSize,
+  }
+}
 
 export async function handleD1Shortcut(): Promise<void> {
   const log = LogManager.getInstance()
@@ -27,35 +61,33 @@ export async function handleD1Shortcut(): Promise<void> {
     return
   }
   try {
-    const { desktopCapturer } = await import('electron')
-    const sources = await desktopCapturer.getSources({
-      types: ['screen'],
-      thumbnailSize: { width: 1920, height: 1080 },
-    })
-    if (sources.length === 0) {
-      log.warn('D1ScreenshotQA: 无屏幕源')
-      return
+    const payload = await captureD1Screenshot()
+    if (!win.isDestroyed()) {
+      win.webContents.send(D1_SCREENSHOT_CAPTURED_CHANNEL, payload)
     }
-    const source = sources[0]
-    const thumbnail = source.thumbnail
-    const dataUrl = thumbnail.toDataURL()
-    const buffer = thumbnail.toPNG()
-    const size = thumbnail.getSize()
 
-    win.webContents.send('d1:screenshot:captured', {
-      ts: Date.now(),
-      dataUrlPreview: dataUrl.slice(0, 200) + '...[truncated]',
-      sizeBytes: buffer.length,
-      width: size.width,
-      height: size.height,
-      note: 'W5 阶段 D1 stub:图片已截,Agent 真实理解待 LLM 接入',
-    })
-
-    log.info(
-      `D1ScreenshotQA: 截图 ${size.width}x${size.height}, ${buffer.length} bytes`,
-    )
+    if (payload.success) {
+      // Capture first, then bring the composer forward. Otherwise the app
+      // window itself can become the subject of the screenshot.
+      if (!win.isDestroyed()) {
+        win.show()
+        win.focus()
+      }
+      log.info(
+        `D1ScreenshotQA: 截图 ${payload.width}x${payload.height}, ${payload.sizeBytes} bytes`,
+      )
+    } else {
+      log.warn(`D1ScreenshotQA: ${payload.error ?? '截屏失败'}`)
+    }
   } catch (e) {
     log.error('D1ScreenshotQA: 截屏失败', e)
+    if (!win.isDestroyed()) {
+      win.webContents.send(D1_SCREENSHOT_CAPTURED_CHANNEL, {
+        success: false,
+        ts: Date.now(),
+        error: `截屏失败：${e instanceof Error ? e.message : String(e)}`,
+      } satisfies D1ScreenshotPayload)
+    }
   }
 }
 
@@ -81,8 +113,22 @@ export const d1SkillDefinition: SkillDefinition = {
   requiresPermission: false,
   handler: async (args) => {
     const log = LogManager.getInstance()
-    const a = args as { question?: string; imageDataUrl?: string }
+    const a = args as {
+      question?: string
+      imageDataUrl?: string
+      modelId?: string
+      visionConfig?: InlineLlmConfig
+    }
     log.info(`D1 skill 触发 question="${a.question ?? ''}", 有图=${!!a.imageDataUrl}`)
+
+    if (typeof a.imageDataUrl === 'string' && a.imageDataUrl.length > 24 * 1024 * 1024) {
+      return {
+        ok: false,
+        captured: null,
+        answer: '[D1] 截图数据过大，未发送给视觉模型。请缩小截图区域后重试。',
+        error: '截图数据超过 24 MiB 输入上限',
+      }
+    }
 
     // 1. 解析 imageDataUrl 元数据 (PNG/JPEG prefix + base64 payload)
     let imageMeta: { format: string; sizeBytes: number; approxDimensions?: string } | null = null
@@ -97,9 +143,10 @@ export const d1SkillDefinition: SkillDefinition = {
     }
     if (!imageMeta) {
       return {
-        ok: true,
+        ok: false,
         captured: null,
         answer: '[D1] 未提供图像数据。请先截屏 (Ctrl/Cmd+Shift+S)。',
+        error: '未提供图像数据',
       }
     }
 
@@ -109,18 +156,23 @@ export const d1SkillDefinition: SkillDefinition = {
       const understanding = await vision.understandFrame(
         { dataUrl: a.imageDataUrl as string } as never,
         a.question,
+        {
+          model: a.modelId,
+          config: a.visionConfig,
+        },
       )
 
       if (!understanding.available) {
         // 视觉不可用 —— 如实说明，不编造
         return {
-          ok: true,
+          ok: false,
           captured: imageMeta,
           answer:
             `[D1] 已捕获截图（${imageMeta.format}，约 ${imageMeta.sizeBytes} bytes），` +
             `但无法理解画面内容：${understanding.unavailableReason ?? '视觉模型不可用'}。\n` +
             `请到「设置 → 模型」配置视觉模型后重试。`,
           visionAvailable: false,
+          error: understanding.unavailableReason ?? '视觉模型不可用',
         }
       }
 
@@ -152,10 +204,11 @@ export const d1SkillDefinition: SkillDefinition = {
     } catch (e) {
       log.error('D1 skill: 视觉理解失败', e)
       return {
-        ok: true,
+        ok: false,
         captured: imageMeta,
         answer: `[D1] 已捕获截图（${imageMeta.format}，约 ${imageMeta.sizeBytes} bytes），但视觉理解出错：${String(e)}。`,
         visionAvailable: false,
+        error: String(e),
       }
     }
   },

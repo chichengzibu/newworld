@@ -1,0 +1,147 @@
+/**
+ * OpenClaw/Channel/Sandbox/命令确认（自 electron/preload.ts 拆出；P1-10 模块拆分）
+ */
+
+import { ipcRenderer } from 'electron';
+
+import { IpcChannels } from '../channels';
+
+import type { IpcCallback, IpcResponse } from '../types';
+
+// ========== OpenClaw 核心执行引擎 ==========
+// inc-162 零消费者审计:移除 healthCheck/batchExecute/checkPermission/getAuditLogs 四个渲染端桥方法
+// (零消费;网关产品走外部 HTTP 链路,e2e 审计读取走 node:fs 直读);
+// execute 保留:P0 安全 e2e 确定性入口(confirm 级命令在 HTTP/headless 源 fail-safe 拒绝,
+// HTTP 不可达;task 管线需 LLM),属测试基础设施入口(非产品面),详见 inc162-classification.md。
+export const openclaw = {
+    // 执行操作
+    execute: (request: any): Promise<IpcResponse<any>> =>
+      ipcRenderer.invoke(IpcChannels.OPENCLAW_EXECUTE, request)
+};
+
+// ========== Channel 能力域 (W3 新增) ==========
+export const channel = {
+    list: (): Promise<IpcResponse<Array<{
+      id: string
+      name: string
+      kind: string
+      enabled: boolean
+      healthy: boolean
+      healthError?: string
+    }>>> => ipcRenderer.invoke(IpcChannels.CHANNEL_LIST),
+    messageStats: (): Promise<IpcResponse<{
+      total: number
+      byChannel: Record<string, { in: number; out: number; total: number }>
+      sinceMs: number
+    }>> => ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_STATS),
+    messageHistory: (opts?: { channelId?: string; limit?: number }): Promise<IpcResponse<any[]>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_HISTORY, opts || {}),
+
+    // 【v4.13】各通道入站真实状态 —— 4 个免公网通道是否真的在收消息
+    inboundStatus: (): Promise<IpcResponse<Record<string, { running: boolean; messages: number }>>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_INBOUND_STATUS),
+
+    // P0-04 路由规则
+    routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
+    routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),
+    routingRemove: (id: string): Promise<IpcResponse<{ removed: boolean }>> =>
+      ipcRenderer.invoke(IpcChannels.ROUTING_REMOVE, id),
+
+    // P0-05 权限
+    permissionList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.PERMISSION_LIST),
+    // P2-04 权限导入导出
+    permissionExport: (): Promise<IpcResponse<string>> => ipcRenderer.invoke(IpcChannels.PERMISSION_EXPORT),
+    permissionImport: (args: { json: string; mode?: 'merge' | 'replace' }): Promise<IpcResponse<any>> =>
+      ipcRenderer.invoke(IpcChannels.PERMISSION_IMPORT, args),
+
+    // ClawHub 远程仓库 (registry): 检查更新 / 一键安装
+    clawhubRegistryList: (baseUrl?: string): Promise<IpcResponse<any[]>> =>
+      ipcRenderer.invoke(IpcChannels.CLAWHUB_REGISTRY_LIST, baseUrl),
+    clawhubRegistryInstall: (entryId: string, baseUrl?: string): Promise<IpcResponse<any>> =>
+      ipcRenderer.invoke(IpcChannels.CLAWHUB_REGISTRY_INSTALL, entryId, baseUrl),
+
+    // P1-08 模型评分
+    modelRate: (args: any): Promise<IpcResponse<any>> => ipcRenderer.invoke(IpcChannels.MODEL_RATE, args),
+    modelListRatings: (opts?: { modelId?: string }): Promise<IpcResponse<any[]>> =>
+      ipcRenderer.invoke(IpcChannels.MODEL_LIST_RATINGS, opts || {}),
+    modelGetStats: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.MODEL_GET_STATS),
+
+    // P2-02 模型使用量
+    modelUsageRecord: (args: { modelId: string; provider: string; tokens: number; cost: number }): Promise<IpcResponse<void>> =>
+      ipcRenderer.invoke(IpcChannels.MODEL_USAGE_RECORD, args),
+    modelUsageTop: (opts?: { n?: number; sortBy?: 'tokens' | 'cost' | 'calls' }): Promise<IpcResponse<any[]>> =>
+      ipcRenderer.invoke(IpcChannels.MODEL_USAGE_TOP, opts || {}),
+    modelUsageTotal: (): Promise<IpcResponse<any>> => ipcRenderer.invoke(IpcChannels.MODEL_USAGE_TOTAL),
+    health: (channelId: string): Promise<IpcResponse<{ healthy: boolean; latencyMs?: number; error?: string; channelId: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_HEALTH, channelId),
+    send: (msg: { channelId: string; to: string; text?: string }): Promise<IpcResponse<{ channelId: string; to: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_SEND, msg),
+    pollerStatus: (): Promise<IpcResponse<{ running: boolean; offset: number; polls: number }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_POLLER_STATUS),
+    permissionGrant: (args: { channelKind: string; userId: string }): Promise<IpcResponse<void>> =>
+      ipcRenderer.invoke(IpcChannels.PERMISSION_GRANT, args),
+    permissionRevoke: (args: { channelKind: string; userId: string }): Promise<IpcResponse<{ revoked: boolean }>> =>
+      ipcRenderer.invoke(IpcChannels.PERMISSION_REVOKE, args)
+};
+
+// ========== Sandbox 档位配置（真实实现） ==========
+// detect/run/preview/stop 四个 stub 方法已删除，档位配置是真实实现，保留：
+export const sandbox = {
+    /** M4.9：Codex 式砂箱档位 / 自动审查配置 */
+    getApprovalConfig: (): Promise<IpcResponse<{
+      tier: 'read-only' | 'workspace' | 'full'
+      autoReview: boolean
+      limits: { maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number; sampleIntervalMs: number }
+      workspaceDirs?: string[]
+    }>> => ipcRenderer.invoke(IpcChannels.SANDBOX_GET_APPROVAL_CONFIG),
+    setApprovalConfig: (patch: {
+      tier?: 'read-only' | 'workspace' | 'full'
+      autoReview?: boolean
+      limits?: Partial<{ maxConcurrent: number; maxMemoryMB: number; maxChildProcesses: number }>
+      workspaceDirs?: string[]
+    }): Promise<IpcResponse<{ tier: string; autoReview: boolean; workspaceDirs?: string[] }>> =>
+      ipcRenderer.invoke(IpcChannels.SANDBOX_SET_APPROVAL_CONFIG, patch),
+
+    /**
+     * 网络请求归因（默认关闭）。
+     * 【能力边界】只记录「哪个命令访问了哪个域名」，用于事后审计；
+     * **不阻止**网络访问 —— 靠 HTTP(S)_PROXY 注入实现，可被 --noproxy/raw socket 绕过。
+     * UI 必须把 note 展示出来，不能让用户以为这是网络管控。
+     */
+    getNetworkAttribution: (): Promise<IpcResponse<{
+      enabled: boolean
+      running: boolean
+      port: number
+      note: string
+    }>> => ipcRenderer.invoke(IpcChannels.SANDBOX_GET_NETWORK_ATTRIBUTION),
+
+    /** 切换网络归因；**重启后生效**（代理在 boot 阶段起，运行中切换会半生效） */
+    setNetworkAttribution: (enabled: boolean): Promise<IpcResponse<{
+      saved: boolean
+      effectiveAfter: string
+    }>> => ipcRenderer.invoke(IpcChannels.SANDBOX_SET_NETWORK_ATTRIBUTION, enabled)
+};
+
+// ========== 命令确认 (v3 #5 弹窗, #002-v3 步骤 2.6/2.7) ==========
+// 主进程经 BrowserWindow.webContents.send('command:confirm-request') 推送,
+// 渲染端 (Chat.vue 弹窗组件) 监听并回执。此处只暴露 IPC, 不暴露 UI 细节。
+export const command = {
+    /** 订阅确认请求; 返回 unsubscribe。 */
+    onConfirmRequest: (callback: (req: {
+      opId: string
+      command: string
+      args: string[]
+      cwd?: string
+      workspaceWarning?: string
+      networkWarning?: string
+      executionWarning?: string
+    }) => void) => {
+      const handler: IpcCallback = (_e, req) => callback(req);
+      ipcRenderer.on(IpcChannels.COMMAND_CONFIRM_REQUEST, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.COMMAND_CONFIRM_REQUEST, handler);
+    },
+    /** 回执确认结果 (允许/拒绝)。 */
+    replyConfirm: (opId: string, ok: boolean): void => {
+      ipcRenderer.send(IpcChannels.COMMAND_CONFIRM_REPLY, { opId, ok });
+    }
+};

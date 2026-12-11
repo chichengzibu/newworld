@@ -9,6 +9,11 @@ import { TaskLog } from './TaskLog';
 import { PermissionManager } from '../permissions/PermissionManager';
 import { ConfigStore } from '../core/ConfigStore';
 import { ExecutionMode } from './TaskExecutionMode';
+import {
+  permissionForScheduledStep,
+  planScheduledInstruction,
+} from './ScheduledTaskPlanner';
+import { calculateNextRun, validateSchedule } from './ScheduleTime';
 
 export interface ScheduleTask {
   id: string;
@@ -17,10 +22,16 @@ export interface ScheduleTask {
   instruction: string;
   scheduleType: 'once' | 'daily' | 'weekly' | 'monthly' | 'cron';
   scheduleValue: string;
+  /** 【inc-91】IANA 时区；未提供/空 = 系统本地。仅 daily/weekly/monthly/cron 生效；once 为绝对时间不参与。 */
+  timezone?: string;
   enabled: boolean;
   maxRetries: number;
   createdAt: number;
   updatedAt: number;
+  /** 下一次计划执行时间；由主进程持久化，应用重启后继续生效。 */
+  nextRunTime?: number;
+  lastRunTime?: number;
+  lastStatus?: TaskExecutionHistory['status'];
 }
 
 export interface TaskExecutionHistory {
@@ -28,7 +39,7 @@ export interface TaskExecutionHistory {
   taskId: string;
   taskName: string;
   instruction: string;
-  status: 'pending' | 'running' | 'success' | 'failed';
+  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled';
   startTime?: number;
   endTime?: number;
   duration?: number;
@@ -45,11 +56,12 @@ export class ScheduleTaskManager {
   private permissionManager = PermissionManager.getInstance();
   private tasks: ScheduleTask[] = [];
   private executionHistory: TaskExecutionHistory[] = [];
-  private timers: Map<string, NodeJS.Timeout> = new Map();
+  private schedulerTimer: NodeJS.Timeout | null = null;
+  private runningTasks = new Set<string>();
 
   private constructor() {
     this.loadTasks();
-    this.startAllEnabledTasks();
+    void this.startAllEnabledTasks();
   }
 
   public static getInstance(): ScheduleTaskManager {
@@ -81,16 +93,23 @@ export class ScheduleTaskManager {
   }
 
   public createTask(task: Omit<ScheduleTask, 'id' | 'createdAt' | 'updatedAt'>): ScheduleTask {
+    const validationError = validateSchedule(task)
+    if (validationError) throw new Error(`定时规则无效: ${validationError}`)
+    if (task.scheduleType === 'once' && new Date(task.scheduleValue).getTime() <= Date.now()) {
+      throw new Error('单次任务的执行时间必须晚于当前时间')
+    }
+
     const newTask: ScheduleTask = {
       ...task,
       id: `task_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       createdAt: Date.now(),
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
     };
+    newTask.nextRunTime = newTask.enabled ? calculateNextRun(newTask)?.getTime() : undefined
     this.tasks.push(newTask);
     this.saveTasks();
     if (newTask.enabled) {
-      this.startTask(newTask.id);
+      this.startScheduler();
     }
     this.log.info('[ScheduleTaskManager] 任务创建成功', newTask);
     return newTask;
@@ -99,34 +118,33 @@ export class ScheduleTaskManager {
   public updateTask(id: string, updates: Partial<Omit<ScheduleTask, 'id' | 'createdAt'>>): ScheduleTask | null {
     const index = this.tasks.findIndex(t => t.id === id);
     if (index === -1) return null;
-    
-    const oldEnabled = this.tasks[index].enabled;
-    this.tasks[index] = { 
-      ...this.tasks[index], 
-      ...updates, 
-      updatedAt: Date.now() 
-    };
-    
-    const newTask = this.tasks[index];
-    
-    if (oldEnabled !== newTask.enabled) {
-      if (newTask.enabled) {
-        this.startTask(id);
-      } else {
-        this.stopTask(id);
-      }
+
+    const candidate = {
+      ...this.tasks[index],
+      ...updates,
+      updatedAt: Date.now(),
     }
-    
+    const validationError = validateSchedule(candidate)
+    if (validationError) throw new Error(`定时规则无效: ${validationError}`)
+    if (candidate.scheduleType === 'once' && new Date(candidate.scheduleValue).getTime() <= Date.now()) {
+      throw new Error('单次任务的执行时间必须晚于当前时间')
+    }
+
+    candidate.nextRunTime = candidate.enabled
+      ? calculateNextRun(candidate)?.getTime()
+      : undefined
+    this.tasks[index] = candidate
     this.saveTasks();
-    this.log.info('[ScheduleTaskManager] 任务更新成功', newTask);
-    return newTask;
+    if (candidate.enabled) this.startScheduler()
+    this.log.info('[ScheduleTaskManager] 任务更新成功', candidate);
+    return candidate;
   }
 
   public deleteTask(id: string): boolean {
     const index = this.tasks.findIndex(t => t.id === id);
     if (index === -1) return false;
-    
-    this.stopTask(id);
+
+    this.runningTasks.delete(id);
     this.tasks.splice(index, 1);
     this.saveTasks();
     this.log.info('[ScheduleTaskManager] 任务删除成功', { id });
@@ -136,16 +154,13 @@ export class ScheduleTaskManager {
   public toggleTask(id: string): boolean {
     const task = this.tasks.find(t => t.id === id);
     if (!task) return false;
-    
+
     task.enabled = !task.enabled;
     task.updatedAt = Date.now();
-    
-    if (task.enabled) {
-      this.startTask(id);
-    } else {
-      this.stopTask(id);
-    }
-    
+
+    task.nextRunTime = task.enabled ? calculateNextRun(task)?.getTime() : undefined
+    if (task.enabled) this.startScheduler()
+
     this.saveTasks();
     return true;
   }
@@ -161,115 +176,83 @@ export class ScheduleTaskManager {
     return [...this.executionHistory];
   }
 
-  private startAllEnabledTasks(): void {
-    this.tasks.filter(t => t.enabled).forEach(task => {
-      this.startTask(task.id);
-    });
-  }
+  private async startAllEnabledTasks(): Promise<void> {
+    const now = Date.now()
+    let changed = false
 
-  private startTask(id: string): void {
-    this.stopTask(id);
-    const task = this.tasks.find(t => t.id === id);
-    if (!task) return;
-
-    const delay = this.calculateNextExecution(task);
-    if (delay !== null) {
-      const timer = setTimeout(() => {
-        this.executeTask(id);
-      }, delay);
-      this.timers.set(id, timer);
-      this.log.info('[ScheduleTaskManager] 任务已启动', { id: task.id, name: task.name, delay });
-    }
-  }
-
-  private stopTask(id: string): void {
-    const timer = this.timers.get(id);
-    if (timer) {
-      clearTimeout(timer);
-      this.timers.delete(id);
-    }
-  }
-
-  private calculateNextExecution(task: ScheduleTask): number | null {
-    const now = new Date();
-    const nowMs = now.getTime();
-    
-    // 如果任务未启用，返回 null
-    if (!task.enabled) return null;
-
-    let nextRun: Date | null = null;
-
-    switch (task.scheduleType) {
-      case 'once': {
-        const targetDate = new Date(task.scheduleValue);
-        if (targetDate.getTime() > nowMs) {
-          nextRun = targetDate;
-        }
-        break;
+    for (const task of this.tasks.filter(t => t.enabled)) {
+      const validationError = validateSchedule(task)
+      if (validationError) {
+        task.enabled = false
+        task.nextRunTime = undefined
+        task.updatedAt = now
+        changed = true
+        this.log.error('[ScheduleTaskManager] 任务规则无效，已停用', {
+          id: task.id,
+          name: task.name,
+          error: validationError,
+        })
+        continue
       }
-      case 'daily': {
-        // scheduleValue 格式: "HH:mm"
-        const [hours, minutes] = task.scheduleValue.split(':').map(Number);
-        nextRun = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
-        if (nextRun.getTime() <= nowMs) {
-          nextRun.setDate(nextRun.getDate() + 1);
+
+      if (task.nextRunTime == null) {
+        const next = calculateNextRun(task, new Date(now))
+        if (task.scheduleType === 'once' && !next) {
+          // 老版本没有持久化 nextRunTime；一次性任务已到期时补跑一次。
+          this.log.info('[ScheduleTaskManager] 发现错过的单次任务，启动后补跑', { id: task.id })
+          await this.executeTask(task.id, true)
+          continue
         }
-        break;
-      }
-      case 'weekly': {
-        // scheduleValue 格式: "dayOfWeek,HH:mm" (0-6, 0 为周日)
-        const [dayStr, timeStr] = task.scheduleValue.split(',');
-        const targetDay = parseInt(dayStr);
-        const [hours, minutes] = timeStr.split(':').map(Number);
-        
-        nextRun = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
-        const currentDay = now.getDay();
-        let daysUntil = targetDay - currentDay;
-        if (daysUntil < 0 || (daysUntil === 0 && nextRun.getTime() <= nowMs)) {
-          daysUntil += 7;
-        }
-        nextRun.setDate(nextRun.getDate() + daysUntil);
-        break;
-      }
-      case 'monthly': {
-        // scheduleValue 格式: "dayOfMonth,HH:mm" (1-31)
-        const [dayStr, timeStr] = task.scheduleValue.split(',');
-        const targetDay = parseInt(dayStr);
-        const [hours, minutes] = timeStr.split(':').map(Number);
-        
-        nextRun = new Date(now.getFullYear(), now.getMonth(), targetDay, hours, minutes, 0, 0);
-        if (nextRun.getTime() <= nowMs) {
-          nextRun.setMonth(nextRun.getMonth() + 1);
-        }
-        break;
-      }
-      case 'cron': {
-        // 简化的 Cron 处理（仅支持每隔 X 分钟）
-        // 格式: "*/X * * * *"
-        const match = task.scheduleValue.match(/\*\/(\d+)/);
-        if (match) {
-          const minutes = parseInt(match[1]);
-          return minutes * 60 * 1000;
-        }
-        // 默认 fallback: 1小时
-        return 3600 * 1000;
+        task.nextRunTime = next?.getTime()
+        changed = true
       }
     }
 
-    if (nextRun) {
-      const delay = nextRun.getTime() - nowMs;
-      return delay > 0 ? delay : null;
-    }
+    if (changed) this.saveTasks()
+    this.startScheduler()
 
-    return null;
+    for (const task of this.tasks) {
+      if (task.enabled && task.nextRunTime != null && task.nextRunTime <= now) {
+        this.log.info('[ScheduleTaskManager] 补跑休眠期间错过的任务', {
+          id: task.id,
+          name: task.name,
+          scheduledAt: new Date(task.nextRunTime).toISOString(),
+        })
+        await this.executeTask(task.id, true)
+      }
+    }
   }
 
-  private async executeTask(id: string): Promise<void> {
+  private startScheduler(): void {
+    if (this.schedulerTimer) return
+    this.schedulerTimer = setInterval(() => {
+      const now = Date.now()
+      for (const task of this.tasks) {
+        if (
+          task.enabled &&
+          task.nextRunTime != null &&
+          task.nextRunTime <= now &&
+          !this.runningTasks.has(task.id)
+        ) {
+          void this.executeTask(task.id)
+        }
+      }
+    }, 1000)
+  }
+
+  private async executeTask(id: string, missed = false): Promise<void> {
     const task = this.tasks.find(t => t.id === id);
     if (!task || !task.enabled) return;
+    if (this.runningTasks.has(id)) {
+      this.log.warn('[ScheduleTaskManager] 同一任务仍在执行，跳过重复触发', { id, name: task.name })
+      return
+    }
+    this.runningTasks.add(id)
+
+    try {
 
     const history: TaskExecutionHistory = {
-      id: `hist_${Date.now()}`,
+      id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       taskId: task.id,
       taskName: task.name,
       instruction: task.instruction,
@@ -277,8 +260,12 @@ export class ScheduleTaskManager {
       retryCount: 0
     };
     this.executionHistory.push(history);
+    if (this.executionHistory.length > 100) {
+      this.executionHistory = this.executionHistory.slice(-100)
+    }
 
     let success = false;
+    let cancelledByUser = false;
     let lastError: string | undefined;
 
     // 创建任务日志条目
@@ -290,24 +277,25 @@ export class ScheduleTaskManager {
       steps: []
     });
 
-    for (let i = 0; i <= task.maxRetries && !success; i++) {
+    const maxRetries = Number.isFinite(task.maxRetries) ? Math.max(0, task.maxRetries) : 0
+    for (let i = 0; i <= maxRetries && !success; i++) {
       try {
         history.status = 'running';
         history.startTime = Date.now();
         history.retryCount = i;
 
-        // 1. 解析任务指令
-        const parsed = (this.taskExecutor as any).parseInstruction(task.instruction);
-        if (!parsed?.isExecutable) {
+        // 1. 由生产规划器把自然语言转成 TaskExecutor 可消费的结构
+        const plannedSteps = await planScheduledInstruction(task.instruction);
+        if (!plannedSteps?.length) {
           throw new Error('无法解析指令为可执行步骤');
         }
 
         // 更新日志中的步骤
-        const logSteps = parsed.steps.map((s: any) => ({
+        const logSteps = plannedSteps.map((s) => ({
           order: s.order,
           operation: s.type,
           description: s.description,
-          params: s.params || {},
+          params: s.params,
           status: 'pending' as const
         }));
 
@@ -318,40 +306,25 @@ export class ScheduleTaskManager {
         }
 
         // 2. 全量权限校验
-        for (const step of parsed.steps) {
+        for (const step of plannedSteps) {
           this.taskLog.updateStep(logId, step.order, { status: 'running' });
-          
-          // 映射步骤类型到权限类别
-          const stepType = step.type as any;
-          let category: any = 'filesystem';
-          let action = 'read';
-
-          if (stepType === 'shell') {
-            category = 'shell';
-            action = 'execute';
-          } else if (stepType === 'system') {
-            category = 'system';
-            action = 'write';
-          } else if (stepType === 'clipboard') {
-            category = 'clipboard';
-            action = 'write';
-          }
+          const { category, action, resource } = permissionForScheduledStep(step);
 
           const permCheck = this.permissionManager.checkPermission({
             category,
             action,
-            resource: (step.params as any)?.path || (step.params as any)?.url
+            resource
           });
 
           if (!permCheck.allowed) {
             const errorMsg = `权限不足: [${category}:${action}] ${permCheck.reason || ''}`;
-            this.taskLog.updateStep(logId, step.order, { 
+            this.taskLog.updateStep(logId, step.order, {
               status: 'blocked',
               error: errorMsg,
               permissionCheck: {
                 category,
                 action,
-                resource: (step.params as any)?.path || (step.params as any)?.url,
+                resource,
                 allowed: false,
                 reason: permCheck.reason
               }
@@ -359,11 +332,11 @@ export class ScheduleTaskManager {
             throw new Error(errorMsg);
           }
 
-          this.taskLog.updateStep(logId, step.order, { 
+          this.taskLog.updateStep(logId, step.order, {
             permissionCheck: {
               category,
               action,
-              resource: (step.params as any)?.path || (step.params as any)?.url,
+              resource,
               allowed: true
             }
           });
@@ -371,22 +344,39 @@ export class ScheduleTaskManager {
 
         // 3. 执行任务（复用 TaskExecutor）
         // commit A 堵 #13: source 由入口硬编码派生 — 定时任务 = 'scheduler'
-        await this.taskExecutor.executeTask({
+        const execution = await this.taskExecutor.executeTask({
           id: logId,
           conversationId: 'system_schedule',
           messageId: `msg_${Date.now()}`,
           instruction: task.instruction,
-          steps: parsed.steps.map((s: any, idx: number) => ({
-            id: `step_${idx}`,
+          steps: plannedSteps.map((s) => ({
+            id: s.id,
             order: s.order,
             type: s.type as any,
             description: s.description,
-            params: s.params || {},
+            params: s.params,
             status: 'pending' as any
           })),
           status: 'pending' as any,
           createdAt: Date.now()
         } as any, 'scheduler');
+
+        // inc-181 真实取消管线:用户取消经 task:cancel 中止执行器(步骤间退出),
+        // 此处落 CANCELLED 并退出——取消是用户意志,不计失败、不再重试。
+        if (execution.cancelled) {
+          cancelledByUser = true;
+          history.status = 'cancelled';
+          history.endTime = Date.now();
+          history.duration = history.startTime ? history.endTime - history.startTime : 0;
+          this.taskLog.cancelTask(logId, '用户取消');
+          this.log.info('[ScheduleTaskManager] 任务已取消:', { logId, taskId: task.id });
+          break;
+        }
+
+        if (!execution.success) {
+          const firstError = execution.result?.steps?.find((s) => s.status !== 'success')?.error;
+          throw new Error(firstError || execution.error || execution.summary || '定时任务步骤执行失败');
+        }
 
         history.status = 'success';
         history.endTime = Date.now();
@@ -399,7 +389,11 @@ export class ScheduleTaskManager {
           duration: history.duration
         });
 
-        this.showNotification(task.name, '执行成功');
+        if (missed) {
+          this.showNotification(task.name, '已补执行错过的计划')
+        } else {
+          this.showNotification(task.name, '执行成功');
+        }
 
       } catch (error: any) {
         lastError = error.message;
@@ -407,7 +401,7 @@ export class ScheduleTaskManager {
         history.error = lastError;
         history.endTime = Date.now();
         history.duration = history.startTime ? history.endTime - history.startTime : 0;
-        
+
         this.taskLog.completeTask(logId, {
           success: false,
           summary: '定时任务执行失败',
@@ -419,15 +413,26 @@ export class ScheduleTaskManager {
       }
     }
 
-    if (!success) {
+    task.lastRunTime = Date.now()
+    task.lastStatus = cancelledByUser ? 'cancelled' : success ? 'success' : 'failed'
+    task.updatedAt = task.lastRunTime
+
+    if (task.scheduleType === 'once') {
+      task.enabled = false
+      task.nextRunTime = undefined
+    } else if (task.enabled) {
+      task.nextRunTime = calculateNextRun(task)?.getTime()
+    }
+
+    if (cancelledByUser) {
+      this.showNotification(task.name, '已取消');
+    } else if (!success) {
       this.showNotification(task.name, `执行失败: ${lastError}`);
     }
 
     this.saveTasks();
-
-    // 重新调度下一次（如果是非 'once' 任务或执行失败需要重试）
-    if (task.scheduleType !== 'once' || !success) {
-      this.startTask(id);
+    } finally {
+      this.runningTasks.delete(id)
     }
   }
 
@@ -442,7 +447,10 @@ export class ScheduleTaskManager {
   }
 
   public destroy(): void {
-    this.timers.forEach(timer => clearTimeout(timer));
-    this.timers.clear();
+    if (this.schedulerTimer) {
+      clearInterval(this.schedulerTimer)
+      this.schedulerTimer = null
+    }
+    this.runningTasks.clear()
   }
 }

@@ -29,10 +29,10 @@
  *     → 主 resolve(false) → 咽喉 deny 行 (humanConfirm='false', contextKind='ui', phase='deny')
  *     断言: res.success === false; audit 文件 +1; 新行 humanConfirm='false', phase='deny'
  *
- * 串行 (禁并发写同一审计文件):
- *   Playwright 同 worker 内 test 默认串行 (不并行);
- *   若 CI 配 workers>1, 本 spec 用 describe.sequential 或显式 test.describe.configure({mode:'serial'})
- *   防两个用例同时写 audit 导致行号解析混乱。
+ * 失败隔离:
+ *   每个用例启动独立 Electron + fresh userData。Playwright 配置固定 workers=1,
+ *   所以同文件不会并发写审计文件；同时不使用 serial 模式，避免 S1 的已知
+ *   Git/AppContainer 门禁失败把 S2 拒绝路径标成 did not run。
  *
  * 环境配方 (必须满足, 任一不满足 → BLOCKED 报卡点):
  *   1) 前置: npm run build (dist-electron/main.js 必须已产出)
@@ -59,17 +59,17 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { launchAndProbe, makeUserDataDir } from './_p0-helpers'
 
-const userDataDir = makeUserDataDir('confirm-dialog')
+let userDataDir: string
 let app: import('@playwright/test').ElectronApplication
 let win: import('@playwright/test').Page
 let auditPath: string
 
 test.describe('S2 冒烟: confirm 弹窗真回路 (Playwright Electron)', () => {
-  test.describe.configure({ mode: 'serial' })
   // CI 防御 (与 chat-agent/auto-updater 等 6 spec 同配方, playwright.config 头注释): 未设 E2E_ELECTRON=1 → skip
   test.skip(!process.env.E2E_ELECTRON, 'requires E2E_ELECTRON=1 to launch Electron renderer')
 
-  test.beforeAll(async () => {
+  test.beforeEach(async () => {
+    userDataDir = makeUserDataDir('confirm-dialog')
     // 启动真 app + 探测 gateway 端口 (验证 gateway 起得来)
     const r = await launchAndProbe(userDataDir)
     app = r.app
@@ -82,7 +82,7 @@ test.describe('S2 冒烟: confirm 弹窗真回路 (Playwright Electron)', () => 
     fs.mkdirSync(path.dirname(auditPath), { recursive: true })
   }, { timeout: 90_000 })
 
-  test.afterAll(async () => {
+  test.afterEach(async () => {
     await app?.close().catch(() => {})
   })
 
@@ -203,8 +203,7 @@ test.describe('S2 冒烟: confirm 弹窗真回路 (Playwright Electron)', () => 
   // S2 拒绝路径: 弹窗 → 真点击「拒绝」→ 未执行 → 审计 humanConfirm='false'
   // ═══════════════════════════════════════════════════════════════
   test('S2-deny: git status → 弹窗 → 拒绝 → 失败 + 审计 humanConfirm="false"', async () => {
-    // 权限集应还是 permissive (同 describe, 前一个 test 已设)
-    // 但保险起见, 再确认一次 (若 setActive 是持久化的, 这里幂等 OK)
+    // 每个用例使用独立 userData，必须自行设置权限集。
     await setPermissivePermissionSet()
 
     const before = auditLineCount()

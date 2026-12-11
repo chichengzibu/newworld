@@ -1,0 +1,14 @@
+# 行尾策略（inc-70 / P1-12 仓库卫生）：统一 LF 入库，检出时全平台统一 LF，
+# 不再依赖每台机器的 core.autocrlf；杜绝索引/工作树行尾漂移与
+# git diff --check 对新增行 CR 的误报。text=auto 由 Git 按内容区分文本/二进制，
+# 下方显式 binary 声明是双保险（当前仓库的二进制只有图标类资源）。
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary
+
+# Windows 批处理保留例外：cmd/bat 需要 CRLF（当前仓库无此类文件，
+# 规则先行，防止未来新增时落入 LF 陷阱）。
+*.cmd text eol=crlf
+*.bat text eol=crlf

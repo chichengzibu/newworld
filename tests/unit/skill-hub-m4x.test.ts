@@ -35,7 +35,7 @@ vi.mock('electron-log', () => ({
   },
 }))
 
-import { SkillHub, parseFrontmatter, classifyExecutables, type SkillHubEntry, type SkillHubIndex } from '../../electron/skill/SkillHub'
+import { SkillHub, parseFrontmatter, classifyExecutables, normalizeSkillRelativePath, type SkillHubEntry, type SkillHubIndex } from '../../electron/skill/SkillHub'
 
 const entry = (over: Partial<SkillHubEntry> = {}): SkillHubEntry => ({
   id: 'src:slug',
@@ -141,6 +141,23 @@ describe('M4-X 开源技能库 · 离线逻辑', () => {
     expect(fresh.SkillHub.getInstance().search({ q: 'pdf' })).toEqual([])
   })
 
+  it('技能包路径必须留在安装目录内', () => {
+    expect(normalizeSkillRelativePath('skills/pdf/SKILL.md')).toBe('skills/pdf/SKILL.md')
+    expect(normalizeSkillRelativePath('./skills/pdf/../pdf/SKILL.md')).toBe('skills/pdf/SKILL.md')
+    for (const bad of [
+      '../evil.txt',
+      'skills/../../evil.txt',
+      'skills\\..\\..\\evil.txt',
+      '/etc/passwd',
+      'C:\\Windows\\system.ini',
+      '\\\\server\\share\\evil.txt',
+      '',
+      '\0',
+    ]) {
+      expect(normalizeSkillRelativePath(bad), bad).toBeNull()
+    }
+  })
+
   it('frontmatter:解析标量字段', () => {
     const fm = parseFrontmatter([
       '---',
@@ -196,6 +213,35 @@ describe('M4-X 开源技能库 · 离线逻辑', () => {
       expect(r.error).toContain('https')
     })
 
+    it('【校验】索引地址必须与实际仓库和分支一致', () => {
+      const wrongRepo = hub.addExtraSource({
+        ...validInput,
+        indexUrl: 'https://raw.githubusercontent.com/other/skills/main/index.json',
+      })
+      expect(wrongRepo.ok).toBe(false)
+      expect(wrongRepo.error).toContain('同一个 GitHub 仓库和分支')
+
+      const wrongBranch = hub.addExtraSource({
+        ...validInput,
+        indexUrl: 'https://raw.githubusercontent.com/acme/skills/dev/index.json',
+      })
+      expect(wrongBranch.ok).toBe(false)
+    })
+
+    it('【校验】接受同一 GitHub 仓库的 raw 与 github.com raw 两种索引地址', () => {
+      hub.setExtraSources([])
+      expect(hub.addExtraSource({
+        ...validInput,
+        repo: 'acme/raw-one',
+        indexUrl: 'https://raw.githubusercontent.com/acme/raw-one/main/index.json',
+      }).ok).toBe(true)
+      expect(hub.addExtraSource({
+        ...validInput,
+        repo: 'acme/raw-two',
+        indexUrl: 'https://github.com/acme/raw-two/raw/main/index.json',
+      }).ok).toBe(true)
+    })
+
     it('【校验】名称不能为空', () => {
       expect(hub.addExtraSource({ ...validInput, name: '   ' }).ok).toBe(false)
     })
@@ -221,7 +267,7 @@ describe('M4-X 开源技能库 · 离线逻辑', () => {
     it('读回来的坏配置会被过滤掉(配置文件可能被手改坏)', async () => {
       const { ConfigStore } = await import('../../electron/core/ConfigStore')
       ConfigStore.getInstance().set('skillHub.extraSources', [
-        { id: 'ok', name: 'x', repo: 'a/b', branch: 'main', indexUrl: 'https://e/x.json', kind: 'shelf-index' },
+        { id: 'ok', name: 'x', repo: 'a/b', branch: 'main', indexUrl: 'https://raw.githubusercontent.com/a/b/main/index.json', kind: 'shelf-index' },
         { id: 'bad', name: 'y' },
         null,
       ])

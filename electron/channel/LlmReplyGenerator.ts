@@ -17,7 +17,7 @@ import { DEFAULT_MODELS } from '../llm/types'
 import type { InlineLlmConfig, LlmProvider } from '../llm/types'
 import { ChatConfig } from '../chat/ChatConfig'
 import { ModelManager } from '../models/ModelManager'
-import { toLlmProviderConfig } from '../models/ModelProvider'
+import { toLlmProviderConfig, toLlmProviderType } from '../models/ModelProvider'
 import type { ReplyContext, ReplyGenerator } from './InboundBridge'
 
 const SYSTEM_PROMPT =
@@ -50,10 +50,11 @@ function resolveModel(): ResolvedModel {
   // 用户在「设置 → 模型管理」配好 Ollama 却没在聊天里手动选时，IM 也能真回复。
   const mp = providerId ? manager.getProvider(providerId) : manager.getEnabledProviders()[0]
   if (mp?.enabled) {
-    const inline = toLlmProviderConfig(mp)
     const firstUsableModel = mp.models?.find((m) => !m.disabled)?.id
+    const model = modelId || mp.defaultModel || firstUsableModel || DEFAULT_MODELS[toLlmProviderType(mp.type)]
+    const inline = toLlmProviderConfig(mp, model)
     return {
-      model: modelId || mp.defaultModel || firstUsableModel || DEFAULT_MODELS[inline.provider],
+      model,
       inline,
       provider: inline.provider,
     }

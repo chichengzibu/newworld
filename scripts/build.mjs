@@ -40,7 +40,15 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { moveAside, runStep, readTail, findArtifact } from './lib/build-runner.mjs';
+import {
+  moveAside,
+  runStep,
+  readTail,
+  findArtifact,
+  buildUpdateMetadataArgs,
+  writeBuildOutputRecord,
+} from './lib/build-runner.mjs';
+import { manifestFileName, normalizePlatform } from './lib/release-metadata.mjs';
 
 // ─────────────────────────────────────────────────────────────────────
 // 【v4.14 修】这行此前是 `CODEBUDDY_SAFE_DELETE_DISABLED = '1'` —— **变量名是错的**，
@@ -70,8 +78,11 @@ const args = process.argv.slice(2);
 const CI = args.includes('--ci');
 const SKIP_EB = args.includes('--skip-electron');
 const platformArg = args.find((a) => a.startsWith('--platform='))?.split('=')[1];
+const releasePlatform = normalizePlatform(platformArg || process.platform);
 // 【P1 迭代】release/ 被锁时的 EB 输出目录降级(空串 = 正常走 release/)
-let ebOutputOverride = '';
+let ebOutputOverride = process.env.NW_BUILD_OUTPUT_DIR
+  ? path.resolve(repoRoot, process.env.NW_BUILD_OUTPUT_DIR)
+  : '';
 
 /**
  * 每一步的完整日志目录。
@@ -80,6 +91,11 @@ let ebOutputOverride = '';
  * 没有文件就没有证据,只能靠"再跑一遍"去猜(上一次就是这么浪费了两轮构建)。
  */
 const BUILD_LOG_DIR = path.join(repoRoot, '.tmp-build-logs');
+try {
+  fs.rmSync(path.join(BUILD_LOG_DIR, 'build-output.json'), { force: true });
+} catch {
+  /* a stale pointer must not make smoke validate an old release */
+}
 
 /** electron-builder 的超时。冷构建(rebuild + 依赖搜索 + NSIS + 签名)实测可达数分钟 */
 const EB_TIMEOUT_MS = Number(process.env.NW_BUILD_EB_TIMEOUT_MS) || 600000;
@@ -127,7 +143,11 @@ function explainLockedDir(dir, err) {
   const locked = [];
   // 【M4-Z】--skip-electron 时不碰 release/ —— EB 根本不跑,
   // 移它没有意义,反而会被"被占用"挡住(如 ohos 打包前置只需 dist/dist-electron)。
-  const dirsToMove = ['dist', 'dist-electron', ...(SKIP_EB ? [] : ['release'])];
+  const dirsToMove = [
+    'dist',
+    'dist-electron',
+    ...(SKIP_EB || ebOutputOverride ? [] : ['release']),
+  ];
   for (const dir of dirsToMove) {
     const r = moveAside(dir, {
       onRetry: (d, e, attempt, max, waitMs) => {
@@ -256,7 +276,7 @@ function reportStepFailure(label, r, hint) {
  * 类型错误里藏着的正是「模块被删了但 import 还在」这类**构建级**故障。
  * vite 只做语法转译,不做类型检查 —— 类型检查必须单独跑,否则等于没有。
  */
-console.log('\n=== [1/5] typecheck (主进程) ===');
+console.log('\n=== [1/8] typecheck (主进程) ===');
 const tsc = await run('typecheck-main', binName('tsc'), ['--noEmit', '-p', 'tsconfig.node.json'], 300000);
 if (tsc.status !== 0) {
   reportStepFailure('主进程类型检查', tsc);
@@ -271,14 +291,14 @@ if (tsc.status !== 0) {
  * 主进程那道门加上之后,渲染层还是裸的 —— vue-tsc 只在 `npm run typecheck`
  * 里单独跑,构建不碰它。而渲染层的类型错误同样是「构建能过、运行时炸」。
  */
-console.log('\n=== [2/5] typecheck (渲染进程) ===');
+console.log('\n=== [2/8] typecheck (渲染进程) ===');
 const vueTsc = await run('typecheck-renderer', binName('vue-tsc'), ['--noEmit', '-p', 'tsconfig.json'], 300000);
 if (vueTsc.status !== 0) {
   reportStepFailure('渲染进程类型检查', vueTsc);
   process.exit(1);
 }
 
-console.log('\n=== [3/5] vite build ===');
+console.log('\n=== [3/8] vite build ===');
 const vite = await run('vite-build', binName('vite'), ['build'], 180000);
 if (vite.status !== 0) {
   reportStepFailure('vite build', vite);
@@ -288,12 +308,59 @@ if (vite.status !== 0) {
 let overall = 0;
 
 if (!SKIP_EB) {
-  console.log('\n=== [4/5] electron-builder ===');
+  console.log('\n=== [4/8] bundled Git runtime ===');
+  const gitRuntime = await run(
+    'git-runtime',
+    process.execPath,
+    [path.join(repoRoot, 'scripts', 'build-git-runtime.mjs')],
+    120000,
+  );
+  if (gitRuntime.status !== 0) {
+    reportStepFailure('bundled Git runtime', gitRuntime);
+    process.exit(1);
+  }
+
+  console.log('\n=== [5/8] Windows Job Object helper ===');
+  const jobRunner = await run(
+    'win-job-runner',
+    process.execPath,
+    [path.join(repoRoot, 'scripts', 'build-win-job-runner.mjs')],
+    120000,
+  );
+  if (jobRunner.status !== 0) {
+    reportStepFailure('Windows Job Object helper', jobRunner);
+    process.exit(1);
+  }
+
+  console.log('\n=== [6/8] Windows Input helper ===');
+  const inputRunner = await run(
+    'win-input-runner',
+    process.execPath,
+    [path.join(repoRoot, 'scripts', 'build-win-input-runner.mjs')],
+    120000,
+  );
+  if (inputRunner.status !== 0) {
+    reportStepFailure('Windows Input helper', inputRunner);
+    process.exit(1);
+  }
+
+  console.log('\n=== [7/8] electron-builder ===');
   const ebArgs = ['--publish=never'];
   if (platformArg) ebArgs.push(platformArg);
+  // Reuse the Electron binary installed with the locked npm dependency.
+  // Re-downloading the same zip through electron-builder is both slow and
+  // unnecessarily network-dependent; the local dist is the exact version
+  // already exercised by the Electron E2E suite.
+  const buildsWindows = platformArg === '--win'
+    || (!platformArg && process.platform === 'win32');
+  const localElectronDist = path.join(repoRoot, 'node_modules', 'electron', 'dist');
+  if (buildsWindows && fs.existsSync(path.join(localElectronDist, 'electron.exe'))) {
+    ebArgs.push('-c.electronDist=' + localElectronDist);
+  }
   // 【P1 迭代】release/ 被锁时输出到全新目录(见上方降级路径说明)
   if (ebOutputOverride) {
     ebArgs.push('-c.directories.output=' + ebOutputOverride);
+    console.log(`\n[build] 显式输出目录: ${ebOutputOverride}`);
   }
   const eb = await run('electron-builder', binName('electron-builder'), ebArgs, EB_TIMEOUT_MS);
   const artifactDir = ebOutputOverride || 'release';
@@ -336,20 +403,34 @@ if (!SKIP_EB) {
    * 这个脚本补 latest.yml + SHA256SUMS.txt；blockmap 拿不回来（见脚本内说明，
    * 事后无法从 exe 反推），会在日志里如实提示"增量更新退化为全量"。
    */
-  if (hasArtifact && !ebOutputOverride) {
-    console.log('\n=== [4.5/5] 更新元数据(latest.yml / SHA256) ===');
-    const meta = await run('update-metadata', 'node', ['scripts/gen-update-metadata.mjs'], 60000);
+  if (hasArtifact) {
+    console.log('\n=== [6.5/7] 更新元数据(平台清单 / SHA256) ===');
+    const metadataArgs = buildUpdateMetadataArgs(ebOutputOverride, releasePlatform);
+    const meta = await run(
+      'update-metadata',
+      'node',
+      ['scripts/gen-update-metadata.mjs', ...metadataArgs],
+      60000,
+    );
     if (meta.status !== 0) {
-      // 不阻断构建：安装包本身是好的，缺元数据只影响自动更新
-      console.warn('⚠ 更新元数据生成失败(不阻断构建) —— 自动更新可能不可用');
-      console.warn(`  日志: ${meta.logPath}`);
+      reportStepFailure('更新元数据生成', meta, '安装包存在，但缺少可验证的自动更新清单');
+      overall = 1;
+    } else {
+      const artifactDirAbs = path.resolve(repoRoot, artifactDir);
+      const recordPath = writeBuildOutputRecord(BUILD_LOG_DIR, {
+        generatedAt: new Date().toISOString(),
+        platform: releasePlatform,
+        outputDir: artifactDirAbs,
+        manifest: manifestFileName(releasePlatform),
+      });
+      console.log(`  ✓ 发布目录已记录: ${recordPath}`);
     }
   }
 } else {
-  console.log('\n=== [4/5] electron-builder (跳过 --skip-electron) ===');
+  console.log('\n=== [7/8] electron-builder (跳过 --skip-electron) ===');
 }
 
-console.log('\n=== [5/5] build-report ===');
+console.log('\n=== [8/8] build-report ===');
 const rep = await run('build-report', 'node', ['scripts/build-report.mjs', ...(CI ? ['--ci'] : [])], 60000);
 // build-report 的回归防护/CI 门禁失败 → 整体失败
 if (rep.status !== 0) {

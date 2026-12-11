@@ -1,7 +1,7 @@
 <template>
   <div class="d2-prime-demo">
     <h2>D2-Prime 旗舰 Demo</h2>
-    <p class="d2-hint">输入自然语言 → AI 解析 → 自动选模板 → 沙盒脚手架 → 端口转发 → 预览</p>
+    <p class="d2-hint">输入自然语言 → 自动选模板 → 生成脚手架 → 运行时就绪后端口转发与预览</p>
 
     <el-card class="d2-controls">
       <div class="d2-row">
@@ -23,6 +23,7 @@
         <el-descriptions-item label="workspaceId">{{ lastResult.workspaceId }}</el-descriptions-item>
         <el-descriptions-item label="templateId">{{ lastResult.templateId }}</el-descriptions-item>
         <el-descriptions-item label="fileCount">{{ lastResult.fileCount }}</el-descriptions-item>
+        <el-descriptions-item label="runtime">{{ lastResult.runtime }}</el-descriptions-item>
         <el-descriptions-item label="forwardUrl">{{ lastResult.forwardUrl }}</el-descriptions-item>
         <el-descriptions-item label="estimatedStartSeconds">{{ lastResult.estimatedStartSeconds }}s</el-descriptions-item>
         <el-descriptions-item label="durationMs">{{ lastResult.durationMs }}ms</el-descriptions-item>
@@ -32,7 +33,7 @@
     <el-card v-if="lastResult?.ok && lastResult.forwardUrl" class="d2-preview">
       <h3>预览</h3>
       <iframe :src="lastResult.forwardUrl" class="d2-iframe" sandbox="allow-scripts allow-same-origin" />
-      <p class="d2-preview-note">iframe 预览(W11 stub,实际由 PortForwarder 提供 HTTP,内部走 WebContainer 或 docker)</p>
+      <p class="d2-preview-note">仅在运行时启动和端口转发都成功后显示；当前构建尚未接通真实 WebContainer/Docker 预览。</p>
     </el-card>
 
     <el-card v-if="lastResult && !lastResult.ok" class="d2-error">
@@ -46,8 +47,8 @@
         <li>解析 prompt <code>{{ prompt || '(空)' }}</code></li>
         <li>SandboxBuilder 选模板 <code>{{ lastResult?.templateId ?? '(待运行)' }}</code></li>
         <li>SandboxLifecycle.touch(workspaceId)</li>
-        <li>PortForwarder.forwardPort → {{ lastResult?.forwardUrl ?? '(待运行)' }}</li>
-        <li>{{ useWebContainer ? 'WebContainerRunner boot+mount (前端零容器)' : 'docker stub (后端类)' }}</li>
+        <li>PortForwarder.forwardPort → {{ lastResult?.forwardUrl ?? '(运行时就绪后)' }}</li>
+        <li>{{ useWebContainer ? 'WebContainerRunner boot+mount (前端零容器)' : 'Docker 运行时（尚未实现）' }}</li>
         <li>iframe 预览</li>
       </ol>
     </el-card>
@@ -65,6 +66,8 @@ const lastResult = ref<{
   workspaceId?: string
   templateId?: string
   fileCount?: number
+  runtime?: 'webcontainer' | 'docker'
+  runtimeAvailable?: boolean
   forwardId?: string
   forwardUrl?: string
   estimatedStartSeconds?: number
@@ -77,7 +80,7 @@ const canRun = computed(() => prompt.value.trim().length > 0)
 async function runDemo() {
   isRunning.value = true
   try {
-    const result = await (window as unknown as { electronAPI: { demo: { runD2Prime: (args: { prompt: string; useWebContainer?: boolean }) => Promise<{ success: boolean; data?: { ok: boolean; workspaceId?: string; templateId?: string; fileCount?: number; forwardId?: string; forwardUrl?: string; estimatedStartSeconds?: number; durationMs?: number; error?: string }; error?: string }> } } }).electronAPI.demo.runD2Prime({ prompt: prompt.value, useWebContainer: useWebContainer.value })
+    const result = await (window as unknown as { electronAPI: { demo: { runD2Prime: (args: { prompt: string; useWebContainer?: boolean }) => Promise<{ success: boolean; data?: typeof lastResult.value; error?: string }> } } }).electronAPI.demo.runD2Prime({ prompt: prompt.value, useWebContainer: useWebContainer.value })
     if (result.success && result.data) {
       lastResult.value = result.data as typeof lastResult.value
     } else {

@@ -13,11 +13,14 @@
  * 原本只服务于测试与故障恢复，行为保持原样（不在这里加新校验）。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 permissionsChannels(inc-128),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { PermissionManager } from '../permissions/PermissionManager'
 import { PermissionConfig } from '../permissions/PermissionConfig'
+import { permissionsChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 
@@ -25,7 +28,7 @@ import type { IpcContext } from './types'
 export function registerPermissionsIpc(ctx: IpcContext): void {
     // ========== 权限管理 ==========
 
-    ipcMain.handle('permissions:list', () => {
+    ipcMain.handle(permissionsChannels.list, () => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const sets = permissionManager.getAllPermissionSets();
@@ -36,7 +39,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:get', (_, id: string) => {
+    ipcMain.handle(permissionsChannels.get, (_, id: string) => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const set = permissionManager.getPermissionSet(id);
@@ -47,7 +50,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:active', () => {
+    ipcMain.handle(permissionsChannels.active, () => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const active = permissionManager.getActivePermissionSet();
@@ -58,7 +61,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:setActive', (_, id: string) => {
+    ipcMain.handle(permissionsChannels.setActive, (_, id: string) => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const result = permissionManager.setActivePermissionSet(id);
@@ -69,7 +72,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:create', (_, data: any) => {
+    ipcMain.handle(permissionsChannels.create, (_, data: any) => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const set = permissionManager.createPermissionSet(data);
@@ -80,7 +83,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:update', (_, id: string, updates: any) => {
+    ipcMain.handle(permissionsChannels.update, (_, id: string, updates: any) => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const set = permissionManager.updatePermissionSet(id, updates);
@@ -91,7 +94,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:updateRule', (_, setId: string, ruleId: string, updates: any) => {
+    ipcMain.handle(permissionsChannels.updateRule, (_, setId: string, ruleId: string, updates: any) => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const rule = permissionManager.updatePermissionRule(setId, ruleId, updates);
@@ -102,7 +105,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:delete', (_, id: string) => {
+    ipcMain.handle(permissionsChannels.delete, (_, id: string) => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const result = permissionManager.deletePermissionSet(id);
@@ -113,7 +116,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:duplicate', (_, id: string, newName: string) => {
+    ipcMain.handle(permissionsChannels.duplicate, (_, id: string, newName: string) => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const set = permissionManager.duplicatePermissionSet(id, newName);
@@ -124,7 +127,7 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('permissions:check', (_, request: any) => {
+    ipcMain.handle(permissionsChannels.check, (_, request: any) => {
       try {
         const permissionManager = PermissionManager.getInstance();
         const result = permissionManager.checkPermission(request);
@@ -136,14 +139,14 @@ export function registerPermissionsIpc(ctx: IpcContext): void {
     });
 
     // ========== 权限重置 ==========
-    ipcMain.handle('permissions:reset', async () => {
+    ipcMain.handle(permissionsChannels.reset, async () => {
       try {
         ctx.log.info('[IpcServer] permissions:reset 被调用，强制重置为无限制模式 ⚠️ (M1 P0-1)');
         // M1 P0-1: 静态 import 替换 require (见 P0-4 d5:run 修复同源)
         const permissionConfig = PermissionConfig.getInstance();
         // force: true 因为这是用户主动从 UI 点 "重置" 按钮,必须执行
         const success = permissionConfig.forceResetToPermissive({ force: true });
-        
+
         if (success) {
           ctx.log.info('[IpcServer] 权限重置成功');
           return { success: true };

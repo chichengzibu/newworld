@@ -25,6 +25,7 @@ vi.mock('element-plus/es/components/message-box/index', () => ({
 }))
 vi.mock('@/components/skills/SkillCard.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/skills/SkillImportDialog.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/skills/SkillEvolutionDialog.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@element-plus/icons-vue', () => ({
   Upload: { template: '<i />' }, MagicStick: { template: '<i />' }, Box: { template: '<i />' },
   SuccessFilled: { template: '<i />' }, Plus: { template: '<i />' },
@@ -73,6 +74,9 @@ function installApi(over: Record<string, any> = {}) {
       getDirectoryPreview: vi.fn().mockResolvedValue({ success: true, data: { exists: true, path: 'D:/proj/skills', skills: [] } }),
       addCustomDir: vi.fn().mockResolvedValue({ success: true, data: [] }),
       removeCustomDir: vi.fn().mockResolvedValue({ success: true, data: [] }),
+      // inc-178:重扫与删除转活
+      reload: vi.fn().mockResolvedValue({ success: true, data: [] }),
+      remove: vi.fn().mockResolvedValue({ success: true }),
       getEffectiveness: vi.fn().mockResolvedValue({ success: true, data: [] }),
       getUtility: vi.fn().mockResolvedValue({ success: true, data: [] }),
       runUtilityTrial: vi.fn().mockResolvedValue({ success: true, data: null }),
@@ -152,6 +156,38 @@ describe('M4 技能面板渲染', () => {
   it('技能目录卡片:没有额外目录时给出说明(而不是空白)', async () => {
     const w = await mountView()
     expect(w.text()).toContain('尚未添加额外目录')
+  })
+
+  it('技能目录预览:结构有问题的技能标签标黄并在 title 列出说明(inc-81)', async () => {
+    installApi({
+      dialog: {
+        openFile: vi.fn().mockResolvedValue({ canceled: false, filePaths: ['D:/proj/skills'] }),
+      },
+    })
+    api.skills.getDirectoryPreview.mockResolvedValue({
+      success: true,
+      data: {
+        exists: true,
+        path: 'D:/proj/skills',
+        skills: [
+          { id: 'good-skill', name: '良构技能', description: '结构完整', quality: { valid: true, errors: [], warnings: [], checkedAt: 1 } },
+          { id: 'bad-skill', name: '缺信息技能', description: '缺触发', quality: { valid: true, errors: [], warnings: [{ code: 'no-trigger', message: '缺少触发信号,自动触发可能失效' }], checkedAt: 1 } },
+        ],
+      },
+    })
+    const w = await mountView()
+    const btn = w.findAll('button').find(b => b.text().includes('添加技能目录'))
+    expect(btn).toBeDefined()
+    await btn.trigger('click')
+    await flushPromises()
+    const tags = w.findAll('.dir-preview-list > span')
+    expect(tags).toHaveLength(2)
+    const badTag = tags.find(t => t.text().includes('缺信息技能'))
+    expect(badTag.find('.el-tag').classes()).toContain('el-tag--warning')
+    expect(String(badTag.attributes('title'))).toContain('缺少触发信号')
+    const goodTag = tags.find(t => t.text().includes('良构技能'))
+    expect(goodTag.find('.el-tag').classes()).not.toContain('el-tag--warning')
+    expect(goodTag.attributes('title')).toBeUndefined()
   })
 
   it('效果统计面板:有数据时显示判定标签的中文', async () => {
@@ -580,5 +616,76 @@ describe('M4 技能面板渲染', () => {
     const text = w.text()
     expect(text).toContain('κ=0.411')
     expect(text).toContain('未产生任何裁判调用')
+  })
+})
+
+describe('inc-178 技能重扫与删除(SkillsView)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    installApi()
+  })
+
+  it('重新扫描:点击调 skills.reload 并经 list() 回读刷新(不直接用 reload 原始响应)', async () => {
+    api.skills.list = vi.fn().mockResolvedValue({
+      success: true,
+      data: [{ id: 'a', name: '技能 A', description: '', triggerKeywords: [], enabled: true, usageCount: 0, successRate: null }],
+    })
+    const w = await mountView()
+    const btn = w.findAll('button').find((b: any) => b.text().includes('重新扫描'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    await flushPromises()
+    expect(api.skills.reload).toHaveBeenCalled()
+    // 挂载 1 次 + 重扫回读 1 次
+    expect(api.skills.list).toHaveBeenCalledTimes(2)
+    // 回读结果落到组件状态(SkillCard 在本文件是 <div /> 桩,DOM 不可断言)
+    expect((w.vm as any).skills).toHaveLength(1)
+    expect((w.vm as any).skills[0].name).toBe('技能 A')
+    const { ElMessage } = await import('element-plus/es/components/message/index')
+    expect(ElMessage.success).toHaveBeenCalled()
+  })
+
+  it('重新扫描:失败显式报错', async () => {
+    api.skills.reload = vi.fn().mockResolvedValue({ success: false, error: '扫描失败' })
+    const w = await mountView()
+    const btn = w.findAll('button').find((b: any) => b.text().includes('重新扫描'))
+    await btn!.trigger('click')
+    await flushPromises()
+    const { ElMessage } = await import('element-plus/es/components/message/index')
+    expect(ElMessage.error).toHaveBeenCalledWith('扫描失败')
+  })
+
+  it('删除:确认门先行,文案明示技能名/来源目录/不可恢复', async () => {
+    const w = await mountView()
+    const vm = w.vm as any
+    await vm.handleDeleteSkill({ id: 'x', name: '演示技能', sourceDir: 'D:/skills' })
+    const { ElMessageBox } = await import('element-plus/es/components/message-box/index')
+    expect((ElMessageBox.confirm as any).mock.calls.length).toBe(1)
+    const msg = String((ElMessageBox.confirm as any).mock.calls[0][0])
+    expect(msg).toContain('演示技能')
+    expect(msg).toContain('D:/skills')
+    expect(msg).toContain('不可恢复')
+    expect(api.skills.remove).toHaveBeenCalledWith('x')
+    const { ElMessage } = await import('element-plus/es/components/message/index')
+    expect(ElMessage.success).toHaveBeenCalled()
+  })
+
+  it('删除:用户取消则不调用', async () => {
+    const { ElMessageBox } = await import('element-plus/es/components/message-box/index')
+    ;(ElMessageBox.confirm as any).mockRejectedValueOnce(new Error('cancel'))
+    const w = await mountView()
+    const vm = w.vm as any
+    await vm.handleDeleteSkill({ id: 'x', name: '演示技能' })
+    expect(api.skills.remove).not.toHaveBeenCalled()
+  })
+
+  it('删除:失败显式报错且不谎报成功', async () => {
+    api.skills.remove = vi.fn().mockResolvedValue({ success: false, error: '拒绝: 该技能来自未登记的目录' })
+    const w = await mountView()
+    const vm = w.vm as any
+    await vm.handleDeleteSkill({ id: 'x', name: '演示技能' })
+    const { ElMessage } = await import('element-plus/es/components/message/index')
+    expect(ElMessage.error).toHaveBeenCalledWith('拒绝: 该技能来自未登记的目录')
+    expect(ElMessage.success).not.toHaveBeenCalled()
   })
 })

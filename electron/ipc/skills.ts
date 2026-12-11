@@ -1,5 +1,5 @@
 /**
- * IPC 域：技能管理（skills:*，29 个 channel）
+ * IPC 域：技能管理（skills:*，31 个请求 channel，inc-135 起收拢到 ./channelRegistry）
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
  * 这是拆分中最大的单域 —— 但依赖很干净：只碰 SkillLoader / SkillHub /
@@ -12,21 +12,25 @@
  *
  * 【注意】learning:* 与 insight:* 虽然物理上夹在中间，但属于各自领域，
  * 未纳入本文件 —— 搬错会让那两个域失去归属。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 skillsChannels(inc-135),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { SkillLoader } from '../skill/SkillLoader'
-import { SkillHub } from '../skill/SkillHub'
 import { SkillEffectivenessTracker } from '../learning/SkillEffectivenessTracker'
-import { ChatManager } from '../chat/ChatManager'
 import { ClawHubRegistry } from '../skill/ClawHubRegistry'
 import { ModelManager } from '../models/ModelManager'
 import { SelfLearner } from '../learning/SelfLearner'
+import { ChatManager } from '../chat/ChatManager'
+import { SkillHub } from '../skill/SkillHub'
+import { requiredPairsForPower } from '../learning/TrialStatistics'
+import { skillsChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerSkillsIpc(ctx: IpcContext): void {
     // ========== 技能管理 ==========
-    ipcMain.handle('skills:list', async () => {
+    ipcMain.handle(skillsChannels.list, async () => {
       try {
         const skillLoader = SkillLoader.getInstance();
         const skills = skillLoader.getAllSkills();
@@ -64,13 +68,12 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      * 【成本必须先告知用户】每个任务跑两遍(带/不带技能)→ token 翻倍。
      * 界面在调用前会先说明。
      */
-    ipcMain.handle('skills:runUtilityTrial', async (_, payload: { skillId: string; tasks: Array<{ id: string; instruction: string; expectation?: any }>; enableJudge?: boolean; repeats?: number }) => {
+    ipcMain.handle(skillsChannels.runUtilityTrial, async (_, payload: { skillId: string; tasks: Array<{ id: string; instruction: string; expectation?: any }>; enableJudge?: boolean; repeats?: number }) => {
       try {
         const skillId = String(payload?.skillId ?? '').trim();
         if (!skillId) return { success: false, error: '技能 id 不能为空' };
         const tasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
         if (tasks.length === 0) return { success: false, error: '至少要有一个任务' };
-        const { ChatManager } = await import('../chat/ChatManager');
         const result = await ChatManager.getInstance().runSkillUtilityTrial(
           skillId,
           tasks as any,
@@ -100,9 +103,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      * 【离线也能用】索引落盘缓存 → 搜索/推荐是**纯本地**过滤,断网照常;
      * 只有"下载安装"需要网络。
      */
-    ipcMain.handle('skills:hub:search', async (_, payload: { q?: string; sourceId?: string; category?: string; limit?: number; excludeInstalled?: boolean }) => {
+    ipcMain.handle(skillsChannels.hubSearch, async (_, payload: { q?: string; sourceId?: string; category?: string; limit?: number; excludeInstalled?: boolean }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const hub = SkillHub.getInstance();
         // 索引过期就在后台悄悄刷一次 —— 本次先用缓存返回,不让用户等网络
         if (hub.isStale()) void hub.refresh().catch(() => { /* 刷不到就用缓存 */ });
@@ -119,9 +121,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:hub:recommend', async (_, payload: { limit?: number }) => {
+    ipcMain.handle(skillsChannels.hubRecommend, async (_, payload: { limit?: number }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const hub = SkillHub.getInstance();
         if (hub.isStale()) void hub.refresh().catch(() => { /* 刷不到就用缓存 */ });
         const cached = hub.getCached();
@@ -143,9 +144,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:hub:refresh', async () => {
+    ipcMain.handle(skillsChannels.hubRefresh, async () => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const index = await SkillHub.getInstance().refresh();
         return { success: true, data: { fetchedAt: index.fetchedAt, count: index.entries.length, sources: index.sources } };
       } catch (error) {
@@ -160,9 +160,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      * 【为什么要有】内置只有两个源。用户想加自己项目/社区的技能库时，
      * 之前只能改代码。现在存配置 + 校验 + 增删，重启后仍在。
      */
-    ipcMain.handle('skills:hub:sources:list', async () => {
+    ipcMain.handle(skillsChannels.hubSourcesList, async () => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         return { success: true, data: SkillHub.getInstance().listSources() };
       } catch (error) {
         ctx.log.error('skills:hub:sources:list 失败', error);
@@ -170,9 +169,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:hub:sources:add', async (_, payload: { name?: string; repo?: string; branch?: string; indexUrl?: string; kind?: string }) => {
+    ipcMain.handle(skillsChannels.hubSourcesAdd, async (_, payload: { name?: string; repo?: string; branch?: string; indexUrl?: string; kind?: string }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const res = SkillHub.getInstance().addExtraSource({
           name: payload?.name,
           repo: payload?.repo,
@@ -188,9 +186,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:hub:sources:remove', async (_, payload: { id: string }) => {
+    ipcMain.handle(skillsChannels.hubSourcesRemove, async (_, payload: { id: string }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const res = SkillHub.getInstance().removeExtraSource(String(payload?.id ?? ''));
         if (!res.ok) return { success: false, error: res.error ?? '删除失败' };
         return { success: true, data: SkillHub.getInstance().listSources() };
@@ -206,9 +203,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      * 用户授权了「装完整包」，但授权不等于闭眼装 ——
      * 装之前让他看见"会进来哪些 .py/.sh"，成本几乎为零。
      */
-    ipcMain.handle('skills:hub:preview', async (_, payload: { id: string }) => {
+    ipcMain.handle(skillsChannels.hubPreview, async (_, payload: { id: string }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
         const hub = SkillHub.getInstance();
         const entry = hub.getCached()?.entries.find(e => e.id === payload?.id);
         if (!entry) return { success: false, error: '索引里找不到该技能(请先刷新索引)' };
@@ -221,10 +217,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:hub:install', async (_, payload: { id: string }) => {
+    ipcMain.handle(skillsChannels.hubInstall, async (_, payload: { id: string }) => {
       try {
-        const { SkillHub } = await import('../skill/SkillHub');
-        const { SkillLoader } = await import('../skill/SkillLoader');
         const hub = SkillHub.getInstance();
         const entry = hub.getCached()?.entries.find(e => e.id === payload?.id);
         if (!entry) return { success: false, error: '索引里找不到该技能(请先刷新索引)' };
@@ -247,9 +241,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      * 而不是跑完才发现"样本不足"。数字来自 `requiredPairsForPower`
      * （配对二值的标准功效公式），与测试里的算法是同一个。
      */
-    ipcMain.handle('skills:trialGuidance', async () => {
+    ipcMain.handle(skillsChannels.trialGuidance, async () => {
       try {
-        const { requiredPairsForPower } = await import('../learning/TrialStatistics');
         const effects = [0.5, 0.3, 0.2];
         return {
           success: true,
@@ -265,9 +258,8 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:judgeTrust', async () => {
+    ipcMain.handle(skillsChannels.judgeTrust, async () => {
       try {
-        const { ChatManager } = await import('../chat/ChatManager');
         return { success: true, data: ChatManager.getInstance().getJudgeTrust() };
       } catch (error) {
         ctx.log.error('skills:judgeTrust 失败', error);
@@ -275,7 +267,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:getEffectiveness', async () => {
+    ipcMain.handle(skillsChannels.getEffectiveness, async () => {
       try {
         const tracker = SkillEffectivenessTracker.getInstance();
         return { success: true, data: tracker.listAllVerdicts() };
@@ -291,7 +283,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      * 这是「这个技能到底有没有用」目前能给出的最强信号。
      * 【口径】观察性对比,非受控实验(详见 SkillEffectivenessTracker.getMarginalUtility)。
      */
-    ipcMain.handle('skills:getUtility', async () => {
+    ipcMain.handle(skillsChannels.getUtility, async () => {
       try {
         const tracker = SkillEffectivenessTracker.getInstance();
         return { success: true, data: tracker.listAllUtilities() };
@@ -306,7 +298,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
     // 典型的"能力只有一张嘴":真调了会得到 "No handler registered"。
     // 现补齐实现(用户自定义技能目录的增删查 + 技能删除 + 存储信息)。
 
-    ipcMain.handle('skills:addCustomDir', async (_, dirPath: string) => {
+    ipcMain.handle(skillsChannels.addCustomDir, async (_, dirPath: string) => {
       try {
         const loader = SkillLoader.getInstance();
         const r = loader.addExtraDir(dirPath);
@@ -317,7 +309,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:removeCustomDir', async (_, dirPath: string) => {
+    ipcMain.handle(skillsChannels.removeCustomDir, async (_, dirPath: string) => {
       try {
         const loader = SkillLoader.getInstance();
         const r = loader.removeExtraDir(dirPath);
@@ -328,7 +320,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:getCustomDirs', async () => {
+    ipcMain.handle(skillsChannels.getCustomDirs, async () => {
       try {
         const loader = SkillLoader.getInstance();
         return { success: true, data: loader.getExtraDirs() };
@@ -338,7 +330,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:getDirectoryPreview', async (_, dirPath: string) => {
+    ipcMain.handle(skillsChannels.getDirectoryPreview, async (_, dirPath: string) => {
       try {
         const loader = SkillLoader.getInstance();
         return { success: true, data: loader.previewDirectory(dirPath) };
@@ -348,7 +340,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:getStorageInfo', async () => {
+    ipcMain.handle(skillsChannels.getStorageInfo, async () => {
       try {
         const loader = SkillLoader.getInstance();
         return { success: true, data: loader.getStorageInfo() };
@@ -358,7 +350,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:remove', async (_, skillId: string) => {
+    ipcMain.handle(skillsChannels.remove, async (_, skillId: string) => {
       try {
         const loader = SkillLoader.getInstance();
         const r = loader.removeSkill(skillId);
@@ -369,7 +361,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:toggle', async (_, skillId: string, enabled: boolean) => {
+    ipcMain.handle(skillsChannels.toggle, async (_, skillId: string, enabled: boolean) => {
       try {
         const skillLoader = SkillLoader.getInstance();
         const success = skillLoader.toggleSkill(skillId, enabled);
@@ -380,7 +372,20 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:reload', async () => {
+    // 【inc-83】高风险技能允许/撤销 —— 被安全扫描标记高危的技能默认门控,
+    // 用户在技能面板显式允许后才进入 agent 可用清单。
+    ipcMain.handle(skillsChannels.setSecurityApproval, async (_, skillId: string, approved: boolean) => {
+      try {
+        const skillLoader = SkillLoader.getInstance();
+        const r = skillLoader.setSecurityApproval(skillId, approved === true);
+        return { success: r.ok, data: r.ok, error: r.error };
+      } catch (error) {
+        ctx.log.error('skills:setSecurityApproval 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle(skillsChannels.reload, async () => {
       try {
         const skillLoader = SkillLoader.getInstance();
         skillLoader.reloadSkills();
@@ -392,7 +397,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-  ipcMain.handle('skills:importFile', async (_, filePath: string) => {
+  ipcMain.handle(skillsChannels.importFile, async (_, filePath: string) => {
       try {
         const skillLoader = SkillLoader.getInstance();
         const result = await skillLoader.importSkillFromFile(filePath);
@@ -405,7 +410,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:importUrl', async (_, url: string) => {
+    ipcMain.handle(skillsChannels.importUrl, async (_, url: string) => {
       try {
         const skillLoader = SkillLoader.getInstance();
         const result = await skillLoader.importSkillFromUrl(url);
@@ -418,7 +423,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:importZip', async (_, zipPath: string) => {
+    ipcMain.handle(skillsChannels.importZip, async (_, zipPath: string) => {
       try {
         const skillLoader = SkillLoader.getInstance();
         const result = await skillLoader.importSkillFromZip(zipPath);
@@ -430,7 +435,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:importFolder', async (_, folderPath: string) => {
+    ipcMain.handle(skillsChannels.importFolder, async (_, folderPath: string) => {
       try {
         const skillLoader = SkillLoader.getInstance();
         const result = await skillLoader.importSkillFromFolder(folderPath);
@@ -443,15 +448,15 @@ export function registerSkillsIpc(ctx: IpcContext): void {
     });
 
     // ========== 技能去重合并 ==========
-    
-    ipcMain.handle('skills:merge-candidates', async () => {
+
+    ipcMain.handle(skillsChannels.mergeCandidates, async () => {
       try {
         const selfLearner = SelfLearner.getInstance();
         const skillLoader = SkillLoader.getInstance();
         const modelManager = ModelManager.getInstance();
-        
+
         const skills = skillLoader.getAllSkills();
-        
+
         if (skills.length < 2) {
           return { success: true, data: [] };
         }
@@ -466,7 +471,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
           for (let j = i + 1; j < skills.length; j++) {
             const skill1 = skills[i];
             const skill2 = skills[j];
-            
+
             let similarity = 0;
             if (hasModel) {
               try {
@@ -509,9 +514,9 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
         // 按相似度排序，返回最高的
         candidates.sort((a, b) => b.similarity - a.similarity);
-        
+
         ctx.log.info('技能合并候选检查完成', { candidateCount: candidates.length });
-        
+
         return { success: true, data: candidates };
       } catch (error) {
         ctx.log.error('skills:merge-candidates 失败', error);
@@ -519,14 +524,14 @@ export function registerSkillsIpc(ctx: IpcContext): void {
       }
     });
 
-    ipcMain.handle('skills:perform-merge', (_, skillId1: string, skillId2: string) => {
+    ipcMain.handle(skillsChannels.performMerge, (_, skillId1: string, skillId2: string) => {
       try {
         const skillLoader = SkillLoader.getInstance();
         const skills = skillLoader.getAllSkills();
-        
+
         const skill1 = skills.find(s => s.id === skillId1);
         const skill2 = skills.find(s => s.id === skillId2);
-        
+
         if (!skill1 || !skill2) {
           return { success: false, error: '技能不存在' };
         }
@@ -534,7 +539,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
         // 合并到第一个技能
         const mergedKeywords = [...new Set([...skill1.triggerKeywords, ...skill2.triggerKeywords])];
         const mergedSteps = [...new Set([...skill1.operationSteps, ...skill2.operationSteps])];
-        
+
         // 构建合并提案
         const mergeProposal = {
           name: skill1.name,
@@ -545,7 +550,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
         };
 
         const success = skillLoader.mergeSkill(mergeProposal, skillId1);
-        
+
         if (success) {
           // 可以删除第二个技能，或者保留备份
           return { success: true, data: { mergedTo: skillId1 } };
@@ -559,11 +564,18 @@ export function registerSkillsIpc(ctx: IpcContext): void {
     });
 
     // ClawHub 远程仓库 (registry): 列出可安装/可更新的技能
-    ipcMain.handle('skills:clawhub:registry:list', async (_, baseUrl?: string) => {
+    ipcMain.handle(skillsChannels.clawhubRegistryList, async (_, baseUrl?: string) => {
       try {
         const registry = ClawHubRegistry.getInstance()
-        const items = await registry.list(baseUrl)
-        return { success: true, data: items }
+        const result = await registry.listResult(baseUrl)
+        if (!result.success) {
+          return { success: false, error: result.error, code: result.code }
+        }
+        return {
+          success: true,
+          data: result.items,
+          registry: result.registry,
+        }
       } catch (error) {
         ctx.log.error('skills:clawhub:registry:list 失败', error)
         return { success: false, error: String(error) }
@@ -572,7 +584,7 @@ export function registerSkillsIpc(ctx: IpcContext): void {
 
     // ClawHub 远程仓库 (registry): 下载 + 验签 + 安装某个技能
     ipcMain.handle(
-      'skills:clawhub:registry:install',
+      skillsChannels.clawhubRegistryInstall,
       async (_, entryId: string, baseUrl?: string) => {
         try {
           const registry = ClawHubRegistry.getInstance()

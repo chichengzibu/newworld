@@ -1,7 +1,14 @@
 import { HermesMemory } from './HermesMemory'
-import { MemoryVectorStore } from './MemoryVectorStore'
+import { MemoryVectorStore, memoryContentFingerprint } from './MemoryVectorStore'
 import { EmbeddingService } from './EmbeddingService'
 import { KeywordRetriever } from './KeywordRetriever'
+import { MemoryFeedback } from './MemoryFeedback'
+import { planSemanticMerges, SEMANTIC_MERGE_CANDIDATE_WINDOW } from './MemoryConsolidation'
+import type { SemanticMergeCandidate } from './MemoryConsolidation'
+import { MemoryDistiller } from './MemoryDistiller'
+import { findConflictCandidates, applyConflictPlan, CONFLICT_MAX_CANDIDATES, CONFLICT_VECTOR_MIN_SIMILARITY, CONFLICT_MIN_CONTENT_LEN } from './MemoryConflict'
+import type { ConflictExistingInput } from './MemoryConflict'
+import { planReflection } from './MemoryReflection'
 import { LogManager } from '../core/LogManager'
 import { ConfigStore } from '../core/ConfigStore'
 import type { HermesMemory as HermesMemoryInterface, Memory, RecallOptions, CuratorReport, EvolutionReport } from '../contracts/types'
@@ -10,6 +17,16 @@ import type { EmbeddingModel } from './EmbeddingService'
 export interface AdapterRecallOptions extends RecallOptions {
   useVector?: boolean
   useKeyword?: boolean
+}
+
+/** 反思合成报告(inc-207) —— 策展调度器的增量阶段产物。 */
+export interface ReflectionReport {
+  ran: boolean
+  reason: string
+  /** 本轮合成话题数 */
+  topics: number
+  /** 合成写入的记忆条数 */
+  synthesized: number
 }
 
 /**
@@ -93,6 +110,10 @@ export class HermesAdapter implements HermesMemoryInterface {
   private embedder = EmbeddingService.getInstance()
   private keywordRetriever = KeywordRetriever.getInstance()
   private configStore = ConfigStore.getInstance()
+  /** 记忆使用反馈（长期记忆闭环 v1）：recall/expand 证据 → 策展时修正 importance */
+  private feedback = MemoryFeedback.getInstance()
+  /** 写入冲突裁决与反思合成的 LLM 通道(inc-207) */
+  private distiller = MemoryDistiller.getInstance()
 
   private constructor() {}
 
@@ -167,9 +188,18 @@ export class HermesAdapter implements HermesMemoryInterface {
         this.log.warn(`[HermesAdapter] 嵌入模型变化(${indexModel} → ${model}),记忆向量全部重新嵌入`)
         await this.vectorStore.reset()
       }
-      const inStoreIds = new Set(this.vectorStore.list().map(e => e.id))
+      const indexed = new Map(this.vectorStore.list().map((entry) => [entry.id, entry]))
       for (const m of candidates) {
-        if (modelChanged || !inStoreIds.has(m.id)) {
+        const cached = indexed.get(m.id)
+        /**
+         * 记忆 id 稳定，但正文可能被 memory_write 或回滚替换。只判断 id
+         * 是否存在会把旧正文的向量继续当成新正文的向量：结果不是老化，
+         * 而是“撤销后的内容仍被召回”。contentHash 让缓存自校验，旧版本
+         * 缓存没有指纹时也按失效处理，一次重嵌入即可完成迁移。
+         */
+        const contentChanged =
+          !cached?.contentHash || cached.contentHash !== memoryContentFingerprint(m.content)
+        if (modelChanged || !cached || contentChanged) {
           const v = await this.embedder.embedMemory(m, { model })
           await this.vectorStore.upsert(m, v, model)
         }
@@ -233,9 +263,21 @@ export class HermesAdapter implements HermesMemoryInterface {
       RRF_K,
     )
 
-    return merged
+    const results = merged
       .slice(0, topK)
       .map(m => ({ id: m.id, content: m.content, score: m.score, createdAt: m.createdAt }))
+
+    // 记忆使用反馈（弱信号）：进入召回候选集即留痕，策展时参与 importance 修正。
+    // 反馈是补充证据 —— 记录异常只吞掉，绝不阻塞召回主链。
+    if (results.length > 0) {
+      try {
+        this.feedback.recordRecall(results.map(r => r.id))
+      } catch {
+        /* 反馈是补充证据，异常不影响召回 */
+      }
+    }
+
+    return results
   }
 
   /**
@@ -252,17 +294,34 @@ export class HermesAdapter implements HermesMemoryInterface {
    * `chat-<sha256(conversationId|content)>`),两边用同一个 id →
    * 幂等(同 id 覆盖)与召回命中(同 id 查得到)同时成立。
    */
-  async store(memory: Memory): Promise<void> {
-    // 【M4-I】把调用方的 id 传下去 —— 它是幂等键,不是随手给的
-    const saved = this.legacy.addExperienceMemory(memory.content, [], memory.id)
+    async store(memory: Memory): Promise<void> {
+    // 【inc-207】写入冲突闸(对齐 mem0 的 ADD/UPDATE/DELETE/NOOP):
+    // 存前检查与既有记忆的矛盾/重复并执行裁决; 闸内异常回退正常存入,
+    // 绝不阻塞写入主链。非 stub 下冲突闸顺带完成新记忆嵌入,
+    // 下方 upsert 复用该向量, 不重复嵌入。
     const model = this.embeddingModel()
+    let incomingVec: number[] | undefined
+    let proceed = true
+    try {
+      const gate = await this.conflictGate(memory, model)
+      proceed = gate.proceed
+      incomingVec = gate.incomingVec
+    } catch (e) {
+      this.log.warn('[HermesAdapter] 冲突闸异常(回退正常存入)', e)
+    }
+    if (!proceed) {
+      this.log.info('[HermesAdapter] 冲突闸: 新记忆不写入', { id: memory.id })
+      return
+    }
+    // 【M4-I】把调用方的 id 传下去 —— 它是幂等键, 不是随手给的
+    const saved = this.legacy.addExperienceMemory(memory.content, [], memory.id)
     const canonical: Memory = {
       id: saved.id,
       content: saved.content,
       score: saved.importance,
       createdAt: saved.timestamp,
     }
-    const vec = await this.embedder.embedText(canonical.content, { model })
+    const vec = incomingVec ?? await this.embedder.embedText(canonical.content, { model })
     await this.vectorStore.upsert(canonical, vec, model)
   }
 
@@ -279,12 +338,146 @@ export class HermesAdapter implements HermesMemoryInterface {
     return this.embedder.getActiveModelName()
   }
 
+    /**
+   * 写入冲突闸(inc-207) —— store 的前置裁决, 返回是否照常存入。
+   *
+   * 流程: 既有记忆词面/向量候选检测 → LLM 四值裁决 → 执行方案
+   * (删旧/加分/跳过/照存)。安全默认全链一致: 无候选照存, 无 LLM 照存,
+   * 解析失败照存, 执行异常由 store 捕获回退照存 —— 宁多记不误删。
+   *
+   * 向量候选的预筛纪律与 evolve 语义归并同源: 条目嵌入模型 === 当前
+   * active 模型, 且 contentHash === 正文指纹; stub 伪向量不参与。
+   * incomingVec 供 store 复用(非 stub 时嵌入一次, 两处共享)。
+   */
+  private async conflictGate(
+    memory: Memory,
+    model: EmbeddingModel,
+  ): Promise<{ proceed: boolean; incomingVec?: number[] }> {
+    let incomingVec: number[] | undefined
+    const withVec = (proceed: boolean): { proceed: boolean; incomingVec?: number[] } =>
+      incomingVec ? { proceed, incomingVec } : { proceed }
+
+    const all = this.legacy.getAllMemories()
+    if (all.length === 0) return { proceed: true }
+    const content = (memory.content ?? '').trim()
+    if (content.length < CONFLICT_MIN_CONTENT_LEN) return { proceed: true }
+
+    const isStub = model === 'stub-deterministic'
+    if (!isStub) {
+      try {
+        incomingVec = await this.embedder.embedText(content, { model })
+      } catch {
+        incomingVec = undefined // 嵌入失败不拦写入, 词面路照常
+      }
+    }
+
+    const byId = new Map(this.vectorStore.entriesSnapshot().map((s) => [s.id, s]))
+    const inputs: ConflictExistingInput[] = all
+      .filter((m) => m.id !== memory.id && (m.content ?? '').trim().length >= CONFLICT_MIN_CONTENT_LEN)
+      .map((m) => {
+        const snap = byId.get(m.id)
+        const vectorOk =
+          !!snap && !!snap.model && snap.model === model && !isStub &&
+          !!snap.contentHash && snap.contentHash === memoryContentFingerprint(m.content)
+        return vectorOk
+          ? { id: m.id, content: m.content, importance: m.importance, vector: snap!.vector }
+          : { id: m.id, content: m.content, importance: m.importance }
+      })
+
+    const candidates = findConflictCandidates(
+      { content, ...(incomingVec ? { vector: incomingVec } : {}) },
+      inputs,
+      { vectorMinSimilarity: CONFLICT_VECTOR_MIN_SIMILARITY, maxCandidates: CONFLICT_MAX_CANDIDATES },
+    )
+    if (candidates.length === 0) return withVec(true)
+
+    const judgeInput = candidates.map((c) => ({
+      id: c.id,
+      content: c.content,
+      importance: c.importance,
+      relation: 'lexical=' + c.lexical.toFixed(2) + ' semantic=' + c.semantic.toFixed(2),
+    }))
+    const plan = await this.distiller.adjudicateConflict({ content }, judgeInput)
+    if (!plan) return withVec(true) // LLM 不可用/不可信 → 回退正常存入
+
+    const exec = applyConflictPlan(plan)
+    this.log.info('[HermesAdapter] 冲突闸裁决', {
+      verdict: plan.verdict,
+      targetId: plan.targetId,
+      reason: plan.reason,
+      candidates: candidates.length,
+    })
+    for (const id of exec.deleteIds) {
+      this.legacy.removeByIds([id])
+      try {
+        await this.vectorStore.delete(id)
+      } catch {
+        /* 向量删除失败不影响文本层 */
+      }
+    }
+    if (exec.boostTargetId) {
+      const target = all.find((m) => m.id === exec.boostTargetId)
+      this.legacy.updateMemory(exec.boostTargetId, {
+        importance: Math.min(100, (target?.importance ?? 50) + exec.boostAmount),
+      })
+    }
+    return withVec(exec.storeIncoming)
+  }
+
   /**
+   * 反思合成(inc-207, Generative Agents arXiv:2304.03442)。
+   *
+   * 新增记忆累积足够时, 把同主题记忆簇合成为更高阶洞察写回记忆流。
+   * 由 MemoryCuratorScheduler 空闲窗口驱动; 失败只记日志不抛
+   * (策展增量阶段纪律)。红线: 只增不删 —— 来源记忆的删除是
+   * curate/evolve 的职责; 合成产物带 reflection 标签不再作材料。
+   */
+  async reflect(): Promise<ReflectionReport> {
+    const fail = (reason: string): ReflectionReport => ({ ran: false, reason, topics: 0, synthesized: 0 })
+    try {
+      const all = this.legacy.getAllMemories()
+      const raw = this.configStore.get('hermes.lastReflectionAt')
+      const lastReflectionAt = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+      const plan = planReflection(all, { now: Date.now(), lastReflectionAt })
+      if (!plan.shouldReflect) return fail(plan.reason)
+      if (plan.topics.length === 0) return fail('无达标反思话题')
+
+      let synthesized = 0
+      for (const topic of plan.topics) {
+        const insights = await this.distiller.synthesizeReflection({ contents: topic.contents })
+        for (const ins of insights) {
+          const id = 'reflect_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11)
+          await this.store({ id, content: ins.content, score: ins.importance, createdAt: Date.now() })
+          // 反思产物打标签: 不再作为后续反思材料(防自吸收递归)
+          this.legacy.updateMemory(id, { tags: ['reflection', 'synthesized'] })
+          synthesized += 1
+        }
+        // 有合成才标记来源, 防同题反复合成; 失败的话题留给下一轮
+        if (insights.length > 0) {
+          for (const sid of topic.ids) {
+            const m = this.legacy.getById(sid)
+            if (m && !(m.tags ?? []).includes('reflected')) {
+              this.legacy.updateMemory(sid, { tags: [...new Set([...(m.tags ?? []), 'reflected'])] })
+            }
+          }
+        }
+      }
+
+      this.configStore.set('hermes.lastReflectionAt', Date.now())
+      this.log.info('[HermesAdapter] 反思合成完成', { topics: plan.topics.length, synthesized })
+      return { ran: true, reason: 'ok', topics: plan.topics.length, synthesized }
+    } catch (e) {
+      this.log.warn('[HermesAdapter] 反思合成失败(不影响策展)', e)
+      return fail(String(e))
+    }
+  }
+/**
    * 记忆整理：真删除低价值条目 + 真晋升层级 + 压缩快照。
    *
    * 【M4.9 修空转】旧实现只 `removed += 1` 计数，一条都不删，
    * `promoted` 恒为 0 —— 名为 curate 实为统计。
-   * 现在按三条规则真执行：
+   * 现在按四条规则真执行：
+   *   ⓪ 使用反馈修正（v1）：被 memory_read 展开过的上调、陈旧且窗口内零证据的缓降
    *   ① importance < 10 且超过 30 天 → 遗忘（删）
    *   ② conversation 层 importance ≥ 70 → 晋升 experience
    *   ③ 重写 MEMORY.md 快照（去重 + 截断）
@@ -293,6 +486,9 @@ export class HermesAdapter implements HermesMemoryInterface {
     const all = this.legacy.getAllMemories()
     const now = Date.now()
     const THIRTY_DAYS = 30 * 86400000
+
+    // ⓪ 使用反馈修正：先调分再遗忘 —— 被展开过的记忆即使暂时低分也不该被误删
+    const { boosted, cooled } = this.applyFeedbackAdjustments(all, now, THIRTY_DAYS)
 
     // ① 遗忘：低重要性 + 陈旧
     const toForget = all
@@ -313,23 +509,82 @@ export class HermesAdapter implements HermesMemoryInterface {
     // ③ 压缩快照
     this.legacy.compactExperience()
 
-    this.log.info('[HermesAdapter] curate 完成', { removed, promoted })
-    return { removed, promoted }
+    this.log.info('[HermesAdapter] curate 完成', { removed, promoted, boosted, cooled })
+    return { removed, promoted, boosted, cooled }
+  }
+
+  /**
+   * ⓪ 使用反馈修正（长期记忆闭环 v1）—— 只调分，不删数据。
+   *
+   * 【信号分级】
+   *   expand（模型主动 memory_read 读全文）= 强信号 → importance 上调：
+   *   边际递减（每次 +5，累计封顶 +15），且不超过 100。
+   *   冷却：30 天以上、当前 <30 分、且反馈窗口内**零证据**的记忆缓降 10 分。
+   *
+   * 【诚实边界 —— 为什么冷却要带 totalEvents > 0 门槛】
+   * 反馈存储是有界窗口（默认最近 500 事件），窗口内无证据 ≠ 从未用过。
+   * 全新安装、备份恢复、刚清过反馈文件时窗口是空的，此时给所有陈旧低分
+   * 记忆判死刑等于用数据缺失惩罚内容。只有窗口确实有证据（说明反馈机制
+   * 在正常工作）时，才敢把窗口内零证据当作真实的冷却信号。
+   *
+   * 【为什么在遗忘之前跑】被展开过的记忆即使当前低分，也应先拿到加分再
+   * 接受遗忘判定 —— 否则一条刚被模型反复读取的记忆可能在策展中先被删掉。
+   *
+   * @returns boosted/cooled 计数（进 CuratorReport，供调度器日志/事件透出）
+   */
+  private applyFeedbackAdjustments(
+    all: ReturnType<HermesMemory['getAllMemories']>,
+    now: number,
+    thirtyDays: number,
+  ): { boosted: number; cooled: number } {
+    let boosted = 0
+    let cooled = 0
+    try {
+      const agg = this.feedback.aggregate()
+      const totalEvents = this.feedback.stats().events
+      for (const m of all) {
+        // core（用户画像）不受自动调分影响 —— 画像错误应由用户/画像链显式修正
+        if (m.type === 'core') continue
+        const current = m.importance ?? 0
+        const a = agg.get(m.id)
+        if (a && a.expandCount > 0) {
+          const bump = Math.min(15, 5 * a.expandCount)
+          const next = Math.min(100, current + bump)
+          if (next > current && this.legacy.updateMemory(m.id, { importance: next })) {
+            boosted += 1
+          }
+        } else if (totalEvents > 0 && now - m.timestamp >= thirtyDays && current < 30) {
+          const next = Math.max(0, current - 10)
+          if (next < current && this.legacy.updateMemory(m.id, { importance: next })) {
+            cooled += 1
+          }
+        }
+      }
+      if (boosted > 0 || cooled > 0) {
+        this.log.info('[HermesAdapter] 反馈修正完成', { boosted, cooled, totalEvents })
+      }
+    } catch (e) {
+      // 反馈是补充证据：修正失败不影响遗忘/晋升/压缩主链
+      this.log.warn('[HermesAdapter] 反馈修正失败（跳过）', e)
+    }
+    return { boosted, cooled }
   }
 
   /**
    * 记忆演化：从「高价值 + 近期」的真实候选里做归并，而不是随机拼字符串。
    *
    * 【M4.9 修空转】旧实现是 `随机取一条 + 拼 "(变体 xxxx)"` —— 纯占位。
-   * 现在做两件有语义的事：
+   * 现在做三件有语义的事：
    *   ① 合并同主题碎片：找出词面高度重叠的两条，合成一条更完整的记忆（保留更高重要性）
-   *   ② 强化被反复召回的记忆：把近期高重要性条目的 importance 上调（边际递减）
+   *   ② 语义归并（长期记忆闭环 v2）：换措辞的语义重复经由向量余弦相似度检出并归并
+   *      （stub 伪向量无语义判别力，该阶段跳过 —— 见 mergeSemanticDuplicates 的诚实边界）
+   *   ③ 强化被反复召回的记忆：把近期高重要性条目的 importance 上调（边际递减）
    */
   async evolve(): Promise<EvolutionReport> {
     const all = this.legacy.getAllMemories()
     if (all.length === 0) return { newMemories: 0, mutated: 0 }
 
-    let newMemories = 0
+    const newMemories = 0
     let mutated = 0
 
     // ① 合并词面重叠的短碎片（两条都很短且互相包含时合并）
@@ -373,7 +628,18 @@ export class HermesAdapter implements HermesMemoryInterface {
       mutated += 1
     }
 
-    // ② 强化近期高价值记忆（边际递减：每次 +2，上限 100）
+    // ② 语义归并（长期记忆闭环 v2）：换措辞的重复经由向量余弦相似度检出并归并。
+    //    诚实边界：stub 伪向量的相似度是噪声，在噪声上归并等于随机删记忆 ——
+    //    stub 下 mergeSemanticDuplicates 内部跳过并如实记日志。失败只 warn，不影响词面归并/强化主链。
+    let semanticMerged = 0
+    try {
+      semanticMerged = await this.mergeSemanticDuplicates()
+      mutated += semanticMerged
+    } catch (e) {
+      this.log.warn('[HermesAdapter] 语义归并失败（跳过，不影响本轮演化）', e)
+    }
+
+    // ③ 强化近期高价值记忆（边际递减：每次 +2，上限 100）
     const recentCut = Date.now() - 7 * 86400000
     const toReinforce = all
       .filter((m) => m.timestamp >= recentCut && (m.importance ?? 0) >= 60 && (m.importance ?? 0) < 100)
@@ -384,8 +650,71 @@ export class HermesAdapter implements HermesMemoryInterface {
     }
 
     if (mutated > 0 || newMemories > 0) {
-      this.log.info('[HermesAdapter] evolve 完成', { newMemories, mutated })
+      this.log.info('[HermesAdapter] evolve 完成', { newMemories, mutated, semanticMerged })
     }
-    return { newMemories, mutated }
+    return { newMemories, mutated, semanticMerged }
+  }
+
+  /**
+   * 语义归并（长期记忆闭环 v2）—— 用向量层余弦相似度检出换措辞的语义重复，按方案归并。
+   *
+   * 只在配置了真实 embedding 时运行（诚实边界：stub 伪向量的相似度是噪声，
+   * 在噪声上归并等于随机删用户记忆）。候选新鲜度双锚定：
+   *   · 条目嵌入模型 === 当前 active 模型（跨模型余弦没有语义含义）；
+   *   · 条目 contentHash === 文本层当前正文指纹（正文改过未重嵌的旧向量，
+   *     相似度结论不可信 —— 与召回侧 contentHash 失效重嵌同一纪律）。
+   * 无向量缓存的记忆（LRU 淘汰/未嵌入）不参与 —— 窗口覆盖近期记忆，重复天然近期。
+   */
+  private async mergeSemanticDuplicates(): Promise<number> {
+    const activeModel = this.embedder.getActiveModelName()
+    if (activeModel === 'stub-deterministic') {
+      this.log.info('[HermesAdapter] 语义归并跳过：stub 伪向量无语义判别力（需配置真实 embedding）')
+      return 0
+    }
+    const snapshot = this.vectorStore.entriesSnapshot()
+    if (snapshot.length === 0) return 0
+
+    const fresh = this.legacy.getAllMemories()
+    const memoriesById = new Map(fresh.map((m) => [m.id, m]))
+    const candidates: SemanticMergeCandidate[] = []
+    for (const entry of snapshot.sort((a, b) => b.ts - a.ts)) {
+      if (candidates.length >= SEMANTIC_MERGE_CANDIDATE_WINDOW) break
+      if (entry.model !== activeModel) continue
+      const memory = memoriesById.get(entry.id)
+      if (!memory) continue
+      if (!entry.contentHash || entry.contentHash !== memoryContentFingerprint(memory.content)) continue
+      candidates.push({
+        id: memory.id,
+        content: memory.content,
+        importance: memory.importance ?? 50,
+        timestamp: memory.timestamp,
+        tags: memory.tags,
+        type: memory.type,
+        vector: entry.vector,
+        norm: entry.norm,
+        model: entry.model,
+        contentHash: entry.contentHash,
+      })
+    }
+
+    const plans = planSemanticMerges(candidates)
+    let merged = 0
+    for (const plan of plans) {
+      this.legacy.updateMemory(plan.keepId, {
+        importance: plan.keepImportance,
+        tags: plan.keepTags,
+      })
+      this.legacy.removeByIds([plan.dropId])
+      try {
+        await this.vectorStore.delete(plan.dropId)
+      } catch {
+        /* 向量层删除失败不影响文本层（与词面归并同一纪律） */
+      }
+      merged += 1
+    }
+    if (merged > 0) {
+      this.log.info('[HermesAdapter] 语义归并完成', { merged, candidates: candidates.length })
+    }
+    return merged
   }
 }

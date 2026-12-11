@@ -1,4 +1,7 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import JSZip from 'jszip'
 
 /**
  * 本地备份闭环（无服务器）
@@ -56,5 +59,46 @@ test.describe('本地备份导出导入', () => {
       return r?.data?.length ?? 0
     })
     expect(after).toBeGreaterThanOrEqual(2)
+  })
+
+  test('BE2: v1 旧备份通过真实 IPC 恢复并迁移到当前 schema', async ({ window, freshUserData }) => {
+    await window.waitForSelector('#app', { timeout: 10_000 })
+    await window.waitForTimeout(600)
+
+    const zip = new JSZip()
+    zip.file('manifest.json', JSON.stringify({
+      format: 'nw-local-backup',
+      version: 1,
+      createdAt: Date.now(),
+      appVersion: '4.4.0',
+      includes: ['config'],
+      apiKeysIncluded: false,
+      skillCount: 0,
+    }))
+    zip.file('config.json', JSON.stringify({
+      app: { theme: 'light' },
+      legacyContract: { marker: 'restored-from-v1' },
+    }))
+    const backupPath = path.join(freshUserData, 'legacy-v1-e2e.zip')
+    fs.writeFileSync(backupPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+    const result = await window.evaluate(async (filePath: string) => {
+      const api = (window as any).electronAPI
+      const restore = await api.backup.restore(filePath)
+      const marker = await api.config.get('legacyContract.marker')
+      return {
+        success: restore?.success,
+        error: restore?.error,
+        version: restore?.data?.manifest?.version,
+        marker: marker?.data,
+      }
+    }, backupPath)
+
+    expect(result.success, result.error || '').toBe(true)
+    expect(result.version).toBe(1)
+    expect(result.marker).toBe('restored-from-v1')
+
+    const persisted = JSON.parse(fs.readFileSync(path.join(freshUserData, 'config.json'), 'utf-8'))
+    expect(persisted.schemaVersion).toBe(2)
   })
 })

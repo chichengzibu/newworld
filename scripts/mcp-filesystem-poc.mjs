@@ -81,7 +81,6 @@ if (!fs.existsSync(FS_SCRIPT)) {
 const ALLOWED_PATHS = [path.join(PROJECT_ROOT, 'src', 'views'), PROJECT_ROOT];
 const SAMPLE_DIR = path.join(PROJECT_ROOT, 'src', 'views');
 const SAMPLE_FILE = path.join(PROJECT_ROOT, 'package.json');
-const SAMPLE_FILE_MD = path.join(PROJECT_ROOT, 'CHANGELOG.md');
 const BAD_PATH = 'C:\\Windows\\System32\\drivers\\etc\\hosts';
 
 console.log('========== New World MCP filesystem PoC ==========');
@@ -93,7 +92,6 @@ console.log('');
 // ---- Phase 1: 走完整 JSON-RPC over stdio (直连子进程) ----
 
 import { spawn } from 'node:child_process';
-import readline from 'node:readline';
 
 function spawnFsServer(allowed) {
   return spawn(process.execPath, [FS_SCRIPT, JSON.stringify(allowed)], {
@@ -113,7 +111,7 @@ class FsClient {
     child.stdout.setEncoding('utf-8');
     child.stdout.on('data', (c) => this._onData(c));
     child.stderr.setEncoding('utf-8');
-    child.stderr.on('data', (c) => {
+    child.stderr.on('data', () => {
       // debug, 注释掉防止刷屏
       // process.stderr.write(`[fs:stderr] ${c}`);
     });

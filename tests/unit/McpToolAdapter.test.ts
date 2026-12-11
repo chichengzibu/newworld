@@ -131,7 +131,7 @@ describe('M3-A McpToolAdapter', () => {
     it('MCP 返回的 content 数组转成 LLM 可读文本', async () => {
       const { adaptMcpTool } = await import('../../electron/agent/McpToolAdapter')
       const { McpManager } = await import('../../electron/mcp/McpManager')
-      vi.spyOn(McpManager.getInstance(), 'invokeByName').mockResolvedValue({
+      vi.spyOn(McpManager.getInstance(), 'invoke').mockResolvedValue({
         success: true,
         result: { content: [{ type: 'text', text: 'issue #42 已创建' }] },
       } as never)
@@ -142,13 +142,15 @@ describe('M3-A McpToolAdapter', () => {
       })
       const r = await t.execute({ title: 'x' })
       expect(r.ok).toBe(true)
-      expect(r.result).toBe('issue #42 已创建')
+      expect(r.result).toContain('issue #42 已创建')
+      expect(r.result).toContain('<<<mcp_tool_result')
+      expect(r.result).toContain('<<<end_mcp_tool_result>>>')
     })
 
     it('多个 content 块用换行拼接', async () => {
       const { adaptMcpTool } = await import('../../electron/agent/McpToolAdapter')
       const { McpManager } = await import('../../electron/mcp/McpManager')
-      vi.spyOn(McpManager.getInstance(), 'invokeByName').mockResolvedValue({
+      vi.spyOn(McpManager.getInstance(), 'invoke').mockResolvedValue({
         success: true,
         result: { content: [{ type: 'text', text: '第一行' }, { type: 'text', text: '第二行' }] },
       } as never)
@@ -164,7 +166,7 @@ describe('M3-A McpToolAdapter', () => {
     it('非 text 类型转 JSON —— 不能丢信息', async () => {
       const { adaptMcpTool } = await import('../../electron/agent/McpToolAdapter')
       const { McpManager } = await import('../../electron/mcp/McpManager')
-      vi.spyOn(McpManager.getInstance(), 'invokeByName').mockResolvedValue({
+      vi.spyOn(McpManager.getInstance(), 'invoke').mockResolvedValue({
         success: true,
         result: { content: [{ type: 'resource', uri: 'file:///x' }] },
       } as never)
@@ -179,7 +181,7 @@ describe('M3-A McpToolAdapter', () => {
     it('MCP 报错 → ok:false,不抛异常', async () => {
       const { adaptMcpTool } = await import('../../electron/agent/McpToolAdapter')
       const { McpManager } = await import('../../electron/mcp/McpManager')
-      vi.spyOn(McpManager.getInstance(), 'invokeByName').mockResolvedValue({
+      vi.spyOn(McpManager.getInstance(), 'invoke').mockResolvedValue({
         success: false, error: "server not ready",
       } as never)
 
@@ -194,7 +196,7 @@ describe('M3-A McpToolAdapter', () => {
     it('invoke 抛异常 → 转成 ok:false,不炸穿 tool loop', async () => {
       const { adaptMcpTool } = await import('../../electron/agent/McpToolAdapter')
       const { McpManager } = await import('../../electron/mcp/McpManager')
-      vi.spyOn(McpManager.getInstance(), 'invokeByName').mockRejectedValue(new Error('EPIPE'))
+      vi.spyOn(McpManager.getInstance(), 'invoke').mockRejectedValue(new Error('EPIPE'))
 
       const t = adaptMcpTool({
         server: 'gh', name: 'x', description: '', inputSchema: { type: 'object' },
@@ -207,7 +209,7 @@ describe('M3-A McpToolAdapter', () => {
     it('空结果给占位而非空串(LLM 需要知道"确实没有内容")', async () => {
       const { adaptMcpTool } = await import('../../electron/agent/McpToolAdapter')
       const { McpManager } = await import('../../electron/mcp/McpManager')
-      vi.spyOn(McpManager.getInstance(), 'invokeByName').mockResolvedValue({
+      vi.spyOn(McpManager.getInstance(), 'invoke').mockResolvedValue({
         success: true, result: { content: [] },
       } as never)
 
@@ -217,6 +219,46 @@ describe('M3-A McpToolAdapter', () => {
       const r = await t.execute({})
       expect(r.ok).toBe(true)
       expect(r.result.length).toBeGreaterThan(0)
+    })
+
+    it('按 server/tool 直接调用，并只转发 UI 安全的进度字段', async () => {
+      const { adaptMcpTool } = await import('../../electron/agent/McpToolAdapter')
+      const { McpManager } = await import('../../electron/mcp/McpManager')
+      const invoke = vi.spyOn(McpManager.getInstance(), 'invoke').mockImplementation(async (target: any) => {
+        target.onProgress?.({
+          server: 'gh',
+          toolName: 'sync',
+          progressToken: 'must-not-leak',
+          progress: 2,
+          total: 4,
+          message: 'halfway',
+          timestamp: 1,
+        })
+        return {
+          success: true,
+          result: { content: [{ type: 'text', text: 'done' }] },
+          durationMs: 1,
+        }
+      })
+
+      const t = adaptMcpTool({
+        server: 'gh', name: 'sync', description: '', inputSchema: { type: 'object' },
+      })
+      const progress: Array<{ progress: number; total?: number; message?: string }> = []
+      const r = await t.execute({ repo: 'x' }, {
+        contextKind: 'ui',
+        onProgress: event => progress.push(event),
+      })
+
+      expect(r.ok).toBe(true)
+      expect(invoke).toHaveBeenCalledWith(expect.objectContaining({
+        server: 'gh',
+        toolName: 'sync',
+        args: { repo: 'x' },
+      }))
+      expect(progress).toEqual([{ progress: 2, total: 4, message: 'halfway' }])
+      expect(progress[0]).not.toHaveProperty('progressToken')
+      expect(progress[0]).not.toHaveProperty('server')
     })
   })
 

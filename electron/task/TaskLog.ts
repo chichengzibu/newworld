@@ -1,6 +1,6 @@
 /**
  * New World - 任务日志管理器
- * 
+ *
  * 职责：
  * 1. 持久化存储每一次任务的全链路日志
  * 2. 日志查询、筛选、导出
@@ -87,7 +87,7 @@ export class TaskLog {
     const userDataPath = getHost().getPath('userData');
     this.logsDir = join(userDataPath, 'task-logs');
     this.logsFile = join(this.logsDir, 'task-logs.json');
-    
+
     this.ensureLogsDir();
     this.loadLogs();
     this.cleanupLogs(); // 初始化时清理旧日志
@@ -105,7 +105,7 @@ export class TaskLog {
       if (this.logs.size > 1000) {
         const entries = Array.from(this.logs.values())
           .sort((a, b) => b.createdAt - a.createdAt);
-        
+
         const keptEntries = entries.slice(0, 1000);
         this.logs.clear();
         for (const entry of keptEntries) {
@@ -194,14 +194,14 @@ export class TaskLog {
       startTime: Date.now(),
       retryCount: 0
     };
-    
+
     this.logs.set(entry.id, entry);
     this.currentTaskId = entry.id;
     this.saveLogs();
-    
+
     this.log.info('[TaskLog] 开始任务:', entry.id);
     this.appendToFile(`[${new Date().toISOString()}] 开始执行任务: ${entry.instruction}\n`);
-    
+
     return entry.id;
   }
 
@@ -213,7 +213,7 @@ export class TaskLog {
     if (step) {
       Object.assign(step, updates);
       this.saveLogs();
-      
+
       const statusStr = updates.status === 'success' ? '成功' : updates.status === 'failed' ? '失败' : updates.status === 'blocked' ? '被拦截' : '进行中';
       this.appendToFile(`[${new Date().toISOString()}] 步骤${stepOrder} ${step.description}: ${statusStr}\n`);
     }
@@ -233,14 +233,14 @@ export class TaskLog {
     entry.error = result.error;
     entry.endTime = Date.now();
     entry.duration = result.duration || (entry.startTime ? entry.endTime - entry.startTime : 0);
-    
+
     this.saveLogs();
     this.currentTaskId = null;
-    
+
     const statusStr = result.success ? '成功' : '失败';
     this.log.info(`[TaskLog] 任务完成: ${taskId}, 状态: ${statusStr}, 耗时: ${entry.duration}ms`);
     this.appendToFile(`[${new Date().toISOString()}] 任务${statusStr}, ${result.summary}\n\n`);
-    
+
     this.cleanupLogs(); // 任务完成后执行清理
   }
 
@@ -252,10 +252,10 @@ export class TaskLog {
     entry.error = reason || '用户取消';
     entry.endTime = Date.now();
     entry.duration = entry.startTime ? entry.endTime - entry.startTime : 0;
-    
+
     this.saveLogs();
     this.currentTaskId = null;
-    
+
     this.log.info('[TaskLog] 任务取消:', taskId, reason);
     this.appendToFile(`[${new Date().toISOString()}] 任务取消: ${reason || '用户取消'}\n\n`);
 
@@ -287,7 +287,7 @@ export class TaskLog {
 
     if (query.keyword) {
       const keyword = query.keyword.toLowerCase();
-      results = results.filter(r => 
+      results = results.filter(r =>
         r.instruction.toLowerCase().includes(keyword) ||
         r.summary.toLowerCase().includes(keyword) ||
         r.error?.toLowerCase().includes(keyword)
@@ -298,7 +298,7 @@ export class TaskLog {
 
     const offset = query.offset || 0;
     const limit = query.limit || 100;
-    
+
     return results.slice(offset, offset + limit);
   }
 
@@ -381,7 +381,7 @@ export class TaskLog {
     byMode: Record<string, number>;
   } {
     const entries = Array.from(this.logs.values());
-    
+
     return {
       total: entries.length,
       success: entries.filter(e => e.status === TaskLogStatus.SUCCESS).length,

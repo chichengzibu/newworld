@@ -1,4 +1,7 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 
 /**
  * P7: 设置面板
@@ -73,7 +76,7 @@ test.describe('Settings P7', () => {
 
     // provider 计数 或 空状态(中英文)
     // strict mode 兼容:用 locator() 而不是 .first().or()
-    const counterOrEmpty = window.locator('.provider-count:visible, .el-empty:visible').first()
+    const counterOrEmpty = window.locator('.provider-count:visible, .empty-state:visible').first()
     await expect(counterOrEmpty).toBeVisible({ timeout: 5_000 })
     // 验证 counter 显示 "Enabled" 或 "已启用"
     const text = await counterOrEmpty.textContent()
@@ -96,5 +99,170 @@ test.describe('Settings P7', () => {
       'button:has-text("添加 MCP Server"), button:has-text("Add MCP Server"), button:has-text("Add MCP")'
     )
     await expect(addBtn.first()).toBeVisible({ timeout: 5_000 })
+  })
+
+  test('git credential tab exposes the scoped PAT editor without overflow', async ({
+    window,
+    electronApp,
+  }) => {
+    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
+    await window.waitForURL(/#\/settings/)
+    const gitTab = window.locator(
+      '.settings-nav__btn:has-text("Git 凭据"), .settings-nav__btn:has-text("Git credentials")',
+    ).first()
+    await gitTab.click()
+    await expect(window.locator('.git-credentials h2')).toHaveText(
+      /私有 Git 仓库凭据|Private Git repository credentials/,
+    )
+    await window.locator('.git-credentials__primary').first().click()
+    await expect(window.locator('[data-testid="git-credential-editor"]')).toBeVisible()
+    // 限定在编辑器容器内断言：Email/WebDAV/GitHub 面板为常驻 v-show 挂载，各自也有密码输入框，
+    // 全局 locator 会触发 strict mode violation（inc-108 修复）
+    await expect(window.locator('[data-testid="git-credential-editor"] input[type="password"]')).toBeVisible()
+
+    const screenshotDir = process.env.NW_SETTINGS_SCREENSHOT_DIR
+    if (screenshotDir) {
+      fs.mkdirSync(screenshotDir, { recursive: true })
+      await window.screenshot({
+        path: path.join(screenshotDir, 'settings-git-desktop.png'),
+        fullPage: true,
+      })
+      await electronApp.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(900, 720)
+      })
+      await window.waitForTimeout(500)
+      const overflow = await window.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+      )
+      expect(overflow).toBe(false)
+      await window.screenshot({
+        path: path.join(screenshotDir, 'settings-git-compact.png'),
+        fullPage: true,
+      })
+    }
+  })
+
+  test('memory audit rolls back a complete snapshot through preload and IPC', async ({
+    window,
+    freshUserData,
+  }) => {
+    const editId = randomUUID()
+    const targetId = `memory-e2e-${process.pid}`
+    const timestamp = Date.now()
+    const record = {
+      schemaVersion: 1,
+      editId,
+      ts: new Date(timestamp - 1_000).toISOString(),
+      action: 'add',
+      targetId,
+      status: 'completed',
+      beforeSummary: '',
+      afterSummary: 'E2E memory snapshot',
+      beforeMemories: [],
+      afterMemories: [{
+        id: targetId,
+        type: 'experience',
+        content: 'E2E memory snapshot',
+        timestamp,
+        tags: ['e2e'],
+        importance: 60,
+      }],
+    }
+    const journalDir = path.join(freshUserData, 'audit', 'memory-edits')
+    fs.mkdirSync(journalDir, { recursive: true })
+    fs.writeFileSync(path.join(journalDir, `${editId}.json`), JSON.stringify(record))
+
+    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
+    await window.waitForURL(/#\/settings/)
+    const memoryTab = window.locator(
+      '.settings-nav__btn:has-text("记忆管理"), .settings-nav__btn:has-text("Memory")',
+    ).first()
+    await memoryTab.click()
+
+    const panel = window.locator('.memory-audit')
+    await expect(panel).toBeVisible({ timeout: 10_000 })
+    await expect(panel.locator('.memory-audit__item')).toHaveCount(1)
+    await expect(panel).toContainText('E2E memory snapshot')
+
+    await panel.locator('.memory-audit__rollback').click()
+    const confirm = window.locator('.el-message-box')
+    await expect(confirm).toBeVisible()
+    await confirm.locator('.el-button--primary').click()
+
+    await expect(
+      panel.locator('.memory-audit__action[data-action="rollback"]').first(),
+    ).toBeVisible({ timeout: 10_000 })
+    const memories = await window.evaluate(async () => {
+      return await (window as any).electronAPI.hermes.getMemories()
+    })
+    expect(memories.success, memories.error).toBe(true)
+    expect(
+      memories.data.memories.some((memory: { id?: string }) => memory.id === targetId),
+    ).toBe(false)
+
+    const auditPath = path.join(freshUserData, 'audit', 'openclaw.audit.jsonl')
+    expect(fs.readFileSync(auditPath, 'utf8')).toContain('"action":"rollback"')
+  })
+
+  test('embedding settings encrypt the credential, retain it on blank save, and clear explicitly', async ({
+    window,
+    freshUserData,
+  }) => {
+    const secret = `sk-e2e-embedding-${randomUUID()}`
+    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
+    await window.waitForURL(/#\/settings/)
+    const memoryTab = window.locator(
+      '.settings-nav__btn:has-text("记忆管理"), .settings-nav__btn:has-text("Memory")',
+    ).first()
+    await memoryTab.click()
+
+    const card = window.locator('[data-testid="embedding-settings"]')
+    await expect(card).toBeVisible({ timeout: 10_000 })
+    const provider = card.locator('.el-form-item').filter({
+      hasText: /后端|Backend/,
+    }).locator('.el-select').first()
+    await provider.click()
+    await window.locator('.el-select-dropdown__item:visible:has-text("OpenAI")').first().click()
+
+    await card.locator(
+      'input[data-testid="embedding-base-url"], [data-testid="embedding-base-url"] input',
+    ).fill('https://embedding.example.test/v1')
+    await card.locator(
+      'input[data-testid="embedding-api-key"], [data-testid="embedding-api-key"] input',
+    ).fill(secret)
+    await card.locator(
+      'input[data-testid="embedding-model"], [data-testid="embedding-model"] input',
+    ).fill('embed-e2e')
+    await card.locator('[data-testid="embedding-save"]').click()
+    await expect(window.locator('.el-message').last()).toContainText(/已保存|saved/i)
+
+    const redacted = await window.evaluate(async () => {
+      return (window as any).electronAPI.hermes.embedding.get()
+    })
+    expect(redacted.success, redacted.error).toBe(true)
+    expect(redacted.data.config.apiKey).toBeUndefined()
+    expect(redacted.data.config.apiKeyConfigured).toBe(true)
+
+    const configRaw = fs.readFileSync(path.join(freshUserData, 'config.json'), 'utf8')
+    const encryptedPath = path.join(freshUserData, 'embedding-config.json.enc')
+    expect(configRaw).not.toContain(secret)
+    expect(fs.readFileSync(encryptedPath, 'utf8')).not.toContain(secret)
+
+    await card.locator('[data-testid="embedding-save"]').click()
+    const retained = await window.evaluate(async () => {
+      return (window as any).electronAPI.hermes.embedding.get()
+    })
+    expect(retained.data.config.apiKeyConfigured).toBe(true)
+
+    await card.locator('[data-testid="embedding-clear-key"]').click()
+    const confirm = window.locator('.el-message-box')
+    await expect(confirm).toBeVisible()
+    await confirm.locator('.el-button--primary').click()
+    await expect.poll(async () => {
+      const result = await window.evaluate(async () => {
+        return (window as any).electronAPI.hermes.embedding.get()
+      })
+      return result.data?.config?.apiKeyConfigured
+    }).toBe(false)
   })
 })

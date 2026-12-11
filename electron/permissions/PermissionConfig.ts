@@ -16,9 +16,17 @@
 
 import { join } from 'path';
 import { getHost } from '../platform/runtime'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
 import { LogManager } from '../core/LogManager';
 import { EventBus } from '../runtime/bridge/EventBus';
+import {
+  assertPlainRecord,
+  preserveJsonFile,
+  readVersionedJson,
+  sanitizeJsonValue,
+  writeVersionedJson,
+  type PersistenceHealth,
+} from '../core/persistedJson';
 import {
   PermissionSet,
   PermissionRule,
@@ -27,6 +35,9 @@ import {
   PERMISSION_CATEGORIES
 } from './PermissionTypes';
 
+export const PERMISSION_SCHEMA_VERSION = 2
+type ActiveSetOrigin = 'default' | 'user'
+
 export class PermissionConfig {
   private static instance: PermissionConfig;
   private log = LogManager.getInstance();
@@ -34,6 +45,9 @@ export class PermissionConfig {
   private configPath: string;
   private permissionSets: Map<string, PermissionSet> = new Map();
   private activeSetId: string | null = null;
+  private activeSetOrigin: ActiveSetOrigin | null = null;
+  private writeBlocked = false;
+  private health: PersistenceHealth | null = null;
 
   /**
    * 内部审计 helper: 模式切换进 EventBus + Insight。
@@ -58,13 +72,14 @@ export class PermissionConfig {
    */
   private getAppVersion(): string {
     try {
-      const v = getHost().getVersion();
-      // dev mode 标识: 30.5.1 是 electron version, 不是 app version
-      if (v && v !== '30.5.1') return v;
-      // fallback: 构建期注入的版本号
-      try {
-        return __APP_VERSION__ || v || 'unknown';
-      } catch { return v || 'unknown'; }
+      if (__APP_VERSION__ && __APP_VERSION__ !== 'dev' && __APP_VERSION__ !== 'unknown') {
+        return __APP_VERSION__
+      }
+    } catch {
+      // Fall back to the host when the build-time define is unavailable.
+    }
+    try {
+      return getHost().getVersion() || 'unknown';
     } catch { return 'unknown'; }
   }
 
@@ -102,78 +117,164 @@ export class PermissionConfig {
   }
 
   private loadConfig(): void {
+    const dir = getHost().getPath('userData');
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+    }
+
+    const result = readVersionedJson(this.configPath, PERMISSION_SCHEMA_VERSION)
+    if (result.kind === 'missing') {
+      this.initDefaultPermissionSets();
+      try {
+        this.saveConfig();
+      } catch (error) {
+        this.recordWriteError(error);
+      }
+      this.log.info('初始化默认权限配置');
+      return
+    }
+
+    if (result.kind === 'future-schema') {
+      this.initDefaultPermissionSets();
+      this.writeBlocked = true;
+      this.health = {
+        status: 'protected',
+        filePath: this.configPath,
+        schemaVersion: PERMISSION_SCHEMA_VERSION,
+        sourceSchemaVersion: result.sourceSchemaVersion,
+        preservedPath: result.preservedPath,
+        error: result.error,
+        detectedAt: Date.now(),
+      }
+      this.log.error('权限配置来自更高版本，本次只读保护，拒绝覆盖', this.health);
+      return
+    }
+
+    if (result.kind === 'corrupt') {
+      this.initDefaultPermissionSets();
+      try {
+        this.saveConfig();
+      } catch (error) {
+        this.recordWriteError(error);
+      }
+      this.health = {
+        status: 'recovered',
+        filePath: this.configPath,
+        schemaVersion: PERMISSION_SCHEMA_VERSION,
+        preservedPath: result.preservedPath,
+        error: result.error,
+        detectedAt: Date.now(),
+      }
+      this.log.error('权限配置损坏，已保留原文件并恢复默认权限', this.health);
+      return
+    }
+
+    let migrationSnapshot: string | undefined
     try {
-      const dir = getHost().getPath('userData');
-      if (!existsSync(dir)) {
-        mkdirSync(dir, { recursive: true });
+      if (result.kind === 'legacy') {
+        try {
+          migrationSnapshot = preserveJsonFile(this.configPath, 'pre-migration', 1, false)
+        } catch (error) {
+          this.log.warn('权限配置迁移前快照失败，继续使用原子写迁移', error)
+        }
       }
 
-      if (existsSync(this.configPath)) {
-        const data = readFileSync(this.configPath, 'utf-8');
-        const parsed = JSON.parse(data);
-        this.permissionSets.clear();
-        for (const set of parsed.permissionSets || []) {
-          this.permissionSets.set(set.id, set);
-        }
-        this.activeSetId = parsed.activeSetId || null;
-        this.log.info('权限配置加载成功', { count: this.permissionSets.size });
+      const parsed = this.parseSnapshot(result.value)
+      this.permissionSets.clear();
+      for (const set of parsed.permissionSets) {
+        this.permissionSets.set(set.id, set);
+      }
+      this.activeSetId = parsed.activeSetId;
+      this.activeSetOrigin = parsed.activeSetOrigin;
+      this.log.info('权限配置加载成功', { count: this.permissionSets.size });
 
-        // M1 P0-1 补充: 老 config migration
-        // 老版本 (v < 4.5.0-alpha) 默认 activeSetId 是 'preset_permissive' (P0-1 修复前 forceReset 强制)
-        // 升级时, 如果用户没主动切过 (activeSetId 仍是 preset_permissive) → 切到 safe (尊重 P0-1 立场)
-        // 如果用户在老版本里主动切到 standard/safe/permissive → 保留用户选择
-        // dev 模式下 app.getVersion() 返 electron version (30.5.1) 不是 app version — 用 fallback
-        let currentVersion: string;
-        try { currentVersion = getHost().getVersion(); } catch { currentVersion = 'unknown'; }
-        if (!currentVersion || currentVersion === '30.5.1' || /^\d+\.\d+\.\d+$/.test(currentVersion) && !currentVersion.includes('-')) {
-          // dev mode: 用构建期注入的版本号（不再 require package.json，理由见 getAppVersion）
-          try {
-            if (__APP_VERSION__) currentVersion = __APP_VERSION__;
-          } catch { /* keep currentVersion */ }
-        }
-        const configVersion = parsed.version || '0.0.0';
-        this.log.info(`[PermissionConfig] 升级检查: current=${currentVersion} config=${configVersion} activeSetId=${this.activeSetId}`);
-        if (configVersion !== currentVersion && this.activeSetId === 'preset_permissive') {
-          // 确保 safe set 存在
-          if (!Array.from(this.permissionSets.values()).some(s => s.id.startsWith('preset_safe'))) {
-            this.initDefaultPermissionSets();
-          } else {
-            const safeSet = Array.from(this.permissionSets.values()).find(s => s.id.startsWith('preset_safe'));
-            if (safeSet) {
-              const prev = this.activeSetId;
-              this.activeSetId = safeSet.id;
-              this.log.info(
-                `[PermissionConfig] 升级 ${configVersion} -> ${currentVersion}: 老 permissive 默认被替换为 safe (least privilege)`,
-                { from: prev, to: safeSet.id }
-              );
-              this.emitModeChange({ from: prev, to: safeSet.id, reason: 'upgrade-default', via: 'loadConfig' });
-              this.saveConfig();
-            }
+      // M1 P0-1 补充: 老版本默认 activeSetId 是 preset_permissive。
+      // 只迁移旧 schema 的默认值；schema v2 且缺失来源标记时按用户选择保护。
+      const currentVersion = this.getAppVersion();
+      const configVersion = typeof parsed.version === 'string' ? parsed.version : '0.0.0';
+      this.log.info(`[PermissionConfig] 升级检查: current=${currentVersion} config=${configVersion} activeSetId=${this.activeSetId}`);
+      const isLegacySchema = result.kind === 'legacy'
+        || (result.sourceSchemaVersion ?? 0) < PERMISSION_SCHEMA_VERSION
+      const isLegacyDefault = isLegacySchema && this.activeSetOrigin !== 'user'
+      if (isLegacyDefault && this.activeSetId === 'preset_permissive') {
+        if (!Array.from(this.permissionSets.values()).some(s => s.id.startsWith('preset_safe'))) {
+          this.initDefaultPermissionSets();
+        } else {
+          const safeSet = Array.from(this.permissionSets.values()).find(s => s.id.startsWith('preset_safe'));
+          if (safeSet) {
+            const prev = this.activeSetId;
+            this.activeSetId = safeSet.id;
+            this.activeSetOrigin = 'default';
+            this.log.info(
+              `[PermissionConfig] 升级 ${configVersion} -> ${currentVersion}: 老 permissive 默认被替换为 safe (least privilege)`,
+              { from: prev, to: safeSet.id }
+            );
+            this.emitModeChange({ from: prev, to: safeSet.id, reason: 'upgrade-default', via: 'loadConfig' });
           }
         }
-      } else {
-        this.initDefaultPermissionSets();
         this.saveConfig();
-        this.log.info('初始化默认权限配置');
       }
+
+      this.health = {
+        status: result.kind === 'legacy' ? 'migrated' : 'healthy',
+        filePath: this.configPath,
+        schemaVersion: PERMISSION_SCHEMA_VERSION,
+        sourceSchemaVersion: result.kind === 'legacy' ? 1 : result.sourceSchemaVersion,
+        preservedPath: migrationSnapshot,
+        detectedAt: Date.now(),
+      };
+      if (result.kind === 'legacy') this.saveConfig();
     } catch (error) {
-      this.log.error('权限配置加载失败', error);
+      let preservedPath = result.preservedPath
+      try {
+        preservedPath = preserveJsonFile(this.configPath, 'corrupt')
+      } catch {
+        // Keep the original file if isolation is not possible.
+      }
+      this.health = {
+        status: 'recovered',
+        filePath: this.configPath,
+        schemaVersion: PERMISSION_SCHEMA_VERSION,
+        preservedPath,
+        error: error instanceof Error ? error.message : String(error),
+        detectedAt: Date.now(),
+      }
+      this.log.error('权限配置加载失败，已隔离并恢复默认权限', this.health);
       this.initDefaultPermissionSets();
+      try {
+        this.saveConfig();
+      } catch (saveError) {
+        this.recordWriteError(saveError);
+      }
     }
   }
 
   private saveConfig(): void {
+    if (this.writeBlocked) {
+      throw new Error('权限配置由更高版本写入，当前版本不会覆盖该文件')
+    }
     try {
-      const data = JSON.stringify({
-        // dev 模式下 app.getVersion() 返 electron version (30.5.1) — 用 fallback 写正确 app version
+      writeVersionedJson(this.configPath, PERMISSION_SCHEMA_VERSION, {
         version: this.getAppVersion(),
         permissionSets: Array.from(this.permissionSets.values()),
-        activeSetId: this.activeSetId
-      }, null, 2);
-      writeFileSync(this.configPath, data, 'utf-8');
+        activeSetId: this.activeSetId,
+        activeSetOrigin: this.activeSetOrigin,
+      });
       this.log.debug('权限配置已保存');
     } catch (error) {
+      this.recordWriteError(error);
       this.log.error('权限配置保存失败', error);
+      throw error
+    }
+  }
+
+  private recordWriteError(error: unknown): void {
+    this.health = {
+      status: 'write-error',
+      filePath: this.configPath,
+      schemaVersion: PERMISSION_SCHEMA_VERSION,
+      error: error instanceof Error ? error.message : String(error),
+      detectedAt: Date.now(),
     }
   }
 
@@ -192,6 +293,7 @@ export class PermissionConfig {
     // M1 P0-1: 默认 safe 模式 (least privilege) — 旧行为是 permissive。
     // 用户可主动从 UI 切到 standard/unrestricted。
     this.activeSetId = safeSet.id;
+    this.activeSetOrigin = 'default';
     this.log.info('[PermissionConfig] 初始化默认权限，激活安全模式 (least privilege)');
     if (prevActiveId !== safeSet.id) {
       this.emitModeChange({ from: prevActiveId, to: safeSet.id, reason: 'init-default', via: 'initDefaultPermissionSets' });
@@ -242,28 +344,98 @@ export class PermissionConfig {
   }
 
   /** 【本地备份】导出权限集快照（不含运行时状态，直接可 JSON 序列化） */
-  public exportSnapshot(): { version: string; permissionSets: PermissionSet[]; activeSetId: string | null } {
+  public exportSnapshot(): {
+    schemaVersion: number
+    version: string
+    permissionSets: PermissionSet[]
+    activeSetId: string | null
+    activeSetOrigin: ActiveSetOrigin | null
+  } {
     return {
+      schemaVersion: PERMISSION_SCHEMA_VERSION,
       version: this.getAppVersion(),
       permissionSets: this.getAllPermissionSets(),
       activeSetId: this.activeSetId,
+      activeSetOrigin: this.activeSetOrigin,
     };
   }
 
-  /** 【本地备份】从快照恢复；格式不合法时抛错且不改动现有状态 */
-  public importSnapshot(data: any): void {
-    const sets = data?.permissionSets;
-    if (!Array.isArray(sets) || sets.some((s: any) => !s || typeof s.id !== 'string')) {
-      throw new Error('备份权限格式错误：permissionSets 非法');
+  /** 纯校验，不修改当前权限状态。 */
+  public normalizeSnapshot(data: unknown): {
+    version: string
+    permissionSets: PermissionSet[]
+    activeSetId: string | null
+    activeSetOrigin: ActiveSetOrigin | null
+  } {
+    assertPlainRecord(data, '备份权限')
+    if (!Array.isArray(data.permissionSets)) {
+      throw new Error('备份权限格式错误：permissionSets 必须是数组')
     }
-    const active = typeof data.activeSetId === 'string' && sets.some((s: any) => s.id === data.activeSetId)
-      ? data.activeSetId
-      : null;
-    this.permissionSets.clear();
-    for (const s of sets) this.permissionSets.set(s.id, s);
-    this.activeSetId = active;
-    this.saveConfig();
-    this.log.info(`权限配置已从本地备份恢复（${sets.length} 组）`);
+
+    const ids = new Set<string>()
+    const permissionSets = data.permissionSets.map((raw, index) => {
+      assertPlainRecord(raw, `备份权限 permissionSets[${index}]`)
+      if (typeof raw.id !== 'string' || !raw.id.trim()) {
+        throw new Error(`备份权限 permissionSets[${index}].id 非法`)
+      }
+      if (ids.has(raw.id)) {
+        throw new Error(`备份权限包含重复 id: ${raw.id}`)
+      }
+      ids.add(raw.id)
+      if (!Array.isArray(raw.rules)) {
+        throw new Error(`备份权限集 ${raw.id} 缺少 rules 数组`)
+      }
+      for (const [ruleIndex, rule] of raw.rules.entries()) {
+        assertPlainRecord(rule, `备份权限集 ${raw.id}.rules[${ruleIndex}]`)
+        if (typeof rule.id !== 'string' || typeof rule.category !== 'string') {
+          throw new Error(`备份权限集 ${raw.id} 的第 ${ruleIndex + 1} 条规则非法`)
+        }
+      }
+      return sanitizeJsonValue(raw, `备份权限集 ${raw.id}`) as unknown as PermissionSet
+    })
+
+    const activeSetId = data.activeSetId == null ? null : String(data.activeSetId)
+    if (activeSetId !== null && !ids.has(activeSetId)) {
+      throw new Error(`备份权限 activeSetId 引用了不存在的权限集: ${activeSetId}`)
+    }
+
+    return {
+      version: typeof data.version === 'string' ? data.version : '0.0.0',
+      permissionSets,
+      activeSetId,
+      activeSetOrigin: data.activeSetOrigin === 'default' || data.activeSetOrigin === 'user'
+        ? data.activeSetOrigin
+        : null,
+    }
+  }
+
+  private parseSnapshot(data: unknown): ReturnType<PermissionConfig['normalizeSnapshot']> {
+    return this.normalizeSnapshot(data)
+  }
+
+  /** 【本地备份】从快照恢复；格式不合法时抛错且不改动现有状态 */
+  public importSnapshot(data: unknown): void {
+    const normalized = this.normalizeSnapshot(data)
+    const previousSets = new Map(this.permissionSets)
+    const previousActive = this.activeSetId
+    const previousOrigin = this.activeSetOrigin
+    try {
+      this.permissionSets.clear();
+      for (const s of normalized.permissionSets) this.permissionSets.set(s.id, s);
+      this.activeSetId = normalized.activeSetId;
+      this.activeSetOrigin = normalized.activeSetOrigin ?? 'user';
+      this.saveConfig();
+    } catch (error) {
+      this.permissionSets = previousSets
+      this.activeSetId = previousActive
+      this.activeSetOrigin = previousOrigin
+      throw error
+    }
+    this.log.info(`权限配置已从本地备份恢复（${normalized.permissionSets.length} 组）`);
+  }
+
+  public getPersistenceHealth(): PersistenceHealth | null {
+    return this.health ? { ...this.health } : null
   }
 
   public getPermissionSet(id: string): PermissionSet | undefined {
@@ -285,6 +457,7 @@ export class PermissionConfig {
     }
     const prev = this.activeSetId;
     this.activeSetId = id;
+    this.activeSetOrigin = 'user';
     this.saveConfig();
     this.log.info(`激活权限集: ${id}`);
     if (prev !== id) {
@@ -476,6 +649,7 @@ export class PermissionConfig {
 
     const prev = this.activeSetId;
     this.activeSetId = permissiveSet.id;
+    this.activeSetOrigin = 'user';
     this.saveConfig();
     this.log.info('[PermissionConfig] ✅ 已重置权限为无限制模式 ⚠️', { activeSetId: this.activeSetId });
     if (prev !== permissiveSet.id) {

@@ -1,6 +1,6 @@
 /**
  * New World - 模型管理器
- * 
+ *
  * 职责：
  * 1. 模型配置的增删改查
  * 2. 模型连接测试
@@ -13,6 +13,7 @@ import { URL } from 'url';
 import { LogManager } from '../core/LogManager';
 import { ModelConfig } from './ModelConfig';
 import { ProviderConfig, ModelInfo, ModelTestResult, PROVIDER_DEFAULTS } from './ModelProvider';
+import { DEFAULT_OLLAMA_CONTEXT_WINDOW } from '../llm/types';
 
 export class ModelManager {
   private static instance: ModelManager;
@@ -279,7 +280,7 @@ export class ModelManager {
         res.on('data', (chunk) => { data += chunk; });
         res.on('end', () => {
           clearTimeout(timeoutHandle);
-          
+
           // 响应后详细日志 - 打印完整原始响应体
           this.log.info('收到 HTTP 响应', {
             statusCode: res.statusCode,
@@ -298,10 +299,10 @@ export class ModelManager {
               resolve({ success: false, error: errorMsg });
             }
           } catch (error: any) {
-            this.log.error('JSON 解析失败', { 
+            this.log.error('JSON 解析失败', {
               errorMessage: error.message,
               errorStack: error.stack,
-              rawBody: data 
+              rawBody: data
             });
             resolve({ success: false, error: 'Invalid response format' });
           }
@@ -330,7 +331,7 @@ export class ModelManager {
     if (isVolcEngine) {
       // 火山引擎特殊处理
       const testModelId = modelId || provider.defaultModel || (provider.models && provider.models.length > 0 ? provider.models[0].id : undefined);
-      
+
       if (!testModelId) {
         return {
           success: false,
@@ -527,7 +528,9 @@ export class ModelManager {
           name: m.name,
           provider: providerId,
           capabilities: ['chat'],
-          contextWindow: m.size ? Math.round(m.size / 1024 / 1024 / 1024 * 10) * 1024 * 1024 * 1024 / 2 : undefined,
+          // Model file size is not a context window. The native adapter applies
+          // this same conservative per-request budget unless a model declares one.
+          contextWindow: DEFAULT_OLLAMA_CONTEXT_WINDOW,
           description: m.details?.parameter_size || ''
         }));
         this.config.updateProvider(providerId, { models });

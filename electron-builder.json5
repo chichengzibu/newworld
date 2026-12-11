@@ -66,21 +66,48 @@
     "channel": "latest"
   },
   "nsis": {
+    // Keep the v4.3.0 installer identity so NSIS upgrades in place instead of
+    // installing PiPiClaw and New World side by side.
+    "guid": "eb1586ad-eda6-53b3-85c2-279d3680a81a",
     "oneClick": false,
     "perMachine": false,
     "allowToChangeInstallationDirectory": true,
     "deleteAppDataOnUninstall": false,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "New World"
+    "shortcutName": "New World",
+    "include": "resources/installer.nsh"
   },
   "asar": true,
   "compression": "maximum",
   "extraResources": [
     {
-      "from": "resources/",
-      "to": "resources/",
-      "filter": ["**/*"]
+      "from": "resources/icon.png",
+      "to": "resources/icon.png"
+    },
+    {
+      "from": "resources/icon.ico",
+      "to": "resources/icon.ico"
+    },
+    {
+      "from": "resources/splash.html",
+      "to": "resources/splash.html"
+    },
+    {
+      "from": "resources/win-job-runner.exe",
+      "to": "resources/win-job-runner.exe"
+    },
+    {
+      "from": "resources/win-input-runner.exe",
+      "to": "resources/win-input-runner.exe"
+    },
+    {
+      "from": "resources/git-runtime.cjs",
+      "to": "resources/git-runtime.cjs"
+    },
+    {
+      "from": "electron/plugin/sandbox/plugin-sandbox-bootstrap.cjs",
+      "to": "resources/plugin-sandbox-bootstrap.cjs"
     }
   ]
 }

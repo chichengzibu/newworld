@@ -1,7 +1,7 @@
 
 /**
  * New World - Hermes 自我学习引擎（重构版）
- * 
+ *
  * 职责：
  * 1. 观察用户的操作并收集到观察列表
  * 2. 达到阈值时调用大模型分析行为模式
@@ -31,7 +31,7 @@ import { ConfigStore } from '../core/ConfigStore';
 import { SkillLoader } from '../skill/SkillLoader';
 import { normalizeTaskCategory } from './TaskCategory';
 import {
-  clusterBySignature, computeIdf, signatureOf, toolOf,
+  clusterBySignature, computeIdf, signatureOf,
   type ToolSignature,
 } from './TrajectorySignature';
 import { SkillManager } from '../skill/SkillManager';
@@ -912,7 +912,7 @@ export class SelfLearner {
             // OpenAI兼容格式
             const url = new URL('/v1/chat/completions', provider.baseUrl);
             const protocol = url.protocol === 'https:' ? https : http;
-            
+
             const headers: Record<string, string> = {
               'Content-Type': 'application/json'
             };
@@ -951,7 +951,7 @@ export class SelfLearner {
           case 'anthropic': {
             const url = new URL('/v1/messages', provider.baseUrl);
             const protocol = url.protocol === 'https:' ? https : http;
-            
+
             const headers: Record<string, string> = {
               'Content-Type': 'application/json',
               'x-api-key': provider.apiKey || '',
@@ -994,7 +994,7 @@ export class SelfLearner {
               provider.baseUrl
             );
             const protocol = url.protocol === 'https:' ? https : http;
-            
+
             const headers: Record<string, string> = {
               'Content-Type': 'application/json',
               'api-key': provider.apiKey || ''
@@ -1030,7 +1030,7 @@ export class SelfLearner {
           case 'ollama': {
             const url = new URL('/api/chat', provider.baseUrl);
             const protocol = url.protocol === 'https:' ? https : http;
-            
+
             const headers: Record<string, string> = {
               'Content-Type': 'application/json'
             };
@@ -1090,7 +1090,7 @@ export class SelfLearner {
     try {
       // 尝试直接解析JSON
       let jsonStr = response.trim();
-      
+
       // 如果有```包裹，提取里面的内容
       if (jsonStr.startsWith('```json') || jsonStr.startsWith('```')) {
         const startIdx = jsonStr.indexOf('{');
@@ -1101,7 +1101,7 @@ export class SelfLearner {
       }
 
       const parsed = JSON.parse(jsonStr);
-      
+
       return {
         name: parsed.name || '自动学习技能',
         description: parsed.description || '',
@@ -1260,16 +1260,16 @@ export class SelfLearner {
       }
 
       const skills = this.skillLoader.getAllSkills();
-      
+
       for (const existingSkill of skills) {
         const prompt = `当前提案的技能触发条件：${proposal.triggerCondition}\n\n已安装技能"${existingSkill.name}"的触发条件：${(existingSkill as any).triggerCondition || '无'}。\n\n请判断：这两个触发条件描述的是否是同一种用户意图？只回答"是"或"否"。`;
-        
+
         const response = await this.makeChatCompletionRequest(provider, modelId, prompt);
-        
+
         if (response) {
           const normalized = response.toLowerCase().trim();
           if (normalized.includes('是') || normalized.includes('yes')) {
-            this.log.info('[SelfLearner] 发现重复技能', { 
+            this.log.info('[SelfLearner] 发现重复技能', {
               existingSkillName: existingSkill.name,
               proposalName: proposal.name
             });
@@ -1291,7 +1291,7 @@ export class SelfLearner {
    */
   public saveSkillFromProposal(proposal: SkillProposal): { success: boolean; needsRestart: boolean } {
     let needsRestart = false;
-    
+
     try {
       /**
        * 【M4-A 修复 —— 读写目录不一致】
@@ -1306,7 +1306,7 @@ export class SelfLearner {
        */
       const skillsDir = SkillManager.getSkillsDir();
       let skillDir = path.join(skillsDir, proposal.id);
-      
+
       // 检查目录是否已存在，如果存在则添加时间戳后缀
       let dirCounter = 0;
       while (fs.existsSync(skillDir)) {
@@ -1318,11 +1318,11 @@ export class SelfLearner {
 
       // 确保目录存在（递归创建）
       fs.mkdirSync(skillDir, { recursive: true });
-      
+
       // 写入 SKILL.md(Anthropic 规范的文件名;SkillLoader 两者都认,优先大写)
       const skillMdPath = path.join(skillDir, 'SKILL.md');
       fs.writeFileSync(skillMdPath, proposal.fullInstructions, 'utf-8');
-      
+
       // 调用 SkillLoader 重新加载技能（热加载）
       try {
         const skillLoader = SkillLoader.getInstance();
@@ -1332,14 +1332,14 @@ export class SelfLearner {
         this.log.warn('[SelfLearner] 技能热加载失败，需要重启', error);
         needsRestart = true;
       }
-      
+
       this.log.info('[SelfLearner] 技能保存成功', { skillId: proposal.id, skillDir, name: proposal.name, needsRestart });
-      
+
       // 清除待处理提案
       this.pendingProposal = null;
-      
+
       return { success: true, needsRestart };
-      
+
     } catch (error) {
       this.log.error('[SelfLearner] 保存技能失败', error);
       return { success: false, needsRestart: false };

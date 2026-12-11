@@ -13,11 +13,11 @@
  * 在执行命令**之前**，从命令与参数里抽取网络目标（URL / host:port / 常见
  * 命令的隐式域名），逐个过 NetworkPolicy。
  *
- * 【为什么不做系统级网络隔离】
- * 真正的网络隔离需要 OS 能力（Windows WFP 过滤器 / Linux network namespace），
- * 桌面应用拿不到也不需要 —— 用户自己的机器上还有别的程序要联网。
- * 这里做的是**命令级出口管控**：不阻止系统联网，只约束「本助手发起的命令
- * 能访问哪些域名」。
+ * 【与 AppContainer 的分工】
+ * Windows 命令默认没有网络能力，只有人工批准后本次运行才临时获得网络；
+ * AppContainer 负责“能不能联网”的 OS 边界。本模块负责更细的策略归因：
+ * 提取 URL/域名、检查白名单、生成外传告警和审计提示，并为非 Windows
+ * 平台保留应用层出口管控。
  *
  * 【判定策略】
  *   · 白名单内 → 放行
@@ -68,6 +68,19 @@ const PACKAGE_COMMANDS = new Set([
   'go', 'cargo', 'mvn', 'gradle',
   'gem', 'composer', 'dotnet',
 ])
+
+/**
+ * Commands that can hide a network call inside code or a lifecycle script.
+ * These are not treated as network-only commands; this set only makes the
+ * guard inspect recognisable network intent in their arguments.
+ */
+const CODE_NETWORK_COMMANDS = new Set([
+  'node', 'python', 'python3', 'bash', 'sh', 'zsh', 'fish', 'cmd',
+  'powershell', 'pwsh', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'deno',
+  'git', 'env', 'pip', 'pip3',
+])
+
+const NETWORK_INTENT_PATTERN = /\b(?:fetch|XMLHttpRequest|WebSocket|axios|requests?\s*\.|urllib|http\.client|Invoke-WebRequest|Invoke-RestMethod|net\.connect|socket|dns|ssh|scp|sftp|curl|wget)\b/i
 
 /** 从命令行参数里找 URL / host:port */
 function extractTargets(args: readonly string[]): NetworkTarget[] {
@@ -120,9 +133,12 @@ export function guardCommandNetwork(command: string, args: readonly string[]): N
 
   const isNetworkCmd = NETWORK_COMMANDS.has(cmd)
   const isPackageCmd = PACKAGE_COMMANDS.has(cmd)
-  if (!isNetworkCmd && !isPackageCmd) {
+  const isCodeNetworkCmd = CODE_NETWORK_COMMANDS.has(cmd)
+  if (!isNetworkCmd && !isPackageCmd && !isCodeNetworkCmd) {
     return { kind: 'no-network' }
   }
+
+  const targets = extractTargets(args)
 
   let policy: NetworkPolicy
   try {
@@ -135,7 +151,6 @@ export function guardCommandNetwork(command: string, args: readonly string[]): N
 
   // blockAll：除 AI API 外一律拒绝（AI API 由 isAllowed 内部放行）
   if (policy.isBlockAll()) {
-    const targets = extractTargets(args)
     // 逐个看是否 AI API（isAllowed 对 aiApiDomains 恒真）
     const allAllowed = targets.length > 0 && targets.every((t) => policy.isAllowed(t.host))
     if (targets.length === 0) {
@@ -152,8 +167,14 @@ export function guardCommandNetwork(command: string, args: readonly string[]): N
     return { kind: 'allowed', targets }
   }
 
-  const targets = extractTargets(args)
   if (targets.length === 0) {
+    if (isCodeNetworkCmd && args.some((a) => NETWORK_INTENT_PATTERN.test(String(a)))) {
+      return {
+        kind: 'blocked',
+        targets,
+        reason: '命令代码包含可能的网络访问，但无法静态确认目标',
+      }
+    }
     // 联网命令但抽不出目标（如 `npm install` 不带 URL）—— 包管理器默认放行，
     // 其余联网命令升级为需确认（见调用方），这里先标 allowed 让调用方决定。
     return isPackageCmd ? { kind: 'allowed', targets } : { kind: 'no-network' }

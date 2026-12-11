@@ -203,6 +203,7 @@ onUnmounted(() => {
 @use "@/styles/variables.scss" as *;
 
 .update-banner {
+  animation: nw-slide-down var(--motion-enter) var(--ease-enter) both;
   position: relative;
   display: flex;
   align-items: center;

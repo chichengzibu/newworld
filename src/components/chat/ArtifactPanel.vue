@@ -34,7 +34,7 @@
 import { ref } from 'vue'
 import type { ProducedArtifact } from '@/types/electron-api'
 
-const props = defineProps<{ artifacts: ProducedArtifact[] }>()
+defineProps<{ artifacts: ProducedArtifact[] }>()
 
 const error = ref('')
 

@@ -29,7 +29,7 @@ import { test, expect } from '@playwright/test'
 import { launchAndProbe, makeUserDataDir, safeRequest } from './_p0-helpers'
 
 /**
- * 通过 IPC `task:execute` 调 runCommand, 验证 OpenClawGateway.runCommand 拦截逻辑。
+ * 通过 IPC `openclaw.execute` 调 runCommand, 验证 OpenClawGateway.runCommand 拦截逻辑。
  * 不走 HTTP /execute, 避开 token 鉴权 (token IPC 未在 preload 暴露)。
  */
 async function executeRunCommand(win: import('@playwright/test').Page, params: { command: string; args?: string[]; cwd?: string }): Promise<{ status: number; body: string }> {
@@ -57,7 +57,7 @@ test.describe('P0 Security: runCommand shell 注入防护', () => {
   const token: string | null = null
 
   test.beforeAll(async () => {
-    // 走 IPC 调 runCommand (task:execute), 不依赖 HTTP token 鉴权
+    // 走 IPC 调 runCommand (openclaw.execute), 不依赖 HTTP token 鉴权
     const r = await launchAndProbe(userDataDir)
     app = r.app
     win = r.win

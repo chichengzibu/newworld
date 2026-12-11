@@ -9,6 +9,7 @@
 
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
+import type { AppRuntimeInfo, IpcResponse } from '@/types/electron-api';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -26,6 +27,9 @@ export const useAppStore = defineStore('app', () => {
 
   /** 主题模式(用户设置) */
   const themeMode = ref<ThemeMode>('system');
+
+  /** 显示思维链(inc-169):ThinkingBlock 渲染门;持久化于 config 'app.showThinking',与 Chat.vue 共享 */
+  const showThinking = ref<boolean>(true);
 
   /** 当前实际主题(从 mode + system 解析得出) */
   const currentTheme = computed<'light' | 'dark'>(() => {
@@ -47,6 +51,9 @@ export const useAppStore = defineStore('app', () => {
   /** 是否首次启动（v4.8：引导已移除，仅保留状态供未来空态/提示使用） */
   const isFirstLaunch = ref<boolean>(true);
 
+  /** 启动恢复状态：安全模式会真实跳过网关、MCP、IM 和用户技能 */
+  const recovery = ref<AppRuntimeInfo | null>(null);
+
   // ==================== 动作方法 ====================
 
   /**
@@ -65,6 +72,18 @@ export const useAppStore = defineStore('app', () => {
 
         // 获取平台信息
         platform.value = window.electronAPI.app.getPlatform();
+
+        if (typeof window.electronAPI.app.getRuntimeInfo === 'function') {
+          try {
+            const runtimeInfo = await window.electronAPI.app.getRuntimeInfo();
+            if (runtimeInfo?.success && runtimeInfo.data) {
+              recovery.value = runtimeInfo.data;
+            }
+          } catch (error) {
+            // 恢复状态查询失败不应阻断主题与首启初始化。
+            console.warn('读取启动恢复状态失败(非致命):', error);
+          }
+        }
 
         // 检查是否首次启动（v4.8：首次引导已移除，仅保留状态供未来空态/提示使用）
         const firstRunResult = await window.electronAPI.config.get('firstRun');
@@ -92,6 +111,12 @@ export const useAppStore = defineStore('app', () => {
           if (saved === 'light' || saved === 'dark' || saved === 'system') {
             themeMode.value = saved;
           }
+        }
+
+        // 读取「显示思维链」设置(inc-169;仅接受布尔,缺失/坏形状保持默认 true)
+        const savedShowThinkingResult = await window.electronAPI.config.get('app.showThinking');
+        if (savedShowThinkingResult?.success && typeof savedShowThinkingResult.data === 'boolean') {
+          showThinking.value = savedShowThinkingResult.data;
         }
 
         // 监听系统主题变化(仅当 mode = system 时生效)
@@ -140,6 +165,30 @@ export const useAppStore = defineStore('app', () => {
       window.electronAPI.config.set('app.theme', mode).catch((err) => {
         console.error('保存主题配置失败:', err);
       });
+    }
+  }
+
+  /**
+   * 设置「显示思维链」(inc-169)
+   * 持久化成功才更新 ref(不乐观翻转);API 缺失/失败信封/异常均落账并返回 false,
+   * 由调用方显式提示(同 inc-166 窗口模式口径)
+   */
+  async function setShowThinking(value: boolean): Promise<boolean> {
+    if (!window.electronAPI) {
+      console.error('electronAPI 不可用,无法保存显示思维链设置');
+      return false;
+    }
+    try {
+      const res = await window.electronAPI.config.set('app.showThinking', value);
+      if (res?.success) {
+        showThinking.value = value;
+        return true;
+      }
+      console.error('保存显示思维链设置失败:', res?.error);
+      return false;
+    } catch (error) {
+      console.error('保存显示思维链设置失败:', error);
+      return false;
     }
   }
 
@@ -199,6 +248,20 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
+  async function restartNormal(): Promise<IpcResponse<boolean>> {
+    if (!window.electronAPI) {
+      return { success: false, error: 'Electron API 不可用' };
+    }
+    return window.electronAPI.app.restartNormal();
+  }
+
+  async function rollbackUpdate(): Promise<IpcResponse<{ targetVersion: string }>> {
+    if (!window.electronAPI) {
+      return { success: false, error: 'Electron API 不可用' };
+    }
+    return window.electronAPI.app.rollbackUpdate();
+  }
+
   return {
     // 状态
     version,
@@ -206,17 +269,22 @@ export const useAppStore = defineStore('app', () => {
     platform,
     themeMode,
     currentTheme,
+    showThinking,
     language,
     initialized,
     initStatus,
     isFirstLaunch,
+    recovery,
 
     // 方法
     initialize,
     toggleTheme,
     setTheme,
+    setShowThinking,
     applyTheme,
     setLanguage,
     markFirstLaunchComplete,
+    restartNormal,
+    rollbackUpdate,
   };
 });

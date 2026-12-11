@@ -30,7 +30,6 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 // ========== 启动参数 ==========
 
@@ -188,6 +187,20 @@ function resolveInSandbox(inputPath) {
   const absolute = path.isAbsolute(inputPath)
     ? inputPath
     : path.resolve(relativeBase, inputPath);
+
+  // NTFS 交换数据流失败关闭（inc-100，与主进程 WorkspacePolicy.hasAlternateDataStream 同规则）：
+  // Windows 文件名本身禁止盘符外 `:`，但 `file.txt:payload` / `::$DATA` 会经 Win32 API
+  // 读写隐藏流，前缀检查看起来仍是普通的沙箱内路径。此 shim 是独立进程、引不到主进程 TS，
+  // 规则内联在此；改规则时必须同步 WorkspacePolicy 与本文件。
+  if (process.platform === 'win32') {
+    let rest = absolute
+    if (rest.startsWith('\\\\?\\')) rest = rest.slice(4)
+    if (/^[a-z]:/i.test(rest)) rest = rest.slice(2)
+    if (rest.startsWith('UNC\\')) rest = rest.slice(4)
+    if (rest.includes(':')) {
+      throw new Error('path contains NTFS alternate data stream (ADS): ' + absolute)
+    }
+  }
 
   // 用 realpath 解析 symlink; 不存在则用 normalized 路径
   let resolved;

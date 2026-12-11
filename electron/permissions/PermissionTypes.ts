@@ -2,12 +2,12 @@
  * New World - 权限系统类型定义
  */
 
-export type PermissionCategory = 
-  | 'filesystem' 
-  | 'network' 
-  | 'process' 
-  | 'system' 
-  | 'clipboard' 
+export type PermissionCategory =
+  | 'filesystem'
+  | 'network'
+  | 'process'
+  | 'system'
+  | 'clipboard'
   | 'shell'
   | 'environment';
 

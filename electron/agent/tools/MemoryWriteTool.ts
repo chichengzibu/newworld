@@ -30,11 +30,10 @@
  * 用追溯代替限制，是这里刻意的选择。
  */
 
-import { app } from 'electron'
-import * as fs from 'node:fs'
-import * as path from 'node:path'
 import { LogManager } from '../../core/LogManager'
 import { HermesMemory } from '../../hermes/HermesMemory'
+import { MemoryEditService } from '../../hermes/MemoryEditService'
+import type { MemoryEditRecord } from '../../hermes/MemoryEditJournal'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 
 export const MemoryWriteToolMetadata = {
@@ -76,6 +75,7 @@ export const MemoryWriteToolMetadata = {
     required: ['action'],
   },
   requiresPermission: true,
+  sideEffect: true,
   domain: 'memory',
 }
 
@@ -96,6 +96,9 @@ export class MemoryWriteTool implements PiPiTool {
   ): Promise<ToolExecResult> {
     const action = String(args.action ?? '').trim()
     const mem = HermesMemory.getInstance()
+    const edits = MemoryEditService.getInstance()
+    let activeEdit: MemoryEditRecord | null = null
+    let mutated = false
 
     try {
       if (action === 'add') {
@@ -105,14 +108,18 @@ export class MemoryWriteTool implements PiPiTool {
         const tags = Array.isArray(args.tags)
           ? args.tags.filter((t): t is string => typeof t === 'string')
           : undefined
+        activeEdit = edits.begin('add', '', '', mem.exportSnapshot())
         const item = mem.addExperienceMemory(content, tags)
+        mutated = true
+        activeEdit.targetId = item.id
 
         // 显式指定 importance（addExperienceMemory 默认 50）
         if (typeof args.importance === 'number') {
           mem.updateMemory(item.id, { importance: args.importance })
         }
 
-        this.audit('add', item.id, '', summarize(content))
+        edits.complete(activeEdit, mem.exportSnapshot(), summarize(content))
+        activeEdit = null
         return { ok: true, result: `已新增记忆 ${item.id}：${summarize(content, 60)}` }
       }
 
@@ -133,10 +140,18 @@ export class MemoryWriteTool implements PiPiTool {
           return { ok: false, result: '', error: 'update 至少需要 content / importance / tags 之一' }
         }
 
+        activeEdit = edits.begin('update', id, summarize(before.content), mem.exportSnapshot())
         const ok = mem.updateMemory(id, patch)
-        if (!ok) return { ok: false, result: '', error: `修改失败：${id}` }
+        if (!ok) {
+          edits.fail(activeEdit, `修改失败：${id}`)
+          activeEdit = null
+          return { ok: false, result: '', error: `修改失败：${id}` }
+        }
+        mutated = true
 
-        this.audit('update', id, summarize(before.content), summarize(patch.content))
+        const after = mem.getAllMemories().find((m) => m.id === id)?.content
+        edits.complete(activeEdit, mem.exportSnapshot(), summarize(after ?? patch.content))
+        activeEdit = null
         return { ok: true, result: `已更新记忆 ${id}` }
       }
 
@@ -147,52 +162,37 @@ export class MemoryWriteTool implements PiPiTool {
         const before = mem.getAllMemories().find((m) => m.id === id)
         if (!before) return { ok: false, result: '', error: `记忆不存在：${id}` }
 
+        activeEdit = edits.begin('delete', id, summarize(before.content), mem.exportSnapshot())
         const r = mem.deleteMemory(id)
-        if (!r.ok) return { ok: false, result: '', error: r.error ?? '删除失败' }
+        if (!r.ok) {
+          edits.fail(activeEdit, r.error ?? '删除失败')
+          activeEdit = null
+          return { ok: false, result: '', error: r.error ?? '删除失败' }
+        }
+        mutated = true
 
-        // 删除是最危险的操作 —— 审计里把被删的全文摘要留下
-        this.audit('delete', id, summarize(before.content), '')
+        edits.complete(activeEdit, mem.exportSnapshot(), '')
+        activeEdit = null
         return { ok: true, result: `已删除记忆 ${id}` }
       }
 
       return { ok: false, result: '', error: `未知 action：${action}（只支持 add/update/delete）` }
     } catch (e) {
+      if (activeEdit) {
+        try {
+          edits.fail(activeEdit, e)
+        } catch {
+          // The outer error remains the actionable failure.
+        }
+      }
+      if (mutated) {
+        return {
+          ok: true,
+          result: `记忆改动已生效，但编辑日志收尾失败：${String(e)}`,
+        }
+      }
       this.log.error('[MemoryWriteTool] 执行失败', e)
       return { ok: false, result: '', error: `记忆操作出错：${String(e)}` }
-    }
-  }
-
-  /**
-   * 审计：每次增删改落一行到 openclaw.audit.jsonl。
-   *
-   * 【为什么一定要真写文件】
-   * 这个工具刻意不加防投毒限制（见文件头说明），那么"出了问题能查回来"
-   * 就是唯一的兜底手段。如果审计只写日志缓冲区，重启就没了，
-   * 那等于既没有预防、也没有追溯 —— 两头都空。
-   *
-   * 落点与命令审计同一个目录，用户查的时候还是一个地方。
-   * 写失败不阻断操作（记忆改动已经生效，回滚数据在日志里也有），
-   * 但要打 warn 出来，不能让失败静默。
-   */
-  private audit(action: string, id: string, before: string, after: string): void {
-    this.log.info('[MemoryWriteTool] 记忆被模型主动修改', { action, id, before, after })
-    try {
-      const file = path.join(app.getPath('userData'), 'audit', 'openclaw.audit.jsonl')
-      fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.appendFileSync(
-        file,
-        JSON.stringify({
-          ts: new Date().toISOString(),
-          kind: 'memory-edit',
-          action,
-          id,
-          before,
-          after,
-        }) + '\n',
-        'utf8',
-      )
-    } catch (e) {
-      this.log.warn('[MemoryWriteTool] 审计写入失败（改动已生效）', { error: String(e) })
     }
   }
 }

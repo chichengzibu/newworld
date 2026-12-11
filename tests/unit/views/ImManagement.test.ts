@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 
 // 视图从子路径取 ElMessage/ElMessageBox
@@ -33,6 +34,44 @@ const mockChannelConfigs = [
   { channelKind: 'im-telegram', botToken: 't_xxx', enabled: false, updatedAt: Date.now() },
 ]
 
+const mockWebhookSnapshot = {
+  config: {
+    enabled: true,
+    host: '127.0.0.1',
+    port: 18790,
+    basePath: '/hooks/im',
+    tlsEnabled: true,
+    tlsConfigured: true,
+    maxBodyBytes: 65536,
+    clockSkewMs: 300000,
+    replayWindowMs: 600000,
+    updatedAt: Date.now(),
+    channels: [
+      {
+        kind: 'im-feishu',
+        enabled: true,
+        keys: [
+          {
+            id: 'nw_0123456789abcdef01234567',
+            state: 'active' as const,
+            createdAt: Date.now() - 60_000,
+          },
+        ],
+      },
+    ],
+    persistence: { status: 'healthy' },
+  },
+  status: {
+    running: true,
+    host: '127.0.0.1',
+    port: 18790,
+    basePath: '/hooks/im',
+    protocol: 'https' as const,
+    accepted: 2,
+    rejected: 1,
+  },
+}
+
 ;(globalThis as any).window = (globalThis as any).window || {}
 ;(window as any).electronAPI = {
   channelConfig: {
@@ -43,6 +82,7 @@ const mockChannelConfigs = [
   },
   channel: {
     list: vi.fn().mockResolvedValue({ success: true, data: [] }),
+    inboundStatus: vi.fn().mockResolvedValue({ success: true, data: {} }),
     pollerStatus: vi.fn().mockResolvedValue({ success: true, data: { running: false, offset: 0, polls: 0 } }),
     messageStats: vi.fn().mockResolvedValue({ success: true, data: { total: 0, byChannel: {}, sinceMs: 0 } }),
     messageHistory: vi.fn().mockResolvedValue({ success: true, data: [] }),
@@ -52,6 +92,22 @@ const mockChannelConfigs = [
     permissionList: vi.fn().mockResolvedValue({ success: true, data: [] }),
     permissionGrant: vi.fn().mockResolvedValue({ success: true }),
     permissionRevoke: vi.fn().mockResolvedValue({ success: true, data: { revoked: true } }),
+    permissionExport: vi.fn().mockResolvedValue({ success: true, data: '{}' }),
+    permissionImport: vi.fn().mockResolvedValue({ success: true, data: { imported: 0, skipped: 0 } }),
+  },
+  channelWebhook: {
+    get: vi.fn().mockResolvedValue({ success: true, data: mockWebhookSnapshot }),
+    status: vi.fn().mockResolvedValue({ success: true, data: mockWebhookSnapshot }),
+    saveSettings: vi.fn().mockResolvedValue({ success: true }),
+    setChannel: vi.fn().mockResolvedValue({ success: true }),
+    rotateKey: vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        keyId: 'nw_abcdef0123456789abcdef01',
+        secret: 'rotated-secret',
+      },
+    }),
+    revokeKey: vi.fn().mockResolvedValue({ success: true, data: { revoked: true } }),
   },
 }
 
@@ -69,8 +125,8 @@ const elementPlusStubs = {
   'el-option-group': { template: '<optgroup class="el-option-group-stub"><slot /></optgroup>' },
   'el-switch': { template: '<button class="el-switch-stub" @click="$emit(\'update:modelValue\', !modelValue)" role="switch" />', props: ['modelValue'] },
   'el-form': { template: '<form><slot /></form>' },
-  'el-form-item': { template: '<div class="el-form-item-stub"><slot /></div>' },
-  'el-dialog': { template: '<div class="el-dialog-stub" v-if="modelValue"><slot /></div>', props: ['modelValue', 'title', 'width'] },
+  'el-form-item': { template: '<div class="el-form-item-stub"><span class="el-form-item-label">{{ label }}</span><slot /></div>', props: ['label'] },
+  'el-dialog': { template: '<div class="el-dialog-stub" v-if="modelValue"><slot /><slot name="footer" /></div>', props: ['modelValue', 'title', 'width'] },
   'el-empty': { template: '<div class="el-empty-stub">{{ description }}</div>', props: ['description'] },
   'el-statistic': { template: '<div class="el-statistic-stub"><span class="title">{{ title }}</span> <span class="value">{{ value }}</span></div>', props: ['title', 'value'] },
   'el-table': { template: '<div class="el-table-stub"><slot /></div>' },
@@ -80,6 +136,7 @@ const elementPlusStubs = {
 }
 
 import ImManagement from '../../../src/views/ImManagement.vue'
+import IMWebhookPanel from '../../../src/components/channel/IMWebhookPanel.vue'
 
 describe('P0-01: ImManagement 配置面板', () => {
   beforeEach(() => {
@@ -125,7 +182,7 @@ describe('P0-01: ImManagement 配置面板', () => {
     expect(wrapper.exists()).toBe(true)
   })
 
-  it('Tab 切换:5 个 tab 名称正确', async () => {
+  it('Tab 切换:6 个 tab 名称正确', async () => {
     const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
     await flushPromises()
     const html = wrapper.html()
@@ -133,7 +190,106 @@ describe('P0-01: ImManagement 配置面板', () => {
     expect(html).toContain('状态仪表板')
     expect(html).toContain('消息查看器')
     expect(html).toContain('路由规则')
-    expect(html).toContain('权限管理')
+    expect(html).toContain('入站授权')
+    expect(html).toContain('公网回调')
+  })
+})
+
+describe('P0-06: ImManagement 公网回调', () => {
+  const channelOptions = [
+    { kind: 'im-feishu', displayName: '飞书 / Lark', enabled: true },
+  ]
+
+  beforeEach(() => {
+    ;(window as any).electronAPI.channelWebhook.status = vi.fn().mockResolvedValue({
+      success: true,
+      data: mockWebhookSnapshot,
+    })
+  })
+
+  it('加载签名入口状态与密钥列表', async () => {
+    const wrapper = mount(IMWebhookPanel, {
+      props: { channels: channelOptions },
+      global: { plugins: [i18n], stubs: elementPlusStubs },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect((window as any).electronAPI.channelWebhook.status).toHaveBeenCalled()
+    expect(vm.webhookStatus.running).toBe(true)
+    expect(vm.webhookSelectedKind).toBe('im-feishu')
+    expect(vm.webhookKeys).toHaveLength(1)
+    expect(vm.webhookKeys[0].id).toBe('nw_0123456789abcdef01234567')
+    expect(vm.webhookEndpoint).toBe('https://127.0.0.1:18790/hooks/im/im-feishu')
+  })
+
+  it('基础 IM 通道未启用时拒绝启用回调通道', async () => {
+    const wrapper = mount(IMWebhookPanel, {
+      props: {
+        channels: [{ kind: 'im-feishu', displayName: '飞书 / Lark', enabled: false }],
+      },
+      global: { plugins: [i18n], stubs: elementPlusStubs },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.webhookSelectedKind = 'im-feishu'
+    await vm.toggleWebhookChannel(true)
+    expect((window as any).electronAPI.channelWebhook.setChannel).not.toHaveBeenCalled()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.warning).toHaveBeenCalled()
+  })
+
+  it('生成新密钥后只展示一次，并刷新密钥状态', async () => {
+    const wrapper = mount(IMWebhookPanel, {
+      props: { channels: channelOptions },
+      global: { plugins: [i18n], stubs: elementPlusStubs },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.webhookSelectedKind = 'im-feishu'
+    await vm.rotateWebhookKey()
+    expect((window as any).electronAPI.channelWebhook.rotateKey).toHaveBeenCalledWith({
+      channelKind: 'im-feishu',
+    })
+    expect(vm.rotatedWebhookKey).toEqual({
+      keyId: 'nw_abcdef0123456789abcdef01',
+      secret: 'rotated-secret',
+    })
+    expect(vm.webhookSecretVisible).toBe(true)
+  })
+
+  it('撤销密钥经二次确认后调用后端', async () => {
+    const wrapper = mount(IMWebhookPanel, {
+      props: { channels: channelOptions },
+      global: { plugins: [i18n], stubs: elementPlusStubs },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.webhookSelectedKind = 'im-feishu'
+    await vm.revokeWebhookKey('nw_0123456789abcdef01234567')
+    expect(ElMessageBoxMock.confirm).toHaveBeenCalled()
+    expect((window as any).electronAPI.channelWebhook.revokeKey).toHaveBeenCalledWith({
+      channelKind: 'im-feishu',
+      keyId: 'nw_0123456789abcdef01234567',
+    })
+  })
+
+  it('保存 TLS 配置时不回显已有路径', async () => {
+    const wrapper = mount(IMWebhookPanel, {
+      props: { channels: channelOptions },
+      global: { plugins: [i18n], stubs: elementPlusStubs },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.webhookConfig.tlsCertificatePath).toBe('')
+    expect(vm.webhookConfig.tlsPrivateKeyPath).toBe('')
+    await vm.saveWebhookSettings()
+    expect((window as any).electronAPI.channelWebhook.saveSettings).toHaveBeenCalledWith({
+      enabled: true,
+      host: '127.0.0.1',
+      port: 18790,
+      basePath: '/hooks/im',
+      tlsEnabled: true,
+    })
   })
 })
 
@@ -188,10 +344,9 @@ describe('P0-05: ImManagement 权限', () => {
     // 真链路：grant 写 IMPermissionManager，permission:list 回读刷新 UI
     ;(window as any).electronAPI.channel.permissionList = vi.fn().mockResolvedValue({
       success: true,
-      data: [{ id: 'im-feishu:张三', subject: '张三', level: 'member', scope: 'im-feishu' }],
+      data: [{ id: 'im-feishu:张三', subject: '张三', scope: 'im-feishu' }],
     })
     vm.permissionForm.subject = '张三'
-    vm.permissionForm.level = 'admin'
     vm.permissionForm.scope = ['im-feishu']
     await vm.handleSavePermission()
     expect((window as any).electronAPI.channel.permissionGrant).toHaveBeenCalledWith({
@@ -368,5 +523,818 @@ describe('P2-01: ImManagement 快速回复', () => {
     expect(vm.messageRowClass({ row })).toBe('')
     vm.selectedMessage = { id: 'row-1' }
     expect(vm.messageRowClass({ row })).toBe('message-row-selected')
+  })
+})
+
+/**
+ * inc-25：企业微信回调 UI 配置闭环 —— 入站面板。
+ * 主进程仅在回调配置齐备且启用时报告 im-wechat-work 条目；
+ * 出现即追加一张「厂商回调」卡片，如实展示回调地址与收/拒计数。
+ */
+describe('inc-25: 入站面板企业微信回调', () => {
+  const wecomChannelConfig = {
+    channelKind: 'im-wechat-work',
+    corpId: 'wwx',
+    callbackToken: 'tok',
+    callbackEncodingAesKey: 'aes43',
+    enabled: true,
+    updatedAt: Date.now(),
+  }
+  const wecomChannelConfigNoCallback = {
+    channelKind: 'im-wechat-work',
+    corpId: 'wwx',
+    enabled: true,
+    updatedAt: Date.now(),
+  }
+
+  function mockInbound(data: Record<string, any>): void {
+    ;(window as any).electronAPI.channel.inboundStatus = vi.fn().mockResolvedValue({ success: true, data })
+  }
+
+  function mockChannels(config: any[]): void {
+    ;(window as any).electronAPI.channelConfig.get = vi.fn().mockResolvedValue({ success: true, data: config })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInbound({})
+    mockChannels([...mockChannelConfigs, wecomChannelConfig])
+  })
+
+  it('回调配置齐备且端点运行中：追加厂商回调卡片并展示回调地址与计数', async () => {
+    mockInbound({
+      'im-wechat-work': {
+        running: true,
+        messages: 2,
+        callback: {
+          running: true,
+          host: '127.0.0.1',
+          port: 39221,
+          path: '/wecom/callback',
+          accepted: 2,
+          rejected: 0,
+        },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-wechat-work')
+    expect(row).toBeDefined()
+    expect(row.mechanism).toContain('厂商回调')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.messages).toBe(2)
+    expect(row.detail).toContain('http://127.0.0.1:39221/wecom/callback')
+    expect(row.detail).toContain('端口每次启动分配')
+    expect(row.detail).toContain('已收 2 / 拒 0')
+    // 企业微信不再被列入「仅出站」
+    expect(vm.outboundOnlyLabels).not.toContain('企业微信')
+    wrapper.unmount()
+  })
+
+  it('回调配置齐备但端点未启动：卡片显示「已启用但未运行」，不展示回调地址', async () => {
+    mockInbound({
+      'im-wechat-work': {
+        running: false,
+        messages: 0,
+        callback: { running: false, host: '127.0.0.1', port: 0, path: '/wecom/callback', accepted: 0, rejected: 0 },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-wechat-work')
+    expect(row).toBeDefined()
+    expect(row.stateText).toBe('已启用但未运行')
+    expect(row.detail).not.toContain('回调地址')
+    wrapper.unmount()
+  })
+
+  it('回调未配置：不追加企业微信卡片，企业微信仍在「仅出站」', async () => {
+    mockChannels([...mockChannelConfigs, wecomChannelConfigNoCallback])
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.inboundRows.find((r: any) => r.kind === 'im-wechat-work')).toBeUndefined()
+    expect(vm.outboundOnlyLabels).toContain('企业微信')
+    wrapper.unmount()
+  })
+
+  it('固定端口：portSource=configured 时标注「固定端口」而非「每次启动分配」', async () => {
+    mockInbound({
+      'im-wechat-work': {
+        running: true,
+        messages: 0,
+        callback: { running: true, host: '127.0.0.1', port: 39221, path: '/wecom/callback', accepted: 0, rejected: 0, portSource: 'configured' },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-wechat-work')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.detail).toContain('http://127.0.0.1:39221/wecom/callback')
+    expect(row.detail).toContain('固定端口')
+    expect(row.detail).not.toContain('端口每次启动分配')
+    wrapper.unmount()
+  })
+})
+
+/**
+ * inc-29：飞书回调 UI 配置闭环 —— 入站面板条件卡片 + 通道对话框回调字段。
+ * 主进程仅在回调配置齐备且启用时报告 im-feishu 条目；
+ * 出现即追加一张「厂商回调」卡片，飞书移出「仅出站」。
+ */
+describe('inc-29: 入站面板飞书回调', () => {
+  function mockInbound(data: Record<string, any>): void {
+    ;(window as any).electronAPI.channel.inboundStatus = vi.fn().mockResolvedValue({ success: true, data })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInbound({})
+    ;(window as any).electronAPI.channelConfig.get = vi.fn().mockResolvedValue({ success: true, data: mockChannelConfigs })
+  })
+
+  it('回调配置齐备且端点运行中：追加飞书厂商回调卡片并展示回调地址与计数', async () => {
+    mockInbound({
+      'im-feishu': {
+        running: true,
+        messages: 3,
+        callback: {
+          running: true,
+          host: '127.0.0.1',
+          port: 39222,
+          path: '/feishu/callback',
+          accepted: 3,
+          rejected: 1,
+        },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-feishu')
+    expect(row).toBeDefined()
+    expect(row.mechanism).toContain('厂商回调')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.messages).toBe(3)
+    expect(row.detail).toContain('http://127.0.0.1:39222/feishu/callback')
+    expect(row.detail).toContain('端口每次启动分配')
+    expect(row.detail).toContain('已收 3 / 拒 1')
+    // 飞书不再被列入「仅出站」
+    expect(vm.outboundOnlyLabels).not.toContain('飞书')
+    wrapper.unmount()
+  })
+
+  it('回调配置齐备但端点未启动：卡片显示「已启用但未运行」，不展示回调地址', async () => {
+    mockInbound({
+      'im-feishu': {
+        running: false,
+        messages: 0,
+        callback: { running: false, host: '127.0.0.1', port: 0, path: '/feishu/callback', accepted: 0, rejected: 0 },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-feishu')
+    expect(row).toBeDefined()
+    expect(row.stateText).toBe('已启用但未运行')
+    expect(row.detail).not.toContain('回调地址')
+    wrapper.unmount()
+  })
+
+  it('回调未配置：不追加飞书卡片，飞书仍在「仅出站」', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.inboundRows.find((r: any) => r.kind === 'im-feishu')).toBeUndefined()
+    expect(vm.outboundOnlyLabels).toContain('飞书')
+    wrapper.unmount()
+  })
+
+  it('固定端口：portSource=configured 时标注「固定端口」而非「每次启动分配」', async () => {
+    mockInbound({
+      'im-feishu': {
+        running: true,
+        messages: 0,
+        callback: { running: true, host: '127.0.0.1', port: 39222, path: '/feishu/callback', accepted: 0, rejected: 0, portSource: 'configured' },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-feishu')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.detail).toContain('http://127.0.0.1:39222/feishu/callback')
+    expect(row.detail).toContain('固定端口')
+    expect(row.detail).not.toContain('端口每次启动分配')
+    wrapper.unmount()
+  })
+
+  it('通道对话框：im-feishu 展示回调字段，im-lark 不展示', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.dialogVisible = true
+    vm.formData.kind = 'im-feishu'
+    await nextTick()
+    expect(wrapper.text()).toContain('Verification Token')
+    expect(wrapper.text()).toContain('Encrypt Key')
+    vm.formData.kind = 'im-lark'
+    await nextTick()
+    expect(wrapper.text()).not.toContain('Verification Token')
+    wrapper.unmount()
+  })
+})
+
+/**
+ * inc-31：钉钉回调 UI 配置闭环 —— 入站面板条件卡片 + 通道对话框回调字段。
+ * 主进程仅在回调配置齐备且启用时报告 im-dingtalk 条目；
+ * 出现即追加一张「厂商回调」卡片，钉钉移出「仅出站」。
+ */
+describe('inc-31: 入站面板钉钉回调', () => {
+  function mockInbound(data: Record<string, any>): void {
+    ;(window as any).electronAPI.channel.inboundStatus = vi.fn().mockResolvedValue({ success: true, data })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInbound({})
+    // 钉钉必须出现在通道列表里，否则「仅出站」过滤不含钉钉，(a)(c) 的断言会失真
+    ;(window as any).electronAPI.channelConfig.get = vi.fn().mockResolvedValue({
+      success: true,
+      data: [...mockChannelConfigs, { channelKind: 'im-dingtalk', appKey: 'dk', appSecret: 'ds', enabled: true, updatedAt: Date.now() }],
+    })
+  })
+
+  it('回调配置齐备且端点运行中：追加钉钉厂商回调卡片并展示回调地址与计数', async () => {
+    mockInbound({
+      'im-dingtalk': {
+        running: true,
+        messages: 3,
+        callback: {
+          running: true,
+          host: '127.0.0.1',
+          port: 39223,
+          path: '/dingtalk/callback',
+          accepted: 3,
+          rejected: 1,
+        },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-dingtalk')
+    expect(row).toBeDefined()
+    expect(row.mechanism).toContain('厂商回调')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.messages).toBe(3)
+    expect(row.detail).toContain('http://127.0.0.1:39223/dingtalk/callback')
+    expect(row.detail).toContain('端口每次启动分配')
+    expect(row.detail).toContain('已收 3 / 拒 1')
+    // 钉钉不再被列入「仅出站」
+    expect(vm.outboundOnlyLabels).not.toContain('钉钉')
+    wrapper.unmount()
+  })
+  it('回调配置齐备但端点未启动：卡片显示「已启用但未运行」，不展示回调地址', async () => {
+    mockInbound({
+      'im-dingtalk': {
+        running: false,
+        messages: 0,
+        callback: { running: false, host: '127.0.0.1', port: 0, path: '/dingtalk/callback', accepted: 0, rejected: 0 },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-dingtalk')
+    expect(row).toBeDefined()
+    expect(row.stateText).toBe('已启用但未运行')
+    expect(row.detail).not.toContain('回调地址')
+    wrapper.unmount()
+  })
+
+  it('回调未配置：不追加钉钉卡片，钉钉仍在「仅出站」', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.inboundRows.find((r: any) => r.kind === 'im-dingtalk')).toBeUndefined()
+    expect(vm.outboundOnlyLabels).toContain('钉钉')
+    wrapper.unmount()
+  })
+
+  it('固定端口：portSource=configured 时标注「固定端口」而非「每次启动分配」', async () => {
+    mockInbound({
+      'im-dingtalk': {
+        running: true,
+        messages: 0,
+        callback: { running: true, host: '127.0.0.1', port: 39223, path: '/dingtalk/callback', accepted: 0, rejected: 0, portSource: 'configured' },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-dingtalk')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.detail).toContain('http://127.0.0.1:39223/dingtalk/callback')
+    expect(row.detail).toContain('固定端口')
+    expect(row.detail).not.toContain('端口每次启动分配')
+    wrapper.unmount()
+  })
+
+  it('通道对话框：im-dingtalk 展示 Webhook URL 与回调端口，im-wechat-work 不展示 Webhook URL', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.dialogVisible = true
+    vm.formData.kind = 'im-dingtalk'
+    await nextTick()
+    expect(wrapper.text()).toContain('Webhook URL')
+    expect(wrapper.text()).toContain('Callback Port')
+    vm.formData.kind = 'im-wechat-work'
+    await nextTick()
+    expect(wrapper.text()).not.toContain('Webhook URL')
+    wrapper.unmount()
+  })
+})
+/**
+ * inc-33：微信公众号回调 UI 配置闭环 —— 入站面板条件卡片 + 通道对话框回调字段。
+ * 主进程仅在回调配置齐备且启用时报告 im-wechat 条目；
+ * 出现即追加一张「厂商回调」卡片，微信公众号移出「仅出站」。
+ */
+describe('inc-33: 入站面板微信公众号回调', () => {
+  const wechatMpChannelConfig = {
+    channelKind: 'im-wechat',
+    appId: 'wx-test-appid',
+    enabled: true,
+    updatedAt: Date.now(),
+  }
+
+  function mockInbound(data: Record<string, any>): void {
+    ;(window as any).electronAPI.channel.inboundStatus = vi.fn().mockResolvedValue({ success: true, data })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInbound({})
+    // 公众号必须出现在通道列表里，否则「仅出站」过滤不含公众号，未配置态断言会失真
+    ;(window as any).electronAPI.channelConfig.get = vi.fn().mockResolvedValue({
+      success: true,
+      data: [...mockChannelConfigs, wechatMpChannelConfig],
+    })
+  })
+
+  it('回调配置齐备且端点运行中：追加微信公众号厂商回调卡片并展示回调地址与计数', async () => {
+    mockInbound({
+      'im-wechat': {
+        running: true,
+        messages: 3,
+        callback: {
+          running: true,
+          host: '127.0.0.1',
+          port: 39224,
+          path: '/wechat-mp/callback',
+          accepted: 3,
+          rejected: 1,
+        },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-wechat')
+    expect(row).toBeDefined()
+    expect(row.mechanism).toContain('厂商回调')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.messages).toBe(3)
+    expect(row.detail).toContain('http://127.0.0.1:39224/wechat-mp/callback')
+    expect(row.detail).toContain('端口每次启动分配')
+    expect(row.detail).toContain('已收 3 / 拒 1')
+    // 微信公众号不再被列入「仅出站」
+    expect(vm.outboundOnlyLabels).not.toContain('微信公众号')
+    wrapper.unmount()
+  })
+
+  it('回调配置齐备但端点未启动：卡片显示「已启用但未运行」，不展示回调地址', async () => {
+    mockInbound({
+      'im-wechat': {
+        running: false,
+        messages: 0,
+        callback: { running: false, host: '127.0.0.1', port: 0, path: '/wechat-mp/callback', accepted: 0, rejected: 0 },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-wechat')
+    expect(row).toBeDefined()
+    expect(row.stateText).toBe('已启用但未运行')
+    expect(row.detail).not.toContain('回调地址')
+    wrapper.unmount()
+  })
+
+  it('回调未配置：不追加微信公众号卡片，公众号仍在「仅出站」', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.inboundRows.find((r: any) => r.kind === 'im-wechat')).toBeUndefined()
+    expect(vm.outboundOnlyLabels).toContain('微信公众号')
+    wrapper.unmount()
+  })
+
+  it('固定端口：portSource=configured 时标注「固定端口」而非「每次启动分配」', async () => {
+    mockInbound({
+      'im-wechat': {
+        running: true,
+        messages: 0,
+        callback: { running: true, host: '127.0.0.1', port: 39224, path: '/wechat-mp/callback', accepted: 0, rejected: 0, portSource: 'configured' },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-wechat')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.detail).toContain('http://127.0.0.1:39224/wechat-mp/callback')
+    expect(row.detail).toContain('固定端口')
+    expect(row.detail).not.toContain('端口每次启动分配')
+    wrapper.unmount()
+  })
+
+  it('通道对话框：im-wechat 展示回调字段，im-telegram 不展示', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.dialogVisible = true
+    vm.formData.kind = 'im-wechat'
+    await nextTick()
+    expect(wrapper.text()).toContain('Callback Token')
+    expect(wrapper.text()).toContain('EncodingAESKey')
+    expect(wrapper.text()).toContain('Callback Port')
+    vm.formData.kind = 'im-telegram'
+    await nextTick()
+    expect(wrapper.text()).not.toContain('Callback Token')
+    wrapper.unmount()
+  })
+})
+/**
+ * inc-35：WhatsApp 回调 UI 配置闭环 —— 入站面板条件卡片 + 通道对话框回调字段。
+ * 主进程仅在回调配置齐备且启用时报告 im-whatsapp 条目；
+ * 出现即追加一张「厂商回调」卡片，WhatsApp 移出「仅出站」。
+ */
+describe('inc-35: 入站面板 WhatsApp 回调', () => {
+  const whatsappChannelConfig = {
+    channelKind: 'im-whatsapp',
+    phoneNumberId: '102290129302442',
+    enabled: true,
+    updatedAt: Date.now(),
+  }
+
+  function mockInbound(data: Record<string, any>): void {
+    ;(window as any).electronAPI.channel.inboundStatus = vi.fn().mockResolvedValue({ success: true, data })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInbound({})
+    // WhatsApp 必须出现在通道列表里，否则「仅出站」过滤不含 WhatsApp，未配置态断言会失真
+    ;(window as any).electronAPI.channelConfig.get = vi.fn().mockResolvedValue({
+      success: true,
+      data: [...mockChannelConfigs, whatsappChannelConfig],
+    })
+  })
+
+  it('回调配置齐备且端点运行中：追加 WhatsApp 厂商回调卡片并展示回调地址与计数', async () => {
+    mockInbound({
+      'im-whatsapp': {
+        running: true,
+        messages: 3,
+        callback: {
+          running: true,
+          host: '127.0.0.1',
+          port: 39225,
+          path: '/whatsapp/callback',
+          accepted: 3,
+          rejected: 1,
+        },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-whatsapp')
+    expect(row).toBeDefined()
+    expect(row.mechanism).toContain('厂商回调')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.messages).toBe(3)
+    expect(row.detail).toContain('http://127.0.0.1:39225/whatsapp/callback')
+    expect(row.detail).toContain('端口每次启动分配')
+    expect(row.detail).toContain('已收 3 / 拒 1')
+    // WhatsApp 不再被列入「仅出站」
+    expect(vm.outboundOnlyLabels).not.toContain('WhatsApp')
+    wrapper.unmount()
+  })
+
+  it('回调配置齐备但端点未启动：卡片显示「已启用但未运行」，不展示回调地址', async () => {
+    mockInbound({
+      'im-whatsapp': {
+        running: false,
+        messages: 0,
+        callback: { running: false, host: '127.0.0.1', port: 0, path: '/whatsapp/callback', accepted: 0, rejected: 0 },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-whatsapp')
+    expect(row).toBeDefined()
+    expect(row.stateText).toBe('已启用但未运行')
+    expect(row.detail).not.toContain('回调地址')
+    wrapper.unmount()
+  })
+
+  it('回调未配置：不追加 WhatsApp 卡片，WhatsApp 仍在「仅出站」', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.inboundRows.find((r: any) => r.kind === 'im-whatsapp')).toBeUndefined()
+    expect(vm.outboundOnlyLabels).toContain('WhatsApp')
+    wrapper.unmount()
+  })
+
+  it('固定端口：portSource=configured 时标注「固定端口」而非「每次启动分配」', async () => {
+    mockInbound({
+      'im-whatsapp': {
+        running: true,
+        messages: 0,
+        callback: { running: true, host: '127.0.0.1', port: 39225, path: '/whatsapp/callback', accepted: 0, rejected: 0, portSource: 'configured' },
+      },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-whatsapp')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.detail).toContain('http://127.0.0.1:39225/whatsapp/callback')
+    expect(row.detail).toContain('固定端口')
+    expect(row.detail).not.toContain('端口每次启动分配')
+    wrapper.unmount()
+  })
+
+  it('通道对话框：im-whatsapp 展示回调字段，im-discord 不展示', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.dialogVisible = true
+    vm.formData.kind = 'im-whatsapp'
+    await nextTick()
+    expect(wrapper.text()).toContain('Verify Token')
+    expect(wrapper.text()).toContain('App Secret')
+    expect(wrapper.text()).toContain('Callback Port')
+    vm.formData.kind = 'im-discord'
+    await nextTick()
+    expect(wrapper.text()).not.toContain('Verify Token')
+    wrapper.unmount()
+  })
+})
+/**
+ * inc-36：QQ Gateway 免公网入站 —— 入站面板恒定卡片。
+ * QQ 与 Telegram/Discord/Slack/Rocket.Chat 同属免公网可入站通道：
+ * 卡片恒定展示（机制 Gateway WebSocket），且移出「仅出站」。
+ */
+describe('inc-36: 入站面板 QQ Gateway', () => {
+  const qqChannelConfig = {
+    channelKind: 'im-qq',
+    appId: '1000001',
+    enabled: true,
+    updatedAt: Date.now(),
+  }
+
+  function mockInbound(data: Record<string, any>): void {
+    ;(window as any).electronAPI.channel.inboundStatus = vi.fn().mockResolvedValue({ success: true, data })
+  }
+
+  function mockChannels(list: any[]): void {
+    ;(window as any).electronAPI.channelConfig.get = vi.fn().mockResolvedValue({
+      success: true,
+      data: list,
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInbound({})
+    mockChannels(mockChannelConfigs)
+  })
+
+  it('QQ 恒定出现在可入站卡片（Gateway WebSocket），未启用时显示「未启用」，且不在「仅出站」', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-qq')
+    expect(row).toBeDefined()
+    expect(row.mechanism).toBe('Gateway WebSocket')
+    expect(row.stateText).toBe('未启用')
+    expect(vm.outboundOnlyLabels).not.toContain('QQ 机器人')
+    wrapper.unmount()
+  })
+
+  it('QQ 配置齐备且 Gateway 运行中：卡片显示「入站运行中」与消息计数', async () => {
+    mockChannels([...mockChannelConfigs, qqChannelConfig])
+    mockInbound({
+      'im-qq': { running: true, messages: 3 },
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-qq')
+    expect(row).toBeDefined()
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.messages).toBe(3)
+    expect(row.detail).toContain('已收到 3 条消息')
+    expect(vm.outboundOnlyLabels).not.toContain('QQ 机器人')
+    wrapper.unmount()
+  })
+})
+
+describe('P2-04: ImManagement 权限导入导出(inc-176 激活 permission:export/import)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(window as any).electronAPI.channel.permissionExport = vi.fn().mockResolvedValue({ success: true, data: '{}' })
+    ;(window as any).electronAPI.channel.permissionImport = vi.fn().mockResolvedValue({ success: true, data: { imported: 0, skipped: 0 } })
+  })
+
+  function mountView() {
+    return mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+  }
+
+  it('导出:取回 JSON 并打开预览对话框', async () => {
+    ;(window as any).electronAPI.channel.permissionExport = vi.fn().mockResolvedValue({
+      success: true,
+      data: '{\n  "im-feishu": ["张三"]\n}',
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openExportDialog()
+    expect((window as any).electronAPI.channel.permissionExport).toHaveBeenCalled()
+    expect(vm.exportDialogVisible).toBe(true)
+    expect(vm.exportJson).toContain('im-feishu')
+  })
+
+  it('导出:空授权集显示空对象提示', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openExportDialog()
+    expect(vm.exportJson).toBe('{}')
+    expect(wrapper.text()).toContain('当前没有任何授权记录')
+  })
+
+  it('导出:success:false 显式报错且不开窗', async () => {
+    ;(window as any).electronAPI.channel.permissionExport = vi.fn().mockResolvedValue({ success: false, error: 'boom' })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openExportDialog()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.error).toHaveBeenCalled()
+    expect(vm.exportDialogVisible).toBe(false)
+  })
+
+  it('导出:API 缺失显式提示不调用', async () => {
+    const saved = (window as any).electronAPI.channel.permissionExport
+    ;(window as any).electronAPI.channel.permissionExport = undefined
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openExportDialog()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.warning).toHaveBeenCalled()
+    expect(vm.exportDialogVisible).toBe(false)
+    ;(window as any).electronAPI.channel.permissionExport = saved
+  })
+
+  it('复制:有 clipboard 能力写入并成功提示', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.exportJson = '{"im-feishu":["张三"]}'
+    await vm.copyExportJson()
+    expect(writeText).toHaveBeenCalledWith('{"im-feishu":["张三"]}')
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.success).toHaveBeenCalled()
+    Object.defineProperty(globalThis.navigator, 'clipboard', { value: undefined, configurable: true })
+  })
+
+  it('复制:无 clipboard 能力显式提示不静默', async () => {
+    Object.defineProperty(globalThis.navigator, 'clipboard', { value: undefined, configurable: true })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.exportJson = '{}'
+    await vm.copyExportJson()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.error).toHaveBeenCalled()
+    expect(ElMessage.success).not.toHaveBeenCalled()
+  })
+
+  it('导入:空内容 warning 且不弹确认', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importJson = '   '
+    await vm.handleImportPermissions()
+    const { ElMessage, ElMessageBox } = await import('element-plus')
+    expect(ElMessage.warning).toHaveBeenCalled()
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+    expect((window as any).electronAPI.channel.permissionImport).not.toHaveBeenCalled()
+  })
+
+  it('导入:确认门先行,确认后真调用并刷新列表', async () => {
+    ;(window as any).electronAPI.channel.permissionImport = vi.fn().mockResolvedValue({
+      success: true,
+      data: { imported: 2, skipped: 1 },
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importDialogVisible = true
+    vm.importJson = '{"im-feishu":["李四","王五"]}'
+    vm.importMode = 'merge'
+    await vm.handleImportPermissions()
+    const { ElMessage, ElMessageBox } = await import('element-plus')
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    expect((window as any).electronAPI.channel.permissionImport).toHaveBeenCalledWith({
+      json: '{"im-feishu":["李四","王五"]}',
+      mode: 'merge',
+    })
+    expect(vm.importDialogVisible).toBe(false)
+    expect(ElMessage.success).toHaveBeenCalled()
+    // 导入后从后端回读刷新列表
+    expect((window as any).electronAPI.channel.permissionList).toHaveBeenCalled()
+  })
+
+  it('导入:覆盖模式传导 mode=replace 且确认文案明示破坏性', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importJson = '{"im-feishu":["赵六"]}'
+    vm.importMode = 'replace'
+    await vm.handleImportPermissions()
+    const { ElMessageBox } = await import('element-plus')
+    const confirmCall = (ElMessageBox.confirm as any).mock.calls[0]
+    expect(String(confirmCall[0])).toContain('覆盖导入会先清空现有全部授权')
+    expect((window as any).electronAPI.channel.permissionImport).toHaveBeenCalledWith({
+      json: '{"im-feishu":["赵六"]}',
+      mode: 'replace',
+    })
+  })
+
+  it('导入:用户取消确认则不调用', async () => {
+    const { ElMessageBox } = await import('element-plus')
+    ElMessageBox.confirm.mockRejectedValueOnce('cancel')
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importJson = '{"im-feishu":["李四"]}'
+    await vm.handleImportPermissions()
+    expect((window as any).electronAPI.channel.permissionImport).not.toHaveBeenCalled()
+    expect(vm.importing).toBe(false)
+  })
+
+  it('导入:success:false 显式报错且窗口不关', async () => {
+    ;(window as any).electronAPI.channel.permissionImport = vi.fn().mockResolvedValue({
+      success: false,
+      error: 'JSON 解析失败: xxx',
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.importDialogVisible = true
+    vm.importJson = 'not-json{'
+    await vm.handleImportPermissions()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.error).toHaveBeenCalled()
+    expect(vm.importDialogVisible).toBe(true)
+    expect(vm.importing).toBe(false)
+  })
+
+  it('导入:API 缺失显式提示', async () => {
+    const saved = (window as any).electronAPI.channel.permissionImport
+    ;(window as any).electronAPI.channel.permissionImport = undefined
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openImportDialog()
+    const { ElMessage } = await import('element-plus')
+    expect(ElMessage.warning).toHaveBeenCalled()
+    expect(vm.importDialogVisible).toBe(false)
+    ;(window as any).electronAPI.channel.permissionImport = saved
   })
 })

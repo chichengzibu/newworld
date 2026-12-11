@@ -184,6 +184,23 @@ onUnmounted(() => {
   background: #22c55e;
   box-shadow: 0 0 6px 0 rgba(34, 197, 94, 0.55);
 }
+
+/* 活信号: 运行态圆点慢速心跳(2.4s), 语义是「网关活着」;
+   非运行态静止, 不抢注意力; 受全局 reduced-motion 守卫关闭。 */
+.gateway-indicator.is-running .gateway-dot {
+  animation: nw-dot-pulse 2.4s var(--ease-standard) infinite;
+}
+@keyframes nw-dot-pulse {
+  0% {
+    box-shadow: 0 0 6px 0 rgba(34, 197, 94, 0.55), 0 0 0 0 rgba(34, 197, 94, 0.40);
+  }
+  70% {
+    box-shadow: 0 0 6px 0 rgba(34, 197, 94, 0.55), 0 0 0 6px rgba(34, 197, 94, 0);
+  }
+  100% {
+    box-shadow: 0 0 6px 0 rgba(34, 197, 94, 0.55), 0 0 0 0 rgba(34, 197, 94, 0);
+  }
+}
 .gateway-indicator.is-stopped .gateway-dot {
   background: #6b7280;
 }

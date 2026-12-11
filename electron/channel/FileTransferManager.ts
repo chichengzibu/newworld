@@ -1,41 +1,30 @@
 /**
- * New World - FileTransferManager (P0-06 / Stage 1 明确占位)
+ * New World - IM 文件传输
  *
- * 文件存在性 / 平台体积上限 / 配置读取 + 结构化结果 + 进度回放。
- *
- * ⚠️ 诚实边界（IM 真连通批次点名）：
- *   本类 **不做真实网络上传**，校验通过后即返回 ok:true + mock messageId/fileId，
- *   返回的 `stub: true` 就是给调用方的显式标记，任何 UI / agent 都不能把它
- *   当作「文件已送达 IM 平台」的证据。真实 multipart 上传属 Stage 2：
- *    - 飞书:https://open.feishu.cn/document/server-docs/im-v1/message-attachment
- *    - Telegram:https://core.telegram.org/bots/api#senddocument
- *    - Discord:https://discord.com/developers/docs/reference#multipart-file-upload
- *
- * 说明：本次「IM 真连通」范围是消息文本链路（入站接收 → agent → 出站发送），
- * 文件上传不在此批次，故保留占位但改为显式可识别，不再伪装成真实交付。
+ * 平台差异收在本类内；所有平台执行真实网络上传，并在发送消息成功后才
+ * 返回 ok:true。`stub` 保留为兼容字段，真实路径恒为 false。
  */
 
 import { LogManager } from '../core/LogManager'
-import { IMConfigStore } from './IMConfigStore'
+import { IMConfigStore, type IMConfig } from './IMConfigStore'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { randomUUID } from 'node:crypto'
 
-export type SupportedUploadPlatform = 'im-feishu' | 'im-dingtalk' | 'im-wechat-work' | 'im-telegram' | 'im-slack' | 'im-discord'
+export type SupportedUploadPlatform =
+  | 'im-feishu'
+  | 'im-dingtalk'
+  | 'im-wechat-work'
+  | 'im-telegram'
+  | 'im-slack'
+  | 'im-discord'
 
 export interface UploadArgs {
   platform: SupportedUploadPlatform
-  /** 本地文件绝对路径 */
   filePath: string
-  /** 目标 channel / chat ID */
   channelId: string
-  /** 目标 user / chat ID(对单聊) */
   targetUserId: string
-  /** 可选:API base URL(测试用 mock) */
   apiBaseUrl?: string
-  /** 可选:access token(覆盖 IMConfigStore 中的) */
   accessToken?: string
-  /** 进度回调 */
   onProgress?: (percent: number) => void
 }
 
@@ -47,20 +36,34 @@ export interface UploadResult {
   durationMs: number
   fileSize: number
   error?: string
-  /** true = 未真正上传网络，仅供本地校验/进度演练 */
+  /** true 仅保留给历史调用方；当前实现真实上传时恒为 false */
   stub: boolean
 }
 
 const PLATFORM_LIMITS: Record<SupportedUploadPlatform, number> = {
-  'im-feishu': 30 * 1024 * 1024,        // 30MB
-  'im-dingtalk': 20 * 1024 * 1024,       // 20MB
-  'im-wechat-work': 20 * 1024 * 1024,    // 20MB
-  'im-telegram': 50 * 1024 * 1024,       // 50MB
-  'im-slack': 1024 * 1024 * 1024,        // 1GB
-  'im-discord': 25 * 1024 * 1024,        // 25MB (Nitro boost 50MB)
+  'im-feishu': 30 * 1024 * 1024,
+  'im-dingtalk': 20 * 1024 * 1024,
+  'im-wechat-work': 20 * 1024 * 1024,
+  'im-telegram': 50 * 1024 * 1024,
+  'im-slack': 1024 * 1024 * 1024,
+  'im-discord': 25 * 1024 * 1024,
 }
 
-const stubResult = (r: Omit<UploadResult, 'stub'>): UploadResult => ({ ...r, stub: true })
+const DEFAULT_BASE_URLS: Record<SupportedUploadPlatform, string> = {
+  'im-feishu': 'https://open.feishu.cn',
+  'im-dingtalk': 'https://oapi.dingtalk.com',
+  'im-wechat-work': 'https://qyapi.weixin.qq.com',
+  'im-telegram': 'https://api.telegram.org',
+  'im-slack': 'https://slack.com/api',
+  'im-discord': 'https://discord.com/api/v10',
+}
+
+interface UploadOutcome {
+  messageId?: string
+  fileId?: string
+}
+
+class ImTokenError extends Error {}
 
 export class FileTransferManager {
   private static instance: FileTransferManager
@@ -73,94 +76,675 @@ export class FileTransferManager {
     return FileTransferManager.instance
   }
 
-  /** 获取某平台的文件大小上限 */
   getMaxFileSize(platform: SupportedUploadPlatform): number {
     return PLATFORM_LIMITS[platform] ?? 0
   }
 
-  /**
-   * Stage 1 主入口：校验 → 返回结构化结果（**不发起网络请求**）。
-   * Stage 2 需接真 fetch + multipart/form-data + 平台特定字段。
-   */
   async uploadToIM(args: UploadArgs): Promise<UploadResult> {
     const start = Date.now()
-    const id = randomUUID().slice(0, 8)
-
     if (!(args.platform in PLATFORM_LIMITS)) {
-      return stubResult({
-        ok: false,
-        platform: args.platform,
-        durationMs: Date.now() - start,
-        fileSize: 0,
-        error: `unsupported platform: ${args.platform}`,
-      })
+      return this.failure(args, start, 0, `unsupported platform: ${args.platform}`)
     }
-
     if (!fs.existsSync(args.filePath)) {
-      return stubResult({
-        ok: false,
-        platform: args.platform,
-        durationMs: Date.now() - start,
-        fileSize: 0,
-        error: `file not found: ${args.filePath}`,
-      })
+      return this.failure(args, start, 0, `file not found: ${args.filePath}`)
     }
 
     const stat = fs.statSync(args.filePath)
     if (!stat.isFile()) {
-      return stubResult({
-        ok: false,
-        platform: args.platform,
-        durationMs: Date.now() - start,
-        fileSize: 0,
-        error: `not a file: ${args.filePath}`,
-      })
+      return this.failure(args, start, 0, `not a file: ${args.filePath}`)
     }
     const maxSize = PLATFORM_LIMITS[args.platform]
     if (stat.size > maxSize) {
-      return stubResult({
-        ok: false,
+      return this.failure(
+        args,
+        start,
+        stat.size,
+        `file too large: ${stat.size} bytes > ${maxSize} limit for ${args.platform}`,
+      )
+    }
+
+    const baseUrl = this.resolveBaseUrl(args.platform, args.apiBaseUrl)
+    const config = IMConfigStore.getInstance().get(args.platform)
+    args.onProgress?.(1)
+
+    try {
+      let outcome: UploadOutcome
+      switch (args.platform) {
+        case 'im-telegram':
+          outcome = await this.uploadTelegram(args, config, baseUrl)
+          break
+        case 'im-discord':
+          outcome = await this.uploadDiscord(args, config, baseUrl)
+          break
+        case 'im-slack':
+          outcome = await this.uploadSlack(args, config, baseUrl)
+          break
+        case 'im-feishu':
+          outcome = await this.uploadFeishu(args, config, baseUrl)
+          break
+        case 'im-dingtalk':
+          outcome = await this.uploadDingTalk(args, config, baseUrl)
+          break
+        case 'im-wechat-work':
+          outcome = await this.uploadWechatWork(args, config, baseUrl)
+          break
+      }
+      args.onProgress?.(100)
+      this.log.info(
+        `FileTransferManager: ${path.basename(args.filePath)} (${stat.size}B) → ${args.platform}`,
+      )
+      return {
+        ok: true,
         platform: args.platform,
+        messageId: outcome.messageId,
+        fileId: outcome.fileId,
         durationMs: Date.now() - start,
         fileSize: stat.size,
-        error: `file too large: ${stat.size} bytes > ${maxSize} limit for ${args.platform}`,
-      })
-    }
-
-    let accessToken = args.accessToken
-    if (!accessToken) {
-      const config = IMConfigStore.getInstance().get(args.platform)
-      if (!config?.accessToken && !config?.botToken && !config?.appSecret) {
-        return stubResult({
-          ok: false,
-          platform: args.platform,
-          durationMs: Date.now() - start,
-          fileSize: stat.size,
-          error: `no access token configured for ${args.platform}`,
-        })
+        stub: false,
       }
-      accessToken = config!.accessToken ?? config!.botToken ?? config!.appSecret
+    } catch (error) {
+      return this.failure(args, start, stat.size, this.errorText(error))
     }
+  }
 
-    if (args.onProgress) {
-      for (let p = 0; p <= 100; p += 25) args.onProgress(p)
-    }
+  listSupportedPlatforms(): SupportedUploadPlatform[] {
+    return Object.keys(PLATFORM_LIMITS) as SupportedUploadPlatform[]
+  }
 
-    this.log.info(
-      `FileTransferManager: [${id}] ${path.basename(args.filePath)} (${stat.size}B) → ${args.platform} [STUB, 未上传]`,
+  private async uploadTelegram(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+  ): Promise<UploadOutcome> {
+    const token = this.requiredToken(
+      args.accessToken ?? config?.botToken ?? config?.accessToken,
+      args.platform,
     )
-    return stubResult({
-      ok: true,
-      platform: args.platform,
-      messageId: `mock-msg-${id}`,
-      fileId: `mock-file-${id}`,
-      durationMs: Date.now() - start,
-      fileSize: stat.size,
+    const form = await this.fileForm(args.filePath)
+    form.set('chat_id', args.channelId || args.targetUserId)
+    const response = await this.request(`${baseUrl}/bot${token}/sendDocument`, {
+      method: 'POST',
+      body: form,
+    })
+    const data = await this.json<{
+      ok?: boolean
+      description?: string
+      result?: { message_id?: number; document?: { file_id?: string } }
+    }>(response)
+    if (!data.ok) throw new Error(data.description || 'Telegram sendDocument failed')
+    args.onProgress?.(80)
+    return {
+      messageId: data.result?.message_id != null ? String(data.result.message_id) : undefined,
+      fileId: data.result?.document?.file_id,
+    }
+  }
+
+  private async uploadDiscord(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+  ): Promise<UploadOutcome> {
+    const token = this.requiredToken(
+      args.accessToken ?? config?.botToken ?? config?.accessToken,
+      args.platform,
+    )
+    const channelId = args.channelId || args.targetUserId
+    if (!channelId) throw new Error('Discord upload requires channelId')
+    const form = await this.fileForm(args.filePath, 'files[0]')
+    const response = await this.request(
+      `${baseUrl}/channels/${encodeURIComponent(channelId)}/messages`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bot ${token}` },
+        body: form,
+      },
+    )
+    const data = await this.json<{
+      id?: string
+      message?: string
+      attachments?: Array<{ id?: string }>
+    }>(response)
+    args.onProgress?.(85)
+    return {
+      messageId: data.id,
+      fileId: data.attachments?.[0]?.id,
+    }
+  }
+
+  private async uploadSlack(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+  ): Promise<UploadOutcome> {
+    const token = this.requiredToken(
+      args.accessToken ?? config?.botToken ?? config?.accessToken,
+      args.platform,
+    )
+    const stat = fs.statSync(args.filePath)
+    const filename = path.basename(args.filePath)
+    const auth = { Authorization: `Bearer ${token}` }
+    const query = new URLSearchParams({ filename, length: String(stat.size) })
+    const urlResponse = await this.request(
+      `${baseUrl}/files.getUploadURLExternal?${query.toString()}`,
+      { method: 'GET', headers: auth },
+    )
+    const urlData = await this.json<{
+      ok?: boolean
+      error?: string
+      upload_url?: string
+      file_id?: string
+    }>(urlResponse)
+    if (!urlData.ok || !urlData.upload_url || !urlData.file_id) {
+      throw new Error(urlData.error || 'Slack getUploadURLExternal failed')
+    }
+
+    const form = await this.fileForm(args.filePath)
+    const uploadResponse = await this.request(urlData.upload_url, {
+      method: 'POST',
+      body: form,
+    })
+    await this.assertHttpOk(uploadResponse, 'Slack upload')
+    args.onProgress?.(70)
+
+    const completeResponse = await this.request(`${baseUrl}/files.completeUploadExternal`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        files: [{ id: urlData.file_id, title: filename }],
+        ...(args.channelId ? { channel_id: args.channelId } : {}),
+      }),
+    })
+    const complete = await this.json<{
+      ok?: boolean
+      error?: string
+      files?: Array<{ id?: string }>
+    }>(completeResponse)
+    if (!complete.ok) throw new Error(complete.error || 'Slack completeUploadExternal failed')
+    args.onProgress?.(90)
+    return {
+      fileId: complete.files?.[0]?.id ?? urlData.file_id,
+      messageId: complete.files?.[0]?.id ?? urlData.file_id,
+    }
+  }
+
+  private async uploadFeishu(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+  ): Promise<UploadOutcome> {
+    const upload = await this.withTenantTokenRetry(
+      args,
+      config,
+      baseUrl,
+      async (token) => {
+        const form = await this.fileForm(args.filePath)
+        form.set('file_type', 'stream')
+        form.set('file_name', path.basename(args.filePath))
+        const uploadResponse = await this.request(`${baseUrl}/open-apis/im/v1/files`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        })
+        const data = await this.json<{
+          code?: number
+          msg?: string
+          data?: { file_key?: string }
+        }>(uploadResponse)
+        this.throwIfTokenFailure(data)
+        if (data.code !== 0 || !data.data?.file_key) {
+          throw new Error(data.msg || `Feishu upload failed (${data.code ?? 'unknown'})`)
+        }
+        return data
+      },
+    )
+    args.onProgress?.(75)
+
+    const latestConfig = IMConfigStore.getInstance().get(args.platform) ?? config
+    const receiveId = args.channelId || args.targetUserId
+    const sent = await this.withTenantTokenRetry(
+      args,
+      latestConfig,
+      baseUrl,
+      async (token) => {
+        const sendResponse = await this.request(
+          `${baseUrl}/open-apis/im/v1/messages?receive_id_type=chat_id`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              receive_id: receiveId,
+              msg_type: 'file',
+              content: JSON.stringify({ file_key: upload.data?.file_key }),
+            }),
+          },
+        )
+        const data = await this.json<{
+          code?: number
+          msg?: string
+          data?: { message_id?: string }
+        }>(sendResponse)
+        this.throwIfTokenFailure(data)
+        if (data.code !== 0) throw new Error(data.msg || `Feishu send failed (${data.code ?? 'unknown'})`)
+        return data
+      },
+    )
+    return { fileId: upload.data?.file_key, messageId: sent.data?.message_id }
+  }
+
+  private async uploadDingTalk(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+  ): Promise<UploadOutcome> {
+    const upload = await this.withTenantTokenRetry(
+      args,
+      config,
+      baseUrl,
+      async (token) => {
+        const form = await this.fileForm(args.filePath)
+        form.set('type', 'file')
+        const uploadResponse = await this.request(
+          `${baseUrl}/media/upload?access_token=${encodeURIComponent(token)}&type=file`,
+          { method: 'POST', body: form },
+        )
+        const data = await this.json<{
+          errcode?: number
+          errmsg?: string
+          media_id?: string
+        }>(uploadResponse)
+        this.throwIfTokenFailure(data)
+        if (data.errcode !== 0 || !data.media_id) {
+          throw new Error(data.errmsg || `DingTalk upload failed (${data.errcode ?? 'unknown'})`)
+        }
+        return data
+      },
+    )
+    args.onProgress?.(75)
+
+    const latestConfig = IMConfigStore.getInstance().get(args.platform) ?? config
+    const sent = await this.withTenantTokenRetry(
+      args,
+      latestConfig,
+      baseUrl,
+      async (token) => {
+        const sendResponse = await this.request(
+          `${baseUrl}/topapi/message/corpconversation/asyncsend_v2?access_token=${encodeURIComponent(token)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              agent_id: latestConfig?.agentId,
+              userid_list: args.targetUserId,
+              msgtype: 'file',
+              file: { media_id: upload.media_id },
+            }),
+          },
+        )
+        const data = await this.json<{
+          errcode?: number
+          errmsg?: string
+          task_id?: number
+        }>(sendResponse)
+        this.throwIfTokenFailure(data)
+        if (data.errcode !== 0) throw new Error(data.errmsg || `DingTalk send failed (${data.errcode ?? 'unknown'})`)
+        return data
+      },
+    )
+    return {
+      fileId: upload.media_id,
+      messageId: sent.task_id != null ? String(sent.task_id) : undefined,
+    }
+  }
+
+  private async uploadWechatWork(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+  ): Promise<UploadOutcome> {
+    const upload = await this.withTenantTokenRetry(
+      args,
+      config,
+      baseUrl,
+      async (token) => {
+        const form = await this.fileForm(args.filePath)
+        const uploadResponse = await this.request(
+          `${baseUrl}/cgi-bin/media/upload?access_token=${encodeURIComponent(token)}&type=file`,
+          { method: 'POST', body: form },
+        )
+        const data = await this.json<{
+          errcode?: number
+          errmsg?: string
+          media_id?: string
+        }>(uploadResponse)
+        this.throwIfTokenFailure(data)
+        if (data.errcode !== 0 || !data.media_id) {
+          throw new Error(data.errmsg || `WeCom upload failed (${data.errcode ?? 'unknown'})`)
+        }
+        return data
+      },
+    )
+    args.onProgress?.(75)
+
+    const latestConfig = IMConfigStore.getInstance().get(args.platform) ?? config
+    const sent = await this.withTenantTokenRetry(
+      args,
+      latestConfig,
+      baseUrl,
+      async (token) => {
+        const sendResponse = await this.request(
+          `${baseUrl}/cgi-bin/message/send?access_token=${encodeURIComponent(token)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              touser: args.targetUserId,
+              msgtype: 'file',
+              agentid: latestConfig?.agentId,
+              file: { media_id: upload.media_id },
+            }),
+          },
+        )
+        const data = await this.json<{
+          errcode?: number
+          errmsg?: string
+          msgid?: string
+        }>(sendResponse)
+        this.throwIfTokenFailure(data)
+        if (data.errcode !== 0) throw new Error(data.errmsg || `WeCom send failed (${data.errcode ?? 'unknown'})`)
+        return data
+      },
+    )
+    return { fileId: upload.media_id, messageId: sent.msgid }
+  }
+
+  private async feishuToken(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+    forceRefresh = false,
+  ): Promise<string> {
+    const direct = this.reusableAccessToken(args, config, forceRefresh)
+    if (direct) return direct
+    const appId = config?.appId ?? config?.appKey
+    const appSecret = config?.appSecret ?? config?.corpSecret
+    if (!appId || !appSecret) {
+      throw new Error(`no access token configured for ${args.platform}`)
+    }
+    const response = await this.request(`${baseUrl}/open-apis/auth/v3/tenant_access_token/internal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+    })
+    const data = await this.json<{
+      code?: number
+      msg?: string
+      tenant_access_token?: string
+      expire?: number
+    }>(response)
+    if (data.code !== 0 || !data.tenant_access_token) {
+      throw new Error(data.msg || 'Feishu tenant token failed')
+    }
+    this.persistMintedToken(args.platform, data.tenant_access_token, data.expire)
+    return data.tenant_access_token
+  }
+
+  private async dingTalkToken(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+    forceRefresh = false,
+  ): Promise<string> {
+    const direct = this.reusableAccessToken(args, config, forceRefresh)
+    if (direct) return direct
+    const appKey = config?.appKey ?? config?.appId
+    const appSecret = config?.appSecret ?? config?.corpSecret
+    if (!appKey || !appSecret) {
+      throw new Error(`no access token configured for ${args.platform}`)
+    }
+    const query = new URLSearchParams({ appkey: appKey, appsecret: appSecret })
+    const response = await this.request(`${baseUrl}/gettoken?${query.toString()}`, { method: 'GET' })
+    const data = await this.json<{
+      errcode?: number
+      errmsg?: string
+      access_token?: string
+      expires_in?: number
+    }>(response)
+    if (data.errcode !== 0 || !data.access_token) {
+      throw new Error(data.errmsg || 'DingTalk access token failed')
+    }
+    this.persistMintedToken(args.platform, data.access_token, data.expires_in)
+    return data.access_token
+  }
+
+  private async wechatWorkToken(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+    forceRefresh = false,
+  ): Promise<string> {
+    const direct = this.reusableAccessToken(args, config, forceRefresh)
+    if (direct) return direct
+    const corpId = config?.corpId ?? config?.appId
+    const corpSecret = config?.corpSecret ?? config?.appSecret
+    if (!corpId || !corpSecret) {
+      throw new Error(`no access token configured for ${args.platform}`)
+    }
+    const query = new URLSearchParams({ corpid: corpId, corpsecret: corpSecret })
+    const response = await this.request(`${baseUrl}/cgi-bin/gettoken?${query.toString()}`, {
+      method: 'GET',
+    })
+    const data = await this.json<{
+      errcode?: number
+      errmsg?: string
+      access_token?: string
+      expires_in?: number
+    }>(response)
+    if (data.errcode !== 0 || !data.access_token) {
+      throw new Error(data.errmsg || 'WeCom access token failed')
+    }
+    this.persistMintedToken(args.platform, data.access_token, data.expires_in)
+    return data.access_token
+  }
+
+  /**
+   * Explicit per-call tokens always win. Persisted tokens are reused only when
+   * they have at least one minute left, so an upload never starts with a token
+   * that is about to expire mid-request.
+   */
+  private reusableAccessToken(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    forceRefresh = false,
+  ): string | undefined {
+    if (!forceRefresh && args.accessToken) return args.accessToken
+    if (forceRefresh) return undefined
+    if (!config?.accessToken) return undefined
+    if (!config.accessTokenExpiresAt) return config.accessToken
+    return config.accessTokenExpiresAt - Date.now() > 60_000
+      ? config.accessToken
+      : undefined
+  }
+
+  /**
+   * Some platforms only reveal that a cached tenant token is invalid when the
+   * business API returns 200 plus an auth error code. Refresh once and retry
+   * the failed request; never loop indefinitely and never replace an explicit
+   * per-call token behind the caller's back.
+   */
+  private async withTenantTokenRetry<T>(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+    action: (token: string) => Promise<T>,
+  ): Promise<T> {
+    const token = await this.tenantToken(args, config, baseUrl)
+    try {
+      return await action(token)
+    } catch (error) {
+      if (!(error instanceof ImTokenError) || args.accessToken) throw error
+      IMConfigStore.getInstance().set(args.platform, {
+        accessToken: undefined,
+        accessTokenExpiresAt: undefined,
+      })
+      this.log.warn(`FileTransferManager: ${args.platform} token rejected; refreshing once`)
+      const freshConfig = IMConfigStore.getInstance().get(args.platform)
+      const token = await this.tenantToken(args, freshConfig, baseUrl, true)
+      return action(token)
+    }
+  }
+
+  private async tenantToken(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+    forceRefresh = false,
+  ): Promise<string> {
+    switch (args.platform) {
+      case 'im-feishu':
+        return this.feishuToken(args, config, baseUrl, forceRefresh)
+      case 'im-dingtalk':
+        return this.dingTalkToken(args, config, baseUrl, forceRefresh)
+      case 'im-wechat-work':
+        return this.wechatWorkToken(args, config, baseUrl, forceRefresh)
+      default:
+        throw new Error(`platform ${args.platform} does not use tenant tokens`)
+    }
+  }
+
+  private throwIfTokenFailure(data: unknown): void {
+    if (!data || typeof data !== 'object') return
+    const value = data as { code?: unknown; errcode?: unknown; msg?: unknown; errmsg?: unknown }
+    const code = Number(value.code ?? value.errcode)
+    const message = String(value.msg ?? value.errmsg ?? '')
+    const authCodes = new Set([40001, 40014, 42001, 99991661, 99991663, 99991664, 99991668])
+    if (
+      authCodes.has(code) ||
+      /token[^.]*(invalid|expired|not found|missing|illegal)/i.test(message) ||
+      /(invalid|expired)[^.]*token/i.test(message) ||
+      /unauthori[sz]ed/i.test(message)
+    ) {
+      throw new ImTokenError(message || `tenant token rejected (${code})`)
+    }
+  }
+
+  private persistMintedToken(
+    platform: SupportedUploadPlatform,
+    token: string,
+    expiresInSeconds: number | undefined,
+  ): void {
+    const ttlMs = Math.max(60, expiresInSeconds ?? 7200) * 1000
+    IMConfigStore.getInstance().set(platform, {
+      accessToken: token,
+      accessTokenExpiresAt: Date.now() + ttlMs,
     })
   }
 
-  /** 列出所有支持上传的平台 */
-  listSupportedPlatforms(): SupportedUploadPlatform[] {
-    return Object.keys(PLATFORM_LIMITS) as SupportedUploadPlatform[]
+  private async fileForm(filePath: string, field = 'file'): Promise<FormData> {
+    const form = new FormData()
+    const blob = await fs.openAsBlob(filePath)
+    form.append(field, blob, path.basename(filePath))
+    return form
+  }
+
+  private async request(url: string, init: RequestInit): Promise<Response> {
+    this.assertHttpUrl(url)
+    let lastError: Error | null = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 60_000)
+      try {
+        const response = await fetch(url, { ...init, signal: controller.signal })
+        if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+          await response.body?.cancel().catch(() => {})
+          await this.sleep(this.retryDelay(response, attempt))
+          continue
+        }
+        return response
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error))
+        if (attempt < 2) {
+          await this.sleep(250 * (2 ** attempt))
+          continue
+        }
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    throw lastError ?? new Error('network request failed')
+  }
+
+  private async json<T>(response: Response): Promise<T> {
+    await this.assertHttpOk(response, 'IM API')
+    const text = await response.text()
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      throw new Error(`invalid JSON response (${response.status})`)
+    }
+  }
+
+  private async assertHttpOk(response: Response, label: string): Promise<void> {
+    if (response.ok) return
+    if (response.status === 401) {
+      throw new ImTokenError(`${label} failed: HTTP 401`)
+    }
+    const body = await response.text().catch(() => '')
+    throw new Error(`${label} failed: HTTP ${response.status}${body ? ` ${body.slice(0, 200)}` : ''}`)
+  }
+
+  private retryDelay(response: Response, attempt: number): number {
+    const retryAfter = Number(response.headers.get('retry-after'))
+    if (Number.isFinite(retryAfter) && retryAfter > 0) return Math.min(retryAfter * 1000, 5000)
+    return 250 * (2 ** attempt)
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms))
+  }
+
+  private requiredToken(token: string | undefined, platform: SupportedUploadPlatform): string {
+    if (!token) throw new Error(`no access token configured for ${platform}`)
+    return token
+  }
+
+  private resolveBaseUrl(platform: SupportedUploadPlatform, override?: string): string {
+    const base = (override || DEFAULT_BASE_URLS[platform]).replace(/\/+$/, '')
+    this.assertHttpUrl(base)
+    return base
+  }
+
+  private assertHttpUrl(value: string): void {
+    let parsed: URL
+    try {
+      parsed = new URL(value)
+    } catch {
+      throw new Error(`invalid API URL: ${value}`)
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('IM API only supports http/https URLs')
+    }
+  }
+
+  private errorText(error: unknown): string {
+    return error instanceof Error ? error.message : String(error)
+  }
+
+  private failure(
+    args: UploadArgs,
+    start: number,
+    fileSize: number,
+    error: string,
+  ): UploadResult {
+    return {
+      ok: false,
+      platform: args.platform,
+      durationMs: Date.now() - start,
+      fileSize,
+      error,
+      stub: false,
+    }
   }
 }

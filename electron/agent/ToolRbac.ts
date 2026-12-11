@@ -40,7 +40,9 @@ const TOOL_CAPABILITIES: Record<string, Capability> = {
   Edit: { category: 'filesystem', action: 'write' },
   Write: { category: 'filesystem', action: 'write' },
   create_artifact: { category: 'filesystem', action: 'write' },
+  create_artifact_batch: { category: 'filesystem', action: 'write' },
   Bash: { category: 'shell', action: 'execute' },
+  computer_use: { category: 'system', action: 'execute' },
   load_skill: { category: 'filesystem', action: 'read' },
   // web_search 不在此列：它的授权就是 ChatInput 的联网开关本身（开启=授权模型联网），
   // 且关闭时工具不会进入 LLM 的 tools schema。若再经 RBAC 的 network=none 拦截，

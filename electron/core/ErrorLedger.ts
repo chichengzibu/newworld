@@ -15,10 +15,13 @@
  * 【约束】
  * - 记录上限 500 条(FIFO 裁剪), 文件 <200KB, 同步写可接受(低频)。
  * - 同 message 5s 内去重(防止 console.error 循环打爆台账)。
+ * 【P1-10】channel 字符串收拢到 ../ipc/channelRegistry 的 errorChannels(inc-134),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 import { app, ipcMain } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import { errorChannels } from '../ipc/channelRegistry';
 
 export interface ErrorRecord {
   /** ms 时间戳 */
@@ -48,10 +51,10 @@ export class ErrorLedger {
 
   /** 注册渲染端上报通道(main.ts 早期调用, 重复调用安全) */
   registerIpcHandlers(): void {
-    for (const channel of ['error:report', 'error:summary']) {
+    for (const channel of [errorChannels.report, errorChannels.summary]) {
       if (typeof ipcMain.removeHandler === 'function') ipcMain.removeHandler(channel);
     }
-    ipcMain.handle('error:report', (_event, rec: Partial<ErrorRecord>) => {
+    ipcMain.handle(errorChannels.report, (_event, rec: Partial<ErrorRecord>) => {
       try {
         this.append(rec);
         return { success: true };
@@ -60,7 +63,7 @@ export class ErrorLedger {
         return { success: false, error: String(e) };
       }
     });
-    ipcMain.handle('error:summary', () => {
+    ipcMain.handle(errorChannels.summary, () => {
       try {
         return { success: true, data: this.getSummary() };
       } catch (e) {

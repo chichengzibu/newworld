@@ -124,7 +124,7 @@ test.describe('T+60 设置 → 模型管理 CRUD', () => {
     await window.waitForTimeout(500)
 
     // 验证有 provider 列表容器或空状态
-    const gridOrEmpty = window.locator('.provider-grid, .el-empty').first()
+    const gridOrEmpty = window.locator('.provider-grid, .empty-state').first()
     await expect(gridOrEmpty).toBeVisible({ timeout: 5_000 })
   })
 

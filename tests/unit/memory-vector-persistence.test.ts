@@ -17,7 +17,11 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
-import { MemoryVectorStore, type VectorEntry } from '../../electron/hermes/MemoryVectorStore'
+import {
+  MemoryVectorStore,
+  memoryContentFingerprint,
+  type VectorEntry,
+} from '../../electron/hermes/MemoryVectorStore'
 import { EmbeddingService } from '../../electron/hermes/EmbeddingService'
 import { TEST_USER_DATA } from './test-host'
 import type { Memory } from '../../electron/contracts/types'
@@ -213,5 +217,18 @@ describe('#006 记忆持久化 V1-V7', () => {
     expect(hits.length).toBe(1)
     expect(hits[0].entry.id).toBe('good')
     expect(Number.isFinite(hits[0].score)).toBe(true)
+  })
+
+  it('V9 正文指纹随内容变化，旧缓存可被识别并重建', async () => {
+    const original = { id: 'fp', content: '旧内容', score: 1, createdAt: 0 } as Memory
+    await store0.upsert(original, vec(400), 'stub-deterministic')
+    expect(store0.list()[0].contentHash).toBe(memoryContentFingerprint('旧内容'))
+
+    expect(memoryContentFingerprint('回滚后的内容'))
+      .not.toBe(store0.list()[0].contentHash)
+
+    await store0.invalidate(['fp'])
+    expect(store0.size()).toBe(0)
+    expect(store0.getDimension()).toBe(0)
   })
 })

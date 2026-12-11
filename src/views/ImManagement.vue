@@ -19,14 +19,19 @@
           <Skeleton v-for="i in 6" :key="`skel-${i}`" type="card" />
         </div>
 
-        <div v-else-if="channels.length === 0" class="empty-state">
-          <!-- 视觉打磨: 空态给可操作主按钮, 不必让用户回到页首找入口 -->
-          <el-empty description="还没有配置任何 IM 通道，接入后即可在应用内收发消息">
+        <!-- 视觉打磨: 空态给可操作主按钮, 不必让用户回到页首找入口 -->
+        <EmptyState
+          v-else-if="channels.length === 0"
+          :icon="ChatDotRound"
+          title="还没有配置任何 IM 通道"
+          description="接入后即可在应用内收发消息"
+        >
+          <template #action>
             <el-button type="primary" @click="openAddDialog">
               <el-icon><Plus /></el-icon>添加通道
             </el-button>
-          </el-empty>
-        </div>
+          </template>
+        </EmptyState>
 
         <div v-else class="channel-grid">
           <div
@@ -242,27 +247,30 @@
         </el-table>
       </el-tab-pane>
 
-      <!-- Tab 5: 权限管理(P0-05) -->
-      <el-tab-pane label="权限管理" name="permissions">
+      <!-- Tab 5: 入站授权(P0-05) -->
+      <el-tab-pane label="入站授权" name="permissions">
         <div class="permissions-header">
-          <el-button type="primary" @click="openPermissionDialog()">+ 添加用户</el-button>
+          <el-button type="primary" @click="openPermissionDialog()">+ 授权发送者</el-button>
+          <el-button @click="openExportDialog">导出权限</el-button>
+          <el-button @click="openImportDialog">导入权限</el-button>
         </div>
-        <el-table :data="permissions" stripe empty-text="暂无数据">
-          <el-table-column label="用户/群组" prop="subject" />
-          <el-table-column label="级别" width="100">
-            <template #default="scope">
-              <el-tag :type="scope.row.level === 'admin' ? 'danger' : scope.row.level === 'member' ? 'warning' : 'success'" size="small">
-                {{ scope.row.level }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="作用范围" prop="scope" />
+        <div class="permissions-policy-tip">
+          未授权的发送者会被拒绝。群聊按成员的真实用户 ID 判定，不按群 ID 放行。
+        </div>
+        <el-table :data="permissions" stripe empty-text="尚未授权任何发送者；未授权消息会被拒绝">
+          <el-table-column label="发送者 ID" prop="subject" />
+          <el-table-column label="通道" prop="scope" />
           <el-table-column label="操作" width="120">
             <template #default="scope">
               <el-button size="small" type="danger" @click="deletePermission(scope.row)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
+      </el-tab-pane>
+
+      <!-- Tab 6: 公网回调中继 -->
+      <el-tab-pane label="公网回调" name="webhook">
+        <IMWebhookPanel :channels="channels" @changed="refreshInbound" />
       </el-tab-pane>
     </el-tabs>
 
@@ -285,6 +293,12 @@
           <el-form-item v-if="formData.kind === 'im-lark'" label="API Base URL">
             <el-input v-model="formData.apiBaseUrl" placeholder="https://open.larksuite.com（可选）" />
           </el-form-item>
+          <!-- inc-29：飞书回调字段 —— 回调端点只读 im-feishu 配置，Lark 不展示 -->
+          <template v-if="formData.kind === 'im-feishu'">
+            <el-form-item label="Verification Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与飞书开放平台「事件与回调」的 Verification Token 一致" /></el-form-item>
+            <el-form-item label="Encrypt Key"><el-input v-model="formData.callbackEncryptKey" type="password" show-password placeholder="明文模式可留空;加密模式与飞书后台 Encrypt Key 一致" /></el-form-item>
+            <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
+          </template>
         </template>
 
         <!-- 钉钉字段：appKey / appSecret 已被通道按平台原名字段读取 -->
@@ -294,19 +308,27 @@
           <el-form-item label="Webhook URL">
             <el-input v-model="formData.webhookUrl" placeholder="https://oapi.dingtalk.com/robot/send?access_token=xxx（可选）" />
           </el-form-item>
+          <!-- inc-31：回调端点固定监听端口（0 或空 = 每次启动自动分配）；验签复用上方 App Secret -->
+          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
         </template>
 
-        <!-- 企微字段：corpId / corpSecret / agentId 分别落盘、分别被读取 -->
+        <!-- 企微字段：corpId / corpSecret / agentId / callbackToken / callbackEncodingAesKey 分别落盘、分别被读取 -->
         <template v-if="formData.kind === 'im-wechat-work'">
           <el-form-item label="Corp ID"><el-input v-model="formData.corpId" placeholder="wwxxx" /></el-form-item>
           <el-form-item label="Corp Secret"><el-input v-model="formData.corpSecret" type="password" show-password /></el-form-item>
           <el-form-item label="Agent ID"><el-input v-model="formData.agentId" placeholder="1000002" /></el-form-item>
+          <el-form-item label="Callback Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与厂商后台「接收消息服务器」配置一致" /></el-form-item>
+          <el-form-item label="EncodingAESKey"><el-input v-model="formData.callbackEncodingAesKey" type="password" show-password placeholder="43 位" /></el-form-item>
+          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
         </template>
 
-        <!-- 微信个人号字段 -->
+        <!-- inc-33：微信公众号字段 —— 安全模式回调复用 callbackToken + callbackEncodingAesKey（inc-32 端点，与企微同一 WXBizMsgCrypt 机制） -->
         <template v-if="formData.kind === 'im-wechat'">
-          <el-form-item label="App ID / WxID"><el-input v-model="formData.appId" /></el-form-item>
+          <el-form-item label="App ID"><el-input v-model="formData.appId" placeholder="wx..." /></el-form-item>
           <el-form-item label="App Secret"><el-input v-model="formData.appSecret" type="password" show-password /></el-form-item>
+          <el-form-item label="Callback Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与厂商后台「接收消息服务器」配置一致" /></el-form-item>
+          <el-form-item label="EncodingAESKey"><el-input v-model="formData.callbackEncodingAesKey" type="password" show-password placeholder="43 位" /></el-form-item>
+          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
         </template>
 
         <!-- QQ 字段（通道读 appId + appSecret，不再是 botToken） -->
@@ -349,12 +371,15 @@
           </el-form-item>
         </template>
 
-        <!-- WhatsApp 字段 -->
+        <!-- WhatsApp 字段:回调端点复用 callbackToken(Verify Token)+ appSecret(X-Hub-Signature-256 验签,inc-34 端点) -->
         <template v-if="formData.kind === 'im-whatsapp'">
           <el-form-item label="Phone Number ID"><el-input v-model="formData.phoneNumberId" /></el-form-item>
           <el-form-item label="Access Token">
             <el-input v-model="formData.botToken" type="password" show-password />
           </el-form-item>
+          <el-form-item label="Verify Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与 Meta 后台 Webhook 的 Verify Token 一致" /></el-form-item>
+          <el-form-item label="App Secret"><el-input v-model="formData.appSecret" type="password" show-password placeholder="Meta App Secret(X-Hub-Signature-256 验签)" /></el-form-item>
+          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
         </template>
 
         <el-form-item label="启用">
@@ -387,18 +412,13 @@
       </template>
     </el-dialog>
 
-    <!-- 权限 弹窗 -->
-    <el-dialog v-model="permissionDialogVisible" title="添加权限" width="500px">
+    <!-- 入站授权 弹窗 -->
+    <el-dialog v-model="permissionDialogVisible" title="添加入站授权" width="500px">
       <el-form :model="permissionForm" label-width="100px">
-        <el-form-item label="用户/群组"><el-input v-model="permissionForm.subject" placeholder="用户名 / 群组名" /></el-form-item>
-        <el-form-item label="权限级别">
-          <el-select v-model="permissionForm.level">
-            <el-option label="Admin(管理员)" value="admin" />
-            <el-option label="Member(成员)" value="member" />
-            <el-option label="Readonly(只读)" value="readonly" />
-          </el-select>
+        <el-form-item label="发送者 ID">
+          <el-input v-model="permissionForm.subject" placeholder="平台真实用户 ID，不是昵称" />
         </el-form-item>
-        <el-form-item label="作用范围">
+        <el-form-item label="适用通道">
           <el-select v-model="permissionForm.scope" multiple>
             <el-option v-for="ch in channels" :key="ch.kind" :label="ch.displayName" :value="ch.kind" />
           </el-select>
@@ -409,6 +429,33 @@
         <el-button type="primary" @click="handleSavePermission">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 入站授权导出 弹窗(inc-176 激活 permission:export):应用内预览 + 剪贴板复制。
+         无文件写入 IPC,任意路径落盘属安全敏感面,不做落盘(与任务执行历史导出同口径)。 -->
+    <el-dialog v-model="exportDialogVisible" title="导出入站授权" width="560px">
+      <el-input v-model="exportJson" type="textarea" :rows="12" readonly />
+      <div v-if="exportJson === '{}'" class="perm-dialog-tip">当前没有任何授权记录，导出内容为空对象 {}。</div>
+      <template #footer>
+        <el-button @click="exportDialogVisible = false">关闭</el-button>
+        <el-button type="primary" @click="copyExportJson">复制到剪贴板</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 入站授权导入 弹窗(inc-176 激活 permission:import):粘贴 JSON + 模式选择 + 确认门。
+         导入即授权(白名单发送者获得入站许可),确认门先行;覆盖模式明示破坏性。 -->
+    <el-dialog v-model="importDialogVisible" title="导入入站授权" width="560px">
+      <el-input v-model="importJson" type="textarea" :rows="10" placeholder="粘贴权限 JSON 内容" />
+      <div class="perm-dialog-tip">格式示例：{ "im-feishu": ["user1", "user2"] } —— 键为通道类型，值为发送者真实用户 ID 数组。</div>
+      <el-select v-model="importMode" class="perm-import-mode">
+        <el-option label="合并导入(追加到现有白名单)" value="merge" />
+        <el-option label="覆盖导入(清空现有白名单后导入)" value="replace" />
+      </el-select>
+      <div class="perm-dialog-tip">导入即授权:白名单中的发送者将获得向智能体发消息的权限，请确认 JSON 来源可信。</div>
+      <template #footer>
+        <el-button @click="importDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="importing" @click="handleImportPermissions">导入</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -416,8 +463,10 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index"
-import { Plus, Warning } from '@element-plus/icons-vue'
+import { Plus, Warning, ChatDotRound } from '@element-plus/icons-vue'
 import Skeleton from '@/components/common/Skeleton.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import IMWebhookPanel from '@/components/channel/IMWebhookPanel.vue'
 
 /**
  * v4.9：内嵌进「设置 → 配置中心」右侧面板时传 embedded=true，
@@ -445,7 +494,7 @@ const ALL_KINDS: Array<{ value: string; label: string; icon: string }> = [
   { value: 'im-feishu', label: '飞书 / Lark', icon: 'ChatDotRound' },
   { value: 'im-dingtalk', label: '钉钉', icon: 'Promotion' },
   { value: 'im-wechat-work', label: '企业微信', icon: 'OfficeBuilding' },
-  { value: 'im-wechat', label: '微信个人号', icon: 'ChatDotRound' },
+  { value: 'im-wechat', label: '微信公众号', icon: 'ChatDotRound' },
   { value: 'im-qq', label: 'QQ 机器人', icon: 'ChatDotRound' },
   { value: 'im-telegram', label: 'Telegram', icon: 'Promotion' },
   { value: 'im-slack', label: 'Slack', icon: 'ChatDotRound' },
@@ -488,7 +537,7 @@ const ruleForm = reactive({ priority: 50, trigger: '', targetChannel: '', target
 // P0-05 权限
 const permissions = ref<any[]>([])
 const permissionDialogVisible = ref(false)
-const permissionForm = reactive({ subject: '', level: 'member', scope: [] })
+const permissionForm = reactive({ subject: '', scope: [] as string[] })
 
 // P2-01 快速回复
 const QUICK_REPLY_TEMPLATES = [
@@ -576,8 +625,8 @@ const healthLoading = ref(false)
  * 这张面板只回答后者 —— 数据来自主进程 channel:inbound-status，
  * 反映的是轮询/长连接循环**此刻是否真的在跑**，而不是配置文件写了什么。
  *
- * 只有 4 个通道可能为真：Telegram / Discord / Slack / Rocket.Chat。
- * 其余 7 个官方只支持「平台反向回调你的服务器」，需要公网 IP + 域名 + 证书，
+ * 只有 5 个通道可能为真：Telegram / Discord / Slack / Rocket.Chat / QQ 机器人。
+ * 其余 6 个官方只支持「平台反向回调你的服务器」，需要公网 IP + 域名 + 证书，
  * 桌面应用物理上做不到 —— 这里如实标为「仅出站」，不假装已连通。
  */
 const INBOUND_CAPABLE: Array<{ kind: string; label: string; mechanism: string }> = [
@@ -585,6 +634,7 @@ const INBOUND_CAPABLE: Array<{ kind: string; label: string; mechanism: string }>
   { kind: 'im-discord', label: 'Discord', mechanism: 'Gateway WebSocket' },
   { kind: 'im-slack', label: 'Slack', mechanism: 'Socket Mode' },
   { kind: 'im-rocket', label: 'Rocket.Chat', mechanism: 'REST 轮询' },
+  { kind: 'im-qq', label: 'QQ 机器人', mechanism: 'Gateway WebSocket' },
 ]
 
 const OUTBOUND_ONLY_KINDS = [
@@ -593,73 +643,194 @@ const OUTBOUND_ONLY_KINDS = [
   'im-dingtalk',
   'im-wechat-work',
   'im-wechat',
-  'im-qq',
   'im-whatsapp',
 ]
 
 const inboundLoading = ref(false)
-/** 主进程返回的原始状态：{ 'im-telegram': { running, messages } } */
-const inboundRaw = ref<Record<string, { running: boolean; messages: number }>>({})
+/** 企业微信回调端点状态（inc-25，与主进程 WechatWorkCallbackServerStatus 同构） */
+type InboundCallbackStatus = {
+  running: boolean
+  host: string
+  port: number
+  /** inc-26：configured = 固定端口，ephemeral = 每次启动自动分配 */
+  portSource?: 'configured' | 'ephemeral'
+  path: string
+  accepted: number
+  rejected: number
+  lastError?: string
+  lastAcceptedAt?: number
+}
+/** 主进程返回的原始状态：{ 'im-telegram': { running, messages } }；企业微信/飞书/钉钉/微信公众号/WhatsApp 回调配置齐备时另含 callback */
+type InboundStatusEntry = {
+  running: boolean
+  messages: number
+  callback?: InboundCallbackStatus
+}
+const inboundRaw = ref<Record<string, InboundStatusEntry>>({})
 /** 已启用的通道 kind 集合（判断「没在跑」是因为没启用还是因为出错） */
 const enabledKindSet = computed(
   () => new Set(channels.value.filter((c) => c.enabled).map((c) => c.kind)),
 )
 
+/** inc-25：企业微信回调配置齐备后不再是「仅出站」—— 主进程仅在配置齐备且启用时报告该条目 */
+const wecomCallbackActive = computed(() => Boolean(inboundRaw.value['im-wechat-work']))
+
+/** inc-29：飞书回调配置齐备后不再是「仅出站」—— 主进程仅在配置齐备且启用时报告该条目 */
+const feishuCallbackActive = computed(() => Boolean(inboundRaw.value['im-feishu']))
+
+/** inc-31：钉钉回调配置齐备后不再是「仅出站」—— 主进程仅在配置齐备且启用时报告该条目 */
+const dingtalkCallbackActive = computed(() => Boolean(inboundRaw.value['im-dingtalk']))
+
+/** inc-33：微信公众号回调配置齐备后不再是「仅出站」—— 主进程仅在配置齐备且启用时报告该条目 */
+const wechatMpCallbackActive = computed(() => Boolean(inboundRaw.value['im-wechat']))
+
+/** inc-35：WhatsApp 回调配置齐备后不再是「仅出站」—— 主进程仅在配置齐备且启用时报告该条目 */
+const whatsappCallbackActive = computed(() => Boolean(inboundRaw.value['im-whatsapp']))
+
 const outboundOnlyLabels = computed(() => {
   const present = new Set(channels.value.map((c) => c.kind))
-  const labels = OUTBOUND_ONLY_KINDS.filter((k) => present.has(k)).map(
+  const labels = OUTBOUND_ONLY_KINDS.filter(
+    (k) =>
+      present.has(k) &&
+      !(k === 'im-wechat-work' && wecomCallbackActive.value) &&
+      !(k === 'im-feishu' && feishuCallbackActive.value) &&
+      !(k === 'im-dingtalk' && dingtalkCallbackActive.value) &&
+      !(k === 'im-wechat' && wechatMpCallbackActive.value) &&
+      !(k === 'im-whatsapp' && whatsappCallbackActive.value),
+  ).map(
     (k) => ALL_KINDS.find((x) => x.value === k)?.label || k,
   )
   return labels.length > 0 ? labels.join('、') : '（未配置其它通道）'
 })
 
-/** 4 个可入站通道里是否已配置任意一个 —— 都没配时给引导提示 */
-const hasAnyInboundConfigured = computed(() =>
-  INBOUND_CAPABLE.some((cap) => enabledKindSet.value.has(cap.kind)),
+/** 4 个可入站通道里是否已配置任意一个（企业微信 / 飞书 / 钉钉 / 微信公众号 / WhatsApp 回调配置齐备也算）—— 都没配时给引导提示 */
+const hasAnyInboundConfigured = computed(
+  () =>
+    INBOUND_CAPABLE.some((cap) => enabledKindSet.value.has(cap.kind)) ||
+    wecomCallbackActive.value ||
+    feishuCallbackActive.value ||
+    dingtalkCallbackActive.value ||
+    wechatMpCallbackActive.value ||
+    whatsappCallbackActive.value,
 )
 
-const inboundRows = computed(() =>
+/** 构造单个通道的入站卡片行：运行中 / 未启用 / 已启用但未运行 三态 */
+function buildInboundRow(
+  cap: { kind: string; label: string; mechanism: string },
+  st: InboundStatusEntry | undefined,
+  enabled: boolean,
+) {
+  const running = st?.running === true
+  const messages = st?.messages ?? 0
+  // inc-25/inc-26：回调端点在监听时如实展示回调地址；端口来源（固定 / 每次启动分配）如实标注
+  const cb = st?.callback
+  const urlHint =
+    cb?.running === true
+      ? ` 回调地址：http://${cb.host}:${cb.port}${cb.path}（${cb.portSource === 'configured' ? '固定端口' : '端口每次启动分配'}；已收 ${cb.accepted} / 拒 ${cb.rejected}）。`
+      : ''
+  if (running) {
+    return {
+      ...cap,
+      stateClass: 'is-running',
+      tagType: 'success' as const,
+      stateText: '入站运行中',
+      messages,
+      detail:
+        (messages > 0 ? `已收到 ${messages} 条消息，链路可用。` : '循环正在运行，尚未收到消息。') + urlHint,
+    }
+  }
+  if (!enabled) {
+    return {
+      ...cap,
+      stateClass: 'is-off',
+      tagType: 'info' as const,
+      stateText: '未启用',
+      messages: 0,
+      detail: '通道已关闭，入站循环未启动。',
+    }
+  }
+  return {
+    ...cap,
+    stateClass: 'is-warn',
+    tagType: 'warning' as const,
+    stateText: '已启用但未运行',
+    messages: 0,
+    detail:
+      '配置为启用但入站循环没有在跑 —— 通常意味着缺少凭据、凭据无效，或启动时连接失败。请查看日志。',
+  }
+}
+
+const inboundRows = computed(() => {
   // 【v4.13】4 个可入站通道**恒定展示**。
   //
   // 曾按「已启用或正在跑」过滤，结果新用户一个通道都没配时，
   // 整块面板是空的 —— 用户看不到「有这么 4 个通道可以真入站」这件事，
   // 也就不知道自己有什么选项。面板的首要作用是**告知能力**，不只是报状态。
-  INBOUND_CAPABLE.map((cap) => {
-    const st = inboundRaw.value[cap.kind]
-    const running = st?.running === true
-    const messages = st?.messages ?? 0
-    const enabled = enabledKindSet.value.has(cap.kind)
-
-    if (running) {
-      return {
-        ...cap,
-        stateClass: 'is-running',
-        tagType: 'success' as const,
-        stateText: '入站运行中',
-        messages,
-        detail: messages > 0 ? `已收到 ${messages} 条消息，链路可用。` : '循环正在运行，尚未收到消息。',
-      }
-    }
-    if (!enabled) {
-      return {
-        ...cap,
-        stateClass: 'is-off',
-        tagType: 'info' as const,
-        stateText: '未启用',
-        messages: 0,
-        detail: '通道已关闭，入站循环未启动。',
-      }
-    }
-    return {
-      ...cap,
-      stateClass: 'is-warn',
-      tagType: 'warning' as const,
-      stateText: '已启用但未运行',
-      messages: 0,
-      detail: '配置为启用但入站循环没有在跑 —— 通常意味着缺少凭据、凭据无效，或启动时连接失败。请查看日志。',
-    }
-  }),
-)
+  const rows = INBOUND_CAPABLE.map((cap) =>
+    buildInboundRow(cap, inboundRaw.value[cap.kind], enabledKindSet.value.has(cap.kind)),
+  )
+  // 【inc-25】企业微信回调：主进程仅在回调配置齐备且启用时报告该条目，
+  // 出现即追加一张「厂商回调」卡片，如实展示回调地址与收/拒计数。
+  const wecomSt = inboundRaw.value['im-wechat-work']
+  if (wecomSt) {
+    rows.push(
+      buildInboundRow(
+        { kind: 'im-wechat-work', label: '企业微信', mechanism: '厂商回调（需公网暴露）' },
+        wecomSt,
+        true,
+      ),
+    )
+  }
+  // 【inc-29】飞书回调：与企微同一条件卡片语义 —— 主进程仅在配置齐备且启用时报告，
+  // 出现即追加一张「厂商回调」卡片，如实展示回调地址与收/拒计数。
+  const feishuSt = inboundRaw.value['im-feishu']
+  if (feishuSt) {
+    rows.push(
+      buildInboundRow(
+        { kind: 'im-feishu', label: '飞书', mechanism: '厂商回调（需公网暴露）' },
+        feishuSt,
+        true,
+      ),
+    )
+  }
+  // 【inc-31】钉钉回调：与企微/飞书同一条件卡片语义 —— 主进程仅在配置齐备且启用时报告，
+  // 出现即追加一张「厂商回调」卡片，如实展示回调地址与收/拒计数。
+  const dingtalkSt = inboundRaw.value['im-dingtalk']
+  if (dingtalkSt) {
+    rows.push(
+      buildInboundRow(
+        { kind: 'im-dingtalk', label: '钉钉', mechanism: '厂商回调（需公网暴露）' },
+        dingtalkSt,
+        true,
+      ),
+    )
+  }
+  // 【inc-33】微信公众号回调：与企微/飞书/钉钉同一条件卡片语义 —— 主进程仅在配置齐备且启用时报告，
+  // 出现即追加一张「厂商回调」卡片，如实展示回调地址与收/拒计数。
+  const wechatMpSt = inboundRaw.value['im-wechat']
+  if (wechatMpSt) {
+    rows.push(
+      buildInboundRow(
+        { kind: 'im-wechat', label: '微信公众号', mechanism: '厂商回调（需公网暴露）' },
+        wechatMpSt,
+        true,
+      ),
+    )
+  }
+  // 【inc-35】WhatsApp 回调：与其余四家同一条件卡片语义 —— 主进程仅在配置齐备且启用时报告，
+  // 出现即追加一张「厂商回调」卡片，如实展示回调地址与收/拒计数。
+  const whatsappSt = inboundRaw.value['im-whatsapp']
+  if (whatsappSt) {
+    rows.push(
+      buildInboundRow(
+        { kind: 'im-whatsapp', label: 'WhatsApp', mechanism: '厂商回调（需公网暴露）' },
+        whatsappSt,
+        true,
+      ),
+    )
+  }
+  return rows
+})
 
 async function refreshInbound(): Promise<void> {
   inboundLoading.value = true
@@ -891,31 +1062,35 @@ async function deleteRule(rule: any): Promise<void> {
 
 // P0-05 权限
 function openPermissionDialog(): void {
-  Object.assign(permissionForm, { subject: '', level: 'member', scope: [] })
+  Object.assign(permissionForm, { subject: '', scope: [] })
   permissionDialogVisible.value = true
 }
 
 async function handleSavePermission(): Promise<void> {
-  if (!permissionForm.subject) {
-    ElMessage.warning('用户/群组必填')
+  const subject = permissionForm.subject.trim()
+  if (!subject) {
+    ElMessage.warning('发送者 ID 必填')
     return
   }
   const scopes: string[] = permissionForm.scope || []
   if (scopes.length === 0) {
-    ElMessage.warning('请至少选择一个作用范围通道')
+    ElMessage.warning('请至少选择一个适用通道')
     return
   }
   try {
     // 真授权：直接写 IMPermissionManager 白名单，入站判定立即生效
     for (const channelKind of scopes) {
-      await (window as any).electronAPI.channel.permissionGrant({
+      const result = await (window as any).electronAPI.channel.permissionGrant({
         channelKind,
-        userId: permissionForm.subject,
+        userId: subject,
       })
+      if (result && result.success === false) {
+        throw new Error(result.error || '授权失败')
+      }
     }
     await loadPermissions()
     permissionDialogVisible.value = false
-    ElMessage.success('权限已添加')
+    ElMessage.success('入站授权已添加')
   } catch (e) {
     ElMessage.error('权限添加失败:' + String(e))
   }
@@ -932,6 +1107,95 @@ async function deletePermission(p: any): Promise<void> {
     await loadPermissions()
   } catch (e) {
     ElMessage.error('权限删除失败:' + String(e))
+  }
+}
+
+// P2-04 权限导入导出(inc-176 激活 permission:export/import 零消费者通道)
+// 导出:应用内预览 + 剪贴板复制(无文件写入 IPC,不做落盘);导入:粘贴 JSON + 模式 + 确认门。
+// 调用点一律 (window as any).electronAPI.channel.* 直链,与 permissionList/Grant/Revoke 同口径。
+const exportDialogVisible = ref(false)
+const exportJson = ref('')
+const importDialogVisible = ref(false)
+const importJson = ref('')
+const importMode = ref<'merge' | 'replace'>('merge')
+const importing = ref(false)
+
+async function openExportDialog(): Promise<void> {
+  if (typeof (window as any).electronAPI?.channel?.permissionExport !== 'function') {
+    ElMessage.warning('当前环境不支持权限导出')
+    return
+  }
+  try {
+    const result = await (window as any).electronAPI.channel.permissionExport()
+    if (result?.success) {
+      exportJson.value = result.data || '{}'
+      exportDialogVisible.value = true
+    } else {
+      ElMessage.error('导出失败: ' + (result?.error || '未知错误'))
+    }
+  } catch (e) {
+    ElMessage.error('导出失败:' + String(e))
+  }
+}
+
+async function copyExportJson(): Promise<void> {
+  if (!navigator.clipboard?.writeText) {
+    ElMessage.error('复制失败:当前环境不支持剪贴板,请手动全选复制')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(exportJson.value)
+    ElMessage.success('已复制到剪贴板')
+  } catch (e) {
+    ElMessage.error('复制失败:' + String(e))
+  }
+}
+
+function openImportDialog(): void {
+  if (typeof (window as any).electronAPI?.channel?.permissionImport !== 'function') {
+    ElMessage.warning('当前环境不支持权限导入')
+    return
+  }
+  importJson.value = ''
+  importMode.value = 'merge'
+  importDialogVisible.value = true
+}
+
+async function handleImportPermissions(): Promise<void> {
+  const json = importJson.value.trim()
+  if (!json) {
+    ElMessage.warning('请粘贴权限 JSON 内容')
+    return
+  }
+  const mode = importMode.value
+  const modeLabel = mode === 'replace'
+    ? '覆盖导入会先清空现有全部授权，再写入导入内容'
+    : '合并导入会把导入内容追加到现有白名单'
+  try {
+    await ElMessageBox.confirm(`${modeLabel}。导入即授权，请确认 JSON 来源可信。`, '确认导入入站授权', {
+      confirmButtonText: '确认导入',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  importing.value = true
+  try {
+    const result = await (window as any).electronAPI.channel.permissionImport({ json, mode })
+    if (result?.success) {
+      const imported = result.data?.imported ?? 0
+      const skipped = result.data?.skipped ?? 0
+      ElMessage.success(`导入完成:新增 ${imported} 条,跳过 ${skipped} 条`)
+      importDialogVisible.value = false
+      await loadPermissions()
+    } else {
+      ElMessage.error('导入失败: ' + (result?.error || '未知错误'))
+    }
+  } catch (e) {
+    ElMessage.error('导入失败:' + String(e))
+  } finally {
+    importing.value = false
   }
 }
 
@@ -1015,6 +1279,26 @@ onMounted(async () => {
 .rules-meta {
   color: var(--text-secondary, #999);
   font-size: 13px;
+}
+.permissions-policy-tip {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warning-base, #e6a23c) 35%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warning-base, #e6a23c) 8%, transparent);
+  color: var(--text-secondary, #666);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.perm-dialog-tip {
+  margin-top: 10px;
+  color: var(--text-secondary, #666);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.perm-import-mode {
+  width: 100%;
+  margin-top: 10px;
 }
 .channel-grid {
   display: grid;
@@ -1286,8 +1570,5 @@ onMounted(async () => {
 :deep(.message-row-selected) {
   background-color: var(--el-color-primary-light-9, rgba(124, 141, 181, 0.18)) !important;
 }
-.empty-state {
-  padding: 40px;
-  text-align: center;
-}
+
 </style>

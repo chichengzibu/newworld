@@ -30,11 +30,8 @@ test.describe('Chat Agent integration', () => {
     // (中英双语都走 i18n → aria-label 随之变)
     await expect(chatLink).toHaveAttribute('aria-label', /Chat|对话/)
 
-    // 【v4.4 起】没有状态栏了 —— 底部那圈变成了**悬浮命令按钮**
-    // (`button.floating-cmd-btn`,macOS Spotlight 风格),版本号挪到了设置页「关于」
-    const cmdBtn = window.locator('button.floating-cmd-btn')
-    await expect(cmdBtn).toHaveCount(1)
-    await expect(cmdBtn).toBeVisible()
+    // 【inc-206】悬浮命令按钮退役(命令面板走 Ctrl+K 兜底, 不占页面常驻入口)
+    await expect(window.locator('button.floating-cmd-btn')).toHaveCount(0)
     // 品牌在标题栏
     await expect(window.locator('.title-bar .app-name')).toHaveText(/New World/i)
   })

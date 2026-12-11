@@ -10,16 +10,19 @@
  * 两者名字只差一个 s，职责完全不同 —— 千万别合并。
  *
  * 【拆分来源】electron/core/IpcServer.ts 原 registerHandlers()。
+ * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 modelChannels(inc-127),
+ *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
 import { ipcMain } from 'electron'
 import { ModelRatingManager } from '../models/ModelRatingManager'
 import { ModelUsageTracker } from '../models/ModelUsageTracker'
+import { modelChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerModelUsageIpc(ctx: IpcContext): void {
     // P1-08 模型社区评分
-    ipcMain.handle('model:rate', (_, args: any) => {
+    ipcMain.handle(modelChannels.rate, (_, args: any) => {
       try {
         const mgr = ModelRatingManager.getInstance()
         const rating = mgr.rate(args)
@@ -30,7 +33,7 @@ export function registerModelUsageIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('model:list-ratings', (_, opts: { modelId?: string } = {}) => {
+    ipcMain.handle(modelChannels.listRatings, (_, opts: { modelId?: string } = {}) => {
       try {
         const mgr = ModelRatingManager.getInstance()
         const list = opts.modelId ? mgr.listForModel(opts.modelId) : mgr.listAll()
@@ -41,7 +44,7 @@ export function registerModelUsageIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('model:get-stats', () => {
+    ipcMain.handle(modelChannels.getStats, () => {
       try {
         const mgr = ModelRatingManager.getInstance()
         return { success: true, data: mgr.getStats() }
@@ -52,7 +55,7 @@ export function registerModelUsageIpc(ctx: IpcContext): void {
     })
 
     // P2-02 模型使用量排行
-    ipcMain.handle('model:usage-record', (_, args: { modelId: string; provider: string; tokens: number; cost: number }) => {
+    ipcMain.handle(modelChannels.usageRecord, (_, args: { modelId: string; provider: string; tokens: number; cost: number }) => {
       try {
         const tracker = ModelUsageTracker.getInstance()
         tracker.record(args.modelId, args.provider, args.tokens, args.cost)
@@ -63,7 +66,7 @@ export function registerModelUsageIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('model:usage-top', (_, opts: { n?: number; sortBy?: 'tokens' | 'cost' | 'calls' } = {}) => {
+    ipcMain.handle(modelChannels.usageTop, (_, opts: { n?: number; sortBy?: 'tokens' | 'cost' | 'calls' } = {}) => {
       try {
         const tracker = ModelUsageTracker.getInstance()
         return { success: true, data: tracker.getTop(opts.n ?? 10, opts.sortBy ?? 'tokens') }
@@ -73,7 +76,7 @@ export function registerModelUsageIpc(ctx: IpcContext): void {
       }
     })
 
-    ipcMain.handle('model:usage-total', () => {
+    ipcMain.handle(modelChannels.usageTotal, () => {
       try {
         const tracker = ModelUsageTracker.getInstance()
         return { success: true, data: tracker.getTotal() }

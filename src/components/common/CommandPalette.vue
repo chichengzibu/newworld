@@ -115,6 +115,7 @@ const inputRef = ref<HTMLInputElement | null>(null)
 const resultsRef = ref<HTMLDivElement | null>(null)
 const activeGroupIdx = ref(0)
 const activeItemIdx = ref(0)
+let fillInputTimer: ReturnType<typeof setTimeout> | null = null
 
 const placeholder = computed(() => {
   const hour = new Date().getHours()
@@ -206,11 +207,6 @@ const navigationCommands = computed<CommandItem[]>(() => {
       id: 'nav-voice', kind: 'nav', title: '语音', subtitle: '语音输入与朗读', icon: 'Microphone',
       keywords: ['voice', '语音', 'tts', '朗读'],
       action: () => router.push('/voice'),
-    },
-    {
-      id: 'nav-remote-control', kind: 'nav', title: '远程控制', subtitle: '通过 IM 远程下发指令', icon: 'Connection',
-      keywords: ['remote', '远程', '控制'],
-      action: () => router.push('/remote-control'),
     },
     {
       id: 'nav-im-accounts', kind: 'nav', title: 'IM 账号', subtitle: 'IM 平台账号绑定', icon: 'User',
@@ -430,7 +426,10 @@ async function commitItem(item: CommandItem): Promise<void> {
 
 function fillInput(text: string): void {
   // 等 Chat.vue 加载完成,触发 input 事件
-  setTimeout(() => {
+  if (fillInputTimer) clearTimeout(fillInputTimer)
+  fillInputTimer = setTimeout(() => {
+    fillInputTimer = null
+    if (typeof window === 'undefined') return
     window.dispatchEvent(new CustomEvent('cmd:fill-chat', { detail: { text } }))
   }, 200)
 }
@@ -477,6 +476,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
+  if (fillInputTimer) {
+    clearTimeout(fillInputTimer)
+    fillInputTimer = null
+  }
 })
 
 // 暴露 openPalette 方法给外部触发

@@ -33,6 +33,7 @@ export const ParallelSubtasksToolMetadata = {
     required: ['tasks'],
   },
   requiresPermission: false,
+  sideEffect: true,
   domain: 'agent-orchestration',
 }
 

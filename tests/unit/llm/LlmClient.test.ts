@@ -28,12 +28,20 @@ vi.mock('electron-log', () => ({
 
 /** Mock all 3 adapters with controlled chat fn so we can verify dispatch */
 const openaiChat = vi.fn()
+const compatChat = vi.fn()
+const compatStreamChat = vi.fn()
 const anthropicChat = vi.fn()
 const zhipuChat = vi.fn()
 const publish = vi.fn()
 
 vi.mock('../../../electron/llm/adapters/openai', () => ({
   OpenAiAdapter: class { chat = openaiChat },
+}))
+vi.mock('../../../electron/llm/adapters/openai-compatible', () => ({
+  OpenAiCompatibleAdapter: class {
+    chat = compatChat
+    streamChat = compatStreamChat
+  },
 }))
 vi.mock('../../../electron/llm/adapters/anthropic', () => ({
   AnthropicAdapter: class { chat = anthropicChat },
@@ -65,10 +73,13 @@ describe('LlmClient', () => {
       fs.rmSync(TEST_USER_DATA, { recursive: true, force: true })
     }
     openaiChat.mockReset()
+    compatChat.mockReset()
+    compatStreamChat.mockReset()
     anthropicChat.mockReset()
     zhipuChat.mockReset()
     publish.mockReset()
     openaiChat.mockResolvedValue({ ok: true, provider: 'openai', content: 'ok-openai', model: 'gpt-4o-mini', durationMs: 1 })
+    compatChat.mockResolvedValue({ ok: true, provider: 'openai-compatible', content: 'ok-local', model: 'local', durationMs: 1 })
     anthropicChat.mockResolvedValue({ ok: true, provider: 'anthropic', content: 'ok-ant', model: 'claude', durationMs: 2 })
     zhipuChat.mockResolvedValue({ ok: true, provider: 'zhipu', content: 'ok-zhipu', model: 'glm', durationMs: 3 })
   })
@@ -152,6 +163,94 @@ describe('LlmClient', () => {
     })
     expect(res.ok).toBe(false)
     expect(res.error).toContain('apiKey missing')
+  })
+
+  it('chat accepts an enabled keyless local OpenAI-compatible provider', async () => {
+    const { client, store } = await freshClient()
+    store.set('openai-compatible', {
+      apiKey: '',
+      apiBaseUrl: 'http://127.0.0.1:8000/v1',
+      enabled: true,
+    })
+    const res = await client.chat({
+      model: 'local',
+      messages: [{ role: 'user', content: 'hi' }],
+    })
+    expect(res.ok).toBe(true)
+    expect(compatChat).toHaveBeenCalledTimes(1)
+    expect(compatChat.mock.calls[0][0].apiKey).toBe('')
+  })
+
+  it('chat rejects a keyless remote OpenAI-compatible provider', async () => {
+    const { client, store } = await freshClient()
+    store.set('openai-compatible', {
+      apiKey: '',
+      apiBaseUrl: 'https://api.example.com/v1',
+      enabled: true,
+    })
+    const res = await client.chat({
+      model: 'remote',
+      messages: [{ role: 'user', content: 'hi' }],
+      provider: 'openai-compatible',
+    })
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('apiKey missing')
+    expect(compatChat).not.toHaveBeenCalled()
+  })
+
+  it('streamChat accepts an enabled keyless local OpenAI-compatible provider', async () => {
+    compatStreamChat.mockImplementation(async function* () {
+      yield {
+        type: 'done' as const,
+        finishReason: 'stop',
+        accumulated: { content: 'local', reasoning: '' },
+        provider: 'openai-compatible' as const,
+        model: 'local',
+      }
+    })
+    const { client, store } = await freshClient()
+    store.set('openai-compatible', {
+      apiKey: '',
+      apiBaseUrl: 'http://localhost:8000/v1',
+      enabled: true,
+    })
+    const chunks = []
+    for await (const chunk of client.streamChat({
+      model: 'local',
+      messages: [{ role: 'user', content: 'hi' }],
+    })) {
+      chunks.push(chunk)
+    }
+    expect(chunks).toHaveLength(1)
+    expect(chunks[0].type).toBe('done')
+    expect(compatStreamChat).toHaveBeenCalledTimes(1)
+  })
+
+  it('inline configuration keeps its explicit no-store request behavior', async () => {
+    const { client } = await freshClient()
+    const chunks = []
+    compatStreamChat.mockImplementation(async function* () {
+      yield {
+        type: 'done' as const,
+        finishReason: 'stop',
+        accumulated: { content: 'inline', reasoning: '' },
+        provider: 'openai-compatible' as const,
+        model: 'inline',
+      }
+    })
+    for await (const chunk of client.streamChat({
+      model: 'inline',
+      messages: [{ role: 'user', content: 'hi' }],
+      config: {
+        provider: 'openai-compatible',
+        apiKey: '',
+        apiBaseUrl: 'https://explicit.example.com/v1',
+      },
+    })) {
+      chunks.push(chunk)
+    }
+    expect(chunks[0].type).toBe('done')
+    expect(compatStreamChat).toHaveBeenCalledTimes(1)
   })
 
   it('publishes llm:request and llm:response events on success', async () => {

@@ -56,12 +56,16 @@ describe('JupyterRunner', () => {
     expect(r.hasError).toBe(true)
   })
 
-  it('executeCode returns stub when jupyter unavailable', async () => {
+  it('executeCode fails closed when jupyter unavailable', async () => {
     ;(runner as any).jupyterAvailable = false
     const k = runner.startKernel('ws-jr-2', 'python3')
-    const r = await runner.executeCode(k.id, 'print(1)')
-    expect(r.ok).toBe(true)
+    const r = await runner.executeCode(k.id, 'print("secret-value")')
+    expect(r.ok).toBe(false)
+    expect(r.hasError).toBe(true)
+    expect(r.executionCount).toBe(0)
     expect(r.stub).toBe(true)
+    expect(r.stderr).toContain('no code was executed')
+    expect(r.stderr).not.toContain('secret-value')
   })
 
   it('executeCode posts to jupyter server and parses response', async () => {

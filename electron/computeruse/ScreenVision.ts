@@ -1,7 +1,7 @@
 import { LogManager } from '../core/LogManager'
 import { LlmClient } from '../llm/LlmClient'
 import { getVisionSettings } from '../llm/visionSettings'
-import type { LlmProvider } from '../llm/types'
+import type { InlineLlmConfig, LlmProvider } from '../llm/types'
 
 export interface ScreenFrame {
   ts: number
@@ -24,6 +24,12 @@ interface RecordingState {
   timer?: ReturnType<typeof setInterval>
   startedAt?: number
   fps: number
+}
+
+export interface VisionUnderstandingOverrides {
+  provider?: LlmProvider
+  model?: string
+  config?: InlineLlmConfig
 }
 
 /**
@@ -168,7 +174,11 @@ export class ScreenVision {
    * 失败一律降级 available:false + 明确原因，绝不把占位文案当真实屏幕内容
    * 拼进 ComputerUseHandler 的 prompt（那会让模型基于"待接入"去瞎猜决策）。
    */
-  async understandFrame(frame: ScreenFrame, focusPrompt?: string): Promise<VisionUnderstanding> {
+  async understandFrame(
+    frame: ScreenFrame,
+    focusPrompt?: string,
+    overrides: VisionUnderstandingOverrides = {},
+  ): Promise<VisionUnderstanding> {
     const empty = (reason: string): VisionUnderstanding => ({
       available: false, unavailableReason: reason, description: '', elements: [], clickable: [],
     })
@@ -187,8 +197,9 @@ export class ScreenVision {
         ? `请重点回答：${focusPrompt}\n并给出完整 JSON 结构。`
         : '描述屏幕并输出 JSON。'
       const res = await LlmClient.getInstance().visionComplete(prompt, [{ dataUrl: frame.dataUrl }], {
-        provider: (settings.provider || undefined) as LlmProvider | undefined,
-        model: settings.model || undefined,
+        provider: overrides.provider ?? ((settings.provider || undefined) as LlmProvider | undefined),
+        model: (overrides.model ?? settings.model) || undefined,
+        config: overrides.config,
         system,
         maxTokens: 1200,
         temperature: 0.2,

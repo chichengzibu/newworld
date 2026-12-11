@@ -15,9 +15,15 @@
     </div>
 
     <div class="models-content" v-loading="modelsStore.loading">
-      <el-empty v-if="modelsStore.providers.length === 0" :description="t('models.noProviders')">
-        <el-button type="primary" @click="handleAddProvider">{{ t('models.addProvider') }}</el-button>
-      </el-empty>
+      <EmptyState
+        v-if="modelsStore.providers.length === 0"
+        :icon="Cpu"
+        :title="t('models.noProviders')"
+      >
+        <template #action>
+          <el-button type="primary" @click="handleAddProvider">{{ t('models.addProvider') }}</el-button>
+        </template>
+      </EmptyState>
 
       <div v-else class="provider-grid">
         <div
@@ -230,10 +236,22 @@
     <el-dialog v-model="manageModelsDialogVisible" :title="t('models.manageModelsTitle')" width="600px">
       <div v-if="currentProvider">
         <div class="model-list">
-          <el-empty v-if="editingModels.length === 0" :description="t('models.noModels')" />
+          <EmptyState v-if="editingModels.length === 0" :icon="Box" :title="t('models.noModels')" />
           <div v-else>
             <div v-for="(model, index) in editingModels" :key="model.id" class="model-item">
-              <span class="model-name">{{ model.name }}</span>
+              <div class="model-item-main">
+                <span class="model-name">{{ model.name }}</span>
+                <el-checkbox-group
+                  v-model="model.capabilities"
+                  class="model-capabilities-editor"
+                  size="small"
+                  @change="ensureChatCapability(model)"
+                >
+                  <el-checkbox-button label="chat">文本</el-checkbox-button>
+                  <el-checkbox-button label="vision">图片</el-checkbox-button>
+                  <el-checkbox-button label="function">工具</el-checkbox-button>
+                </el-checkbox-group>
+              </div>
               <el-button size="small" type="danger" text @click="removeModel(index)">{{ t('common.delete') }}</el-button>
             </div>
           </div>
@@ -260,12 +278,17 @@ import { ref, reactive, onMounted, computed } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useI18n } from 'vue-i18n';
-import { useModelsStore, PROVIDER_DEFAULTS, type ProviderConfig, type ProviderFormData } from '@/stores/models';
-import { Plus } from '@element-plus/icons-vue';
-import { useRouter } from 'vue-router';
+import {
+  useModelsStore,
+  PROVIDER_DEFAULTS,
+  type ModelInfo,
+  type ProviderConfig,
+  type ProviderFormData,
+} from '@/stores/models';
+import { Plus, Cpu, Box } from '@element-plus/icons-vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 
 const { t } = useI18n();
-const router = useRouter();
 
 const modelsStore = useModelsStore();
 
@@ -280,7 +303,7 @@ const testResult = ref<{ success: boolean; latency?: number; error?: string } | 
 const togglingProviders = ref<Set<string>>(new Set());
 const currentProvider = ref<ProviderConfig | null>(null);
 const newModelId = ref('');
-const editingModels = ref<any[]>([]);
+const editingModels = ref<ModelInfo[]>([]);
 
 function isVolcEngineProvider(provider: ProviderConfig): boolean {
   return provider.type === 'volc_ark' || (!!provider.baseUrl && provider.baseUrl.includes('coding/v3'));
@@ -422,6 +445,7 @@ function addModel(): void {
   editingModels.value.push({
     id: newModelId.value.trim(),
     name: newModelId.value.trim(),
+    provider: currentProvider.value?.id ?? '',
     capabilities: ['chat']
   });
 
@@ -430,6 +454,12 @@ function addModel(): void {
 
 function removeModel(index: number): void {
   editingModels.value.splice(index, 1);
+}
+
+function ensureChatCapability(model: ModelInfo): void {
+  if (!model.capabilities.includes('chat')) {
+    model.capabilities.unshift('chat');
+  }
 }
 
 async function saveModels(): Promise<void> {
@@ -831,6 +861,19 @@ async function handleDelete(id: string, name: string): Promise<void> {
   background: var(--bg-secondary);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
+}
+
+.model-item-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.model-capabilities-editor {
+  display: inline-flex;
+  flex-wrap: wrap;
 }
 
 .model-name {

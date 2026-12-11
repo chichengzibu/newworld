@@ -7,15 +7,14 @@
  *          非 /health 端点要求 Authorization: Bearer <token> 或 X-OpenClaw-Token: <token>。
  *
  * 期望 (基线 / 改前): 无 token POST /execute → 200 (洞)
- * 期望 (改后): 无 token → 401, 有 token → 200
+ * 期望 (改后): 无 token → 401, 有 token → 通过鉴权并到达业务权限层
  *
- * Token 获取: 通过 IPC `gateway:auth-token` (backend 暴露)。
- *   - baseline: preload 没暴露, 拿不到 → "有 token" test skip
- *   - 改后: 如果暴露, 跑 "有 token" test 200 验证
+ * Token 获取: 必须通过 preload 暴露的 `electronAPI.gateway.getAuthToken()`。
+ * 不使用主进程 fallback，否则 preload 接线回归会被隐藏。
  */
 
 import { test, expect } from '@playwright/test'
-import { launchAndProbe, makeUserDataDir, safeRequest, fetchTokenFromMain } from './_p0-helpers'
+import { launchAndProbe, makeUserDataDir, safeRequest } from './_p0-helpers'
 
 const userDataDir = makeUserDataDir('token')
 
@@ -31,36 +30,11 @@ test.describe('P0 Security: Token 鉴权 (18789)', () => {
     win = r.win
     gatewayPort = r.gatewayPort
 
-    // 尝试通过 IPC 拿 token — 后端改后应暴露 `gateway:auth-token`
-    try {
-      const t = await win.evaluate(async () => {
-        // 1) 优先: 试探 electronAPI.openclaw.* 有没有 getAuthToken / token
-        const api: any = (window as any).electronAPI
-        const candidates = [
-          () => api?.openclaw?.getAuthToken?.(),
-          () => api?.openclaw?.getToken?.(),
-          () => api?.gateway?.getAuthToken?.(),
-          () => api?.getAuthToken?.(),
-        ]
-        for (const c of candidates) {
-          try {
-            const r = await c()
-            if (r?.success && r?.data?.token) return r.data.token
-            if (typeof r === 'string' && r.length > 0) return r
-          } catch {}
-        }
-        return null
-      })
-      token = t
-    } catch (e) {
-      console.log(`  token IPC probe failed: ${e}`)
-    }
-
-    // 2) fallback: 通过主进程 app.evaluate 拿 OpenClawServer.getAuthToken()
-    if (!token) {
-      token = await fetchTokenFromMain(app)
-    }
-    console.log(`  token: ${token ? token.slice(0, 8) + '...' : 'null (3 个 test 中 2/3 将 skip)'}`)
+    const result = await win.evaluate(() => window.electronAPI.gateway.getAuthToken())
+    expect(result.success, 'gateway.getAuthToken() 应成功').toBe(true)
+    expect(result.data?.token, 'gateway.getAuthToken() 应返回非空 token').toBeTruthy()
+    token = result.data?.token ?? null
+    console.log(`  token: ${token ? token.slice(0, 8) + '...' : 'null'}`)
   }, { timeout: 60_000 })
 
   test.afterAll(async () => {
@@ -96,9 +70,7 @@ test.describe('P0 Security: Token 鉴权 (18789)', () => {
     }
   })
 
-  test('有 token POST /execute 应 200 (仅在 backend 暴露 token IPC 时跑)', async () => {
-    test.skip(!token, 'backend 尚未通过 IPC 暴露 token, 跳过 "有 token 200" 测试')
-
+  test('有 token POST /execute 应通过鉴权并到达业务权限层', async () => {
     const r = await safeRequest(`http://127.0.0.1:${gatewayPort}/execute`, {
       method: 'POST',
       headers: {
@@ -114,12 +86,14 @@ test.describe('P0 Security: Token 鉴权 (18789)', () => {
       timeoutMs: 5000,
     })
     console.log(`  with-token POST /execute status=${r.status}, body=${r.body.slice(0, 200)}`)
-    expect([200, 500], '有 token 应到达 gateway 业务层 (200 成功 或 500 业务错误)').toContain(r.status)
+    expect([200, 403, 500], '有 token 不应再返回鉴权失败，应到达 gateway 业务层').toContain(r.status)
+    if (r.status === 403) {
+      const body = JSON.parse(r.body)
+      expect(body.errorCode, '业务层 403 应是 PERMISSION_DENIED').toBe('PERMISSION_DENIED')
+    }
   })
 
   test('错误 token POST /execute 应 401', async () => {
-    test.skip(!token, 'backend 尚未通过 IPC 暴露 token, 跳过 "错误 token" 测试')
-
     const r = await safeRequest(`http://127.0.0.1:${gatewayPort}/execute`, {
       method: 'POST',
       headers: {
@@ -136,5 +110,61 @@ test.describe('P0 Security: Token 鉴权 (18789)', () => {
     })
     console.log(`  wrong-token POST /execute status=${r.status}`)
     expect(r.status, '错误 token 应 401').toBe(401)
+  })
+
+  test('未知 operation 应在执行器前被 400 拒绝', async () => {
+    const r = await safeRequest(`http://127.0.0.1:${gatewayPort}/execute`, {
+      method: 'POST',
+      headers: {
+        'Origin': 'http://127.0.0.1',
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        operation: '__proto__',
+        params: {},
+        timestamp: Date.now(),
+      }),
+      timeoutMs: 3000,
+    })
+
+    expect(r.status).toBe(400)
+    expect(JSON.parse(r.body).errorCode).toBe('UNSUPPORTED_OPERATION')
+  })
+
+  test('非 JSON Content-Type 应被 415 拒绝', async () => {
+    const r = await safeRequest(`http://127.0.0.1:${gatewayPort}/execute`, {
+      method: 'POST',
+      headers: {
+        'Origin': 'http://127.0.0.1',
+        'Content-Type': 'text/plain',
+        'Authorization': `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        operation: 'list_directory',
+        params: { path: '.' },
+      }),
+      timeoutMs: 3000,
+    })
+
+    expect(r.status).toBe(415)
+    expect(JSON.parse(r.body).errorCode).toBe('UNSUPPORTED_MEDIA_TYPE')
+  })
+
+  test('请求体超过 8 MiB 上限应被 413 拒绝', async () => {
+    const r = await safeRequest(`http://127.0.0.1:${gatewayPort}/execute`, {
+      method: 'POST',
+      headers: {
+        'Origin': 'http://127.0.0.1',
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'Content-Length': String(8 * 1024 * 1024 + 1),
+      },
+      body: '{}',
+      timeoutMs: 3000,
+    })
+
+    expect(r.status).toBe(413)
+    expect(JSON.parse(r.body).errorCode).toBe('PAYLOAD_TOO_LARGE')
   })
 })

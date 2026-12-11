@@ -7,10 +7,18 @@
         </div>
         <div class="server-details">
           <h4 class="server-name">{{ server.name }}</h4>
-          <span class="server-command">{{ truncateCommand(server.command) }}</span>
+          <span class="server-command">{{ endpointDisplay }}</span>
         </div>
       </div>
       <div class="status-indicator">
+        <el-tag
+          v-if="status"
+          :type="runtimeTagType"
+          size="small"
+          effect="plain"
+        >
+          {{ runtimeStateLabel }}
+        </el-tag>
         <el-tag :type="server.enabled ? 'success' : 'info'" size="small" effect="plain">
           {{ server.enabled ? '已启用' : '已禁用' }}
         </el-tag>
@@ -19,6 +27,10 @@
 
     <div class="card-body">
       <div class="meta-row">
+        <span class="meta-label">传输:</span>
+        <span class="meta-value">{{ server.transport || 'stdio' }}</span>
+      </div>
+      <div class="meta-row">
         <span class="meta-label">参数:</span>
         <span class="meta-value">{{ argsDisplay }}</span>
       </div>
@@ -26,12 +38,57 @@
         <span class="meta-label">环境变量:</span>
         <span class="meta-value">{{ Object.keys(server.env).join(', ') }}</span>
       </div>
+      <div class="meta-row" v-if="clientCapabilityLabels.length > 0">
+        <span class="meta-label">客户端能力:</span>
+        <span class="meta-value capability-tags">
+          <el-tag
+            v-for="label in clientCapabilityLabels"
+            :key="label"
+            size="small"
+            effect="plain"
+          >
+            {{ label }}
+          </el-tag>
+        </span>
+      </div>
+      <div class="meta-row" v-if="status">
+        <span class="meta-label">工具:</span>
+        <span class="meta-value">{{ status.toolCount }}</span>
+      </div>
+      <div class="meta-row" v-if="status && status.lastError">
+        <span class="meta-label">最近错误:</span>
+        <span class="meta-value meta-error" :title="status.lastError">{{ truncatedLastError }}</span>
+      </div>
     </div>
 
     <template #footer>
       <div class="card-actions">
         <el-button size="small" @click="handleTest">
           测试连接
+        </el-button>
+        <el-button v-if="status" size="small" @click="handleInspect">
+          查看能力
+        </el-button>
+        <el-button
+          v-if="controlState === 'start'"
+          size="small"
+          :disabled="controlBusy"
+          @click="handleStart"
+        >
+          启动
+        </el-button>
+        <el-button
+          v-else-if="controlState === 'stop'"
+          size="small"
+          type="warning"
+          text
+          :disabled="controlBusy"
+          @click="handleStop"
+        >
+          停止
+        </el-button>
+        <el-button v-else-if="controlState === 'busy'" size="small" text disabled>
+          {{ controlLabel }}
         </el-button>
         <el-button size="small" @click="handleEdit">
           编辑
@@ -47,26 +104,113 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Connection } from '@element-plus/icons-vue';
+import type { McpServerRuntimeStatus } from '@/composables/useMcpServers';
 
 interface McpServer {
   name: string;
-  command: string;
+  transport?: 'stdio' | 'http' | 'sse';
+  command?: string;
   args?: string[];
   env?: Record<string, string>;
+  url?: string;
   enabled: boolean;
+  clientCapabilities?: {
+    roots?: { enabled?: boolean };
+    sampling?: { enabled?: boolean };
+    elicitation?: { enabled?: boolean };
+  };
 }
 
-const props = defineProps<{ server: McpServer }>();
+const props = defineProps<{
+  server: McpServer;
+  /** 运行态(inc-172);无运行实例或加载失败时为 undefined/null,卡片不呈现运行态 */
+  status?: McpServerRuntimeStatus | null;
+  /** 运行时控制忙碌(inc-174);忙碌期间启动/停止按钮禁用 */
+  controlBusy?: boolean;
+}>();
 
 const argsDisplay = computed<string>(() => {
   const args = props.server.args;
   return args && args.length > 0 ? args.join(', ') : '-';
 });
 
+const endpointDisplay = computed<string>(() => {
+  const value = props.server.transport === 'http' || props.server.transport === 'sse'
+    ? props.server.url ?? ''
+    : props.server.command ?? ''
+  return truncateCommand(value || '-')
+});
+
+const clientCapabilityLabels = computed<string[]>(() => {
+  const labels: string[] = [];
+  if (props.server.clientCapabilities?.roots?.enabled) labels.push('Roots');
+  if (props.server.clientCapabilities?.sampling?.enabled) labels.push('Sampling');
+  if (props.server.clientCapabilities?.elicitation?.enabled) labels.push('Elicitation');
+  return labels;
+});
+
+/** 运行态标签/类型映射(inc-172);未知状态值原样呈现(防御,后端枚举为闭合联合) */
+const RUNTIME_STATE_LABELS: Record<string, string> = {
+  ready: '运行中',
+  starting: '启动中',
+  stopped: '已停止',
+  crashed: '崩溃',
+  stopping: '停止中',
+};
+
+const RUNTIME_TAG_TYPES: Record<string, 'success' | 'info' | 'warning' | 'danger'> = {
+  ready: 'success',
+  starting: 'warning',
+  stopped: 'info',
+  crashed: 'danger',
+  stopping: 'warning',
+};
+
+const runtimeStateLabel = computed<string>(() => {
+  const state = props.status?.state;
+  if (!state) return '';
+  return RUNTIME_STATE_LABELS[state] ?? state;
+});
+
+const runtimeTagType = computed<'success' | 'info' | 'warning' | 'danger'>(() => {
+  const state = props.status?.state;
+  return (state && RUNTIME_TAG_TYPES[state]) || 'info';
+});
+
+const truncatedLastError = computed<string>(() => {
+  const e = props.status?.lastError;
+  if (!e) return '';
+  return e.length <= 80 ? e : e.substring(0, 80) + '...';
+});
+
+/** 运行时控制按钮态(inc-174):仅就绪呈「停止」、仅已停止/崩溃呈「启动」、
+ *  启动中/停止中呈禁用态忙碌按钮;运行态未知(无 status 或未知状态值)不呈控制入口
+ *  (如实,不臆造——与运行态标签的防御口径一致) */
+const controlState = computed<'start' | 'stop' | 'busy' | 'none'>(() => {
+  const state = props.status?.state;
+  if (!state) return 'none';
+  if (state === 'ready') return 'stop';
+  if (state === 'stopped' || state === 'crashed') return 'start';
+  if (state === 'starting' || state === 'stopping') return 'busy';
+  return 'none';
+});
+
+const controlLabel = computed<string>(() => {
+  if (controlState.value === 'start') return '启动';
+  if (controlState.value === 'stop') return '停止';
+  const state = props.status?.state;
+  if (state === 'starting') return '启动中';
+  if (state === 'stopping') return '停止中';
+  return '';
+});
+
 const emit = defineEmits<{
   edit: [];
   delete: [];
   test: [];
+  start: [];
+  stop: [];
+  inspect: [];
 }>();
 
 function truncateCommand(command: string): string {
@@ -84,6 +228,18 @@ function handleDelete(): void {
 
 function handleTest(): void {
   emit('test');
+}
+
+function handleStart(): void {
+  emit('start');
+}
+
+function handleStop(): void {
+  emit('stop');
+}
+
+function handleInspect(): void {
+  emit('inspect');
 }
 </script>
 
@@ -173,6 +329,16 @@ function handleTest(): void {
 .meta-value {
   color: var(--text-primary);
   word-break: break-all;
+}
+
+.meta-error {
+  color: var(--el-color-danger);
+}
+
+.capability-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .card-actions {

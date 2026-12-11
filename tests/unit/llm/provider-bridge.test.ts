@@ -64,6 +64,8 @@ describe('M4-L provider 桥接 · baseUrl 归一', () => {
     const cfg = toLlmProviderConfig(provider({ type: 'ollama', baseUrl: 'http://localhost:11434' }))
     expect(cfg.provider).toBe('openai-compatible')
     expect(cfg.apiBaseUrl).toBe('http://localhost:11434/v1')
+    expect(cfg.apiFlavor).toBe('ollama')
+    expect(cfg.contextWindow).toBe(8192)
   })
 
   it('ollama 已带 /v1 时不重复加', () => {
@@ -76,18 +78,99 @@ describe('M4-L provider 桥接 · baseUrl 归一', () => {
     expect(cfg.apiBaseUrl).toBe('http://localhost:11434/v1')
   })
 
+  it('ollama 使用模型声明的运行时窗口，但限制在本地安全上限内', () => {
+    const cfg = toLlmProviderConfig(provider({
+      type: 'ollama',
+      models: [{
+        id: 'local',
+        name: 'local',
+        provider: 'p1',
+        capabilities: ['chat'],
+        contextWindow: 16_384,
+      }],
+    }), 'local')
+    expect(cfg.contextWindow).toBe(16_384)
+  })
+
   it('其它类型原样透传 baseUrl 与 apiKey', () => {
     const cfg = toLlmProviderConfig(provider({ type: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-x' }))
-    expect(cfg).toEqual({ provider: 'openai', apiKey: 'sk-x', apiBaseUrl: 'https://api.example.com/v1' })
+    expect(cfg).toEqual({
+      provider: 'openai',
+      apiKey: 'sk-x',
+      apiBaseUrl: 'https://api.example.com/v1',
+      timeoutMs: undefined,
+      maxAttempts: 3,
+    })
   })
 
   it('尾部斜杠被去掉', () => {
     const cfg = toLlmProviderConfig(provider({ baseUrl: 'https://api.example.com/v1///' }))
     expect(cfg.apiBaseUrl).toBe('https://api.example.com/v1')
   })
+
+  it('用户配置的请求超时随 provider 一起进入 LLM 客户端', () => {
+    const cfg = toLlmProviderConfig(provider({ timeout: 3_000 }))
+    expect(cfg.timeoutMs).toBe(3_000)
+  })
+
+  it('maxRetries 转换为含首次请求的总尝试预算', () => {
+    expect(toLlmProviderConfig(provider({ maxRetries: 0 })).maxAttempts).toBe(1)
+    expect(toLlmProviderConfig(provider({ maxRetries: 3 })).maxAttempts).toBe(4)
+    expect(toLlmProviderConfig(provider({ maxRetries: 99 })).maxAttempts).toBe(6)
+  })
 })
 
 describe('M4-L LlmClient · 显式配置通道', () => {
+  it('显式 Ollama 协议会走原生 /api/chat，而不是兼容端点', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ message: { role: 'assistant', content: '2' } }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const client = LlmClient.getInstance()
+      const res = await client.chat({
+        model: 'qwen3.5:9b',
+        messages: [{ role: 'user', content: '1+1=?' }],
+        config: {
+          provider: 'openai-compatible',
+          apiBaseUrl: 'https://ollama.example/v1',
+          apiFlavor: 'ollama',
+          contextWindow: 8192,
+        },
+      })
+      expect(res).toMatchObject({ ok: true, content: '2' })
+      expect(fetchMock.mock.calls[0][0]).toBe('https://ollama.example/api/chat')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('即使 provider 类型误选 openai，11434 端点仍纠正到原生 /api/chat', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ message: { role: 'assistant', content: '2' } }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const client = LlmClient.getInstance()
+      const res = await client.chat({
+        model: 'qwen3.5:9b',
+        messages: [{ role: 'user', content: '1+1=?' }],
+        config: {
+          provider: 'openai',
+          apiBaseUrl: 'http://127.0.0.1:11434/v1',
+        },
+      })
+      expect(res).toMatchObject({ ok: true, content: '2' })
+      expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:11434/api/chat')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('给了 config 就用它,不查 LlmConfigStore(原来这里必然报 no LLM provider configured)', async () => {
     const client = LlmClient.getInstance()
     // 故意给一个不存在的 provider 类型在 store 里 —— 显式配置必须照样能发

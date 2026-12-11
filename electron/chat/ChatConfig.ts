@@ -1,6 +1,6 @@
 /**
  * New World - 聊天配置管理器
- * 
+ *
  * 职责：
  * 1. 会话和消息的持久化存储
  * 2. 聊天设置的存储
@@ -9,9 +9,21 @@
 
 import { join } from 'path';
 import { getHost } from '../platform/runtime'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
 import { LogManager } from '../core/LogManager';
 import { Conversation, ChatMessage, ChatSettings, DEFAULT_CHAT_SETTINGS } from './ChatTypes';
+import { searchConversations, type ConversationSearchHit, type ConversationSearchOptions } from './ConversationSearch';
+import {
+  assertPlainRecord,
+  mergeWithDefaults,
+  preserveJsonFile,
+  readVersionedJson,
+  sanitizeJsonValue,
+  writeVersionedJson,
+  type PersistenceHealth,
+} from '../core/persistedJson';
+
+export const CHAT_SCHEMA_VERSION = 2
 
 export class ChatConfig {
   private static instance: ChatConfig;
@@ -21,6 +33,8 @@ export class ChatConfig {
   private settings: ChatSettings = { ...DEFAULT_CHAT_SETTINGS };
   private lastProviderId: string | null = null;
   private lastModelId: string | null = null;
+  private writeBlocked = false;
+  private health: PersistenceHealth | null = null;
 
   private constructor() {
     const userDataPath = getHost().getPath('userData');
@@ -36,95 +50,106 @@ export class ChatConfig {
   }
 
   private loadConfig(): void {
+    const dir = getHost().getPath('userData');
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+    }
+
+    const result = readVersionedJson(this.configPath, CHAT_SCHEMA_VERSION)
+    if (result.kind === 'missing') {
+      this.initDefault();
+      try {
+        this.saveConfig();
+      } catch (error) {
+        this.recordWriteError(error);
+      }
+      this.log.info('初始化默认聊天配置');
+      return
+    }
+
+    if (result.kind === 'future-schema') {
+      this.initDefault();
+      this.writeBlocked = true;
+      this.health = {
+        status: 'protected',
+        filePath: this.configPath,
+        schemaVersion: CHAT_SCHEMA_VERSION,
+        sourceSchemaVersion: result.sourceSchemaVersion,
+        preservedPath: result.preservedPath,
+        error: result.error,
+        detectedAt: Date.now(),
+      }
+      this.log.error('聊天配置来自更高版本，本次只读保护，拒绝覆盖', this.health);
+      return
+    }
+
+    if (result.kind === 'corrupt') {
+      this.initDefault();
+      try {
+        this.saveConfig();
+      } catch (error) {
+        this.recordWriteError(error);
+      }
+      this.health = {
+        status: 'recovered',
+        filePath: this.configPath,
+        schemaVersion: CHAT_SCHEMA_VERSION,
+        preservedPath: result.preservedPath,
+        error: result.error,
+        detectedAt: Date.now(),
+      }
+      this.log.error('聊天配置损坏，已保留原文件并恢复默认值', this.health);
+      return
+    }
+
+    let migrationSnapshot: string | undefined
     try {
-      const dir = getHost().getPath('userData');
-      if (!existsSync(dir)) {
-        mkdirSync(dir, { recursive: true });
+      if (result.kind === 'legacy') {
+        try {
+          migrationSnapshot = preserveJsonFile(this.configPath, 'pre-migration', 1, false)
+        } catch (error) {
+          this.log.warn('聊天配置迁移前快照失败，继续使用原子写迁移', error)
+        }
       }
 
-      if (existsSync(this.configPath)) {
-        try {
-          const data = readFileSync(this.configPath, 'utf-8');
-          
-          // 尝试解析，同时备份旧文件
-          let parsed;
-          try {
-            parsed = JSON.parse(data);
-          } catch (jsonError) {
-            this.log.warn('聊天配置 JSON 解析失败，尝试备份和恢复', jsonError);
-            
-            // 备份损坏的文件
-            const backupPath = `${this.configPath}.backup.${Date.now()}`;
-            try {
-              writeFileSync(backupPath, data, 'utf-8');
-              this.log.info('已备份损坏的聊天配置', { path: backupPath });
-            } catch (backupError) {
-              this.log.error('备份失败', backupError);
-            }
-            
-            throw jsonError;
-          }
-          
-          // 验证数据结构完整性
-          if (!Array.isArray(parsed.conversations)) {
-            this.log.warn('配置文件中 conversations 格式错误，使用默认值');
-            parsed.conversations = [];
-          }
-          
-          if (!parsed.settings) {
-            parsed.settings = { ...DEFAULT_CHAT_SETTINGS };
-          }
-          
-          // 加载配置
-          this.conversations.clear();
-          for (const conv of parsed.conversations) {
-            // 验证单个会话的完整性
-            if (conv && typeof conv.id === 'string') {
-              // 确保必要字段存在
-              const safeConv = {
-                id: conv.id,
-                title: conv.title || '新对话',
-                messages: Array.isArray(conv.messages) ? conv.messages : [],
-                providerId: conv.providerId || undefined,
-                modelId: conv.modelId || undefined,
-                permissionSetId: conv.permissionSetId || undefined,
-                createdAt: conv.createdAt || Date.now(),
-                updatedAt: conv.updatedAt || Date.now(),
-                status: ['active', 'archived'].includes(conv.status) ? conv.status : 'active',
-                pinned: !!conv.pinned
-              };
-              this.conversations.set(safeConv.id, safeConv);
-            }
-          }
-          
-          // 验证并合并设置
-          this.settings = { ...DEFAULT_CHAT_SETTINGS };
-          if (parsed.settings) {
-            for (const key of Object.keys(DEFAULT_CHAT_SETTINGS)) {
-              if (typeof parsed.settings[key] !== 'undefined') {
-                this.settings[key as keyof ChatSettings] = parsed.settings[key];
-              }
-            }
-          }
-          
-          this.lastProviderId = parsed.lastProviderId || null;
-          this.lastModelId = parsed.lastModelId || null;
-          
-          this.log.info('聊天配置加载成功', { count: this.conversations.size });
-          
-        } catch (error) {
-          this.log.error('读取聊天配置失败，重置为默认值', error);
-          this.initDefault();
-          this.saveConfig(); // 立即保存默认值以避免下次启动仍失败
-        }
-      } else {
-        this.initDefault();
-        this.saveConfig();
-        this.log.info('初始化默认聊天配置');
+      const parsed = this.parseStoredConfig(result.value)
+      this.conversations.clear()
+      for (const conv of parsed.conversations) this.conversations.set(conv.id, conv)
+      this.settings = parsed.settings
+      this.lastProviderId = parsed.lastProviderId
+      this.lastModelId = parsed.lastModelId
+      this.health = {
+        status: result.kind === 'legacy' ? 'migrated' : 'healthy',
+        filePath: this.configPath,
+        schemaVersion: CHAT_SCHEMA_VERSION,
+        sourceSchemaVersion: result.kind === 'legacy' ? 1 : result.sourceSchemaVersion,
+        preservedPath: migrationSnapshot,
+        detectedAt: Date.now(),
       }
+      if (result.kind === 'legacy') this.saveConfig()
+      this.log.info('聊天配置加载成功', { count: this.conversations.size })
     } catch (error) {
-      this.log.error('聊天配置加载过程中发生错误', error);
+      let preservedPath = result.preservedPath
+      try {
+        preservedPath = preserveJsonFile(this.configPath, 'corrupt')
+      } catch {
+        // Keep the original file if isolation is not possible.
+      }
       this.initDefault();
+      this.health = {
+        status: 'recovered',
+        filePath: this.configPath,
+        schemaVersion: CHAT_SCHEMA_VERSION,
+        preservedPath,
+        error: error instanceof Error ? error.message : String(error),
+        detectedAt: Date.now(),
+      }
+      this.log.error('聊天配置加载失败，已隔离并恢复默认值', this.health);
+      try {
+        this.saveConfig()
+      } catch (saveError) {
+        this.recordWriteError(saveError)
+      }
     }
   }
 
@@ -136,18 +161,88 @@ export class ChatConfig {
   }
 
   private saveConfig(): void {
+    if (this.writeBlocked) {
+      throw new Error('聊天配置由更高版本写入，当前版本不会覆盖该文件')
+    }
     try {
-      const data = JSON.stringify({
+      writeVersionedJson(this.configPath, CHAT_SCHEMA_VERSION, {
         version: getHost().getVersion(),
         conversations: Array.from(this.conversations.values()),
         settings: this.settings,
         lastProviderId: this.lastProviderId,
         lastModelId: this.lastModelId
-      }, null, 2);
-      writeFileSync(this.configPath, data, 'utf-8');
+      });
       this.log.debug('聊天配置已保存');
     } catch (error) {
+      this.recordWriteError(error)
       this.log.error('聊天配置保存失败', error);
+      throw error
+    }
+  }
+
+  private recordWriteError(error: unknown): void {
+    this.health = {
+      status: 'write-error',
+      filePath: this.configPath,
+      schemaVersion: CHAT_SCHEMA_VERSION,
+      error: error instanceof Error ? error.message : String(error),
+      detectedAt: Date.now(),
+    }
+  }
+
+  private parseStoredConfig(data: unknown): {
+    conversations: Conversation[]
+    settings: ChatSettings
+    lastProviderId: string | null
+    lastModelId: string | null
+  } {
+    assertPlainRecord(data, '聊天配置')
+    const rawConversations = data.conversations ?? []
+    if (!Array.isArray(rawConversations)) {
+      throw new Error('聊天配置 conversations 必须是数组')
+    }
+
+    const conversations: Conversation[] = []
+    const ids = new Set<string>()
+    for (const [index, raw] of rawConversations.entries()) {
+      assertPlainRecord(raw, `聊天会话[${index}]`)
+      if (typeof raw.id !== 'string' || !raw.id.trim()) {
+        throw new Error(`聊天会话[${index}] 缺少合法 id`)
+      }
+      if (ids.has(raw.id)) throw new Error(`聊天会话 id 重复: ${raw.id}`)
+      ids.add(raw.id)
+      if (raw.messages !== undefined && !Array.isArray(raw.messages)) {
+        throw new Error(`聊天会话 ${raw.id} 的 messages 必须是数组`)
+      }
+
+      const safe = sanitizeJsonValue(raw, `聊天会话 ${raw.id}`) as Record<string, unknown>
+      conversations.push({
+        ...safe,
+        id: raw.id,
+        title: typeof raw.title === 'string' && raw.title ? raw.title : '新对话',
+        messages: Array.isArray(raw.messages) ? safe.messages as ChatMessage[] : [],
+        providerId: typeof raw.providerId === 'string' ? raw.providerId : undefined,
+        modelId: typeof raw.modelId === 'string' ? raw.modelId : undefined,
+        permissionSetId: typeof raw.permissionSetId === 'string' ? raw.permissionSetId : undefined,
+        createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+        status: raw.status === 'archived' ? 'archived' : 'active',
+        pinned: raw.pinned === true,
+      } as Conversation)
+    }
+
+    const rawSettings = data.settings ?? {}
+    assertPlainRecord(rawSettings, '聊天设置')
+    const settings = mergeWithDefaults(DEFAULT_CHAT_SETTINGS, rawSettings, '聊天设置')
+
+    const nullableId = (value: unknown): string | null =>
+      typeof value === 'string' && value ? value : null
+
+    return {
+      conversations,
+      settings,
+      lastProviderId: nullableId(data.lastProviderId),
+      lastModelId: nullableId(data.lastModelId),
     }
   }
 
@@ -165,6 +260,13 @@ export class ChatConfig {
     return this.conversations.get(id);
   }
 
+  public searchConversations(
+    query: string,
+    options?: ConversationSearchOptions,
+  ): ConversationSearchHit[] {
+    return searchConversations(Array.from(this.conversations.values()), query, options);
+  }
+
   public getMessage(conversationId: string, messageId: string): ChatMessage | undefined {
     const conversation = this.conversations.get(conversationId);
     if (!conversation) return undefined;
@@ -180,7 +282,7 @@ export class ChatConfig {
   }): Conversation {
     const id = `conv_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     const now = Date.now();
-    
+
     const conversation: Conversation = {
       id,
       title: data?.title || `新对话 ${new Date().toLocaleString('zh-CN')}`,
@@ -262,6 +364,23 @@ export class ChatConfig {
     conversation.updatedAt = Date.now();
     this.saveConfig();
     return conversation.messages[msgIndex];
+  }
+
+  public removeMessage(conversationId: string, messageId: string): boolean {
+    const conversation = this.conversations.get(conversationId);
+    if (!conversation) {
+      return false;
+    }
+
+    const msgIndex = conversation.messages.findIndex(m => m.id === messageId);
+    if (msgIndex === -1) {
+      return false;
+    }
+
+    conversation.messages.splice(msgIndex, 1);
+    conversation.updatedAt = Date.now();
+    this.saveConfig();
+    return true;
   }
 
   public createStreamingMessage(conversationId: string, message: ChatMessage): ChatMessage | null {
@@ -361,23 +480,61 @@ export class ChatConfig {
   }
 
   /** 【本地备份】聊天设置快照。故意不含 conversations —— 备份的是配置，不是会话历史。 */
-  public exportSnapshot(): { settings: ChatSettings; lastProviderId: string | null; lastModelId: string | null } {
+  public exportSnapshot(): {
+    schemaVersion: number
+    settings: ChatSettings
+    lastProviderId: string | null
+    lastModelId: string | null
+  } {
     return {
+      schemaVersion: CHAT_SCHEMA_VERSION,
       settings: this.getSettings(),
       lastProviderId: this.lastProviderId,
       lastModelId: this.lastModelId,
     };
   }
 
-  /** 【本地备份】恢复聊天设置，保留当前会话历史不动 */
-  public importSnapshot(data: any): void {
-    if (!data || typeof data !== 'object' || !data.settings || typeof data.settings !== 'object') {
-      throw new Error('备份聊天设置格式错误：settings 必须是对象');
+  /** 纯校验，不修改当前聊天设置或会话。 */
+  public normalizeSnapshot(data: unknown): {
+    settings: ChatSettings
+    lastProviderId: string | null
+    lastModelId: string | null
+  } {
+    assertPlainRecord(data, '备份聊天设置')
+    if (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings)) {
+      throw new Error('备份聊天设置格式错误：settings 必须是对象')
     }
-    this.settings = { ...this.settings, ...data.settings };
-    this.lastProviderId = typeof data.lastProviderId === 'string' ? data.lastProviderId : null;
-    this.lastModelId = typeof data.lastModelId === 'string' ? data.lastModelId : null;
-    this.saveConfig();
+    const rawSettings = data.settings as Record<string, unknown>
+    const nullableId = (value: unknown): string | null =>
+      typeof value === 'string' && value ? value : null
+    return {
+      settings: mergeWithDefaults(DEFAULT_CHAT_SETTINGS, rawSettings, '备份聊天设置'),
+      lastProviderId: nullableId(data.lastProviderId),
+      lastModelId: nullableId(data.lastModelId),
+    }
+  }
+
+  /** 【本地备份】恢复聊天设置，保留当前会话历史不动 */
+  public importSnapshot(data: unknown): void {
+    const normalized = this.normalizeSnapshot(data)
+    const previousSettings = this.settings
+    const previousProvider = this.lastProviderId
+    const previousModel = this.lastModelId
+    try {
+      this.settings = normalized.settings
+      this.lastProviderId = normalized.lastProviderId
+      this.lastModelId = normalized.lastModelId
+      this.saveConfig()
+    } catch (error) {
+      this.settings = previousSettings
+      this.lastProviderId = previousProvider
+      this.lastModelId = previousModel
+      throw error
+    }
+  }
+
+  public getPersistenceHealth(): PersistenceHealth | null {
+    return this.health ? { ...this.health } : null
   }
 
   public updateSettings(updates: Partial<ChatSettings>): ChatSettings {

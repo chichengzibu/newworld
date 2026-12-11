@@ -1,0 +1,86 @@
+{
+  "startedAt": "2026-12-07T20:46:32.644Z",
+  "soakMinutes": 10,
+  "intervalMs": 15000,
+  "platform": "win32",
+  "node": "v22.16.0",
+  "matrixDir": "D:\\pipiclaw\\piclaw\\.tmp-mcp-matrix",
+  "servers": [
+    {
+      "name": "soak-everything",
+      "pkg": "server-everything",
+      "version": "2.4.1",
+      "entry": "D:\\pipiclaw\\piclaw\\.tmp-mcp-matrix\\node_modules\\@modelcontextprotocol\\server-everything\\dist\\index.js"
+    },
+    {
+      "name": "soak-memory",
+      "pkg": "server-memory",
+      "version": "2026.8.31",
+      "entry": "D:\\pipiclaw\\piclaw\\.tmp-mcp-matrix\\node_modules\\@modelcontextprotocol\\server-memory\\dist\\index.js"
+    },
+    {
+      "name": "soak-seq",
+      "pkg": "server-sequential-thinking",
+      "version": "2026.8.31",
+      "entry": "D:\\pipiclaw\\piclaw\\.tmp-mcp-matrix\\node_modules\\@modelcontextprotocol\\server-sequential-thinking\\dist\\index.js"
+    },
+    {
+      "name": "soak-fs",
+      "pkg": "server-filesystem",
+      "version": "2026.8.31",
+      "entry": "D:\\pipiclaw\\piclaw\\.tmp-mcp-matrix\\node_modules\\@modelcontextprotocol\\server-filesystem\\dist\\index.js"
+    }
+  ],
+  "injections": [
+    {
+      "target": "memory",
+      "matchedPids": 2,
+      "atMs": 150135,
+      "recovered": true,
+      "recoveryMs": 3312
+    },
+    {
+      "target": "fs",
+      "matchedPids": 2,
+      "atMs": 303589,
+      "recovered": true,
+      "recoveryMs": 3337
+    },
+    {
+      "target": "everything",
+      "matchedPids": 2,
+      "atMs": 457090,
+      "recovered": true,
+      "recoveryMs": 3352
+    }
+  ],
+  "samples": {
+    "total": 160,
+    "failed": 0,
+    "transientFailures": [],
+    "unexpectedFailures": [],
+    "perServer": {
+      "everything": {
+        "checks": 40,
+        "ok": 40,
+        "maxLatencyMs": 8
+      },
+      "memory": {
+        "checks": 40,
+        "ok": 40,
+        "maxLatencyMs": 6
+      },
+      "seq": {
+        "checks": 40,
+        "ok": 40,
+        "maxLatencyMs": 5
+      },
+      "fs": {
+        "checks": 40,
+        "ok": 40,
+        "maxLatencyMs": 3
+      }
+    }
+  },
+  "passed": true
+}

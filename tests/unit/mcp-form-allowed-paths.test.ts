@@ -24,7 +24,7 @@ vi.mock('@element-plus/icons-vue', () => ({
   MagicStick: { template: '<i />' }, Box: { template: '<i />' }, Connection: { template: '<i />' },
   Document: { template: '<i />' }, Warning: { template: '<i />' }, ChatDotRound: { template: '<i />' },
   Setting: { template: '<i />' }, Goods: { template: '<i />' }, Promotion: { template: '<i />' },
-  Search: { template: '<i />' }, MagicStick: { template: '<i />' },
+  Search: { template: '<i />' },
 }))
 
 import McpServerFormDialog from '../../src/components/settings/McpServerFormDialog.vue'
@@ -92,5 +92,54 @@ describe('M4-P MCP 表单 · 允许路径', () => {
     const emitted = w.emitted('save')
     const payload = emitted![0][0] as any
     expect(payload.allowedPaths).toEqual([])
+    expect(payload.networkAccess).toBe(false)
+  })
+
+  it('编辑既有 server 时回填网络访问开关', async () => {
+    const w = await mountDialog({
+      name: 'networked',
+      command: 'node',
+      enabled: true,
+      networkAccess: true,
+    })
+    expect(w.text()).toContain('网络访问')
+    await w.findAll('button').filter((b: any) => b.text().includes('保存')).at(-1)!.trigger('click')
+    await flushPromises()
+    const payload = w.emitted('save')![0][0] as any
+    expect(payload.networkAccess).toBe(true)
+  })
+
+  it('客户端能力默认关闭，编辑时可回填 Roots、Sampling 和 Elicitation', async () => {
+    const plain = await mountDialog()
+    await plain.find('input[placeholder="请输入名称"]').setValue('plain')
+    await plain.find('input[placeholder^="例如"]').setValue('node')
+    await plain.findAll('button').filter((b: any) => b.text().includes('添加')).at(-1)!.trigger('click')
+    await flushPromises()
+    expect((plain.emitted('save')![0][0] as any).clientCapabilities).toMatchObject({
+      roots: { enabled: false },
+      sampling: { enabled: false },
+      elicitation: { enabled: false },
+    })
+
+    const configured = await mountDialog({
+      name: 'capable',
+      command: 'node',
+      enabled: true,
+      clientCapabilities: {
+        roots: { enabled: true },
+        sampling: { enabled: true, maxTokens: 2048 },
+        elicitation: { enabled: true },
+      },
+    })
+    expect(configured.text()).toContain('暴露 Roots')
+    expect(configured.text()).toContain('允许模型采样')
+    expect(configured.text()).toContain('允许请求用户输入')
+    await configured.findAll('button').filter((b: any) => b.text().includes('保存')).at(-1)!.trigger('click')
+    await flushPromises()
+    expect((configured.emitted('save')![0][0] as any).clientCapabilities).toMatchObject({
+      roots: { enabled: true },
+      sampling: { enabled: true, maxTokens: 2048 },
+      elicitation: { enabled: true },
+    })
   })
 })

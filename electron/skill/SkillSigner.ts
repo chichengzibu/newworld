@@ -1,9 +1,11 @@
 import { LogManager } from '../core/LogManager'
 import { getHost } from '../platform/runtime'
 import { EventBus } from '../runtime/bridge/EventBus'
+import { readVersionedJson, writeVersionedJson } from '../core/persistedJson'
+import { writeFileAtomic } from '../core/atomicWrite'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import {safeStorage} from 'electron'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export interface SkillSignature {
@@ -22,6 +24,14 @@ interface KeyRecord {
 }
 
 const SIGNER_KEY_FILE = 'skill-signer-key.json'
+const SIGNATURES_FILE = 'skill-signatures.json'
+const SIGNATURES_SCHEMA_VERSION = 1
+const MAX_SIGNATURES = 10_000
+
+interface LoadedKey {
+  key: string
+  persistent: boolean
+}
 
 /**
  * 从 userData 加载或生成 HMAC 密钥。
@@ -29,24 +39,15 @@ const SIGNER_KEY_FILE = 'skill-signer-key.json'
  * - safeStorage 不可用时 (Linux 无 keyring): base64 编码明文 + warn
  * - 文件存在但解密失败: 重新生成 (旧签名全部失效,慎用)
  */
-function loadOrCreateKey(log: ReturnType<typeof LogManager.getInstance>): string {
+function loadOrCreateKey(log: ReturnType<typeof LogManager.getInstance>): LoadedKey {
   const keyPath = join(getHost().getPath('userData'), SIGNER_KEY_FILE)
   // 1. 尝试读取已有 key
   try {
     if (existsSync(keyPath)) {
       const raw = readFileSync(keyPath, 'utf-8')
-      let plain: string
-      try {
-        plain = safeStorage.isEncryptionAvailable()
-          ? safeStorage.decryptString(Buffer.from(raw, 'base64'))
-          : raw
-      } catch {
-        // 解密失败: 可能是旧版明文
-        plain = raw
-      }
-      const parsed = JSON.parse(plain) as KeyRecord
-      if (parsed?.key && /^[a-f0-9]{64}$/.test(parsed.key)) {
-        return parsed.key
+      const parsed = parseKeyRecord(raw)
+      if (parsed) {
+        return { key: parsed.key, persistent: true }
       }
     }
   } catch (e) {
@@ -56,18 +57,49 @@ function loadOrCreateKey(log: ReturnType<typeof LogManager.getInstance>): string
   const newKey = randomBytes(32).toString('hex')
   const record: KeyRecord = { key: newKey, generatedAt: Date.now(), algorithm: 'HMAC-SHA256' }
   try {
-    const dir = keyPath.replace(/[\\/][^\\/]+$/, '')
-    if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true })
     const plain = JSON.stringify(record)
-    const buf = safeStorage.isEncryptionAvailable()
+    const encrypted = safeStorage.isEncryptionAvailable()
+    const buf = encrypted
       ? safeStorage.encryptString(plain)
       : Buffer.from(plain, 'utf-8')
-    writeFileSync(keyPath, buf.toString('base64'))
-    log.info('[SkillSigner] 生成新 HMAC key 并持久化', { keyPath, encrypted: safeStorage.isEncryptionAvailable() })
+    if (!encrypted) {
+      log.warn('[SkillSigner] safeStorage 不可用，HMAC key 将以 base64 明文持久化')
+    }
+    writeFileAtomic(keyPath, Buffer.from(buf).toString('base64'))
+    log.info('[SkillSigner] 生成新 HMAC key 并持久化', { keyPath, encrypted })
+    return { key: newKey, persistent: true }
   } catch (e) {
-    log.warn('[SkillSigner] key 持久化失败 (仅本次 session 可用)', e)
+    log.error('[SkillSigner] key 持久化失败，拒绝产生不可跨重启验证的签名', e)
+    return { key: newKey, persistent: false }
   }
-  return newKey
+}
+
+function parseKeyRecord(raw: string): KeyRecord | undefined {
+  const candidates: string[] = []
+  if (safeStorage.isEncryptionAvailable()) {
+    try {
+      candidates.push(safeStorage.decryptString(Buffer.from(raw, 'base64')))
+    } catch {
+      // Old files may be plaintext or base64 plaintext when keyring was absent.
+    }
+  }
+  candidates.push(Buffer.from(raw, 'base64').toString('utf-8'), raw)
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as KeyRecord
+      if (
+        parsed?.key
+        && /^[a-f0-9]{64}$/.test(parsed.key)
+        && parsed.algorithm === 'HMAC-SHA256'
+      ) {
+        return parsed
+      }
+    } catch {
+      // Try the next storage representation.
+    }
+  }
+  return undefined
 }
 
 /**
@@ -89,9 +121,16 @@ export class SkillSigner {
   private bus = EventBus.getInstance()
   private signatures: Map<string, SkillSignature> = new Map()
   private localKey: string
+  private keyPersistent: boolean
+  private storePath: string
+  private writesBlocked = false
 
   private constructor() {
-    this.localKey = loadOrCreateKey(this.log)
+    const loadedKey = loadOrCreateKey(this.log)
+    this.localKey = loadedKey.key
+    this.keyPersistent = loadedKey.persistent
+    this.storePath = join(getHost().getPath('userData'), SIGNATURES_FILE)
+    this.loadSignatures()
   }
 
   public static getInstance(): SkillSigner {
@@ -99,7 +138,17 @@ export class SkillSigner {
     return SkillSigner.instance
   }
 
+  public static resetInstance(): void {
+    SkillSigner.instance = new SkillSigner()
+  }
+
   sign(skillName: string, content: string): SkillSignature {
+    if (!this.keyPersistent) {
+      throw new Error('技能签名密钥未能持久化，拒绝生成重启后无法验证的签名')
+    }
+    if (this.writesBlocked) {
+      throw new Error('技能签名文件来自更高版本，当前版本拒绝覆盖')
+    }
     const hash = createHash('sha256').update(content).digest('hex')
     const signature = createHmac('sha256', this.localKey).update(content).digest('hex')
     const sig: SkillSignature = {
@@ -109,7 +158,15 @@ export class SkillSigner {
       signedAt: Date.now(),
       signer: 'local-hmac',
     }
+    const previous = this.signatures.get(skillName)
     this.signatures.set(skillName, sig)
+    try {
+      this.persistSignatures()
+    } catch (e) {
+      if (previous) this.signatures.set(skillName, previous)
+      else this.signatures.delete(skillName)
+      throw new Error(`技能签名无法持久化: ${String(e)}`)
+    }
     void this.bus.publish('skill:signed', { skillName, hash: hash.slice(0, 16) })
     return sig
   }
@@ -130,6 +187,59 @@ export class SkillSigner {
   list(): SkillSignature[] {
     return [...this.signatures.values()]
   }
+
+  private loadSignatures(): void {
+    const read = readVersionedJson(this.storePath, SIGNATURES_SCHEMA_VERSION)
+    if (read.kind === 'future-schema') {
+      this.writesBlocked = true
+      this.log.error('[SkillSigner] 签名文件来自更高 schema，禁止覆盖', {
+        path: this.storePath,
+        sourceSchemaVersion: read.sourceSchemaVersion,
+        preservedPath: read.preservedPath,
+      })
+      return
+    }
+    if (read.kind === 'corrupt') {
+      this.log.warn('[SkillSigner] 签名文件损坏，已保留诊断副本并按空记录启动', {
+        path: this.storePath,
+        preservedPath: read.preservedPath,
+        error: read.error,
+      })
+      return
+    }
+
+    const records = read.value?.signatures
+    if (!Array.isArray(records)) return
+    for (const record of records.slice(0, MAX_SIGNATURES)) {
+      if (!isSkillSignature(record)) continue
+      this.signatures.set(record.skillName, record)
+    }
+  }
+
+  private persistSignatures(): void {
+    if (this.writesBlocked) {
+      throw new Error('signatures file is protected by a newer schema')
+    }
+    writeVersionedJson(this.storePath, SIGNATURES_SCHEMA_VERSION, {
+      signatures: this.list(),
+    })
+  }
+}
+
+function isSkillSignature(value: unknown): value is SkillSignature {
+  if (!value || typeof value !== 'object') return false
+  const record = value as Partial<SkillSignature>
+  return typeof record.skillName === 'string'
+    && record.skillName.trim().length > 0
+    && typeof record.hash === 'string'
+    && /^[a-f0-9]{64}$/.test(record.hash)
+    && typeof record.signature === 'string'
+    && /^[a-f0-9]{64}$/.test(record.signature)
+    && typeof record.signedAt === 'number'
+    && Number.isFinite(record.signedAt)
+    && record.signedAt > 0
+    && typeof record.signer === 'string'
+    && record.signer.length > 0
 }
 
 function signatureEquals(a: string, b: string): boolean {

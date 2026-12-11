@@ -28,6 +28,8 @@ describe('工具 RBAC 映射', () => {
     expect(capabilityForTool('Bash')).toEqual({ category: 'shell', action: 'execute' })
     expect(capabilityForTool('Edit')).toEqual({ category: 'filesystem', action: 'write' })
     expect(capabilityForTool('Write')).toEqual({ category: 'filesystem', action: 'write' })
+    expect(capabilityForTool('computer_use')).toEqual({ category: 'system', action: 'execute' })
+    expect(capabilityForTool('create_artifact_batch')).toEqual({ category: 'filesystem', action: 'write' })
     // web_search 的授权是 ChatInput 的联网开关本身，不走 RBAC（避免开了开关仍被 network=none 拒绝）
     expect(capabilityForTool('web_search')).toBeNull()
   })

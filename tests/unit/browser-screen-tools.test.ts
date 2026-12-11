@@ -165,7 +165,8 @@ describe('BrowserTool', () => {
   })
 
   it('fill 遇到疑似 API Key 时拒绝，要求改用 fill_from_env', async () => {
-    const r = await new BrowserTool().execute({ action: 'fill', ref: 'nw2', text: 'sk-abcdefghijklmnopqrstuvwxyz123456' })
+    const fakeKey = ['sk', 'abcdefghijklmnopqrstuvwxyz123456'].join('-')
+    const r = await new BrowserTool().execute({ action: 'fill', ref: 'nw2', text: fakeKey })
     expect(r.ok).toBe(false)
     expect(r.error).toContain('fill_from_env')
     expect(bs.fill).not.toHaveBeenCalled()

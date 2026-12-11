@@ -6,6 +6,22 @@ import { Invocation, SkillInput, SkillOutput, InvocationOptions } from './Invoca
 
 export type SkillHandler = (input: SkillInput, ctx: SkillContext) => Promise<unknown>
 
+function getResolvedFailure(result: unknown): string | null {
+  if (!result || typeof result !== 'object') return null
+
+  const record = result as Record<string, unknown>
+  const reason = typeof record.error === 'string' && record.error.trim()
+    ? record.error.trim()
+    : undefined
+  if (record.ok === false) {
+    return reason ?? 'skill returned ok:false'
+  }
+  if (record.stub === true) {
+    return reason ?? 'skill returned stub:true'
+  }
+  return null
+}
+
 export interface SkillDefinition {
   name: string
   description: string
@@ -71,6 +87,16 @@ export class SkillRuntime {
     return this.skills.has(name)
   }
 
+  private settleResolvedInvocation(inv: Invocation, result: unknown): string | null {
+    const failure = getResolvedFailure(result)
+    if (failure) {
+      inv.markFailed(failure)
+      return failure
+    }
+    inv.markSuccess(result)
+    return null
+  }
+
   async invoke(skillName: string, input: SkillInput, ctxData: Partial<SkillContextData> = {}, options: InvocationOptions = {}): Promise<SkillOutput> {
     const def = this.skills.get(skillName)
     if (!def) {
@@ -93,7 +119,12 @@ export class SkillRuntime {
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error('skill timeout')), timeoutMs)),
           ])
         : await def.handler(input, ctx)
-      inv.markSuccess(result)
+      const resolvedFailure = this.settleResolvedInvocation(inv, result)
+      if (resolvedFailure) {
+        this.log.error(`SkillRuntime: skill ${skillName} 返回失败`, resolvedFailure)
+        await this.bus.publish('skill:invocation:failed', { id: inv.id, error: resolvedFailure }, 'SkillRuntime')
+        return inv.result!
+      }
       await this.bus.publish('skill:invocation:success', { id: inv.id, data: result }, 'SkillRuntime')
       return inv.result!
     } catch (e) {
@@ -111,6 +142,9 @@ export class SkillRuntime {
     if (!def) {
       throw new Error(`Skill ${skillName} 未注册`)
     }
+    if (def.requiresPermission && !ctxData.permissionToken) {
+      throw new Error(`Skill ${skillName} 需要 permissionToken`)
+    }
     const ctx = new SkillContext(ctxData)
     const mergedOptions: InvocationOptions = { ...def.defaultOptions, ...options }
     const inv = new Invocation(skillName, input, ctx, mergedOptions)
@@ -119,7 +153,10 @@ export class SkillRuntime {
       inv.markRunning()
       try {
         const result = await def.handler(input, ctx)
-        inv.markSuccess(result)
+        const failure = this.settleResolvedInvocation(inv, result)
+        if (failure) {
+          this.log.error(`SkillRuntime: skill ${skillName} 返回失败`, failure)
+        }
       } catch (e) {
         inv.markFailed(String(e))
       }

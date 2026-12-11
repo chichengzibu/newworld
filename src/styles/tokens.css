@@ -102,6 +102,17 @@
   --duration-slow: 360ms;
   --duration-slower: 500ms;
 
+  /* 动效令牌(v4.10 UI 重构): 每个动画都要有存在意义 ——
+     micro = hover/按压反馈; enter = 视图/列表入场; exit = 离场; panel = 对话框弹簧。
+     统一受 global.scss 的 prefers-reduced-motion 守卫关闭。 */
+  --motion-micro: 110ms;
+  --motion-enter: 220ms;
+  --motion-exit: 140ms;
+  --motion-panel: 280ms;
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring-soft: cubic-bezier(0.32, 1.36, 0.6, 1);
+
   /* ========== 圆角 (Apple: 一致的小圆角) ========== */
   --radius-xs: 4px;
   --radius-sm: 6px;

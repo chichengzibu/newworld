@@ -75,7 +75,7 @@ export const usePermissionsStore = defineStore('permissions', () => {
   const activeSetId = ref<string | null>(null);
   const loading = ref(false);
 
-  const activeSet = computed(() => 
+  const activeSet = computed(() =>
     permissionSets.value.find(s => s.id === activeSetId.value)
   );
 

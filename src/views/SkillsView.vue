@@ -18,13 +18,19 @@
           <el-icon><Download /></el-icon>
           导出技能
         </el-button>
+        <!-- inc-178:重新扫描 —— skills:list 只回内存缓存不重扫磁盘,
+             应用外往技能目录增删文件后此前只能重启;reload 真实重扫,无需重启。 -->
+        <el-button :loading="rescanning" title="重新扫描技能目录(应用外增删技能文件后无需重启)" @click="handleRescan">
+          <el-icon><Refresh /></el-icon>
+          重新扫描
+        </el-button>
         <!-- 【M4-X】原「浏览 ClawHub 市场」按钮已删:
              ① 它指向的本地模拟市场没了(那套是死的);
              ② 「开源技能库」卡片**就在本页**,按钮是多余的一跳;
              ③ 自建仓库(私有技能仓库)是另一件事 —— 低频,放到侧栏/命令面板即可。 -->
       </div>
     </div>
-    
+
     <!-- 技能过多提示 -->
     <el-alert
       v-if="skills.length > 20"
@@ -33,7 +39,7 @@
       :closable="true"
       style="margin-bottom: var(--space-md);"
     />
-    
+
     <!-- 技能提案横幅 -->
     <div v-if="pendingProposal" class="proposal-banner" data-testid="proposal-banner">
       <div class="banner-content">
@@ -54,7 +60,7 @@
         <div class="banner-expiry" data-testid="proposal-expiry">已挂起 {{ proposalAgeText }} (30 分钟未操作自动忽略)</div>
       </div>
     </div>
-    
+
     <!-- 重启提示 -->
     <el-alert
       v-if="showNeedsRestartNotice"
@@ -64,7 +70,7 @@
       @close="showNeedsRestartNotice = false"
       style="margin-bottom: var(--space-lg);"
     />
-    
+
     <div class="skills-content">
       <div v-if="skills.length > 0" class="skills-grid">
         <SkillCard
@@ -72,9 +78,12 @@
           :key="skill.id"
           :skill="skill"
           @toggle="handleToggleSkill"
+          @manage="openSkillEvolution"
+          @approve-security="handleApproveSecurity"
+          @delete="handleDeleteSkill"
         />
       </div>
-      
+
       <div v-else class="empty-state">
         <el-icon class="empty-icon" :size="40" color="var(--fg-tertiary)"><Box /></el-icon>
         <h3 class="empty-title">暂无技能</h3>
@@ -86,7 +95,7 @@
         </el-button>
       </div>
     </div>
-    
+
     <div v-if="skills.length > 0" class="page-footer">
       <div class="stats-bar">
         <span class="stat-item">
@@ -144,9 +153,19 @@
           {{ '该目录下没有找到技能（每个技能需是一个含 SKILL.md 的子目录）' }}
         </div>
         <div v-else class="dir-preview-list">
-          <el-tag v-for="s in dirPreview.skills" :key="s.id" size="small" style="margin: 2px;">
-            {{ s.name || s.id }}
-          </el-tag>
+          <!-- inc-81: 结构有问题的技能标签标黄,title 列出全部问题说明;健康技能保持原样。
+               title 由原生 span 承载 —— 该版本 el-tag 不透传 attr(与 SkillCard 徽标同一修正)。
+               inc-82: 安全扫描发现(security)并入标黄口径。 -->
+          <span
+            v-for="s in dirPreview.skills"
+            :key="s.id"
+            :title="previewIssueText(s) || undefined"
+            style="margin: 2px; display: inline-block;"
+          >
+            <el-tag size="small" :type="previewIssueText(s) ? 'warning' : undefined">
+              {{ s.name || s.id }}
+            </el-tag>
+          </span>
         </div>
         <div class="dir-preview-actions">
           <el-button size="small" type="primary" @click="confirmAddSkillDirectory">
@@ -352,7 +371,7 @@
         </p>
       </el-collapse-item>
     </el-collapse>
-    
+
     <!--
       【M4-D】边际效用 —— 「这个技能到底有没有用」
       效果统计面板给的是【绝对成功率】,而绝对成功率说明不了效用:
@@ -553,7 +572,7 @@
       v-model="showImportDialog"
       @success="handleImportSuccess"
     />
-    
+
     <!-- 技能提案详情对话框 -->
     <el-dialog
       v-model="showProposalDetail"
@@ -565,17 +584,17 @@
           <div class="detail-label">技能名称</div>
           <div class="detail-value">{{ pendingProposal.name }}</div>
         </div>
-        
+
         <div class="detail-section">
           <div class="detail-label">描述</div>
           <div class="detail-value">{{ pendingProposal.description }}</div>
         </div>
-        
+
         <div class="detail-section">
           <div class="detail-label">触发条件（语义）</div>
           <div class="detail-value">{{ pendingProposal.triggerCondition || '-' }}</div>
         </div>
-        
+
         <div class="detail-section">
           <div class="detail-label">关键词</div>
           <div class="detail-value">
@@ -589,7 +608,7 @@
             </el-tag>
           </div>
         </div>
-        
+
         <div class="detail-section">
           <div class="detail-label">操作步骤</div>
           <div class="detail-value">
@@ -643,13 +662,13 @@
           </div>
         </div>
       </div>
-      
+
       <template #footer>
         <el-button @click="showProposalDetail = false">关闭</el-button>
         <el-button type="primary" @click="handleAcceptProposal">保存技能</el-button>
       </template>
     </el-dialog>
-    
+
     <!-- 技能合并候选对话框 -->
     <el-dialog
       v-model="showMergeDialog"
@@ -685,26 +704,33 @@
         <el-icon class="no-candidates-icon" :size="36" color="var(--el-color-success)"><SuccessFilled /></el-icon>
         <p>没有发现可合并的技能，所有技能都是唯一的！</p>
       </div>
-      
+
       <template #footer>
         <el-button @click="showMergeDialog = false">关闭</el-button>
       </template>
     </el-dialog>
+
+    <SkillEvolutionDialog
+      v-model="showSkillEvolution"
+      :skill="evolutionSkill"
+      @changed="loadSkills"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { Upload, Download, MagicStick, Box, SuccessFilled, Plus, Refresh, Search } from '@element-plus/icons-vue';
-import { useRouter } from 'vue-router';
 import { ElMessage } from "element-plus/es/components/message/index"
 // #007 H1: 提案超时阈值 (30 分钟, 订单既定)
 const PROPOSAL_TIMEOUT_MS = 30 * 60 * 1000
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
-const router = useRouter();
 
 import SkillCard from '@/components/skills/SkillCard.vue';
 import SkillImportDialog from '@/components/skills/SkillImportDialog.vue';
+import SkillEvolutionDialog from '@/components/skills/SkillEvolutionDialog.vue';
+import { useSkillHub } from '@/composables/useSkillHub';
+import { describeSkillQualityIssues, describeSecurityIssues } from '@/utils/skillQuality';
 
 interface Skill {
   id: string;
@@ -715,6 +741,8 @@ interface Skill {
   usageCount: number;
   /** 【M4-D】null = 暂无使用记录(此前恒为 100,是编造的) */
   successRate: number | null;
+  /** 【inc-83】高风险允许状态;false/缺失 = 默认门控(不进 L1 清单、load_skill 拒绝) */
+  securityApproved?: boolean;
 }
 
 interface SkillProposal {
@@ -747,6 +775,8 @@ const showMergeDialog = ref(false);
 const mergeCandidates = ref<any[]>([]);
 const loadingDeduplicate = ref(false);
 const mergingIndex = ref<number | null>(null);
+const showSkillEvolution = ref(false);
+const evolutionSkill = ref<Skill | null>(null);
 
 const enabledCount = computed(() => {
   return skills.value.filter(s => s.enabled).length;
@@ -799,6 +829,9 @@ const loadEffectiveness = async () => {
 
 const storageInfo = ref<any>(null);
 const dirPreview = ref<any>(null);
+/** 【inc-81/82】预览问题文本 —— 结构健康检查 + 安全扫描发现,与技能卡/导入对话框共享同一格式化口径 */
+const previewIssueText = (s: any): string =>
+  [describeSkillQualityIssues(s?.quality), describeSecurityIssues(s?.security)].filter(Boolean).join('；');
 
 const loadStorageInfo = async (): Promise<void> => {
   try {
@@ -977,206 +1010,15 @@ const runTrial = async (): Promise<void> => {
   }
 };
 
-// ══════════ 【M4-X】开源技能库 ══════════
-// 技能包从公开 GitHub 仓库下载(含 scripts/ 可执行脚本)——用户 2026-11-19 明确授权。
-// 执行仍走既有的 Bash 白名单 + 用户确认门,这里只是把包放进技能目录。
-const hubQuery = ref('');
-const hubItems = ref<any[]>([]);
-const hubIndex = ref<any>(null);
-const hubRefreshing = ref(false);
-const hubInstalling = ref('');
-const hubSearched = ref(false);
-const hubInstallError = ref('');
-let hubSearchTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** 【P1 生态入口】即时搜索(300ms 防抖) —— 此前只有回车/清除才触发, 用户不知道要按回车 */
-const onHubQueryInput = (): void => {
-  if (hubSearchTimer) clearTimeout(hubSearchTimer);
-  hubSearchTimer = setTimeout(() => { void searchHub(); }, 300);
-};
-
-/** 评分只在索引真实提供时返回数字; 两个内置源都没有评分 → null → UI 显示"暂无评分" */
-const hubRating = (item: any): number | null => {
-  const v = item?.rating ?? item?.stars;
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
-};
-
-/** 已安装判定: 已装技能的 id 可能是 slug 或 name(见 SkillHub.installedSkillKeys) */
-const isHubInstalled = (item: any): boolean => {
-  if (!item?.id) return false;
-  const slug = String(item.slug ?? '').toLowerCase();
-  const name = String(item.name ?? '').toLowerCase();
-  return skills.value.some(s => {
-    const id = String(s.id ?? '').toLowerCase();
-    const n = String(s.name ?? '').toLowerCase();
-    return id === slug || id === name || id === String(item.id).toLowerCase() || n === name;
-  });
-};
-
-/** 搜索开源技能库（索引是本地缓存的 → 断网也能搜） */
-const searchHub = async (): Promise<void> => {
-  hubSearched.value = true;
-  const q = hubQuery.value.trim();
-  hubInstallError.value = '';
-  try {
-    // 搜索要能看到"已安装"态(推荐则保持只推未装的) —— 让用户搜到时知道不用重复下
-    const res = await (window as any).electronAPI?.skills?.hubSearch?.({ q, limit: q ? 30 : 0, excludeInstalled: false });
-    if (res?.success) hubItems.value = res.data ?? [];
-  } catch (e) {
-    console.error('searchHub failed', e);
-  }
-};
-
-/** 无关键词时显示推荐（已装的不会重复推荐） */
-const loadHubRecommend = async (): Promise<void> => {
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubRecommend?.({ limit: 12 });
-    if (res?.success) {
-      hubItems.value = res.data?.items ?? [];
-      hubIndex.value = res.data?.index ?? null;
-      hubSearched.value = false;
-    }
-  } catch (e) {
-    console.error('loadHubRecommend failed', e);
-  }
-};
-
-/** 联网刷新索引 */
-const refreshHubIndex = async (): Promise<void> => {
-  hubRefreshing.value = true;
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubRefresh?.();
-    if (res?.success) {
-      hubIndex.value = res.data;
-      ElMessage.success(`索引已更新：${res.data?.count ?? 0} 条`);
-      await loadHubRecommend();
-    } else {
-      ElMessage.error(res?.error || '索引刷新失败（离线时不影响手动添加）');
-    }
-  } catch (e) {
-    console.error('refreshHubIndex failed', e);
-    ElMessage.error('索引刷新失败（离线时不影响手动添加）');
-  } finally {
-    hubRefreshing.value = false;
-  }
-};
-
-/** 下载并安装一个技能 */
-const installHubSkill = async (id: string): Promise<void> => {
-  // 【M4-AC】装之前先看一眼包里会进来什么。
-  // 用户授权了「装完整包（含 scripts）」，但授权不等于闭眼装 ——
-  // 列出可执行脚本几乎零成本，却能让人对"agent 接下来可能跑什么"有数。
-  let preview: any = null;
-  try {
-    preview = await (window as any).electronAPI?.skills?.hubPreview?.(id);
-  } catch {
-    preview = null;
-  }
-  try {
-    if (!preview?.success) {
-      await ElMessageBox.confirm(
-        '无法列出包内文件（可能是网络问题）。仍要安装吗？',
-        '安装前预览失败',
-        { type: 'warning', confirmButtonText: '仍然安装', cancelButtonText: '取消' },
-      );
-    } else {
-      const execs: string[] = preview.data?.executables ?? [];
-      if (execs.length > 0) {
-        const listText = execs.slice(0, 10).map(f => `· ${f}`).join('、')
-        const tail = execs.length > 10 ? `，等共 ${execs.length} 个` : ''
-        await ElMessageBox.confirm(
-          `这个技能包含 ${execs.length} 个可执行脚本：${listText}${tail}。` +
-            '它们只会在 agent 通过 Bash 调用时运行，且仍需通过白名单与确认。仍要安装吗？',
-          '安装前确认',
-          { type: 'warning', confirmButtonText: '仍然安装', cancelButtonText: '取消' },
-        );
-      }
-    }
-  } catch {
-    return; // 用户取消
-  }
-
-  hubInstalling.value = id;
-  hubInstallError.value = '';
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubInstall?.(id);
-    if (res?.success) {
-      ElMessage.success('已安装');
-      if (Array.isArray(res.data?.skills)) skills.value = res.data.skills;
-      else await loadSkills();
-      await loadHubRecommend();
-    } else {
-      hubInstallError.value = id;
-      ElMessage.error(res?.error || '安装失败');
-    }
-  } catch (e) {
-    console.error('installHubSkill failed', e);
-    hubInstallError.value = id;
-    ElMessage.error('安装失败');
-  } finally {
-    hubInstalling.value = '';
-  }
-};
-
-// ══════════ 【M4-AD】技能库来源管理 ══════════
-const sourcesDialog = ref(false);
-const sourceSaving = ref(false);
-const hubSources = ref<{ builtin: any[]; custom: any[] }>({ builtin: [], custom: [] });
-const sourceForm = reactive({ name: '', repo: '', branch: 'main', indexUrl: '', kind: 'shelf-index' });
-
-const allSources = computed(() =>
-  [...hubSources.value.builtin.map(x => ({ ...x, builtin: true })), ...hubSources.value.custom.map(x => ({ ...x, builtin: false }))],
-);
-
-const loadHubSources = async (): Promise<void> => {
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubSourcesList?.();
-    if (res?.success) hubSources.value = res.data ?? { builtin: [], custom: [] };
-  } catch (e) {
-    console.error('loadHubSources failed', e);
-  }
-};
-
-const openSourcesDialog = async (): Promise<void> => {
-  sourcesDialog.value = true;
-  await loadHubSources();
-};
-
-const addHubSource = async (): Promise<void> => {
-  sourceSaving.value = true;
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubSourcesAdd?.({ ...sourceForm });
-    if (res?.success) {
-      hubSources.value = res.data ?? hubSources.value;
-      ElMessage.success('已添加，点「刷新索引」后生效');
-      sourceForm.name = '';
-      sourceForm.repo = '';
-      sourceForm.indexUrl = '';
-    } else {
-      ElMessage.error(res?.error || '添加失败');
-    }
-  } catch (e) {
-    console.error('addHubSource failed', e);
-    ElMessage.error('添加失败');
-  } finally {
-    sourceSaving.value = false;
-  }
-};
-
-const removeHubSource = async (id: string): Promise<void> => {
-  try {
-    const res = await (window as any).electronAPI?.skills?.hubSourcesRemove?.(id);
-    if (res?.success) {
-      hubSources.value = res.data ?? hubSources.value;
-      ElMessage.success('已删除，点「刷新索引」后生效');
-    } else {
-      ElMessage.error(res?.error || '删除失败');
-    }
-  } catch (e) {
-    console.error('removeHubSource failed', e);
-    ElMessage.error('删除失败');
-  }
-};
+// 技能库簇(useSkillHub):M4-X 开源技能库(搜索/推荐/刷新/安装前确认门/安装)+ M4-AD 来源管理
+// —— M4-X/M4-AC 授权与确认门知识注释随代码迁入 composable;electronAPI 调用契约与模板
+// 绑定名不变;skills 与 SkillsView 同一响应式源,reloadSkills 委托 loadSkills。
+const {
+  hubQuery, hubItems, hubIndex, hubRefreshing, hubInstalling, hubSearched, hubInstallError,
+  onHubQueryInput, hubRating, isHubInstalled, searchHub, loadHubRecommend, refreshHubIndex, installHubSkill,
+  sourcesDialog, sourceSaving, sourceForm, allSources,
+  openSourcesDialog, addHubSource, removeHubSource,
+} = useSkillHub({ skills, reloadSkills: loadSkills });
 
 const loadUtility = async () => {
   try {
@@ -1225,6 +1067,78 @@ const handleToggleSkill = async (skillId: string, enabled: boolean) => {
   }
 };
 
+// 【inc-83】高风险技能允许/撤销 —— 用户显式动作;失败如实提示,不改本地状态
+const handleApproveSecurity = async (skillId: string, approved: boolean) => {
+  const skill = skills.value.find(s => s.id === skillId);
+  if (!skill) return;
+  try {
+    const r = await (window as any).electronAPI?.skills?.setSecurityApproval(skillId, approved);
+    if (r && r.success === false) {
+      ElMessage.error(r.error || '安全授权失败');
+      return;
+    }
+    skill.securityApproved = approved;
+    ElMessage.success(approved ? '已允许该高风险技能使用' : '已撤销允许，该技能恢复默认门控');
+  } catch (error) {
+    console.error('安全授权失败', error);
+  }
+};
+
+// inc-178 重新扫描技能目录(skills:reload 转活)
+// reload 真实重扫磁盘(loadAllSkills);响应数据为未富化的原始 SkillState,
+// 界面列表一律经 loadSkills() 走 list() 取富化视图(usageCount/successRate 为真实账本数据),不直接用响应。
+const rescanning = ref(false)
+const handleRescan = async (): Promise<void> => {
+  if (rescanning.value) return
+  rescanning.value = true
+  try {
+    const result = await (window as any).electronAPI?.skills?.reload?.()
+    if (result?.success) {
+      await loadSkills()
+      ElMessage.success(`已重新扫描,当前 ${skills.value.length} 个技能`)
+    } else {
+      ElMessage.error(result?.error || '重新扫描失败')
+    }
+  } catch (error) {
+    ElMessage.error('重新扫描失败:' + String(error))
+  } finally {
+    rescanning.value = false
+  }
+}
+
+// inc-178 删除技能(skills:remove 转活)
+// removeSkill 真实删除磁盘目录(后端 allowedRoots + 越界拒绝兜底);确认门先行,
+// 明示技能名、来源目录与不可恢复;仅停用请改用开关。
+const handleDeleteSkill = async (skill: any): Promise<void> => {
+  const name = skill?.name || skill?.id || '该技能'
+  const source = skill?.sourceDir || ''
+  try {
+    await ElMessageBox.confirm(
+      `将从磁盘删除技能「${name}」的文件夹${source ? `(${source})` : ''},操作不可恢复。如只是停用,请改用开关。`,
+      '确认删除技能',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  try {
+    const result = await (window as any).electronAPI?.skills?.remove?.(skill?.id)
+    if (result?.success) {
+      ElMessage.success(`技能「${name}」已删除`)
+      await loadSkills()
+    } else {
+      ElMessage.error(result?.error || '删除失败')
+    }
+  } catch (error) {
+    ElMessage.error('删除失败:' + String(error))
+  }
+}
+
+const openSkillEvolution = (skillId: string) => {
+  evolutionSkill.value = skills.value.find((skill) => skill.id === skillId) ?? null;
+  showSkillEvolution.value = Boolean(evolutionSkill.value);
+};
+
 const handleImportSuccess = (data?: any[]) => {
   if (data) {
     skills.value = data;
@@ -1248,7 +1162,7 @@ const handleNewProposal = (proposal: SkillProposal) => {
 
 const handleAcceptProposal = async () => {
   if (!pendingProposal.value) return;
-  
+
   try {
     const result = await (window as any).electronAPI?.learning?.saveSkillProposal(pendingProposal.value);
     if (result?.success) {
@@ -1323,14 +1237,14 @@ const handleMerge = async (candidate: any) => {
         type: 'warning'
       }
     );
-    
+
     mergingIndex.value = mergeCandidates.value.indexOf(candidate);
-    
+
     const result = await (window as any).electronAPI?.skills?.performMerge(
       candidate.skillId1,
       candidate.skillId2
     );
-    
+
     if (result?.success) {
       ElMessage.success('技能合并成功！');
       mergeCandidates.value = mergeCandidates.value.filter(c => c !== candidate);
@@ -1391,453 +1305,4 @@ onUnmounted(() => {
 });
 </script>
 
-<style lang="scss" scoped>
-.skills-page {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  box-sizing: border-box;
-  overflow: hidden;
-  background: var(--bg-secondary);
-  color: var(--fg-primary);
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-shrink: 0;
-  /* 【M4-M】窄窗口下按钮换行到标题下面,而不是被裁掉看不见 */
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.header-actions {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.header-left {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.page-title {
-  font-size: var(--font-size-display);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary) !important;
-  margin: 0;
-}
-
-.page-desc {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-  margin: 0;
-}
-
-.proposal-banner {
-  background: linear-gradient(135deg, var(--el-color-primary-light-9) 0%, var(--el-color-primary-light-8) 100%);
-  border: 1px solid var(--el-color-primary-light-5);
-  border-radius: var(--radius-lg);
-  padding: var(--space-md) var(--space-lg);
-  flex-shrink: 0;
-}
-
-.banner-content {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-md);
-}
-
-.banner-icon {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--accent-soft);
-}
-
-.banner-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.banner-title {
-  font-size: var(--font-size-title-2);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-  margin-bottom: var(--space-xs);
-}
-
-.banner-desc {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-sm);
-}
-
-.banner-condition {
-  font-size: var(--font-size-callout);
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-  padding: var(--space-xs) var(--space-sm);
-  border-radius: var(--radius-sm);
-  display: inline-block;
-}
-
-.banner-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  align-items: flex-end;
-}
-
-.skills-content {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-  /* 【M4-M】min-width 默认 auto → 被内容的 min-content 宽度顶住 →
-     页面比窗口宽 → 页头按钮被裁到视口外(实测 725px 窗口下按钮在 x=851+)。
-     min-width:0 让它能缩到容器宽,宽表格自己在内部横滚。 */
-  min-width: 0;
-}
-
-.skills-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
-  gap: var(--space-lg);
-}
-
-.empty-state {
-  text-align: center;
-  padding: var(--space-3xl) var(--space-lg);
-}
-
-.empty-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 80px;
-  height: 80px;
-  border-radius: 20px;
-  background: var(--bg-elevated);
-  margin-bottom: var(--space-md);
-}
-
-.empty-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-  margin: 0 0 var(--space-sm) 0;
-}
-
-.empty-desc {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-  margin: 0 0 var(--space-lg) 0;
-}
-
-.page-footer {
-  flex-shrink: 0;
-  padding-top: var(--space-md);
-  border-top: 1px solid var(--border-color);
-}
-
-.stats-bar {
-  display: flex;
-  gap: var(--space-lg);
-}
-
-.stat-item {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-}
-
-.stat-item strong {
-  color: var(--text-primary);
-  font-weight: var(--font-weight-semibold);
-}
-
-/* 【M4-B】效果判定面板 */
-.effectiveness-panel {
-  flex-shrink: 0;
-  margin-top: var(--space-md);
-}
-
-.effectiveness-title {
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.effectiveness-note {
-  margin: var(--space-sm) 0 0;
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-  line-height: 1.6;
-}
-
-.note-strong {
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.proposal-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-lg);
-}
-
-.detail-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-
-/* 【M3-D】技能目录 */
-.skills-dir-card {
-  margin-top: var(--space-md);
-}
-
-/* 【M4-X】开源技能库卡片 */
-.skills-hub-card {
-  margin-bottom: var(--space-md);
-}
-.hub-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-.hub-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-md);
-  padding: var(--space-sm);
-  border: 1px solid var(--border-color, #ebeef5);
-  border-radius: 4px;
-}
-.hub-item-main {
-  min-width: 0;
-}
-.hub-item-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 2px;
-}
-.hub-item-name {
-  font-weight: 600;
-}
-.hub-item-desc {
-  font-size: 12px;
-  color: var(--fg-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-.hub-item-meta {
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--fg-quaternary, var(--fg-tertiary));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-
-  .hub-rating {
-    color: var(--warning-color, #e6a23c);
-  }
-}
-.hub-item-error {
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--danger-color, #f56c6c);
-}
-
-.skills-trial-card {
-  margin-top: var(--space-md);
-}
-
-.trial-result {
-  margin-top: var(--space-sm);
-}
-
-.dir-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--space-sm);
-}
-
-.dir-primary,
-.dir-extra {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: 4px 0;
-}
-
-.dir-label {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-  min-width: 48px;
-}
-
-.dir-path {
-  font-size: var(--font-size-caption);
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  padding: 2px 6px;
-  border-radius: 4px;
-  word-break: break-all;
-}
-
-.dir-empty {
-  margin: var(--space-xs) 0 0;
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-}
-
-.dir-preview {
-  margin-top: var(--space-sm);
-  padding: var(--space-sm);
-  border: 1px dashed var(--border-color);
-  border-radius: 8px;
-}
-
-.dir-preview-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-xs);
-}
-
-.dir-preview-empty {
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-}
-
-.dir-preview-list {
-  margin-bottom: var(--space-xs);
-}
-
-.dir-preview-actions {
-  display: flex;
-  gap: var(--space-sm);
-}
-
-/* 【M4-C】证据链 */
-.evidence-row {
-  display: flex;
-  gap: var(--space-sm);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-xs);
-}
-
-.evidence-sub {
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-xs);
-}
-
-.evidence-note {
-  font-size: var(--font-size-caption);
-  color: var(--text-tertiary, var(--text-secondary));
-  line-height: 1.6;
-  margin-top: var(--space-xs);
-}
-
-.detail-empty {
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-}
-
-.detail-label {
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.detail-value {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-  line-height: var(--line-height-relaxed);
-}
-
-.step-item {
-  padding: var(--space-sm) var(--space-sm);
-  background: var(--el-fill-color-light);
-  border-radius: var(--radius-sm);
-  margin-bottom: var(--space-sm);
-}
-
-.merge-candidates {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-}
-
-.candidate-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-md);
-  background: var(--el-fill-color-lighter);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--el-border-color);
-}
-
-.candidate-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-lg);
-  flex: 1;
-}
-
-.candidate-skill {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.skill-label {
-  font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
-}
-
-.skill-name {
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.candidate-divider {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.no-candidates {
-  text-align: center;
-  padding: var(--space-2xl) var(--space-lg);
-}
-
-.no-candidates-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 72px;
-  height: 72px;
-  border-radius: 18px;
-  background: rgba(16, 185, 129, 0.10);
-  margin-bottom: var(--space-md);
-}
-</style>
+<style lang="scss" scoped src="./SkillsView.scss"></style>

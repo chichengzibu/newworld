@@ -1,5 +1,11 @@
 /**
  * New World - IPC服务器
+ * 【P1-10】残留通道(conversation:export)的字符串收拢到 ../ipc/channelRegistry 的
+ *   conversationChannels(inc-134),本文件 handler 一律引用常量;契约见 registry 的 schema。
+ * 【inc-162】零消费者审计:agent:list / llm:chat / webcontainer:renderer-ready 三个残留通道移除
+ *   (agent:list 返回恒空能力域清单——registerDomain 无生产调用方;llm:chat 与 chat.sendMessage
+ *   冗余;webcontainer:renderer-ready 发射的事件全库零订阅者,死发射端反模式);llm-config.ts
+ *   整文件同批移除。
  */
 
 import { ipcMain } from 'electron';
@@ -23,6 +29,7 @@ import { ConversationExporter } from '../utils/ConversationExporter';
 import { registerDialogAndBackupIpc } from '../ipc/dialog-backup';
 import { registerWindowIpc } from '../ipc/window';
 import { registerAppConfigIpc } from '../ipc/app-config';
+import { registerShortcutIpc } from '../ipc/shortcut';
 import { registerSkillsIpc } from '../ipc/skills';
 import { registerSandboxIpc } from '../ipc/sandbox';
 import { registerInsightIpc } from '../ipc/insight';
@@ -36,17 +43,23 @@ import { registerTaskLogIpc } from '../ipc/task-log';
 import { registerGatewayIpc } from '../ipc/gateway';
 import { registerLearningIpc } from '../ipc/learning';
 import { registerScheduleIpc } from '../ipc/schedule';
+import { registerPluginIpc } from '../ipc/plugin';
+import { registerOfficeTemplateIpc } from '../ipc/officeTemplate';
 import { registerHermesIpc } from '../ipc/hermes';
 import { registerModelUsageIpc } from '../ipc/model-usage';
 import { registerCrashIpc } from '../ipc/crash';
 import { registerRoutingIpc } from '../ipc/routing';
 import { registerChannelConfigIpc } from '../ipc/channel-config';
 import { registerExecutionIpc } from '../ipc/execution';
-import { registerLlmConfigIpc } from '../ipc/llm-config';
 import { registerChatIpc } from '../ipc/chat';
 import { registerMcpIpc } from '../ipc/mcp';
 import { registerOpenClawIpc } from '../ipc/openclaw';
+import { registerIMWebhookIpc } from '../ipc/im-webhook';
+import { registerGitCredentialIpc } from '../ipc/git';
+import { registerConnectorConfigIpc } from '../ipc/connector-config';
+import { registerConnectorMailIpc } from '../ipc/connector-mail';
 import { registerDemoIpc } from '../ipc/demo';
+import { conversationChannels } from '../ipc/channelRegistry';
 import type { IpcContext } from '../ipc/types';
 /**
  * 【v4.9 修】同 TaskExecutionMode 的打包坑：D3 / A5 的 handler 里
@@ -63,8 +76,6 @@ import type { IpcContext } from '../ipc/types';
  * 这里把 IpcServer 里所有本地 require 收敛成静态 import（已确认这些模块
  * 都不反向依赖 IpcServer，无循环依赖）。守卫见 tests/unit/ipc-bundle-safety.test.ts。
  */
-import { CapabilityRegistry } from '../contracts/CapabilityRegistry';
-import { SkillLoader } from '../skill/SkillLoader';
 // NOVA #003-C · M2 BootDirector 桥接接口(第②笔) — main.ts 把 BootDirector + SplashWindow
 //   挂到这里, 本文件两个 nova:* handler 只经接口调用, 不直接 import 业务单例,
 //   避免 IpcServer → electron 启动时序耦合。Bridge 未挂载时 handler 静默 no-op。
@@ -72,12 +83,10 @@ import { SkillLoader } from '../skill/SkillLoader';
 //   以免循环依赖）。这里 re-export 保持既有 import 路径不变。
 export type { NovaBootBridge } from '../ipc/types';
 import type { NovaBootBridge } from '../ipc/types';
-import { ClawHubRegistry } from '../skill/ClawHubRegistry';
 
 export class IpcServer {
   private static instance: IpcServer;
   private log = LogManager.getInstance();
-  private handlers: Map<string, Function> = new Map();
 
   private constructor() {}
 
@@ -107,15 +116,7 @@ export class IpcServer {
 
   public registerHandlers(): void {
     this.log.info('注册IPC处理器');
-
-    // 先移除所有已有的处理器，避免重复注册导致的问题
-    for (const channel of Object.keys(ipcMain.eventNames())) {
-      try {
-        ipcMain.removeHandler(channel);
-      } catch (e) {
-        // 忽略错误，继续注册
-      }
-    }
+    // handler 由各域注册函数直接 ipcMain.handle 注册,不在此跟踪;重复注册由调用点守卫(main.ts 恢复路径 if(!ipcServer))防止,进程退出随主进程销毁
 
     // ========== 文件选择器 + 本地备份（已拆到 electron/ipc/dialog-backup.ts）==========
     registerDialogAndBackupIpc(this.ipcContext());
@@ -200,6 +201,15 @@ export class IpcServer {
     // ========== 应用信息 + 通用配置（已拆到 electron/ipc/app-config.ts）==========
     registerAppConfigIpc(this.ipcContext());
 
+    // ========== 全局快捷键配置（inc-157，已拆到 electron/ipc/shortcut.ts）==========
+    registerShortcutIpc(this.ipcContext());
+
+    // ========== 连接器配置（日历订阅源，已拆到 electron/ipc/connector-config.ts） ==========
+    registerConnectorConfigIpc(this.ipcContext());
+
+    // ========== 邮箱查看（收件箱列举 / 单封读取，inc-66，已拆到 electron/ipc/connector-mail.ts） ==========
+    registerConnectorMailIpc(this.ipcContext());
+
 
     // ========== 模型管理（已拆到 electron/ipc/models.ts） ==========
     registerModelsIpc(this.ipcContext());
@@ -275,7 +285,7 @@ export class IpcServer {
 
     // ========== 对话导出 ==========
 
-    ipcMain.handle('conversation:export', async (_, conversation: any, format: 'markdown' | 'pdf' | 'word', outputPath?: string) => {
+    ipcMain.handle(conversationChannels.export, async (_, conversation: any, format: 'markdown' | 'pdf' | 'word', outputPath?: string) => {
       try {
         const exporter = ConversationExporter.getInstance();
         const result = await exporter.exportConversation(conversation, {
@@ -308,6 +318,9 @@ export class IpcServer {
     // ========== MCP 服务管理（已拆到 electron/ipc/mcp.ts） ==========
     registerMcpIpc(this.ipcContext());
 
+    // ========== 私有 HTTPS Git 凭据（加密存储，仅主进程注入） ==========
+    registerGitCredentialIpc(this.ipcContext());
+
 
 
 
@@ -338,15 +351,8 @@ export class IpcServer {
     // ========== Agent 能力域 (W3 新增) ==========
     // 注：agent:think / agent:spawn 曾在这里返回 stub:true 假决策，零消费者，已删除。
     // 真实 agent 决策走 LlmAgentBrain / SubtaskOrchestrator（不经 IPC）。
-    ipcMain.handle('agent:list', async () => {
-      try {
-        const reg = CapabilityRegistry.getInstance();
-        return { success: true, data: reg.listDomains() };
-      } catch (error) {
-        this.log.error('agent:list 失败', error);
-        return { success: false, error: String(error) };
-      }
-    });
+    // agent:list 亦于 inc-162 移除(返回 CapabilityRegistry.listDomains() 恒空,
+    // registerDomain 无生产调用方)。
 
     // ========== IM 通道（已拆到 electron/ipc/channel.ts） ==========
     registerChannelIpc(this.ipcContext());
@@ -387,6 +393,7 @@ export class IpcServer {
 
     // ========== IM 平台凭据配置（已拆到 electron/ipc/channel-config.ts） ==========
     registerChannelConfigIpc(this.ipcContext());
+    registerIMWebhookIpc(this.ipcContext());
 
 
 
@@ -395,42 +402,13 @@ export class IpcServer {
 
 
 
-
-    // ========== LLM Provider 配置（已拆到 electron/ipc/llm-config.ts） ==========
-    registerLlmConfigIpc(this.ipcContext());
-
-
-
-    ipcMain.handle('llm:chat', async (_: any, args: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; model?: string; maxTokens?: number; provider?: 'openai' | 'anthropic' | 'zhipu' }) => {
-      try {
-        const { LlmClient } = await import('../llm/LlmClient')
-        const result = await LlmClient.getInstance().chat({
-          model: args.model ?? '',
-          messages: args.messages,
-          maxTokens: args.maxTokens,
-          provider: args.provider,
-        })
-        return { success: result.ok, data: result, error: result.error }
-      } catch (error) {
-        this.log.error('llm:chat 失败', error)
-        return { success: false, error: String(error) }
-      }
-    })
-
-    // ============ W13: WebContainerRunner renderer-ready 接收(renderer 加载 @webcontainer/api 后回 ack) ============
-    ipcMain.handle('webcontainer:renderer-ready', async () => {
-      try {
-        const { EventBus } = await import('../runtime/bridge/EventBus')
-        void EventBus.getInstance().publish('webcontainer:renderer-acknowledged', { ts: Date.now() })
-        return { ok: true }
-      } catch (error) {
-        this.log.error('webcontainer:renderer-ready 失败', error)
-        return { ok: false, error: String(error) }
-      }
-    })
 
     // ========== 定时任务（已拆到 electron/ipc/schedule.ts） ==========
     registerScheduleIpc(this.ipcContext());
+    // ========== 插件 SDK 管理（已拆到 electron/ipc/plugin.ts） ==========
+    registerPluginIpc(this.ipcContext());
+    // ========== 用户 Office 模板目录（已拆到 electron/ipc/officeTemplate.ts） ==========
+    registerOfficeTemplateIpc(this.ipcContext());
 
 
 
@@ -440,24 +418,8 @@ export class IpcServer {
     this.log.info('IPC处理器注册完成');
   }
 
-  public register(channel: string, handler: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => any): void {
-    this.handlers.set(channel, handler);
-    ipcMain.handle(channel, handler);
-    this.log.debug(`注册IPC处理器: ${channel}`);
-  }
-
-  public unregister(channel: string): void {
-    this.handlers.delete(channel);
-    ipcMain.removeHandler(channel);
-    this.log.debug(`移除IPC处理器: ${channel}`);
-  }
-
   public destroy(): void {
-    this.handlers.clear();
-    // 移除所有注册的处理器
-    for (const channel of Object.keys(ipcMain.eventNames())) {
-      ipcMain.removeHandler(channel);
-    }
+    // handler 由各域注册函数直接 ipcMain.handle 注册,不在此跟踪;进程退出随主进程销毁,无需逐一移除
     IpcServer.instance = null as any;
     this.log.info('IPC服务器已销毁');
   }

@@ -27,11 +27,11 @@ describe('IpcChannels 常量定义(②笔)', () => {
       NOVA_VOICE_GET_SETTINGS: 'nova:voice:get-settings',
       NOVA_VOICE_SET_SETTINGS: 'nova:voice:set-settings',
     }
-    // \u68c0\u67e5 preload.ts \u6e90\u6587\u4ef6\u4e2d\u80fd\u627e\u5230\u8fd9\u4e24\u4e2a\u5b57\u9762\u91cf
+    // \u68c0\u67e5 preload/channels.ts \u6e90\u6587\u4ef6\u4e2d\u80fd\u627e\u5230\u8fd9\u4e24\u4e2a\u5b57\u9762\u91cf
     const fs = require('node:fs')
     const path = require('node:path')
     const src = fs.readFileSync(
-      path.join(__dirname, '../../../electron/preload.ts'),
+      path.join(__dirname, '../../../electron/preload/channels.ts'),
       'utf-8',
     )
     for (const [key, value] of Object.entries(expected)) {

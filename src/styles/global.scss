@@ -337,44 +337,6 @@ img {
   }
 }
 
-
-/* ==================== 空态插画品牌化 (视觉打磨) ====================
-   Element Plus 的 dark 主题把 --el-empty-fill-color-0..9 全设成近黑灰
-   (#4b4b52 → #18181a), 默认「开箱」插画在深底上几乎融进背景, 用户只看到
-   一片空白。这里统一重定义色阶为中性灰阶, 浅色主题同步给一层柔和青灰,
-   让 8 处 el-empty 空态在双主题下都有清晰轮廓且不刺眼。
-   变量定义在 .el-empty 自身 → 优先于从 :root.dark 继承来的同名变量。 */
-:root[data-theme='dark'] .el-empty {
-  --el-empty-fill-color-0: #1a1a1a;
-  --el-empty-fill-color-1: #212121;
-  --el-empty-fill-color-2: #2b2b2b;
-  --el-empty-fill-color-3: #363636;
-  --el-empty-fill-color-4: #424242;
-  --el-empty-fill-color-5: #4e4e4e;
-  --el-empty-fill-color-6: #5a5a5a;
-  --el-empty-fill-color-7: #676767;
-  --el-empty-fill-color-8: #747474;
-  --el-empty-fill-color-9: #828282;
-}
-:root[data-theme='dark'] .el-empty__description p {
-  color: rgba(255, 255, 255, 0.7);
-}
-:root[data-theme='light'] .el-empty {
-  --el-empty-fill-color-0: #ffffff;
-  --el-empty-fill-color-1: #f7f7f7;
-  --el-empty-fill-color-2: #ededed;
-  --el-empty-fill-color-3: #e0e0e0;
-  --el-empty-fill-color-4: #d2d2d2;
-  --el-empty-fill-color-5: #c4c4c4;
-  --el-empty-fill-color-6: #b4b4b4;
-  --el-empty-fill-color-7: #a3a3a3;
-  --el-empty-fill-color-8: #909090;
-  --el-empty-fill-color-9: #7c7c7c;
-}
-:root[data-theme='light'] .el-empty__description p {
-  color: #475569;
-}
-
 /* ==================== v4.9 主按钮中性化 ====================
    大厂生产力工具（Linear / Cursor / WorkBuddy）的主操作按钮多为
    中性高对比（浅底深字 / 白底黑字），而不是品牌彩色实心。
@@ -398,4 +360,58 @@ img {
   --el-button-hover-border-color: #333336;
   --el-button-active-bg-color: #000000;
   --el-button-active-border-color: #000000;
+}
+
+// ==================== 动效基元 (v4.10 UI 重构) ====================
+// 每个 keyframe 对应用户可感知的一种语义, 不收纯装饰动画:
+//   nw-fade-rise  视图/列表入场(定向: 新内容自下方抵达)
+//   nw-fade       遮罩/背板显形
+//   nw-scale-in   对话框/浮层显形(克制弹簧感)
+//   nw-slide-down 横幅/通知条显形
+@keyframes nw-fade-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes nw-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes nw-scale-in {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes nw-slide-down {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: none; }
+}
+
+// 视图入场: router-view 直接子节点在插入时动画 —— 路由切换必然产生新元素,
+// 因此无需给 router-view 包 <Transition>(历史教训: Transition 曾吞掉组件切换失败)。
+.main-content > * {
+  animation: nw-fade-rise var(--motion-enter) var(--ease-enter) both;
+}
+
+// 列表入场: .stagger-enter 子节点按 24ms 步进 cascade(最多 8 项, 超出不再加延迟, 避免尾延迟)。
+.stagger-enter > * {
+  animation: nw-fade-rise var(--motion-enter) var(--ease-enter) both;
+}
+.stagger-enter > *:nth-child(2) { animation-delay: 24ms; }
+.stagger-enter > *:nth-child(3) { animation-delay: 48ms; }
+.stagger-enter > *:nth-child(4) { animation-delay: 72ms; }
+.stagger-enter > *:nth-child(5) { animation-delay: 96ms; }
+.stagger-enter > *:nth-child(6) { animation-delay: 120ms; }
+.stagger-enter > *:nth-child(7) { animation-delay: 144ms; }
+.stagger-enter > *:nth-child(8) { animation-delay: 168ms; }
+
+// prefers-reduced-motion: 一律压缩动画/过渡(WCAG 2.3.3 + 大厂惯例)。
+// 用 0.01ms 而非 0: 保留 animationend 事件语义, 不破坏依赖它的逻辑。
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
