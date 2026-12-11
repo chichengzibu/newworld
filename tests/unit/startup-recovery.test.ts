@@ -136,7 +136,7 @@ describe('StartupRecoveryLedger', () => {
     })
   })
 
-  it('markSafeModeReady clears the in-progress marker but keeps the failure count', () => {
+  it('markSafeModeReady clears the in-progress marker and breaks the unclean chain', () => {
     const filePath = createLedgerFile()
     const ledger = new StartupRecoveryLedger({
       filePath,
@@ -149,7 +149,34 @@ describe('StartupRecoveryLedger', () => {
 
     const persisted = JSON.parse(readFileSync(filePath, 'utf8'))
     expect(persisted.bootInProgress).toBe(false)
-    expect(persisted.consecutiveUncleanStarts).toBe(1)
+    expect(persisted.consecutiveUncleanStarts).toBe(0)
+
+    // A completed safe-mode boot must not re-arm safe mode on the next launch.
+    const next = new StartupRecoveryLedger({ filePath, now: () => 2000 })
+    expect(next.beginBoot().safeMode).toBe(false)
+  })
+
+  it('legacy v1 ledger state migrates to a clean chain instead of re-arming safe mode', () => {
+    const filePath = createLedgerFile()
+    writeFileSync(
+      filePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        bootInProgress: false,
+        consecutiveUncleanStarts: 5,
+        lastBootStartedAt: 900,
+        lastHealthyAt: null,
+        lastFailureAt: 950,
+        lastFailureReason: 'old crash loop',
+        safeModeRequested: false,
+        safeModeRequestReason: null,
+      }),
+      'utf8',
+    )
+    const ledger = new StartupRecoveryLedger({ filePath, now: () => 1000 })
+    const decision = ledger.beginBoot()
+    expect(decision.safeMode).toBe(false)
+    expect(decision.consecutiveUncleanStarts).toBe(0)
   })
 
   it('corrupt or missing state falls back to a clean normal start without throwing', () => {

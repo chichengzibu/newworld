@@ -4,6 +4,10 @@
  * Tracks whether the previous process reached a minimal healthy boot. Repeated
  * unclean starts switch the next launch into safe mode, where optional
  * subsystems are skipped while user data and configuration remain available.
+ *
+ * inc-203: a boot that completes - healthy or safe-mode - breaks the
+ * unclean-start chain, so safe mode is a one-boot reprieve instead of a
+ * state that silently re-arms on every later launch.
  */
 
 import fs from 'node:fs'
@@ -43,7 +47,7 @@ export interface StartupRecoveryRuntimeInfo extends StartupRecoveryDecision {
 }
 
 interface PersistedStartupRecoveryState {
-  schemaVersion: 1
+  schemaVersion: 2
   bootInProgress: boolean
   consecutiveUncleanStarts: number
   lastBootStartedAt: number | null
@@ -63,7 +67,7 @@ export interface StartupRecoveryOptions {
 }
 
 const DEFAULT_STATE: PersistedStartupRecoveryState = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   bootInProgress: false,
   consecutiveUncleanStarts: 0,
   lastBootStartedAt: null,
@@ -81,9 +85,13 @@ function toSafeCount(value: unknown): number {
 
 function normalizeState(raw: unknown): PersistedStartupRecoveryState {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_STATE }
+  // inc-203 schema v2: legacy v1 ledgers migrate to a clean chain instead of
+  // inheriting their crash counter, which would otherwise re-arm safe mode on
+  // every launch long after the original failures stopped repeating.
+  if ((raw as { schemaVersion?: unknown }).schemaVersion !== 2) return { ...DEFAULT_STATE }
   const candidate = raw as Partial<PersistedStartupRecoveryState>
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     bootInProgress: candidate.bootInProgress === true,
     consecutiveUncleanStarts: toSafeCount(candidate.consecutiveUncleanStarts),
     lastBootStartedAt:
@@ -196,6 +204,9 @@ export class StartupRecoveryLedger {
     const now = this.now()
     this.state.bootInProgress = false
     this.state.lastHealthyAt = now
+    // inc-203: a completed safe-mode boot also ends the unclean chain; the
+    // next launch must start from a normal boot, not re-enter safe mode.
+    this.state.consecutiveUncleanStarts = 0
     this.decision = {
       ...this.decision,
       startedAt: now,
