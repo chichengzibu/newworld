@@ -111,6 +111,8 @@ describe('applyExtraction 与溯源', () => {
       addedRelations: 1,
       updatedRelations: 0,
       droppedDangling: 0,
+      invalidatedRelations: 0,
+      negationSignals: 0,
     })
     const ents = store.entitiesSnapshot()
     expect(ents).toHaveLength(2)
@@ -306,5 +308,105 @@ describe('clear', () => {
     const reloaded = freshStore(file)
     reloaded.__loadFromDiskForTest()
     expect(reloaded.entitiesSnapshot()).toHaveLength(0)
+  })
+})
+
+describe('边失效内核接入(inc-218)', () => {
+  function mkBatchCtx(now: number, marker?: (i: number | null) => 'change' | 'current' | null): ExtractionContext {
+    const base: ExtractionContext = {
+      now,
+      factIdForIndex: (i) => (i === null ? null : `fact_${i}`),
+      factValidFromForIndex: () => now,
+      sourceLinks: [],
+    }
+    if (marker) base.factStateMarkerForIndex = marker
+    return base
+  }
+
+  it('change 标记取代旧边: 失效在案(not deleted) + invalidatedBy 溯源 + 落盘复现', async () => {
+    const file = tmpFile()
+    const store = freshStore(file)
+    store.applyExtraction({
+      entities: [{ name: 'New World', kind: 'project' }, { name: 'Webpack', kind: 'tool' }],
+      relations: [{ from: 'New World', to: 'Webpack', label: '构建', confidence: 0.9, factIndex: 0 }],
+    }, mkBatchCtx(T0))
+    const wd = entityIdFromName(normalizeEntityName('Webpack'))
+    const report2 = store.applyExtraction({
+      entities: [{ name: 'Vite', kind: 'tool' }],
+      relations: [{ from: 'New World', to: 'Vite', label: '构建', confidence: 0.9, factIndex: 0 }],
+    }, mkBatchCtx(T0 + 5000, (i) => (i === 0 ? 'change' : null)))
+    expect(report2.invalidatedRelations).toBe(1)
+    expect(report2.negationSignals).toBe(0)
+    const rels = store.relationsSnapshot()
+    expect(rels).toHaveLength(2) // 失效不在案删: 旧边仍在库(graphiti invalidated-not-deleted)
+    const old = rels.find((r) => r.toId === wd)
+    expect(old?.validUntil).toBe(T0 + 5000)
+    expect(old?.invalidatedBy).toBe('fact_0')
+    const cur = rels.find((r) => r.toId === entityIdFromName(normalizeEntityName('Vite')))
+    expect(cur?.validUntil).toBeNull()
+    await store.flush()
+    const reloaded = freshStore(file)
+    reloaded.__loadFromDiskForTest()
+    const rrels = reloaded.relationsSnapshot()
+    expect(rrels).toHaveLength(2)
+    expect(rrels.find((r) => r.toId === wd)?.validUntil).toBe(T0 + 5000)
+    expect(rrels.find((r) => r.toId === wd)?.invalidatedBy).toBe('fact_0')
+  })
+
+  it('否定信号降级: 不入库 + 对应正向边失效', () => {
+    const store = freshStore(tmpFile())
+    store.applyExtraction({
+      entities: [{ name: '用户', kind: 'person' }, { name: 'Webpack', kind: 'tool' }],
+      relations: [{ from: '用户', to: 'Webpack', label: '使用', confidence: 0.9, factIndex: 0 }],
+    }, mkBatchCtx(T0))
+    const report2 = store.applyExtraction({
+      entities: [],
+      relations: [{ from: '用户', to: 'Webpack', label: '不再使用', confidence: 0.8, factIndex: 0 }],
+    }, mkBatchCtx(T0 + 1000))
+    expect(report2.negationSignals).toBe(1)
+    expect(report2.invalidatedRelations).toBe(1)
+    expect(report2.addedRelations).toBe(0) // 否定关系不入库(契约 v2 纪律的存储层兜底)
+    const rels = store.relationsSnapshot()
+    expect(rels).toHaveLength(1)
+    expect(rels[0].label).toBe('使用')
+    expect(rels[0].validUntil).toBe(T0 + 1000)
+    expect(rels[0].invalidatedBy).toBe('fact_0')
+  })
+
+  it('再立: 失效边同键重述复活(invalidatedBy 清除)', () => {
+    const store = freshStore(tmpFile())
+    store.applyExtraction({
+      entities: [{ name: 'New World', kind: 'project' }, { name: 'Webpack', kind: 'tool' }, { name: 'Vite', kind: 'tool' }],
+      relations: [{ from: 'New World', to: 'Webpack', label: '构建', confidence: 0.9, factIndex: 0 }],
+    }, mkBatchCtx(T0))
+    store.applyExtraction({
+      entities: [],
+      relations: [{ from: 'New World', to: 'Vite', label: '构建', confidence: 0.9, factIndex: 0 }],
+    }, mkBatchCtx(T0 + 1000, (i) => (i === 0 ? 'change' : null)))
+    store.applyExtraction({
+      entities: [],
+      relations: [{ from: 'New World', to: 'Webpack', label: '构建', confidence: 0.9, factIndex: 0 }],
+    }, mkBatchCtx(T0 + 2000))
+    const wd = entityIdFromName(normalizeEntityName('Webpack'))
+    const rels = store.relationsSnapshot()
+    expect(rels).toHaveLength(2)
+    const old = rels.find((r) => r.toId === wd)
+    expect(old?.validUntil).toBeNull()
+    expect(old?.invalidatedBy).toBeNull()
+  })
+
+  it('退化: ctx 未提供状态标记时 change 关系不取代', () => {
+    const store = freshStore(tmpFile())
+    store.applyExtraction({
+      entities: [{ name: 'New World', kind: 'project' }, { name: 'Webpack', kind: 'tool' }, { name: 'Vite', kind: 'tool' }],
+      relations: [{ from: 'New World', to: 'Webpack', label: '构建', confidence: 0.9, factIndex: 0 }],
+    }, mkBatchCtx(T0))
+    const report2 = store.applyExtraction({
+      entities: [],
+      relations: [{ from: 'New World', to: 'Vite', label: '构建', confidence: 0.9, factIndex: 0 }],
+    }, mkBatchCtx(T0 + 1000))
+    expect(report2.invalidatedRelations).toBe(0)
+    const rels = store.relationsSnapshot()
+    expect(rels.every((r) => r.validUntil === null)).toBe(true)
   })
 })

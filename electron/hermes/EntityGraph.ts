@@ -58,6 +58,8 @@ export interface GraphRelation {
   validFrom: number
   /** 知识时间轴: null = 仍成立(双时间轴语义复用 inc-208) */
   validUntil: number | null
+  /** 失效溯源(inc-218): 触发失效的事实 id; null/缺省 = 未失效或旧版数据 */
+  invalidatedBy?: string | null
   /** LLM 抽取置信度, 钳制在 [0,1] */
   confidence: number
 }
@@ -296,6 +298,7 @@ export function dedupeRelations(
         // 已失效: 重新激活(再立)
         hit.validFrom = inc.validFrom
         hit.validUntil = null
+        hit.invalidatedBy = null
         hit.factId = inc.factId
         hit.confidence = Math.max(hit.confidence, inc.confidence)
         updated++
@@ -318,6 +321,95 @@ export function pruneRelations(
   entityIds: ReadonlySet<string>,
 ): GraphRelation[] {
   return relations.filter((r) => entityIds.has(r.fromId) && entityIds.has(r.toId))
+}
+
+// ── 边失效内核(inc-218) ─────────────────────────────────────────────────────────
+
+/**
+ * 否定前缀表 —— 关系标签以其中任一开头即为否定断言(如「不再使用」)。
+ * 契约 v2 要求否定不抽正向关系; 模型违反而抽出时, 内核将其降级为失效信号(不入图)。
+ */
+export const GRAPH_NEGATION_PREFIXES: readonly string[] = ['不再', '从不', '没有']
+
+/** 否定标签 → 正向标签(「不再使用」→「使用」); 非否定标签或空尾 → null。 */
+export function parseNegationLabel(label: string): string | null {
+  const s = (label ?? '').trim()
+  for (const p of GRAPH_NEGATION_PREFIXES) {
+    if (s.startsWith(p)) {
+      const rest = s.slice(p.length).trim()
+      return rest.length > 0 ? rest : null
+    }
+  }
+  return null
+}
+
+/** 失效计划输入 —— 存储层将抽取关系 + 来源事实状态标记映射后传入。 */
+export interface IncomingEdgeSignal {
+  fromId: string
+  toId: string
+  label: string
+  factId: string | null
+  /** 来源事实状态标记(matchStateMarker): change = 变更声明; current/null 不触发取代 */
+  stateMarker: 'change' | 'current' | null
+}
+
+/** 单条失效动作: 哪条边被失效、为何失效、由哪条事实触发。 */
+export interface EdgeInvalidation {
+  relation: GraphRelation
+  reason: 'superseded' | 'negated'
+  triggerFactId: string | null
+}
+
+export interface EdgeInvalidationPlan {
+  invalidations: EdgeInvalidation[]
+  /** incoming 中否定信号关系的下标 —— 调用方将其从入库中剔除(否定是信号不是关系) */
+  negationSignalIndices: number[]
+}
+
+/**
+ * 确定性边失效计划(inc-218; graphiti「invalidated — not deleted」+ System One 优先 2612.09244):
+ *   1) 否定信号: incoming 否定标签(否定 X) → 失效同 fromId + 同 toId 的既有有效 X 边;
+ *      否定关系本身不入库(否定事实仍在时序事实层, 图是派生索引)。
+ *   2) 变更取代: incoming 关系的来源事实命中 change 标记 → 失效同 fromId + 同 label 但不同 toId 的既有有效边。
+ * 纪律:
+ *   · 只触既有(批前)边 —— 同批内新旧断言不互相失效(golden v2 同句并存口径);
+ *   · 多值谓词(使用/成员/依赖/技术栈)无 change 标记永不取代;
+ *   · 计划器纯函数: 不变更入参, 返回动作清单, 由调用方应用;
+ *   · 无 LLM(Mem0 2026-04 ADD-only 转向佐证: 破坏性 LLM 更新决策已被业界放弃)。
+ */
+export function planEdgeInvalidations(
+  existing: readonly GraphRelation[],
+  incoming: ReadonlyArray<IncomingEdgeSignal>,
+): EdgeInvalidationPlan {
+  const invalidations: EdgeInvalidation[] = []
+  const negationSignalIndices: number[] = []
+  const planned = new Set<GraphRelation>()
+  for (let i = 0; i < (incoming ?? []).length; i++) {
+    const inc = incoming[i]
+    const negPos = parseNegationLabel(inc.label)
+    if (negPos !== null) {
+      negationSignalIndices.push(i)
+      for (const r of existing) {
+        if (planned.has(r)) continue
+        if (r.validUntil !== null) continue
+        if (r.fromId === inc.fromId && r.toId === inc.toId && r.label === negPos) {
+          planned.add(r)
+          invalidations.push({ relation: r, reason: 'negated', triggerFactId: inc.factId })
+        }
+      }
+      continue
+    }
+    if (inc.stateMarker !== 'change') continue
+    for (const r of existing) {
+      if (planned.has(r)) continue
+      if (r.validUntil !== null) continue
+      if (r.fromId === inc.fromId && r.label === inc.label && r.toId !== inc.toId) {
+        planned.add(r)
+        invalidations.push({ relation: r, reason: 'superseded', triggerFactId: inc.factId })
+      }
+    }
+  }
+  return { invalidations, negationSignalIndices }
 }
 
 // ── 图遍历与查询 ──────────────────────────────────────────────────────
