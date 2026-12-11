@@ -60,7 +60,8 @@ const { TemporalFactStore } = await import('../../electron/hermes/TemporalFactSt
 const { EntityGraphStore } = await import('../../electron/hermes/EntityGraphStore')
 const { CommunityStore } = await import('../../electron/hermes/CommunityStore')
 const { MemoryCuratorScheduler } = await import('../../electron/hermes/MemoryCuratorScheduler')
-const { detectCommunities, COMMUNITY_BATCH_CAP } = await import('../../electron/hermes/GraphCommunity')
+const { detectCommunities, COMMUNITY_BATCH_CAP, fnv1aHex, communityCoMemberBoosts } = await import('../../electron/hermes/GraphCommunity')
+const { entityIdFromName, normalizeEntityName } = await import('../../electron/hermes/EntityGraph')
 
 const MIN = 60 * 1000
 const HOUR = 60 * MIN
@@ -248,5 +249,58 @@ describe('调度器社区增量阶段(inc-210)', () => {
     const r = await s.tick()
     expect(r.ran).toBe(true)
     expect(r.community).toBeUndefined()
+  })
+})
+
+describe('召回社区通路(inc-214)', () => {
+  it('社区非空且查询命中实体 → 邻接记忆获证据集; 召回主链不被乘性调整破坏', async () => {
+    const adapter = HermesAdapter.getInstance()
+    const now = Date.now()
+    await adapter.store({ id: 'cw-rc-1', content: '我现在用 Electron 做 New World 项目', score: 60, createdAt: now })
+    await adapter.store({ id: 'cw-rc-2', content: 'Alice 负责 New World 前端', score: 60, createdAt: now })
+    await adapter.store({ id: 'cw-rc-3', content: '项目技术栈里用了 Electron', score: 60, createdAt: now })
+    // 种子图谱库(绕开 LLM): 实体 ← 记忆溯源; 社区库直 put(绕开 LLM 摘要)
+    EntityGraphStore.getInstance().applyExtraction(
+      {
+        entities: [
+          { name: 'New World', kind: 'project' },
+          { name: 'Electron', kind: 'tool' },
+          { name: 'Alice', kind: 'person' },
+        ],
+        relations: [
+          { from: 'New World', to: 'Electron', label: '技术栈', confidence: 0.9, factIndex: 0 },
+          { from: 'Alice', to: 'New World', label: '负责', confidence: 0.9, factIndex: 0 },
+        ],
+      },
+      {
+        now,
+        factIdForIndex: () => null,
+        factValidFromForIndex: () => now,
+        sourceLinks: [
+          { entityName: 'New World', memoryId: 'cw-rc-1' },
+          { entityName: 'Electron', memoryId: 'cw-rc-1' },
+          { entityName: 'Alice', memoryId: 'cw-rc-2' },
+          { entityName: 'New World', memoryId: 'cw-rc-2' },
+          { entityName: 'Electron', memoryId: 'cw-rc-3' },
+        ],
+      },
+    )
+    const eids = ['New World', 'Electron', 'Alice'].map((n) => entityIdFromName(normalizeEntityName(n)))
+    const fingerprint = fnv1aHex([...eids].sort().join(','))
+    const cs = CommunityStore.getInstance()
+    cs.put({ id: 'com_' + fingerprint, fingerprint, memberIds: eids, title: 'New World 项目', summary: '围绕 New World 项目的技术栈与分工。', createdAt: now, updatedAt: now })
+    expect(cs.snapshot()).toHaveLength(1)
+    // 机制前置: 查询命中实体 + 溯源索引在场
+    const egs = EntityGraphStore.getInstance()
+    const queryEntities = egs.queryEntityIds('New World 用什么技术栈')
+    expect(queryEntities).toContain(entityIdFromName(normalizeEntityName('New World')))
+    expect(egs.memoryIndex().get('cw-rc-3')).toContain(entityIdFromName(normalizeEntityName('Electron')))
+    // 效果级断言(确定性内核): 证据集恰为 {cw-rc-3} —— 直接命中(cw-rc-1/cw-rc-2 含 New World)不重复计分
+    const boosted = communityCoMemberBoosts(cs.snapshot(), queryEntities, egs.memoryIndex())
+    expect([...boosted].sort()).toEqual(['cw-rc-3'])
+    // 召回主链不被乘性调整破坏
+    const results = await adapter.recall('New World 用什么技术栈', { topK: 5 })
+    expect(Array.isArray(results)).toBe(true)
+    expect(results.some((m) => m.id === 'cw-rc-3')).toBe(true)
   })
 })

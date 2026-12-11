@@ -22,6 +22,8 @@ import {
   COMMUNITY_MIN_SIZE,
   COMMUNITY_SUMMARY_MEMBER_CAP,
   COMMUNITY_BATCH_CAP,
+  COMMUNITY_QUERY_BOOST,
+  communityCoMemberBoosts,
 } from './GraphCommunity'
 import { LogManager } from '../core/LogManager'
 import { ConfigStore } from '../core/ConfigStore'
@@ -356,6 +358,35 @@ export class HermesAdapter implements HermesMemoryInterface {
       }
     } catch {
       /* 图谱调整异常 → 回退前一步排序 */
+    }
+
+    /**
+     * 【inc-214】社区层调整(乘性) —— GraphRAG 社区感知的召回侧融合。
+     *
+     * 查询命中实体 → 其所在社区 → 同社区其他来源实体的记忆 ×1.1(阻尼: 直接实体命中 ×1.2 > 社区邻接 ×1.1)。
+     * 正交信号: 直接命中的记忆不重复计分(内核口径), 社区邻接只补直接证据未覆盖的部分。
+     * 空社区/无命中 → 零成本穿速; 异常回退前一步排序。
+     */
+    try {
+      const communityRecords = this.communityStore.snapshot()
+      if (communityRecords.length > 0) {
+        const queryEntities = this.entityGraphStore.queryEntityIds(query)
+        if (queryEntities.length > 0) {
+          const boosted = communityCoMemberBoosts(
+            communityRecords,
+            queryEntities,
+            this.entityGraphStore.memoryIndex(),
+          )
+          if (boosted.size > 0) {
+            for (const m of merged) {
+              if (boosted.has(m.id)) m._score *= COMMUNITY_QUERY_BOOST
+            }
+            merged.sort((a, b) => b._score - a._score)
+          }
+        }
+      }
+    } catch {
+      /* 社区调整异常 → 回退前一步排序 */
     }
     const results = merged
       .slice(0, topK)
