@@ -376,7 +376,7 @@ describe('LlmAgentBrain v0.1 端到端 (mock LLM)', () => {
 })
 
 describe('LlmAgentBrain v0.1 工具列表', () => {
-  it('listTools 返 38 工具 metadata (+ browser/screen, memory_read/write, computer_use, create_artifact_batch, read_email/read_calendar/find_calendar_free_slots, send_email, read_webdav_files/read_webdav_file, write_webdav_file, read_github_repos/read_github_issues/read_github_issue, create_github_issue/comment_github_issue, read_github_pulls/read_github_pull, merge_github_pull/close_github_pull/reopen_github_pull, close_github_issue/reopen_github_issue, download_email_attachment, delete_webdav_file, create_webdav_folder)', () => {
+  it('listTools 返 41 工具 metadata (+ browser/screen, memory_read/write/graph/community/timeline, computer_use, create_artifact_batch, read_email/read_calendar/find_calendar_free_slots, send_email, read_webdav_files/read_webdav_file, write_webdav_file, read_github_repos/read_github_issues/read_github_issue, create_github_issue/comment_github_issue, read_github_pulls/read_github_pull, merge_github_pull/close_github_pull/reopen_github_pull, close_github_issue/reopen_github_issue, download_email_attachment, delete_webdav_file, create_webdav_folder)', () => {
     const brain = LlmAgentBrain.getInstance()
     const tools = brain.listTools()
     // 【M4-A】load_skill 渐进披露；【P3】parallel_subtasks 多 agent 编排；
@@ -399,9 +399,10 @@ describe('LlmAgentBrain v0.1 工具列表', () => {
     // 【inc-58】download_email_attachment 邮件附件下载落盘进入 agent 工具环（confirm 门控）
     // 【inc-60】delete_webdav_file 云盘文件删除进入 agent 工具环（confirm 门控，高危不可恢复）
     // 【inc-61】create_webdav_folder 云盘目录创建进入 agent 工具环（confirm 门控）
-    expect(tools).toHaveLength(38)
+    // 【inc-211】memory_graph / memory_community / memory_timeline 深度记忆查询工具面（只读 auto）
+    expect(tools).toHaveLength(41)
     const names = tools.map(t => t.name).sort()
-    expect(names).toEqual(['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'browser', 'close_github_issue', 'close_github_pull', 'comment_github_issue', 'computer_use', 'create_artifact', 'create_artifact_batch', 'create_github_issue', 'create_webdav_folder', 'delete_webdav_file', 'download_email_attachment', 'find_calendar_free_slots', 'load_skill', 'memory_read', 'memory_write', 'merge_github_pull', 'parallel_subtasks', 'read_calendar', 'read_email', 'read_github_issue', 'read_github_issues', 'read_github_pull', 'read_github_pulls', 'read_github_repos', 'read_webdav_file', 'read_webdav_files', 'reopen_github_issue', 'reopen_github_pull', 'screen', 'send_email', 'web_fetch', 'web_search', 'write_webdav_file'])
+    expect(names).toEqual(['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'browser', 'close_github_issue', 'close_github_pull', 'comment_github_issue', 'computer_use', 'create_artifact', 'create_artifact_batch', 'create_github_issue', 'create_webdav_folder', 'delete_webdav_file', 'download_email_attachment', 'find_calendar_free_slots', 'load_skill', 'memory_community', 'memory_graph', 'memory_read', 'memory_timeline', 'memory_write', 'merge_github_pull', 'parallel_subtasks', 'read_calendar', 'read_email', 'read_github_issue', 'read_github_issues', 'read_github_pull', 'read_github_pulls', 'read_github_repos', 'read_webdav_file', 'read_webdav_files', 'reopen_github_issue', 'reopen_github_pull', 'screen', 'send_email', 'web_fetch', 'web_search', 'write_webdav_file'])
     // 验证每个有 description + parameters
     for (const t of tools) {
       expect(t.description).toBeTruthy()

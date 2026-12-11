@@ -121,6 +121,13 @@ const DEFAULT_PERMISSIONS: Record<string, ToolPermission> = {
   // 成本是偶尔一次点击，收益是"记忆被改写"这件事用户至少看见过。
   // 若将来改为 auto，等于把追溯责任完全推给审计日志，需要重新评估。
   memory_write: 'confirm',
+  // 【inc-211】memory_graph / memory_community / memory_timeline 是深度记忆的只读查询
+  // （实体图谱/社区摘要/时序回放 —— 纯读派生索引，无副作用）。
+  // 不登记就会落兜底 'confirm'，重现 load_skill 当年的坑：模型查一次记忆结构弹一次确认框，
+  // 查询面形同虚设（headless 直接被拒）。
+  memory_graph: 'auto',
+  memory_community: 'auto',
+  memory_timeline: 'auto',
   // web_search 的档位由其 metadata 声明决定（requiresPermission:true → confirm），不登记于此表。
   // 【inc-41】read_email / read_calendar 是只读连接器读取（IMAP/ICS 出站拉取，无本地副作用）。
   //   授权面是设置页的账号/订阅配置本身（未配置时连接器显式失败「未接入」），

@@ -15,7 +15,7 @@
 
 ## 表面 1:Agent 工具环(模型可调用面)
 
-- **入口点**:LlmAgentBrain 把 `BUILTIN_TOOLS`(electron/agent/tools/index.ts,38 项)注入模型 tools schema;MCP 工具经 McpToolAdapter 进入同一工具环;技能与插件提供动态工具面。
+- **入口点**:LlmAgentBrain 把 `BUILTIN_TOOLS`(electron/agent/tools/index.ts,41 项)注入模型 tools schema;MCP 工具经 McpToolAdapter 进入同一工具环;技能与插件提供动态工具面。
 - **信任边界**:模型输出不可信;每次工具调用都是潜在副作用入口;工具参数(路径/命令/URL)全部是不可信输入。
 - **防御机制**:ToolGate.check 五段判定(electron/agent/ToolGate.ts)——① 工具 deny 标记;①bis RBAC 能力检查(electron/agent/ToolRbac.ts,用户权限模板真正生效处,判定回调异常 fail-safe 拒绝);② 权限档位(metadata 声明 requiresPermission:true → confirm;否则查 DEFAULT_PERMISSIONS,查不到落兜底 confirm——陌生工具默认保守,「内置工具档位与声明一致」用例盯着新增只读工具漏登记);③ 敏感路径硬禁区(FORBIDDEN_PATH_PATTERNS:`.ssh`/`.aws`/`.gnupg`/`System32`/`.env`/`.pem`/`.key`/`id_rsa`;inc-148 追加经典凭据库 `.netrc`/`.npmrc`/`.pypirc`/`.git-credentials`/`.docker`/`.kube`(段边界匹配,近似名 my.npmrc/.dockerignore 不误伤,工作区内凭据库不洗白,.env 先例同语义);extractPaths 扁平化全部字符串值,含 Bash 的 command/args 数组,堵住「路径藏 args 数组」的真实绕过);③bis 工作区边界(ALWAYS_PATH_CHECKED=Bash/Edit/Write/Read 即使 auto 档也必查;越界 → 升级人工确认而非硬拒;判定器异常 fail-safe 拒绝)。Bash 不被 ToolGate 重复拦截(DELEGATED_PERMISSION),命令级分档委派 commandDecide v3(见表面 3)。confirm 档工具在 headless/定时任务/IM 入站上下文一律拒绝(无确认桥)。【inc-161】确认兜底档有界预览:通用兜底不再只显示工具名——第三方 MCP/插件工具与未编写专属预览的内置工具(memory_write/web_fetch/browser/screen 等)的确认提示含参数有界预览(单行化中和+每值 48 字符截断+总量 160 字符封顶,空参数保持旧格式),收口参数/URL 不可见的盲确认面(总账 #15)。动态面(MCP/技能/插件)不静态可枚举,但工具调用同过 ToolGate+RBAC;子代理与内置工具同源 BUILTIN_TOOLS,工具面零提权。
 - **测试证据**:tests/unit/ToolGate.test.ts、tests/unit/tool-rbac.test.ts、tests/unit/approval-gate.test.ts、tests/unit/spawn-independence.test.ts、tests/e2e/p0-security-injection.spec.ts、tests/e2e/p0-security-permission.spec.ts。
@@ -41,6 +41,9 @@
 | screen | 屏幕理解 | confirm(截屏隐私面) | — | tests/unit/screenshot-qa-coordinator.test.ts |
 | memory_read | 记忆读 | auto | — | tests/unit/memory-progressive-disclosure.test.ts |
 | memory_write | 记忆写 | confirm(用户知情是唯一拦阻点) | — | tests/unit/memory-write.test.ts |
+| memory_graph | 图谱查询 | auto | — | tests/unit/memory-knowledge-tools.test.ts |
+| memory_community | 社区摘要查询 | auto | — | tests/unit/memory-knowledge-tools.test.ts |
+| memory_timeline | 时序回放 | auto | — | tests/unit/memory-knowledge-tools.test.ts |
 | computer_use | 桌面输入 | confirm(逐动作审批+窗口绑定) | system:execute | tests/unit/computer-use-tool.test.ts;tests/unit/computeruse-boundary.test.ts |
 | read_email | 邮件读 | auto | — | tests/unit/EmailReadTool.test.ts |
 | read_calendar | 日历读 | auto | — | tests/unit/CalendarReadTool.test.ts |
@@ -157,10 +160,10 @@
 
 ## 表面 13:配置与记忆面
 
-- **入口点**:ConfigStore 通用配置 API;模型/IM/MCP 明文配置迁移;记忆读写工具;备份清单与导入;AgentRunMetrics 指标账本与 JSON/CSV 导出。
+- **入口点**:ConfigStore 通用配置 API;模型/IM/MCP 明文配置迁移;记忆读写工具、深度记忆查询工具(memory_graph/memory_community/memory_timeline,inc-211 只读派生索引查询);备份清单与导入;AgentRunMetrics 指标账本与 JSON/CSV 导出。
 - **信任边界**:配置与记忆是持久化内容,可被注入或篡改;原型污染是通用 API 的经典面。
-- **防御机制**:ConfigStore 统一拒绝空 key 段及 `__proto__`/`prototype`/`constructor`(防原型污染),配置值写入经 JSON 安全清洗;明文配置迁移三态协议(absent/migrated/protected:先校验 → safeStorage 落盘 → 删明文;失败保留原件 + 诊断副本 + 阻塞写入,避免损坏配置被空数据覆盖);secureJsonStore 共享 helper;系统安全存储不可用时如实降级告警(不把该环境宣传成加密存储);记忆走 id 化记忆服务(无文件路径攻击面,inc-100 盘点确认);记忆编辑完整快照 + 统一审计 + 一键回滚;atomic-write 原子写;指标账本结构隐私不变量(inc-150 钉):record schema 无 prompt/screenshot/tool-args 字段,start/finish/normalizeStoredRecord 三路径显式逐字段构造(未知字段永不落盘),toolCalls 聚合为 {name,calls,failures},errorCode 经 cleanCode 白名单归一(≤80,控制字符/非白名单字符→_),持久化文件顶层仅 {runs,schemaVersion},persistence health(可能含 fs 错误消息)仅内存不进导出。长期记忆投毒中和(inc-190):renderMemoryIndex 标题、buildMemoryPrompt 经验快照与全文披露条目、memory_read 回显内容/标签四个提示入口点经 neutralizeUntrustedDelimiters 定界符中和(与 inc-149/156/186/187/189 同族),阻断伪造其他不可信内容块的块边界;记忆是助手自身持久上下文,只中和定界符不套语义包装块,语义级投毒控制面在写入侧 confirm 门 + 审计回滚。
-- **测试证据**:tests/unit/stores-config-encryption.test.ts、tests/unit/secure-json-store.test.ts、tests/unit/legacy-config-migration.test.ts、tests/unit/persistence-schema.test.ts、tests/unit/atomic-write.test.ts、tests/unit/memory-write.test.ts、tests/unit/memory-store-id-m4i.test.ts、tests/unit/memory-consolidation.test.ts、tests/unit/memory-zero-config.test.ts、tests/unit/legacy-userdata-migrator.test.ts、tests/unit/ledger-privacy-adversarial.test.ts、tests/unit/memory-poisoning-adversarial.test.ts。
+- **防御机制**:ConfigStore 统一拒绝空 key 段及 `__proto__`/`prototype`/`constructor`(防原型污染),配置值写入经 JSON 安全清洗;明文配置迁移三态协议(absent/migrated/protected:先校验 → safeStorage 落盘 → 删明文;失败保留原件 + 诊断副本 + 阻塞写入,避免损坏配置被空数据覆盖);secureJsonStore 共享 helper;系统安全存储不可用时如实降级告警(不把该环境宣传成加密存储);记忆走 id 化记忆服务(无文件路径攻击面,inc-100 盘点确认);记忆编辑完整快照 + 统一审计 + 一键回滚;atomic-write 原子写;指标账本结构隐私不变量(inc-150 钉):record schema 无 prompt/screenshot/tool-args 字段,start/finish/normalizeStoredRecord 三路径显式逐字段构造(未知字段永不落盘),toolCalls 聚合为 {name,calls,failures},errorCode 经 cleanCode 白名单归一(≤80,控制字符/非白名单字符→_),持久化文件顶层仅 {runs,schemaVersion},persistence health(可能含 fs 错误消息)仅内存不进导出。长期记忆投毒中和(inc-190):renderMemoryIndex 标题、buildMemoryPrompt 经验快照与全文披露条目、memory_read 回显内容/标签四个提示入口点经 neutralizeUntrustedDelimiters 定界符中和(与 inc-149/156/186/187/189 同族),阻断伪造其他不可信内容块的块边界;记忆是助手自身持久上下文,只中和定界符不套语义包装块,语义级投毒控制面在写入侧 confirm 门 + 审计回滚。深度记忆查询工具面(inc-211):memory_graph/memory_community/memory_timeline 回显内容(实体名/关系标签/社区标题与摘要/事实正文)同经 neutralizeUntrustedDelimiters 中和 —— LLM 从用户内容抽取的实体/标签与社区摘要属攻击者可写面,与记忆内容同威胁模型,只中和定界符不套语义包装块(与 memory_read 同口径)。
+- **测试证据**:tests/unit/stores-config-encryption.test.ts、tests/unit/secure-json-store.test.ts、tests/unit/legacy-config-migration.test.ts、tests/unit/persistence-schema.test.ts、tests/unit/atomic-write.test.ts、tests/unit/memory-write.test.ts、tests/unit/memory-store-id-m4i.test.ts、tests/unit/memory-consolidation.test.ts、tests/unit/memory-zero-config.test.ts、tests/unit/legacy-userdata-migrator.test.ts、tests/unit/ledger-privacy-adversarial.test.ts、tests/unit/memory-poisoning-adversarial.test.ts、tests/unit/memory-knowledge-tools.test.ts。
 - **缺口**:记忆自编辑刻意不加防投毒限制(产品取舍:用户确认是唯一拦阻点,memory_write confirm 档),长期记忆投毒的对抗矩阵已建并部分收口(inc-190:renderMemoryIndex 标题、经验快照、全文披露条目、memory_read 回显内容/标签四个提示入口点经 neutralizeUntrustedDelimiters 定界符中和 + 10 例对抗矩阵钉住伪造块标记/合法零误伤/写入门;中和是 privileged 面一致性加固非语义根治,语义级投毒控制面在写入侧 confirm 门 + 审计回滚,核心记忆段 USER.md 用户自编辑刻意不中和属诚实残余,见总账 #2 进展);provider 标签字段(model/provider 等)为可打印文本保留面(#21 观察)。
 
 ## 表面 14:渲染端面
