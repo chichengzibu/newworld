@@ -109,3 +109,26 @@ describe('LG-2: 失败处理', () => {
     await expect(createLlmReplyGenerator()(ctx)).rejects.toThrow(/未返回任何内容/)
   })
 })
+
+describe('LG-3: 时间信封(inc-230)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  it('ctx.envelope 存在 → 用户消息以 信封 + 空格 + 正文 开头, 系统提示声明信封语义', async () => {
+    const envelope = '[Telegram user-1 周六 2026-12-12 06:20:31 UTC+8]'
+    await createLlmReplyGenerator()({ ...ctx, envelope })
+    const req = chatSpy.mock.calls[0][0]
+    expect(req.messages[1]).toMatchObject({ role: 'user', content: envelope + ' 帮我总结今天的工作' })
+    expect(req.messages[0].content).toContain('时间信封')
+  })
+
+  it('ctx.envelope 缺位 → 用户消息保持原样(向后兼容)', async () => {
+    await createLlmReplyGenerator()(ctx)
+    const req = chatSpy.mock.calls[0][0]
+    expect(req.messages[1]).toMatchObject({ role: 'user', content: '帮我总结今天的工作' })
+  })
+})

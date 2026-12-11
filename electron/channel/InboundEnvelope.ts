@@ -1,0 +1,69 @@
+/**
+ * New World - Channel / InboundEnvelope (inc-230 · IM 入站时间信封)
+ *
+ * openclaw 消息信封纪律的等价适配: 入站消息包一层「通道 + 发送者 + 星期 + 日期 + 时间 +
+ * UTC 偏移」的单行信封再交给模型, 消息时序对模型可见(相对时间表述有到达基准)。
+ *   openclaw 原形: [WhatsApp +1555 Mon 2026-01-05 16:26:34 PST] message text
+ *   本项目形态:    [Telegram user-555 周六 2026-12-12 06:20:31 UTC+8] message text
+ *
+ * 设计约束:
+ *   - 纯函数, 无 IO; 时刻渲染复用 TemporalAnchor(inc-229 时间锚点单一真源) ——
+ *     receivedAt 缺位/非法时回落当前时刻, 与到达时刻语义一致(路由收口必盖印, 回落是防御)。
+ *   - 发送者字段经 sanitizeEnvelopeToken: 去控制字符与方括号(防信封结构伪造 ——
+ *     方括号是信封的定界形态, 发送者可自设, 与 untrustedContent 模块的定界符中和
+ *     同精神), 空白折叠单行, 截断 32 字符。
+ *   - 通道显示名走固定映射表(11 个 ChannelKind), 未知 kind 净化后透传(不编造)。
+ */
+
+import { resolveTemporalAnchor } from '../core/TemporalAnchor'
+
+/** 通道显示名映射: ChannelKind → 信封通道名(openclaw 用 provider 原生名) */
+const CHANNEL_DISPLAY: Record<string, string> = {
+  'im-feishu': 'Feishu',
+  'im-dingtalk': 'DingTalk',
+  'im-wechat-work': 'WeCom',
+  'im-wechat': 'WeChat',
+  'im-qq': 'QQ',
+  'im-telegram': 'Telegram',
+  'im-slack': 'Slack',
+  'im-discord': 'Discord',
+  'im-whatsapp': 'WhatsApp',
+  'im-lark': 'Lark',
+  'im-rocket': 'Rocket',
+}
+
+/** 发送者 token 净化: 去控制字符与方括号(防信封伪造), 空白折叠单行, 截断 */
+export function sanitizeEnvelopeToken(value: string, max = 32): string {
+  const cleaned = String(value ?? '')
+    // 换行/制表折叠为单空格(oneLineUntrustedField 等价), 再剥离其余控制字符 —— 顺序保证
+    // 换行是词边界而非把词粘死, 垃圾控制字符(\u0000 等)则直接消失
+    .replace(/[\r\n\t]+/g, ' ')
+    // eslint-disable-next-line no-control-regex -- 控制字符区间剥离, 防信封单行形态被破坏
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[[\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleaned.length > max ? cleaned.slice(0, max) : cleaned
+}
+
+/** 通道显示名: 固定映射表优先, 未知 kind 净化透传(不编造) */
+export function displayChannelName(kind: string): string {
+  return CHANNEL_DISPLAY[kind] ?? sanitizeEnvelopeToken(kind)
+}
+
+/**
+ * 构建入站时间信封(不含消息正文; 生成器拼「信封 + 空格 + 正文」)。
+ * receivedAt 为 ChannelRouter 单点收口盖印的到达时刻(毫秒 epoch);
+ * 缺位/非法时 TemporalAnchor 回落当前时刻。
+ */
+export function formatInboundEnvelope(params: {
+  channelKind: string
+  sender?: string
+  receivedAt?: number
+}): string {
+  const anchor = resolveTemporalAnchor(params.receivedAt)
+  const channel = displayChannelName(params.channelKind)
+  const sender = params.sender ? sanitizeEnvelopeToken(params.sender) : ''
+  const senderPart = sender ? ` ${sender}` : ''
+  return `[${channel}${senderPart} ${anchor.weekday} ${anchor.date} ${anchor.time} ${anchor.utcOffsetLabel}]`
+}

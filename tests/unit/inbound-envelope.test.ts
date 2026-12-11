@@ -1,0 +1,214 @@
+/**
+ * IM 入站时间信封测试(inc-230) —— openclaw 消息信封纪律等价适配。
+ *
+ * 【守的是什么】
+ *   ① 信封纯函数: 固定时刻格式(通道/发送者/星期/日期/时间/偏移)、发送者缺位、
+ *      发送者净化(方括号/控制字符/换行/超长)、通道显示名映射与未知 kind 透传、
+ *      非法 receivedAt 回落;
+ *   ② ChannelRouter 到达时刻单点收口盖印(缺位盖印/合法保留/非法重盖);
+ *   ③ InboundBridge 信封进 ReplyContext;
+ *   ④ LlmReplyGenerator 信封拼进用户消息 + 系统提示声明(在 llm-reply-generator.test.ts)。
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+vi.mock('electron', () => ({
+  app: { getPath: vi.fn(() => '/tmp/newworld-inbound-envelope-test') },
+}))
+vi.mock('electron-log', () => ({
+  default: {
+    info: () => {}, warn: () => {}, error: () => {}, debug: () => {},
+    transports: { file: { resolvePathFn: () => {}, maxSize: 0, format: '' }, console: { level: 'info' } },
+  },
+}))
+
+import { formatInboundEnvelope, sanitizeEnvelopeToken, displayChannelName } from '../../electron/channel/InboundEnvelope'
+import { ChannelRouter } from '../../electron/channel/ChannelRouter'
+import { InboundBridge } from '../../electron/channel/InboundBridge'
+import { EventBus } from '../../electron/runtime/bridge/EventBus'
+import { IMMessageStore } from '../../electron/channel/IMMessageStore'
+import type { Channel, ChannelMessage, ChannelHealth } from '../../electron/contracts/types'
+import type { ChannelKind, ChannelMetadata } from '../../electron/channel/ChannelTypes'
+
+/** 固定时刻: 2026-12-12 06:20:31 本地(周六), 与 temporal-anchor 测试同源样本 */
+const FIXED = new Date(2026, 11, 12, 6, 20, 31).getTime()
+
+function meta(id: string, kind: ChannelKind): Omit<ChannelMetadata, 'createdAt'> {
+  return { id, kind, displayName: id, enabled: true, priority: 1, configRef: id }
+}
+
+function capturingChannel(id: string) {
+  let handler: ((msg: ChannelMessage) => void | Promise<void>) | null = null
+  const channel: Channel = {
+    id,
+    send: async () => {},
+    onMessage: (h) => { handler = h; return { dispose: () => {} } },
+    healthCheck: async (): Promise<ChannelHealth> => ({ healthy: true }),
+  }
+  return { channel, fire: (msg: ChannelMessage) => handler ? handler(msg) : undefined }
+}
+
+beforeEach(() => {
+  ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+  InboundBridge.reset()
+  EventBus.getInstance().clear()
+  IMMessageStore.getInstance().clear()
+})
+
+describe('甲 信封纯函数: formatInboundEnvelope', () => {
+  it('固定时刻: 通道/发送者/星期/日期/时间/偏移全要素', () => {
+    const env = formatInboundEnvelope({ channelKind: 'im-telegram', sender: 'user-555', receivedAt: FIXED })
+    expect(env).toContain('Telegram')
+    expect(env).toContain('user-555')
+    expect(env).toContain('2026-12-12')
+    expect(env).toContain('06:20:31')
+    expect(env).toContain('周六')
+    expect(env).toMatch(/^\[Telegram user-555 周六 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC([+-]\d{1,2}(:\d{2})?)?\]$/)
+  })
+
+  it('偏移标签与宿主时区重算对照(非同源自证)', () => {
+    const now = FIXED
+    const off = -new Date(now).getTimezoneOffset()
+    let expectLabel: string
+    if (off === 0) {
+      expectLabel = 'UTC'
+    } else {
+      const sign = off > 0 ? '+' : '-'
+      const abs = Math.abs(off)
+      const h = Math.floor(abs / 60)
+      const m = abs % 60
+      expectLabel = `UTC${sign}${h}${m > 0 ? `:${String(m).padStart(2, '0')}` : ''}`
+    }
+    const env = formatInboundEnvelope({ channelKind: 'im-telegram', receivedAt: now })
+    expect(env.endsWith(expectLabel + ']')).toBe(true)
+  })
+
+  it('发送者缺位: 省略发送者 token, 不产生双空格', () => {
+    const env = formatInboundEnvelope({ channelKind: 'im-telegram', receivedAt: FIXED })
+    expect(env).toMatch(/^\[Telegram 周六 /)
+    expect(env).not.toContain('  ')
+  })
+})
+
+describe('乙 发送者净化与通道显示名', () => {
+  it('方括号剥离: 信封定界形态不可被发送者伪造', () => {
+    expect(sanitizeEnvelopeToken('[Fake] evil]trust')).toBe('Fake eviltrust')
+  })
+
+  it('控制字符与换行剥离: 信封恒单行', () => {
+    expect(sanitizeEnvelopeToken('a\u0000b\u001fc')).toBe('abc')
+    expect(sanitizeEnvelopeToken('user\n555\r\tx')).toBe('user 555 x')
+  })
+
+  it('超长截断 32 字符', () => {
+    const out = sanitizeEnvelopeToken('x'.repeat(100))
+    expect(out.length).toBe(32)
+  })
+
+  it('缺位/非字符串安全: 空串不抛', () => {
+    expect(sanitizeEnvelopeToken(undefined as unknown as string)).toBe('')
+    expect(sanitizeEnvelopeToken(null as unknown as string)).toBe('')
+  })
+
+  it('通道显示名: 映射表优先, 未知 kind 净化透传', () => {
+    expect(displayChannelName('im-telegram')).toBe('Telegram')
+    expect(displayChannelName('im-whatsapp')).toBe('WhatsApp')
+    expect(displayChannelName('im-wechat-work')).toBe('WeCom')
+    expect(displayChannelName('im-future')).toBe('im-future')
+    expect(displayChannelName('im-[x]')).toBe('im-x')
+  })
+})
+
+describe('丙 非法 receivedAt 回落(锚点恒合法)', () => {
+  it('NaN/越界/缺位 → 当前时刻(信封仍含今日)', () => {
+    const t0 = new Date()
+    const today = `${t0.getFullYear()}-${String(t0.getMonth() + 1).padStart(2, '0')}-${String(t0.getDate()).padStart(2, '0')}`
+    for (const bad of [NaN, 1e20, undefined]) {
+      const env = formatInboundEnvelope({ channelKind: 'im-qq', receivedAt: bad })
+      expect(env, `bad=${String(bad)}`).toContain(today)
+    }
+  })
+})
+
+describe('丁 ChannelRouter 到达时刻单点收口', () => {
+  it('缺位 receivedAt → 路由盖印当前时刻并进入站事件', async () => {
+    const router = ChannelRouter.getInstance()
+    const { channel, fire } = capturingChannel('im-telegram')
+    router.register(channel, meta('im-telegram', 'im-telegram'))
+    const events: Array<{ message: ChannelMessage }> = []
+    EventBus.getInstance().subscribe('im:channel:incoming', (p) => events.push(p as any))
+    const t0 = Date.now()
+    await fire({ to: 'chat-1', from: 'user-1', text: 'hi' })
+    expect(events.length).toBe(1)
+    expect(events[0].message.receivedAt).toBeTypeOf('number')
+    expect(Math.abs((events[0].message.receivedAt as number) - t0)).toBeLessThan(5000)
+  })
+
+  it('已带合法 receivedAt(未来 provider 原生时间)→ 保留原值不覆盖', async () => {
+    const router = ChannelRouter.getInstance()
+    const { channel, fire } = capturingChannel('im-telegram')
+    router.register(channel, meta('im-telegram', 'im-telegram'))
+    const events: Array<{ message: ChannelMessage }> = []
+    EventBus.getInstance().subscribe('im:channel:incoming', (p) => events.push(p as any))
+    await fire({ to: 'chat-1', from: 'user-1', text: 'hi', receivedAt: 1700000000000 })
+    expect(events[0].message.receivedAt).toBe(1700000000000)
+  })
+
+  it('非法 receivedAt(NaN/越界)→ 重盖当前时刻(信封锚点恒合法)', async () => {
+    const router = ChannelRouter.getInstance()
+    const { channel, fire } = capturingChannel('im-telegram')
+    router.register(channel, meta('im-telegram', 'im-telegram'))
+    const events: Array<{ message: ChannelMessage }> = []
+    EventBus.getInstance().subscribe('im:channel:incoming', (p) => events.push(p as any))
+    const t0 = Date.now()
+    await fire({ to: 'chat-1', from: 'user-1', text: 'hi', receivedAt: NaN })
+    expect(Math.abs((events[0].message.receivedAt as number) - t0)).toBeLessThan(5000)
+  })
+})
+
+describe('戊 InboundBridge 信封接线', () => {
+  it('放行消息 → ReplyContext 携带完整信封(通道/发送者/日期)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      { id: 'im-telegram', send: async () => {}, onMessage: () => ({ dispose: () => {} }), healthCheck: async () => ({ healthy: true }) },
+      meta('im-telegram', 'im-telegram'),
+    )
+    const generator = vi.fn(async () => '收到')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle({
+      channelId: 'im-telegram',
+      channelKind: 'im-telegram',
+      message: { to: 'chat-777', from: 'user-555', text: '今天几号?', receivedAt: FIXED },
+      allowed: true,
+      sanitized: true,
+      cleanContent: '今天几号?',
+    })
+    expect(generator).toHaveBeenCalledOnce()
+    const ctx = generator.mock.calls[0][0]
+    expect(ctx.envelope).toBeTruthy()
+    expect(ctx.envelope).toContain('Telegram')
+    expect(ctx.envelope).toContain('user-555')
+    expect(ctx.envelope).toContain('2026-12-12')
+    expect(ctx.envelope).toContain('06:20:31')
+  })
+
+  it('message.receivedAt 缺位 → 信封仍成形(回落当前时刻, 不阻塞回复)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      { id: 'im-telegram', send: async () => {}, onMessage: () => ({ dispose: () => {} }), healthCheck: async () => ({ healthy: true }) },
+      meta('im-telegram', 'im-telegram'),
+    )
+    const generator = vi.fn(async () => '收到')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle({
+      channelId: 'im-telegram',
+      channelKind: 'im-telegram',
+      message: { to: 'chat-777', from: 'user-555', text: '你好' },
+      allowed: true,
+      sanitized: true,
+      cleanContent: '你好',
+    })
+    expect(generator).toHaveBeenCalledOnce()
+    const ctx = generator.mock.calls[0][0]
+    expect(ctx.envelope).toMatch(/^\[Telegram user-555 周[日一二三四五六] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC([+-]\d{1,2}(:\d{2})?)?\]$/)
+  })
+})

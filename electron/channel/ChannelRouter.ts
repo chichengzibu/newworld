@@ -60,6 +60,11 @@ export class ChannelRouter {
     channel.onMessage(async msg => {
       const m = this.metadata.get(channel.id)
       if (!m) return
+      // 【inc-230】到达时刻单点收口: 信封与消息展示以路由接收时刻为准(openclaw admitted-message 时间等价);
+      // 消息已带合法时间戳(未来 provider 原生时间)则保留原值, 缺位/非法盖印当前时刻。
+      if (typeof msg.receivedAt !== 'number' || !Number.isFinite(msg.receivedAt)) {
+        msg.receivedAt = Date.now()
+      }
       const result = await this.messageRouter.handleIncoming(channel.id, m.kind, msg)
       void this.bus.publish('im:channel:incoming', {
         channelId: channel.id,

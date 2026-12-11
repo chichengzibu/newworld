@@ -22,6 +22,7 @@
 import { LogManager } from '../core/LogManager'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { ChannelRouter } from './ChannelRouter'
+import { formatInboundEnvelope } from './InboundEnvelope'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
 import type { ChannelMessage } from '../contracts/types'
@@ -44,6 +45,8 @@ export interface ReplyContext {
   from?: string
   to: string
   cleanContent: string
+  /** 【inc-230】时间信封: [通道 发送者 星期 日期 时间 偏移]; 生成器拼进用户消息, 消息时序对模型可见 */
+  envelope?: string
   matchedRule?: RouteRule
 }
 
@@ -128,6 +131,11 @@ export class InboundBridge {
       from: ev.message.from,
       to: ev.message.to,
       cleanContent: clean,
+      envelope: formatInboundEnvelope({
+        channelKind: ev.channelKind,
+        sender: ev.message.from,
+        receivedAt: ev.message.receivedAt,
+      }),
       ...(ev.matchedRule ? { matchedRule: ev.matchedRule } : {}),
     }
 
