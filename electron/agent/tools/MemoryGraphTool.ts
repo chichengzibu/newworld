@@ -1,5 +1,5 @@
 /**
- * New World - memory_graph 工具(inc-211, 实体关系图谱的工具面暴露)
+ * New World - memory_graph 工具(inc-211; inc-219 增 as-of 时序查询)
  * ═══════════════════════════════════════════════════════════════
  * 【为什么需要这个工具】
  * inc-209 落地了实体关系图谱(LLM 抽取 + 提及式溯源), inc-210 落地了社区层 ——
@@ -16,13 +16,18 @@
  * 实体命中 ≤5 / 关系行 ≤40 / 邻居名 ≤20 —— 不限的话一次查询灌满上下文,
  * 与「全塞进 prompt」没有区别。
  *
+ * 【as-of 时序查询(inc-219)】
+ * graphiti 的查询契约是「what's true now, or what was true at any point in time」 ——
+ * asOf 参数按知识时间轴查某历史时刻仍成立的关系(左闭右开 [validFrom, validUntil));
+ * 边层是派生索引(dedupe 按 from|to|label 折叠), 完整版本历史在时序事实层。
+ *
  * 【不可信内容纪律】
  * 实体名/关系标签来自 LLM 对用户内容的抽取 —— 攻击者可写面同 memory 内容
  * (inc-190 同精神): 回显前一律 neutralizeUntrustedDelimiters 中和定界符。
  */
 import { LogManager } from '../../core/LogManager'
 import { EntityGraphStore } from '../../hermes/EntityGraphStore'
-import { detectQueryEntities, neighborhood } from '../../hermes/EntityGraph'
+import { detectQueryEntities, neighborhood, relationValidAt, relationsValidAt } from '../../hermes/EntityGraph'
 import type { GraphEntity } from '../../hermes/EntityGraph'
 import type { PiPiTool, ToolExecResult, RuntimeToolContext } from './Tool'
 import { neutralizeUntrustedDelimiters } from './untrustedContent'
@@ -32,6 +37,7 @@ export const MemoryGraphToolMetadata = {
   description:
     '查询记忆中的实体关系图谱 —— 谁和什么有什么关系。输入实体名或主题词, ' +
     '返回相关实体、关系(带时间有效状态/置信度/来源)与邻居节点。' +
+    '支持 as-of 时序查询: 传 asOf 查看某历史时刻的图谱状态。' +
     '图谱由系统在空闲时从记忆中自动抽取; 未命中可能只是尚未构建。只读, 无副作用。',
   parametersJson: {
     type: 'object',
@@ -47,6 +53,12 @@ export const MemoryGraphToolMetadata = {
       includeInvalidated: {
         type: 'boolean',
         description: '是否包含已失效关系(默认 false, 只看当前仍有效的关系)',
+      },
+      asOf: {
+        type: 'string',
+        description:
+          'as-of 时序查询: 只返回该时刻仍成立的关系 —— 传 ISO-8601 时间或毫秒时间戳(字符串); ' +
+          '缺省查当前状态; 与 includeInvalidated 联用时展示全部关系及当时有效性',
       },
     },
     required: ['query'],
@@ -83,6 +95,31 @@ export class MemoryGraphTool implements PiPiTool {
     const hops = args.hops === 2 ? 2 : 1
     const includeInvalidated = args.includeInvalidated === true
 
+    // inc-219: as-of 时点查询 —— 防御式解析(工具入参无运行时类型保证)
+    let asOf: number | null = null
+    if (args.asOf !== undefined && args.asOf !== null) {
+      const raw = args.asOf
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        asOf = raw
+      } else if (typeof raw === 'string') {
+        const t = raw.trim()
+        if (/^\d+$/.test(t)) {
+          asOf = Number(t)
+        } else {
+          const parsed = Date.parse(t)
+          if (!Number.isNaN(parsed)) asOf = parsed
+        }
+        if (asOf === null) {
+          return { ok: false, result: '', error: `asOf 无法解析为时间: ${raw.slice(0, 60)} (支持 ISO-8601 时间或毫秒时间戳)` }
+        }
+      } else {
+        return { ok: false, result: '', error: 'asOf 参数类型不支持: 只接受 ISO-8601 时间字符串或毫秒时间戳' }
+      }
+      if (asOf !== null && Math.abs(asOf) > 8.64e15) {
+        return { ok: false, result: '', error: 'asOf 超出可表示的时间范围(±1e8 天)' }
+      }
+    }
+
     try {
       const egs = EntityGraphStore.getInstance()
       const entities = egs.entitiesSnapshot()
@@ -110,22 +147,36 @@ export class MemoryGraphTool implements PiPiTool {
 
       const relations = egs.relationsSnapshot()
       const lines: string[] = []
+      if (asOf !== null) {
+        lines.push(`> as-of 查询时刻: ${new Date(asOf).toISOString()} —— ${includeInvalidated ? '显示全部关系及当时有效性' : '仅显示当时仍有效的关系'}`)
+      }
       let relationLineCount = 0
       for (const ent of hits) {
         lines.push(`### 实体: ${neutralizeUntrustedDelimiters(ent.displayName || ent.name)}(${ent.kind}, 提及 ${ent.mentionCount} 次)`)
-        const touched = relations.filter(
-          (r) => (r.fromId === ent.id || r.toId === ent.id) && (includeInvalidated || r.validUntil === null),
-        )
+        const touched = relations.filter((r) => {
+          if (r.fromId !== ent.id && r.toId !== ent.id) return false
+          if (asOf !== null) return includeInvalidated ? true : relationValidAt(r, asOf)
+          return includeInvalidated || r.validUntil === null
+        })
         for (const r of touched) {
           if (relationLineCount >= MAX_RELATION_LINES) break
           relationLineCount += 1
           const outgoing = r.fromId === ent.id
           const otherId = outgoing ? r.toId : r.fromId
           const other = byId.get(otherId)
-          const status = r.validUntil === null ? '有效' : '已失效'
+          let status: string
+          if (asOf !== null) status = relationValidAt(r, asOf) ? '有效@当时' : '失效@当时'
+          else status = r.validUntil === null ? '有效' : '已失效'
+          // inc-219: 时间窗口段 —— as-of 模式或带失效窗口的边展示生效区间; invalidatedBy 标注失效触发溯源
+          const windowSeg =
+            asOf !== null || r.validUntil !== null
+              ? ` | 生效 ${new Date(r.validFrom).toISOString()} → ${r.validUntil === null ? '至今' : new Date(r.validUntil).toISOString()}` +
+                (r.invalidatedBy ? ` (失效由 ${neutralizeUntrustedDelimiters(r.invalidatedBy)})` : '')
+              : ''
           lines.push(
             `- 关系「${neutralizeUntrustedDelimiters(r.label)}」: ${neutralizeUntrustedDelimiters(other?.displayName ?? otherId)}(${outgoing ? '指向对方' : '来自对方'}) | ${status} | 置信度 ${r.confidence}` +
-              (r.factId ? ` | 溯源 ${r.factId}` : ''),
+              (r.factId ? ` | 溯源 ${r.factId}` : '') +
+              windowSeg,
           )
         }
         if (touched.length > MAX_RELATION_LINES) {
@@ -135,7 +186,9 @@ export class MemoryGraphTool implements PiPiTool {
           const shown = ent.sourceIds.slice(0, MAX_SOURCE_IDS)
           lines.push(`- 溯源记忆 id: ${shown.join(', ')}${ent.sourceIds.length > shown.length ? ' …' : ''}(可用 memory_read 取全文)`)
         }
-        const hood = neighborhood(relations, ent.id, hops, !includeInvalidated)
+        // as-of 模式: 先按当时有效性过滤(左闭右开)再遍历; includeInvalidated 时全图遍历
+        const hoodRelations = asOf !== null && !includeInvalidated ? relationsValidAt(relations, asOf) : relations
+        const hood = neighborhood(hoodRelations, ent.id, hops, asOf !== null ? false : !includeInvalidated)
         const neighNames = Array.from(hood)
           .filter((id) => id !== ent.id)
           .slice(0, MAX_NEIGHBOR_NAMES)
