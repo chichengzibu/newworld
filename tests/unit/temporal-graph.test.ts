@@ -10,7 +10,9 @@
  *   ⑤ 时序意图条件化(inc-220): detectTemporalIntent 确定性检测(词边界防误报) +
  *      temporalAdjustmentForIntent 意图条件因子(past 抬 stale / future 中性 / current 与旧口径一致);
  *   ⑥ 显式时序锚(inc-221): parseTemporalAnchor 确定性解析(最早位置胜/未来刻意不做锚/
- *      数值上限) + temporalStateAt 锚点时刻 as-of 状态(与 temporalStateOf 同构但口径不同)。
+ *      数值上限) + temporalStateAt 锚点时刻 as-of 状态(与 temporalStateOf 同构但口径不同);
+ *   ⑦ 统一时刻解析(inc-222): parseReferenceTime 三面单一实现(type/unparseable/range 三分类,
+ *      镜像既有 memory_graph asOf 报错行为)。
  */
 import { describe, it, expect } from 'vitest'
 import {
@@ -29,6 +31,7 @@ import {
   detectTemporalIntent,
   temporalAdjustmentForIntent,
   parseTemporalAnchor,
+  parseReferenceTime,
   temporalStateAt,
   TEMPORAL_FACT_ID_PREFIX,
   TEMPORAL_VALID_BOOST,
@@ -433,5 +436,39 @@ describe('temporalStateAt 锚点时刻状态 (inc-221)', () => {
     expect(temporalStateAt([live], T0)).toEqual(temporalStateOf([live]))
     const dead = fact({ value: 'a', sourceId: 'm1', validUntil: T0 - DAY, invalidatedAt: T0 - DAY })
     expect(temporalStateAt([dead], T0)).toEqual(temporalStateOf([dead]))
+  })
+})
+
+describe('parseReferenceTime 统一时刻解析 (inc-222)', () => {
+  it('毫秒时间戳 → ok(0/负值合法 —— 历史回放语义)', () => {
+    expect(parseReferenceTime(T0)).toEqual({ ok: true, value: T0 })
+    expect(parseReferenceTime(0)).toEqual({ ok: true, value: 0 })
+    expect(parseReferenceTime(-DAY)).toEqual({ ok: true, value: -DAY })
+  })
+
+  it('数字字符串 / ISO-8601 字符串 → ok', () => {
+    expect(parseReferenceTime(String(T0))).toEqual({ ok: true, value: T0 })
+    expect(parseReferenceTime(new Date(T0).toISOString())).toEqual({ ok: true, value: T0 })
+  })
+
+  it('无法解析字符串 → unparseable(工具面明确报错)', () => {
+    expect(parseReferenceTime('not-a-time')).toEqual({ ok: false, reason: 'unparseable' })
+    expect(parseReferenceTime('')).toEqual({ ok: false, reason: 'unparseable' })
+    expect(parseReferenceTime('   ')).toEqual({ ok: false, reason: 'unparseable' })
+  })
+
+  it('类型不符 → type(非有限数也归 type —— 镜像既有 asOf 行为)', () => {
+    expect(parseReferenceTime(true)).toEqual({ ok: false, reason: 'type' })
+    expect(parseReferenceTime(null)).toEqual({ ok: false, reason: 'type' })
+    expect(parseReferenceTime({ weird: 1 })).toEqual({ ok: false, reason: 'type' })
+    expect(parseReferenceTime(NaN)).toEqual({ ok: false, reason: 'type' })
+    expect(parseReferenceTime(Infinity)).toEqual({ ok: false, reason: 'type' })
+  })
+
+  it('范围 ±8.64e15: 超限 → range(数字字符串溢出也归 range —— 镜像既有行为)', () => {
+    expect(parseReferenceTime(8.64e15 + 1)).toEqual({ ok: false, reason: 'range' })
+    expect(parseReferenceTime(-(8.64e15 + 1))).toEqual({ ok: false, reason: 'range' })
+    expect(parseReferenceTime('99999999999999999999999')).toEqual({ ok: false, reason: 'range' })
+    expect(parseReferenceTime(8.64e15)).toEqual({ ok: true, value: 8.64e15 })
   })
 })

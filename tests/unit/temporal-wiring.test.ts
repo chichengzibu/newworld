@@ -229,3 +229,61 @@ describe('召回锚点条件化 (inc-221)', () => {
     expect(b).toBeLessThan(a)
   })
 })
+
+describe('召回显式参考时刻 (inc-222)', () => {
+  /**
+   * 【设计】沿用 inc-221 对称词面(A 手工事实区间 [NOW-5d, NOW-2d) / B 自动派生 NOW-1d 起)。
+   * 钉住 specificity 链: 显式 referenceDate > 文本锚 > 意图条件化 ——
+   * 「3天前住在公寓哪」文本锚 NOW-3d 覆盖 A(A 首位, inc-221 已钉); 叠加显式 referenceDate = NOW-1d
+   * 把锚点时刻移出 A 区间(B validFrom = NOW-1d, 左闭边界成立) → B 首位, 证明显式覆盖文本;
+   * 非法显式参数 → 防御式按缺位, 回落文本锚(A 首位, 行为零变化)。
+   * topK 用 20 而非 5 —— 文本层跨用例累积(HermesAdapter 单例), 「公寓」词面候选池
+   * 已有 6 条; 小 topK 会把被测对截出窗口(inc-220/221 只断言相对序故不受影响, 本组要求双员可见)。
+   */
+  async function seedRefPair(): Promise<void> {
+    const adapter = HermesAdapter.getInstance()
+    await adapter.store({ id: 'ti-ref-stale', content: '我住在公寓楼南翼', score: 50, createdAt: NOW - 5 * 86400000 })
+    TemporalFactStore.getInstance().record(createFact({
+      value: '我住在公寓楼南翼',
+      sourceId: 'ti-ref-stale',
+      validFrom: NOW - 5 * 86400000,
+      validUntil: NOW - 2 * 86400000,
+      observedAt: NOW - 5 * 86400000,
+      invalidatedAt: NOW - 2 * 86400000,
+    }, NOW))
+    await adapter.store({ id: 'ti-ref-current', content: '她住在公寓北翼, 现在用深色主题', score: 50, createdAt: NOW - 86400000 })
+  }
+
+  it('显式 referenceDate 覆盖文本锚(specificity 链): NOW-1d 使 B(左闭边界)首位', async () => {
+    await seedRefPair()
+    const results = await HermesAdapter.getInstance().recall('3天前住在公寓哪', { topK: 20, referenceDate: NOW - 86400000 })
+    const ids = results.map((m) => m.id)
+    const a = ids.indexOf('ti-ref-stale')
+    const b = ids.indexOf('ti-ref-current')
+    expect(a).toBeGreaterThanOrEqual(0)
+    expect(b).toBeGreaterThanOrEqual(0)
+    expect(b).toBeLessThan(a)
+  })
+
+  it('显式 referenceDate 对无锚查询生效: NOW-3d 覆盖 A → A 首位', async () => {
+    await seedRefPair()
+    const results = await HermesAdapter.getInstance().recall('住在公寓哪', { topK: 20, referenceDate: NOW - 3 * 86400000 })
+    const ids = results.map((m) => m.id)
+    const a = ids.indexOf('ti-ref-stale')
+    const b = ids.indexOf('ti-ref-current')
+    expect(a).toBeGreaterThanOrEqual(0)
+    expect(b).toBeGreaterThanOrEqual(0)
+    expect(a).toBeLessThan(b)
+  })
+
+  it('非法显式参数 → 防御式按缺位, 回落文本锚(A 首位, 行为零变化)', async () => {
+    await seedRefPair()
+    const results = await HermesAdapter.getInstance().recall('3天前住在公寓哪', { topK: 20, referenceDate: 'not-a-date' })
+    const ids = results.map((m) => m.id)
+    const a = ids.indexOf('ti-ref-stale')
+    const b = ids.indexOf('ti-ref-current')
+    expect(a).toBeGreaterThanOrEqual(0)
+    expect(b).toBeGreaterThanOrEqual(0)
+    expect(a).toBeLessThan(b)
+  })
+})

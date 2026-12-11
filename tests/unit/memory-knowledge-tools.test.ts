@@ -6,7 +6,8 @@
  *   ② 如实报告: 空图谱/未命中/无事实时明确报错, 不假装成功返回空;
  *   ③ 上限纪律: 实体命中/关系行/摘要条数/事实条数全部封顶(渐进披露同源);
  *   ④ 时间语义: 失效关系默认隐藏/可显式包含; as-of 标记按知识时间轴左闭右开;
- *   ⑤ 不可信内容纪律: 实体名/标签/事实正文回显前定界符中和(inc-190 同精神)。
+ *   ⑤ 不可信内容纪律: 实体名/标签/事实正文回显前定界符中和(inc-190 同精神);
+ *   ⑥ 统一时刻解析(inc-222): timeline at 接受 ISO-8601(parseReferenceTime 同口径), 非法值明确报错。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import * as os from 'os'
@@ -370,5 +371,20 @@ describe('memory_timeline', () => {
     const nowLine = r.result.split('\n').find((l) => l.includes('新事实二'))!
     expect(oldLine).toContain('[该时刻成立]')
     expect(nowLine).toContain('[该时刻不成立]')
+  })
+  it('at 接受 ISO-8601 字符串(inc-222: 统一时刻解析口径)', async () => {
+    const tf = TemporalFactStore.getInstance()
+    tf.record(createFact({ id: 'tf_iso', value: '我现在住在杭州', sourceId: 'mem_t_iso', validFrom: T0 - 2 * DAY, observedAt: T0 - 2 * DAY }, T0))
+    const r = await timelineTool.execute({ memoryId: 'mem_t_iso', at: new Date(T0 - DAY).toISOString() })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('[该时刻成立]')
+  })
+
+  it('非法 at → 明确报错(inc-222: 显式失败优于静默忽略)', async () => {
+    const tf = TemporalFactStore.getInstance()
+    tf.record(createFact({ id: 'tf_bad', value: '我现在住在杭州', sourceId: 'mem_t_bad', validFrom: T0 - 2 * DAY, observedAt: T0 - 2 * DAY }, T0))
+    const r = await timelineTool.execute({ memoryId: 'mem_t_bad', at: 'not-a-time' })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('at 无法解析为时间')
   })
 })
