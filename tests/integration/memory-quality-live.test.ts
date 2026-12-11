@@ -11,6 +11,7 @@
 // 【诚实纪律】无重试 —— JSON 契约失败计 0 并原样记录; 传输失败(ok=false)硬断言暴露;
 // 基线不是门禁, 不设质量阈值断言(阈值属后续自动门禁批次, 见调研报告 §五)。
 // 产物:  docs/release/memory-quality-baseline-v1.json(入库, 随评测再生)。
+//        inc-215 追加 v2 产物: 关系语义裁决维度(memory-quality-baseline-v2.json)。
 
 import { describe, it, expect, beforeAll } from 'vitest'
 import { vi } from 'vitest'
@@ -41,6 +42,8 @@ import {
   COMMUNITY_SUMMARY_SYSTEM_PROMPT,
   buildGraphExtractUserPrompt,
   buildCommunityUserPrompt,
+  RELATION_JUDGE_SYSTEM_PROMPT,
+  buildRelationJudgeUserPrompt,
 } from '../../electron/hermes/MemoryPrompts'
 import { parseGraphExtraction } from '../../electron/hermes/EntityGraph'
 import { parseCommunitySummary } from '../../electron/hermes/GraphCommunity'
@@ -50,6 +53,8 @@ import {
   scoreCommunitySummary,
   QUALITY_NOTES,
 } from '../../electron/hermes/MemoryQuality'
+import { parseRelationJudge, scoreRelationExtractionSemantic } from '../../electron/hermes/MemoryJudge'
+import type { SemanticRelationScore } from '../../electron/hermes/MemoryJudge'
 
 const ENABLED = process.env.NW_MEMORY_QUALITY === '1'
 const OLLAMA_HOST = 'http://localhost:11434'
@@ -100,6 +105,14 @@ interface LiveScenarioRecord {
   }
 }
 const records: LiveScenarioRecord[] = []
+
+interface SemanticRecord {
+  id: string
+  semantic: ReturnType<typeof scoreRelationExtractionSemantic> | null
+  raw: string
+  contract: boolean
+}
+const semantics: SemanticRecord[] = []
 
 const round4 = (x: number): number => Math.round(x * 10000) / 10000
 const avg = (xs: number[]): number => (xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length)
@@ -155,6 +168,27 @@ describe('记忆质量真实评测基线(inc-213, 门禁 NW_MEMORY_QUALITY=1)', 
       const parsed = parseGraphExtraction(exRes.content)
       const entScore = scoreEntityExtraction(parsed?.entities ?? [], scenario.entities)
       const relScore = scoreRelationExtraction(parsed?.relations ?? [], scenario.relations)
+      // (a2) 关系语义裁决(inc-215): LLM 判「抽取与 golden 是否记录同一事实」—— 语义天花板, 与严格地板并列记录
+      let semanticResult: ReturnType<typeof scoreRelationExtractionSemantic> | null = null
+      let semanticRaw = ''
+      let semanticContract = false
+      if (parsed) {
+        const judgeRes = await client.chat({
+          model: MODEL,
+          messages: [
+            { role: 'system', content: RELATION_JUDGE_SYSTEM_PROMPT },
+            { role: 'user', content: buildRelationJudgeUserPrompt(parsed.relations, scenario.relations) },
+          ],
+          temperature: 0,
+          maxTokens: 400,
+        })
+        expect(judgeRes.ok, '裁决传输失败: ' + (judgeRes.error ?? '')).toBe(true)
+        semanticRaw = judgeRes.content
+        const judged = parseRelationJudge(judgeRes.content, parsed.relations.length, scenario.relations.length)
+        semanticContract = judged !== null
+        semanticResult = scoreRelationExtractionSemantic(judged?.matches ?? [], parsed.relations.length, scenario.relations.length)
+      }
+      semantics.push({ id: scenario.id, semantic: semanticResult, raw: semanticRaw, contract: semanticContract })
 
       // (b) 社区摘要: 输入 = golden 成员实体 + 内部关系(摘要质量单独度量; 聚类质量不在本基线范围)
       const memberNames = scenario.community?.memberNames ?? []
@@ -273,5 +307,75 @@ describe('记忆质量真实评测基线(inc-213, 门禁 NW_MEMORY_QUALITY=1)', 
       expect(s.community.rawOutput.length).toBeGreaterThan(0)
     }
     console.log('  基线产物已写出: ' + outPath)
+  }, 30000)
+  it('真实评测: 写出基线 v2 产物(含关系语义裁决维度)', async (ctx) => {
+    if (!ENABLED) return ctx.skip('[SKIP] NW_MEMORY_QUALITY!=1 — 真实评测门禁未开')
+    if (!MODEL_PRESENT) return ctx.skip(`[SKIP] Ollama 缺模型 ${MODEL}`)
+    expect(OLLAMA_UP).toBe(true)
+    expect(records.length).toBe(annotations.scenarios.length)
+    expect(semantics.length).toBe(annotations.scenarios.length)
+
+    const semanticRound = (xs: number[]): number =>
+      xs.length === 0 ? 0 : Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10000) / 10000
+    const semanticPicks = (pick: (s: SemanticRelationScore) => number): number =>
+      semanticRound(semantics.filter((r) => r.semantic !== null).map((r) => pick(r.semantic as SemanticRelationScore)))
+    const baselineV2 = {
+      version: 2,
+      artifact: 'memory-quality-baseline-v2',
+      generatedAt: new Date().toISOString(),
+      generator: 'tests/integration/memory-quality-live.test.ts (NW_MEMORY_QUALITY=1)',
+      goldenSet: 'benchmarks/memory-quality/v1/annotations.json version ' + annotations.version,
+      model: MODEL,
+      judge: {
+        method: 'LLM-as-judge (RELATION_JUDGE_SYSTEM_PROMPT, temperature 0, 一对一分配)',
+        reference: 'MT-Bench 2306.05685 裁决纪律; rubric 伪影警惕 2609.02942',
+        note: '语义天花板与严格地板(MemoryQuality)并列记录 —— 不替代严格分; v1 产物为 inc-213 历史原样在库',
+      },
+      runtime: { provider: 'ollama-native (LlmClient → OllamaAdapter, 与生产链路同型)', think: false, numCtx: 8192, temperature: 0 },
+      scenarios: records.map((r, i) => ({
+        ...r,
+        extraction: {
+          ...r.extraction,
+          relationsSemantic: semantics[i].semantic,
+          relationsSemanticRaw: semantics[i].raw,
+          relationsSemanticContract: semantics[i].contract,
+        },
+      })),
+      overall: {
+        entityF1Avg: round4(avg(records.map((r) => r.extraction.entities.f1))),
+        relationF1Avg: round4(avg(records.map((r) => r.extraction.relations.f1))),
+        relationF1SemanticAvg: semanticPicks((s) => s.f1),
+        relationPrecisionSemanticAvg: semanticPicks((s) => s.precision),
+        relationRecallSemanticAvg: semanticPicks((s) => s.recall),
+        relationSemanticContractRate: round4(semantics.filter((r) => r.contract).length / semantics.length),
+        communityScoreAvg: round4(avg(records.map((r) => r.community.score.score))),
+        extractContractHoldRate: round4(records.filter((r) => r.extraction.contractHeld).length / records.length),
+        summaryContractHoldRate: round4(records.filter((r) => r.community.contractHeld).length / records.length),
+      },
+      notes: [
+        ...QUALITY_NOTES,
+        '无重试纪律: JSON 契约失败计 0 并原样记录(rawOutput 在场), 不靠重试抬分。',
+        '语义分依赖模型: 不同裁决模型对同一 golden 集可能给出不同结果 —— 与严格分并列记录, 不混用。',
+        '抽取契约未保持(parsed=null)时语义维度记 null(无物可判), 不计 0。',
+        'v1(memory-quality-baseline-v1.json)形状冻结于 inc-213, 随评测再生(实测分数可复现, 仅时间戳/时长随运行变化); v2 在同一次运行上追加关系语义裁决维度。',
+      ],
+    }
+
+    const outPath = path.join(__dirname, '..', '..', 'docs', 'release', 'memory-quality-baseline-v2.json')
+    fs.writeFileSync(outPath, JSON.stringify(baselineV2, null, 2) + '\n', 'utf8')
+
+    // 回读结构断言(数字合理性, 非质量阈值)
+    const back = JSON.parse(fs.readFileSync(outPath, 'utf8')) as typeof baselineV2
+    expect(back.version).toBe(2)
+    expect(back.scenarios.length).toBe(annotations.scenarios.length)
+    expect(back.model).toBe(MODEL)
+    for (const s of back.scenarios) {
+      const sem = s.extraction.relationsSemantic
+      if (sem !== null) {
+        expect(sem.f1).toBeGreaterThanOrEqual(0)
+        expect(sem.f1).toBeLessThanOrEqual(1)
+      }
+    }
+    console.log('  v2 产物已写出: ' + outPath)
   }, 30000)
 })

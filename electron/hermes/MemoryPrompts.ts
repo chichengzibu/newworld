@@ -73,3 +73,39 @@ export function buildCommunityUserPrompt(
   for (const r of rels) lines.push(r.from + ' --' + r.label + '--> ' + r.to)
   return lines.join('\n')
 }
+
+/** 关系语义裁决 system 提示词(inc-215, LLM-as-judge 关系语义匹配; MT-Bench 2306.05685 一脉的裁决纪律: 明确规则 + 不许猜测)。 */
+export const RELATION_JUDGE_SYSTEM_PROMPT = `
+你是关系语义裁决器。下面给出两组关系: 集合 A = 模型从记忆中抽取的关系, 集合 B = golden 参考关系。
+对集合 A 中的每条关系, 判断它是否与集合 B 中某条关系语义等价 —— 即两者是否记录了同一个事实。
+
+只输出一个 JSON 对象, 不要任何其他文字:
+{"matches":[{"extracted":0,"golden":1}]}
+
+规则:
+- extracted/golden 是下面两组关系的编号(各自从 0 开始)
+- 语义等价: 两端指向同一实体, 方向一致, 且关系含义成立
+- 标签措辞可以不同(如「使用」与「技术栈」可能描述同一事实), 但主语或宾语指向不同事物时不等价
+- 一对一分配: 每条 golden 关系最多被匹配一次; 每条抽取关系最多出现一次
+- 集合 A 中某条关系与集合 B 任何关系都不等价时, 不要把它放进 matches
+- 没有任何等价关系时返回 {"matches":[]}
+- 不要猜测: 只有明确记录同一事实时才输出匹配
+`
+
+/**
+ * 关系语义裁决 user 载荷(inc-215)。
+ * 集合 A = 模型抽取关系(0 起编号), 集合 B = golden 参考关系(0 起编号);
+ * 关系行格式与社区摘要载荷同款(from --label--> to), 裁决模型看到一致的箭头记法。
+ */
+export function buildRelationJudgeUserPrompt(
+  extracted: ReadonlyArray<{ from: string; to: string; label: string }>,
+  golden: ReadonlyArray<{ from: string; to: string; label: string }>,
+): string {
+  const lines: string[] = ['## 集合 A: 抽取的关系']
+  if (extracted.length === 0) lines.push('(无)')
+  extracted.forEach((r, i) => lines.push(i + '. ' + r.from + ' --' + r.label + '--> ' + r.to))
+  lines.push('## 集合 B: golden 关系')
+  if (golden.length === 0) lines.push('(无)')
+  golden.forEach((r, i) => lines.push(i + '. ' + r.from + ' --' + r.label + '--> ' + r.to))
+  return lines.join('\n')
+}

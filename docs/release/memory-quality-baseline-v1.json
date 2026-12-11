@@ -1,7 +1,7 @@
 {
   "version": 1,
   "artifact": "memory-quality-baseline-v1",
-  "generatedAt": "2026-12-11T17:32:24.427Z",
+  "generatedAt": "2026-12-11T18:04:58.138Z",
   "generator": "tests/integration/memory-quality-live.test.ts (NW_MEMORY_QUALITY=1)",
   "goldenSet": "benchmarks/memory-quality/v1/annotations.json version 1",
   "model": "qwen3.5:9b",
@@ -17,7 +17,7 @@
       "id": "mixed-entities",
       "name": "中英混合多实体关系",
       "extraction": {
-        "durationMs": 7314,
+        "durationMs": 2688,
         "usage": {
           "promptTokens": 324,
           "completionTokens": 239
@@ -148,7 +148,7 @@
         }
       },
       "community": {
-        "durationMs": 603,
+        "durationMs": 559,
         "usage": {
           "promptTokens": 263,
           "completionTokens": 56
@@ -170,7 +170,7 @@
       "id": "english-memory",
       "name": "纯英文语料与拉丁词 grounding",
       "extraction": {
-        "durationMs": 3198,
+        "durationMs": 1017,
         "usage": {
           "promptTokens": 322,
           "completionTokens": 109
@@ -245,7 +245,7 @@
         }
       },
       "community": {
-        "durationMs": 2689,
+        "durationMs": 652,
         "usage": {
           "promptTokens": 214,
           "completionTokens": 66
@@ -267,7 +267,7 @@
       "id": "multi-session-merge",
       "name": "跨会话同实体合并与链式关系",
       "extraction": {
-        "durationMs": 3758,
+        "durationMs": 1667,
         "usage": {
           "promptTokens": 317,
           "completionTokens": 184
@@ -376,7 +376,7 @@
         }
       },
       "community": {
-        "durationMs": 1166,
+        "durationMs": 636,
         "usage": {
           "promptTokens": 238,
           "completionTokens": 64
