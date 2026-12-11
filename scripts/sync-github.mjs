@@ -20,8 +20,8 @@
  *   node scripts/sync-github.mjs                    推送(消息自动生成)
  *   node scripts/sync-github.mjs --message "..."    指定提交消息
  */
-import { readFileSync } from 'node:fs'
-import { execSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { execSync, execFileSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -76,7 +76,7 @@ async function apiWithRetry(path, init, maxAttempts = 6) {
       return await api(path, init)
     } catch (e) {
       const msg = String(e?.message ?? '')
-      const retryable = msg.includes('secondary rate limit') || msg.includes('API 429')
+      const retryable = msg.includes('secondary rate limit') || msg.includes('API 429') || msg.includes('API 502') || msg.includes('API 503') || msg.includes('API 504')
       if (!retryable || attempt >= maxAttempts) throw e
       console.log(`[sync] 触发二级速率限制, ${Math.round(delay / 1000)}s 后重试(第 ${attempt} 次失败)`)
       await sleep(delay)
@@ -183,7 +183,13 @@ async function main() {
     return
   }
 
-  // 3) 上传差异 blob(并发 6,有序回填)
+  // 3) 上传差异 blob(并发 2 + 间隔; path→sha 缓存避免重跑重复上传)
+  const cachePath = resolve(ROOT, '.tmp-build-logs/sync-blob-cache.json')
+  let blobCache = {}
+  try { blobCache = JSON.parse(readFileSync(cachePath, 'utf8')) } catch { blobCache = {} }
+  const saveCache = () => {
+    try { writeFileSync(cachePath, JSON.stringify(blobCache)) } catch { /* 缓存失败不阻塞 */ }
+  }
   const shaByPath = new Map()
   const CONCURRENCY = 2
   let cursor = 0
@@ -192,19 +198,31 @@ async function main() {
     while (cursor < toUpload.length) {
       const i = cursor++
       const item = toUpload[i]
-      const content = readFileSync(resolve(ROOT, item.path))
-      const sha = await apiWithRetry('/git/blobs', {
+      const cached = blobCache[item.path]
+      if (cached && typeof cached === 'object' && cached.sha === item.sha && typeof cached.blob === 'string') {
+        shaByPath.set(item.path, cached.blob)
+        done += 1
+        continue
+      }
+      // 上传 git 索引中的字节(经 .gitattributes 归一, 如 CRLF→LF), 不是工作区文件原样 ——
+      // 否则 blob sha 与 ls-tree 口径不一致, 且树内容违背 eol=lf 属性
+      const content = execFileSync('git', ['cat-file', 'blob', item.sha], { cwd: ROOT, maxBuffer: 128 * 1024 * 1024 })
+      const blobRes = await apiWithRetry('/git/blobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: content.toString('base64'), encoding: 'base64' }),
       })
-      shaByPath.set(item.path, sha)
+      shaByPath.set(item.path, blobRes.sha)
+      blobCache[item.path] = { sha: item.sha, blob: blobRes.sha }
       done += 1
+      if (done % 50 === 0) saveCache()
       await sleep(150)
       if (done % 25 === 0 || done === toUpload.length) console.log(`[sync] blob ${done}/${toUpload.length}`)
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, toUpload.length) }, worker))
+
+  saveCache()
 
   // 4) 组装新树
   for (const item of toUpload) {
