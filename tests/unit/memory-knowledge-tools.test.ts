@@ -199,6 +199,82 @@ describe('memory_graph', () => {
   })
 })
 
+describe('memory_graph as-of 时点查询 (inc-219)', () => {
+  /** 白盒注入已失效关系(与「失效关系默认隐藏」用例同款 —— 存储无公开失效 API) */
+  function seedStale(): void {
+    const egs = EntityGraphStore.getInstance()
+    const stale: GraphRelation = {
+      id: 'rel_stale_asof',
+      fromId: entityIdFromName(normalizeEntityName('张三')),
+      toId: entityIdFromName(normalizeEntityName('杭州')),
+      label: '曾供职于',
+      factId: null,
+      validFrom: T0 - DAY,
+      validUntil: T0 - DAY / 2,
+      confidence: 0.7,
+    }
+    ;(egs as unknown as { relations: GraphRelation[] }).relations.push(stale)
+  }
+
+  it('as-of 历史时刻: 只显示当时成立的边(负责尚未成立)', async () => {
+    seedGraph()
+    seedStale()
+    const r = await graphTool.execute({ query: '张三', asOf: new Date(T0 - (3 * DAY) / 4).toISOString() })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('as-of 查询时刻')
+    expect(r.result).toContain('曾供职于')
+    expect(r.result).toContain('有效@当时')
+    expect(r.result).not.toContain('负责')
+    expect(r.result).not.toContain('代码托管于')
+  })
+
+  it('as-of 成立时刻: 负责在/曾供职于不可见; 窗口段展示生效区间', async () => {
+    seedGraph()
+    seedStale()
+    const r = await graphTool.execute({ query: '张三', asOf: new Date(T0).toISOString() })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('负责')
+    expect(r.result).toContain('有效@当时')
+    expect(r.result).not.toContain('曾供职于')
+    expect(r.result).toContain('生效 ' + new Date(T0).toISOString() + ' → 至今')
+  })
+
+  it('asOf + includeInvalidated: 全部关系可见并标注当时有效性(数字时间戳)', async () => {
+    seedGraph()
+    seedStale()
+    const r = await graphTool.execute({ query: '张三', asOf: T0 - (3 * DAY) / 4, includeInvalidated: true })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('显示全部关系及当时有效性')
+    expect(r.result).toContain('曾供职于')
+    expect(r.result).toContain('有效@当时')
+    expect(r.result).toContain('失效@当时')
+    expect(r.result).toContain('负责')
+  })
+
+  it('非法 asOf → 明确报错; 纯数字字符串时间戳可用', async () => {
+    seedGraph()
+    const bad = await graphTool.execute({ query: '张三', asOf: 'not-a-time' })
+    expect(bad.ok).toBe(false)
+    expect(bad.error).toContain('asOf 无法解析为时间')
+    const wrongType = await graphTool.execute({ query: '张三', asOf: { weird: 1 } })
+    expect(wrongType.ok).toBe(false)
+    expect(wrongType.error).toContain('asOf 参数类型不支持')
+    const numStr = await graphTool.execute({ query: '张三', asOf: String(T0) })
+    expect(numStr.ok).toBe(true)
+    expect(numStr.result).toContain('as-of 查询时刻')
+    expect(numStr.result).toContain('负责')
+  })
+
+  it('缺省(无 asOf)路径不受影响: 不出现 as-of 头, 失效边仍隐藏', async () => {
+    seedGraph()
+    seedStale()
+    const r = await graphTool.execute({ query: '张三' })
+    expect(r.ok).toBe(true)
+    expect(r.result).not.toContain('as-of 查询时刻')
+    expect(r.result).not.toContain('曾供职于')
+  })
+})
+
 describe('memory_community', () => {
   it('空存储 → 如实报告「还没有社区摘要」', async () => {
     const r = await communityTool.execute({})

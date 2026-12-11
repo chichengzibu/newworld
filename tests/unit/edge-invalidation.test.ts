@@ -1,21 +1,25 @@
 /**
- * 边失效内核单测(inc-218) —— planEdgeInvalidations 纯函数纪律。
+ * 边失效内核与时序查询单测(inc-218/219) —— planEdgeInvalidations 纯函数纪律 + relationValidAt 区间代数。
  *
  * 【守的是什么】
  *   ① 否定标签: 前缀剥离正确/空尾不成信号/对应正向边被失效且信号计数;
  *   ② change 取代: 只 change 标记触发, 只触既有同 from 同 label 不同 to 的有效边;
  *   ③ 多值谓词安全: 使用/成员/依赖/技术栈无标记永不取代;
  *   ④ 纪律: 计划器纯(不变更入参)/一边只失效一次/已失效边跳过/批内关系不互失效。
+ *   ⑤ as-of 区间代数(inc-219): 左闭右开边界/null=±∞/未来 validFrom 尚未成立/死边只在失效前有效。
  */
 import { describe, it, expect } from 'vitest'
 import {
   parseNegationLabel,
   planEdgeInvalidations,
+  relationValidAt,
+  relationsValidAt,
   GRAPH_NEGATION_PREFIXES,
 } from '../../electron/hermes/EntityGraph'
 import type { GraphRelation, IncomingEdgeSignal } from '../../electron/hermes/EntityGraph'
 
 const T0 = 1_800_000_000_000
+const DAY = 86400000
 
 function rel(fromId: string, toId: string, label: string, extra: Partial<GraphRelation> = {}): GraphRelation {
   return {
@@ -178,5 +182,41 @@ describe('planEdgeInvalidations 纪律', () => {
     const plan = planEdgeInvalidations([], [])
     expect(plan.invalidations).toEqual([])
     expect(plan.negationSignalIndices).toEqual([])
+  })
+})
+
+describe('relationValidAt 区间代数 (inc-219)', () => {
+  it('左闭右开: validFrom 含端点, validUntil 不含端点', () => {
+    const r = rel('ent_a', 'ent_b', '负责', { validFrom: T0, validUntil: T0 + 100 })
+    expect(relationValidAt(r, T0)).toBe(true)
+    expect(relationValidAt(r, T0 + 99)).toBe(true)
+    expect(relationValidAt(r, T0 + 100)).toBe(false)
+    expect(relationValidAt(r, T0 - 1)).toBe(false)
+  })
+
+  it('validUntil null = +∞; 未来 validFrom 尚未成立', () => {
+    const open = rel('ent_a', 'ent_b', '负责')
+    expect(relationValidAt(open, T0 + 10 * 365 * DAY)).toBe(true)
+    const future = rel('ent_a', 'ent_b', '负责', { validFrom: T0 + DAY })
+    expect(relationValidAt(future, T0)).toBe(false)
+    expect(relationValidAt(future, T0 + DAY)).toBe(true)
+  })
+
+  it('死边: 只在失效前有效(失效时刻即 false)', () => {
+    const dead = rel('ent_b', 'ent_c', '曾供职于', {
+      validFrom: T0 - DAY,
+      validUntil: T0 - DAY / 2,
+      invalidatedBy: 'fact_x',
+    })
+    expect(relationValidAt(dead, T0 - DAY)).toBe(true)
+    expect(relationValidAt(dead, T0 - DAY / 2)).toBe(false)
+    expect(relationValidAt(dead, T0)).toBe(false)
+  })
+
+  it('relationsValidAt 过滤有效子集(保持原序)', () => {
+    const alive = rel('ent_a', 'ent_b', '负责')
+    const dead = rel('ent_b', 'ent_c', '曾供职于', { validUntil: T0 - 1 })
+    const future = rel('ent_c', 'ent_d', '计划', { validFrom: T0 + DAY })
+    expect(relationsValidAt([dead, alive, future], T0)).toEqual([alive])
   })
 })

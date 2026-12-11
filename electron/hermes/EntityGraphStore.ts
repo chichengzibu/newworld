@@ -27,6 +27,7 @@ import {
   dedupeRelations,
   pruneRelations,
   planEdgeInvalidations,
+  relationsValidAt,
   detectQueryEntities,
   memoryEntityIndex,
   normalizeEntityName,
@@ -133,6 +134,12 @@ export class EntityGraphStore {
   relationsSnapshot(): GraphRelation[] {
     if (!this.hasLoaded) this.loadFromDisk()
     return this.relations
+  }
+
+  /** as-of 时点查询(inc-219): 给定时刻仍成立的关系(左闭右开 [validFrom, validUntil))。 */
+  relationsValidAt(at: number): GraphRelation[] {
+    if (!this.hasLoaded) this.loadFromDisk()
+    return relationsValidAt(this.relations, at)
   }
 
   isFactProcessed(factId: string): boolean {

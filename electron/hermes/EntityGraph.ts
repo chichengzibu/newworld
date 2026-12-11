@@ -412,6 +412,23 @@ export function planEdgeInvalidations(
   return { invalidations, negationSignalIndices }
 }
 
+// ── as-of 时序查询(inc-219) ────────────────────────────────────────────────────
+
+/**
+ * 边在某时刻 at 是否成立(左闭右开 [validFrom, validUntil), null = ±∞)。
+ * 区间代数与事实层 isFactValidAt(inc-208) 同形 —— 图谱层是派生索引:
+ * dedupeRelations 按 (from|to|label) 合并行, 被取代再断言的边会折叠为一行,
+ * 故 as-of 查询是「当前行 + 有效窗口」的近似; 完整版本历史在时序事实层。
+ */
+export function relationValidAt(rel: GraphRelation, at: number): boolean {
+  return rel.validFrom <= at && (rel.validUntil === null || rel.validUntil > at)
+}
+
+/** 过滤出在给定时刻仍成立的关系子集(纯函数; 空图谱零成本)。 */
+export function relationsValidAt(relations: readonly GraphRelation[], at: number): GraphRelation[] {
+  return relations.filter((r) => relationValidAt(r, at))
+}
+
 // ── 图遍历与查询 ──────────────────────────────────────────────────────
 
 /**
