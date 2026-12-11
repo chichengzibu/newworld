@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { BrowserWindow } from 'electron';
 import { LogManager } from '../core/LogManager';
+import { formatTemporalAnchorBlock } from '../core/TemporalAnchor';
 import { EventBus } from '../runtime/bridge/EventBus';
 import { ChatConfig } from './ChatConfig';
 import { ModelManager } from '../models/ModelManager';
@@ -662,6 +663,8 @@ export class ChatManager {
       }
 
       let systemPrompt = '你是New World智能助手，一个专业的AI自动化助手，内置OpenClaw本地执行引擎。';
+      // 【inc-229】时间锚点 —— openclaw Temporal Context 等价语义, 每轮消息重建注入(无陈旧)。
+      systemPrompt += `\n\n${formatTemporalAnchorBlock()}`;
       if (memoryPrompt.trim()) {
         systemPrompt += `\n\n用户记忆:\n${memoryPrompt}`;
       }
