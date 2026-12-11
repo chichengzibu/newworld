@@ -26,6 +26,7 @@ import {
   attachSources,
   dedupeRelations,
   pruneRelations,
+  planEdgeInvalidations,
   detectQueryEntities,
   memoryEntityIndex,
   normalizeEntityName,
@@ -54,6 +55,8 @@ export interface ExtractionContext {
   factValidFromForIndex: (factIndex: number | null) => number
   /** 实体溯源回填: 抽取批次涉及的 实体名→记忆id 链接 */
   sourceLinks: Array<{ entityName: string; memoryId: string }>
+  /** 来源事实状态标记(inc-218 边失效内核): factIndex → change/current/null; 缺省视为 null(内核退化为仅否定信号) */
+  factStateMarkerForIndex?: (factIndex: number | null) => 'change' | 'current' | null
 }
 
 export interface ExtractionApplyReport {
@@ -63,6 +66,10 @@ export interface ExtractionApplyReport {
   updatedRelations: number
   /** 因 from/to 无法解析到实体而丢弃的关系数(悬空引用防御) */
   droppedDangling: number
+  /** 本轮被失效的关系数(inc-218: 否定信号 + 变更取代; 边保留在库, 查询面按 validUntil 过滤) */
+  invalidatedRelations: number
+  /** 本轮否定信号关系数(违反契约 v2 抽出, 降级为失效信号不入库) */
+  negationSignals: number
 }
 
 export class EntityGraphStore {
@@ -162,7 +169,7 @@ export class EntityGraphStore {
 
     // 3) 关系落地: 名字 → 实体 id 解析, 悬空引用丢弃
     const byName = new Map(entities.map((e) => [e.name, e]))
-    const incoming: Array<Omit<GraphRelation, 'id'>> = []
+    const incoming: Array<Omit<GraphRelation, 'id'> & { stateMarker: 'change' | 'current' | null }> = []
     let droppedDangling = 0
     for (const r of extraction.relations) {
       const fromEnt = byName.get(normalizeEntityName(r.from))
@@ -179,7 +186,23 @@ export class EntityGraphStore {
         validFrom: ctx.factValidFromForIndex(r.factIndex),
         validUntil: null,
         confidence: r.confidence,
+        stateMarker: ctx.factStateMarkerForIndex ? ctx.factStateMarkerForIndex(r.factIndex) : null,
       })
+    }
+
+    // 3.5) 边失效内核(inc-218): 否定信号降级不入库 + change 标记取代旧边(invalidated-not-deleted)
+    const plan = planEdgeInvalidations(this.relations, incoming)
+    let invalidatedRelations = 0
+    if (plan.negationSignalIndices.length > 0) {
+      const drop = new Set(plan.negationSignalIndices)
+      for (let i = incoming.length - 1; i >= 0; i--) {
+        if (drop.has(i)) incoming.splice(i, 1)
+      }
+    }
+    for (const inv of plan.invalidations) {
+      inv.relation.validUntil = ctx.now
+      inv.relation.invalidatedBy = inv.triggerFactId
+      invalidatedRelations += 1
     }
 
     // 4) 去重合并 + 剪枝(一致性收尾)
@@ -201,6 +224,8 @@ export class EntityGraphStore {
       addedRelations: dedup.added,
       updatedRelations: dedup.updated,
       droppedDangling,
+      invalidatedRelations,
+      negationSignals: plan.negationSignalIndices.length,
     }
   }
 

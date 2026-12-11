@@ -10,7 +10,7 @@ import { findConflictCandidates, applyConflictPlan, CONFLICT_MAX_CANDIDATES, CON
 import type { ConflictExistingInput } from './MemoryConflict'
 import { planReflection } from './MemoryReflection'
 import { TemporalFactStore } from './TemporalFactStore'
-import { createFact, isStateFact, temporalAdjustmentOf, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
+import { createFact, isStateFact, matchStateMarker, temporalAdjustmentOf, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
 import { EntityGraphStore } from './EntityGraphStore'
 import { GRAPH_MIN_NEW_FACTS, GRAPH_BATCH_CAP, GRAPH_QUERY_BOOST } from './EntityGraph'
 import type { GraphEntity } from './EntityGraph'
@@ -59,6 +59,10 @@ export interface GraphBuildReport {
   updatedRelations: number
   /** 本轮审过的事实条数(已审事实不重复审) */
   factsProcessed: number
+  /** 本轮被失效的关系数(inc-218 边失效内核: 否定信号 + 变更取代; 边保留在库) */
+  invalidatedRelations: number
+  /** 本轮否定信号关系数(违反契约 v2 抽出, 降级为失效信号不入库) */
+  negationSignals: number
 }
 
 /** 社区摘要报告(inc-210) —— MemoryCuratorScheduler 的增量阶段产物。 */
@@ -495,6 +499,8 @@ export class HermesAdapter implements HermesMemoryInterface {
       relations: 0,
       updatedRelations: 0,
       factsProcessed: 0,
+      invalidatedRelations: 0,
+      negationSignals: 0,
     })
     try {
       const all = this.temporalStore.snapshot()
@@ -520,6 +526,7 @@ export class HermesAdapter implements HermesMemoryInterface {
         now,
         factIdForIndex: (idx) => (idx !== null && idx >= 0 && idx < batch.length ? batch[idx].id : null),
         factValidFromForIndex: (idx) => (idx !== null && idx >= 0 && idx < batch.length ? batch[idx].validFrom ?? now : now),
+        factStateMarkerForIndex: (idx) => (idx !== null && idx >= 0 && idx < batch.length ? matchStateMarker(batch[idx].value) : null),
         sourceLinks,
       })
       this.entityGraphStore.markFactsProcessed(batch.map((f) => f.id))
@@ -529,6 +536,8 @@ export class HermesAdapter implements HermesMemoryInterface {
         relations: report.addedRelations,
         updatedRelations: report.updatedRelations,
         factsProcessed: batch.length,
+        invalidatedRelations: report.invalidatedRelations,
+        negationSignals: report.negationSignals,
       })
       return {
         ran: true,
@@ -538,6 +547,8 @@ export class HermesAdapter implements HermesMemoryInterface {
         relations: report.addedRelations,
         updatedRelations: report.updatedRelations,
         factsProcessed: batch.length,
+        invalidatedRelations: report.invalidatedRelations,
+        negationSignals: report.negationSignals,
       }
     } catch (e) {
       this.log.warn('[HermesAdapter] 图谱构建异常(不影响本轮策展)', e)
