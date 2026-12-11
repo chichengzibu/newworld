@@ -247,8 +247,11 @@ export class HermesMemory {
    *
    * 【兼容性】id 与返回值都是可选的 —— 既有用法(`addExperienceMemory(content, tags)`)
    * 行为完全不变:仍然自生成 id、仍然返回条目(忽略返回值即可)。
+   *
+   * 【inc-226】meta 为可选写侧元数据(调用方透传): timestamp 有限数优先否则当前时刻,
+   * importance 有限数夹 0-100 否则默认 50 —— openclaw 写侧评分 / mem0 add(timestamp) 等价语义。
    */
-  public addExperienceMemory(content: string, tags?: string[], id?: string): MemoryItem {
+  public addExperienceMemory(content: string, tags?: string[], id?: string, meta?: { timestamp?: number; importance?: number }): MemoryItem {
     // 幂等:同一 id 已存在 → 不重复追加,返回既有条目
     if (id) {
       const existing = this.memories.find(m => m.id === id);
@@ -258,13 +261,25 @@ export class HermesMemory {
       }
     }
 
+    /**
+     * 【inc-226】写侧元数据透传 —— openclaw「importance is scored once when an entry is
+     * written by a memory workflow that already has a model in the loop」(memory-search.md 实取;
+     * 写侧条目 importance: number | null 缺位中性, 晋升工作流 clamp(round(score×10),3,10) 嵌入)
+     * 与 mem0 add(timestamp, metadata)(调用方时间戳/元数据写入期给定)的等价语义:
+     * 调用方给定值优先, 缺位/非法回落默认(时间戳 = 当前时刻, importance = 50)。
+     * importance 夹 0-100 与 updateMemory 同口径 —— 越界值会扭曲 inc-225 importance 乘数。
+     */
+    const rawTimestamp = meta?.timestamp
+    const rawImportance = meta?.importance
     const item: MemoryItem = {
       id: id ?? `mem_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       type: 'experience',
       content,
-      timestamp: Date.now(),
+      timestamp: typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp) ? rawTimestamp : Date.now(),
       tags,
-      importance: 50
+      importance: typeof rawImportance === 'number' && Number.isFinite(rawImportance)
+        ? Math.max(0, Math.min(100, Math.round(rawImportance)))
+        : 50
     };
 
     this.memories.push(item);
