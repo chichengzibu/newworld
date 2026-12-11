@@ -476,8 +476,14 @@ function onModelPillChange(v: string | null | undefined): void {
   margin-top: var(--space-1, 4px);
 }
 
+/* 工具栏语义分组线: 左侧是能力组(证据/预算/供应商/模型), 右侧是运行态组
+   (上下文仪表/记忆/执行模式/发送); 16px 发丝线居中显形, 让一排 pill 有分组层次而非平铺 */
 .toolbar-spacer {
   flex: 1;
+  align-self: center;
+  height: 16px;
+  border-left: 1px solid var(--border-base);
+  margin: 0 2px 0 6px;
 }
 
 .model-pill {

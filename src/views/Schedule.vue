@@ -18,11 +18,13 @@
 
     <div class="schedule-content">
       <!-- 视觉打磨: 空态不再只重复页面标题, 给引导文案 + 直接可点的主操作 -->
-      <el-empty v-if="tasks.length === 0" :description="t('schedule.emptyText')">
-        <el-button type="primary" @click="openCreateDialog">
-          <el-icon><Plus /></el-icon>{{ t('schedule.createTask') }}
-        </el-button>
-      </el-empty>
+      <EmptyState v-if="tasks.length === 0" :icon="Calendar" :title="t('schedule.emptyText')">
+        <template #action>
+          <el-button type="primary" @click="openCreateDialog">
+            <el-icon><Plus /></el-icon>{{ t('schedule.createTask') }}
+          </el-button>
+        </template>
+      </EmptyState>
 
       <el-table v-else :data="tasks" stripe>
         <el-table-column :label="t('common.name')" prop="name" min-width="160" />
@@ -177,8 +179,9 @@ import { ref, reactive, onMounted, computed } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useI18n } from 'vue-i18n';
-import { Plus } from '@element-plus/icons-vue';
+import { Plus, Calendar } from '@element-plus/icons-vue';
 import TaskHistoryPanel from '@/components/schedule/TaskHistoryPanel.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 
 const { t } = useI18n();
 

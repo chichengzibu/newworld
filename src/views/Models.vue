@@ -15,9 +15,15 @@
     </div>
 
     <div class="models-content" v-loading="modelsStore.loading">
-      <el-empty v-if="modelsStore.providers.length === 0" :description="t('models.noProviders')">
-        <el-button type="primary" @click="handleAddProvider">{{ t('models.addProvider') }}</el-button>
-      </el-empty>
+      <EmptyState
+        v-if="modelsStore.providers.length === 0"
+        :icon="Cpu"
+        :title="t('models.noProviders')"
+      >
+        <template #action>
+          <el-button type="primary" @click="handleAddProvider">{{ t('models.addProvider') }}</el-button>
+        </template>
+      </EmptyState>
 
       <div v-else class="provider-grid">
         <div
@@ -230,7 +236,7 @@
     <el-dialog v-model="manageModelsDialogVisible" :title="t('models.manageModelsTitle')" width="600px">
       <div v-if="currentProvider">
         <div class="model-list">
-          <el-empty v-if="editingModels.length === 0" :description="t('models.noModels')" />
+          <EmptyState v-if="editingModels.length === 0" :icon="Box" :title="t('models.noModels')" />
           <div v-else>
             <div v-for="(model, index) in editingModels" :key="model.id" class="model-item">
               <div class="model-item-main">
@@ -279,7 +285,8 @@ import {
   type ProviderConfig,
   type ProviderFormData,
 } from '@/stores/models';
-import { Plus } from '@element-plus/icons-vue';
+import { Plus, Cpu, Box } from '@element-plus/icons-vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 
 const { t } = useI18n();
 
