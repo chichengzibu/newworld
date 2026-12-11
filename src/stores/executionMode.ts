@@ -48,7 +48,10 @@ export const EXECUTION_MODE_LIST: ExecutionModeConfig[] = [
 const electronAPI = window.electronAPI as any;
 
 export const useExecutionModeStore = defineStore('executionMode', () => {
-  const currentMode = ref<ExecutionMode>('craft');
+  // 【inc-201】fail-safe 默认: fetchMode 返回前一律按纯对话对待。
+  // 此前默认 craft: 启动窗口(持久值未回)执行开关会误亮, 而 UI 上切到 craft
+  // 需要二次确认, 默认值却跳过了这道确认, 口径不一致。
+  const currentMode = ref<ExecutionMode>('safe');
   const loading = ref(false);
 
   const currentModeConfig = computed(() =>
@@ -63,8 +66,9 @@ export const useExecutionModeStore = defineStore('executionMode', () => {
     try {
       const result = await electronAPI?.execution?.getMode();
       if (result?.success && result.data) {
-        // 主进程已做归一化；这里再兜一层防止旧值漏进来
-        currentMode.value = result.data === 'safe' ? 'safe' : 'craft';
+        // 主进程已做归一化；这里反向严格归一: 只认 'craft' 为执行档,
+        // 其余(旧值/非法值/意外形状)一律落纯对话, 与默认值同 fail-safe 口径
+        currentMode.value = result.data === 'craft' ? 'craft' : 'safe';
       }
     } catch (err) {
       console.error('[ExecutionModeStore] 获取执行模式失败:', err);
