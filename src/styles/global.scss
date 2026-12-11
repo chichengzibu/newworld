@@ -337,44 +337,6 @@ img {
   }
 }
 
-
-/* ==================== 空态插画品牌化 (视觉打磨) ====================
-   Element Plus 的 dark 主题把 --el-empty-fill-color-0..9 全设成近黑灰
-   (#4b4b52 → #18181a), 默认「开箱」插画在深底上几乎融进背景, 用户只看到
-   一片空白。这里统一重定义色阶为中性灰阶, 浅色主题同步给一层柔和青灰,
-   让 8 处 el-empty 空态在双主题下都有清晰轮廓且不刺眼。
-   变量定义在 .el-empty 自身 → 优先于从 :root.dark 继承来的同名变量。 */
-:root[data-theme='dark'] .el-empty {
-  --el-empty-fill-color-0: #1a1a1a;
-  --el-empty-fill-color-1: #212121;
-  --el-empty-fill-color-2: #2b2b2b;
-  --el-empty-fill-color-3: #363636;
-  --el-empty-fill-color-4: #424242;
-  --el-empty-fill-color-5: #4e4e4e;
-  --el-empty-fill-color-6: #5a5a5a;
-  --el-empty-fill-color-7: #676767;
-  --el-empty-fill-color-8: #747474;
-  --el-empty-fill-color-9: #828282;
-}
-:root[data-theme='dark'] .el-empty__description p {
-  color: rgba(255, 255, 255, 0.7);
-}
-:root[data-theme='light'] .el-empty {
-  --el-empty-fill-color-0: #ffffff;
-  --el-empty-fill-color-1: #f7f7f7;
-  --el-empty-fill-color-2: #ededed;
-  --el-empty-fill-color-3: #e0e0e0;
-  --el-empty-fill-color-4: #d2d2d2;
-  --el-empty-fill-color-5: #c4c4c4;
-  --el-empty-fill-color-6: #b4b4b4;
-  --el-empty-fill-color-7: #a3a3a3;
-  --el-empty-fill-color-8: #909090;
-  --el-empty-fill-color-9: #7c7c7c;
-}
-:root[data-theme='light'] .el-empty__description p {
-  color: #475569;
-}
-
 /* ==================== v4.9 主按钮中性化 ====================
    大厂生产力工具（Linear / Cursor / WorkBuddy）的主操作按钮多为
    中性高对比（浅底深字 / 白底黑字），而不是品牌彩色实心。

@@ -19,14 +19,19 @@
           <Skeleton v-for="i in 6" :key="`skel-${i}`" type="card" />
         </div>
 
-        <div v-else-if="channels.length === 0" class="empty-state">
-          <!-- 视觉打磨: 空态给可操作主按钮, 不必让用户回到页首找入口 -->
-          <el-empty description="还没有配置任何 IM 通道，接入后即可在应用内收发消息">
+        <!-- 视觉打磨: 空态给可操作主按钮, 不必让用户回到页首找入口 -->
+        <EmptyState
+          v-else-if="channels.length === 0"
+          :icon="ChatDotRound"
+          title="还没有配置任何 IM 通道"
+          description="接入后即可在应用内收发消息"
+        >
+          <template #action>
             <el-button type="primary" @click="openAddDialog">
               <el-icon><Plus /></el-icon>添加通道
             </el-button>
-          </el-empty>
-        </div>
+          </template>
+        </EmptyState>
 
         <div v-else class="channel-grid">
           <div
@@ -458,8 +463,9 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index"
-import { Plus, Warning } from '@element-plus/icons-vue'
+import { Plus, Warning, ChatDotRound } from '@element-plus/icons-vue'
 import Skeleton from '@/components/common/Skeleton.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import IMWebhookPanel from '@/components/channel/IMWebhookPanel.vue'
 
 /**
@@ -1565,8 +1571,4 @@ onMounted(async () => {
   background-color: var(--el-color-primary-light-9, rgba(124, 141, 181, 0.18)) !important;
 }
 
-.empty-state {
-  padding: 40px;
-  text-align: center;
-}
 </style>
