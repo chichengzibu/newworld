@@ -41,6 +41,12 @@ import { parseGraphExtraction } from './EntityGraph'
 import { parseCommunitySummary } from './GraphCommunity'
 import type { CommunitySummary } from './GraphCommunity'
 import type { GraphExtraction } from './EntityGraph'
+import {
+  GRAPH_EXTRACT_SYSTEM_PROMPT,
+  COMMUNITY_SUMMARY_SYSTEM_PROMPT,
+  buildGraphExtractUserPrompt,
+  buildCommunityUserPrompt,
+} from './MemoryPrompts'
 
 /** 提炼出的记忆（LLM 输出的结构化结果） */
 export interface DistilledMemory {
@@ -100,38 +106,8 @@ const CONFLICT_SYSTEM_PROMPT = `
 /** 图谱抽取超时(inc-209) —— 空闲窗口驱动, 比冲突裁决宽一些(输出长度更大) */
 const GRAPH_EXTRACT_TIMEOUT_MS = 15_000
 
-const GRAPH_EXTRACT_SYSTEM_PROMPT = `
-你是知识图谱抽取器。从编号事实记忆中抽取实体与关系。
-
-只输出一个 JSON 对象, 不要任何其他文字:
-{"entities":[{"name":"实体名","kind":"类别"}],"relations":[{"from":"实体A名","to":"实体B名","label":"关系","confidence":0.9,"factIndex":0}]}
-
-规则:
-- kind 只能是: person(人员)/tool(工具)/project(项目)/place(地点)/org(组织)/concept(概念)/other(其他)
-- 实体名是短名词(≤ 12 字), 必须在事实文本中出现或明显指代, 不要虚构
-- 关系是短动词短语(≤ 8 字), 如: 使用/位于/负责/拥有/偏爱/属于
-- from/to 必须是本次 entities 中出现的名字(字面一致)
-- factIndex = 该关系溯源的事实编号(从 0 开始)
-- confidence ∈ [0,1], 不确定时给 0.5
-- 只抽取稳定信息: 一次性任务的临时细节不抽
-- 没有可抽实体或关系时返回 {"entities":[],"relations":[]}
-`
 /** 社区摘要超时(inc-210) —— 空闲窗驱动, 比图谱抽取宽一些(输出是一段成文) */
 const COMMUNITY_SUMMARY_TIMEOUT_MS = 20_000
-
-const COMMUNITY_SUMMARY_SYSTEM_PROMPT = `
-你是社区摘要器。下面是一组知识图谱实体及其内部关系, 这些实体属于同一个社区。
-请为这个社区写一段摘要 —— 回答「这些实体是谁, 这一簇在讲什么」。
-
-只输出一个 JSON 对象, 不要任何其他文字:
-{"title":"社区名","summary":"一段摘要"}
-
-规则:
-- title 是短名词短语(≤ 12 字), 概括社区主题
-- summary 是 2-4 句话(≤ 150 字), 描述社区里的主要实体、角色与关系
-- 只归纳实体与关系中出现的信息, 不要虚构
-- 信息太稀疏无法归纳时返回 {"title":"","summary":""}
-`
 
 const REFLECTION_SYSTEM_PROMPT = `
 你是记忆反思器。下面是一组关于用户的同主题记忆, 请合成更高阶的洞察 —— 单条记忆之上, 被多条记忆共同支持的模式, 偏好或结论。
@@ -362,13 +338,12 @@ export class MemoryDistiller {
     if (this.inFlight >= MemoryDistiller.MAX_CONCURRENT) return null
     this.inFlight += 1
     try {
-      const lines = facts.map((f, i) => i + '. ' + (f.value ?? '').trim().slice(0, 200))
       const res = await this.withTimeout(
         LlmClient.getInstance().chat({
           model: resolved.model,
           messages: [
             { role: 'system', content: GRAPH_EXTRACT_SYSTEM_PROMPT },
-            { role: 'user', content: lines.join('\n') },
+            { role: 'user', content: buildGraphExtractUserPrompt(facts) },
           ],
           temperature: 0,
           maxTokens: 500,
@@ -402,18 +377,12 @@ export class MemoryDistiller {
     if (this.inFlight >= MemoryDistiller.MAX_CONCURRENT) return null
     this.inFlight += 1
     try {
-      const lines: string[] = ['## 实体']
-      members.slice(0, 30).forEach((m, i) => lines.push((i + 1) + '. ' + m.name + ' (' + m.kind + ')'))
-      lines.push('## 关系')
-      const rels = relations.slice(0, 40)
-      if (rels.length === 0) lines.push('(无)')
-      for (const r of rels) lines.push(r.from + ' --' + r.label + '--> ' + r.to)
       const res = await this.withTimeout(
         LlmClient.getInstance().chat({
           model: resolved.model,
           messages: [
             { role: 'system', content: COMMUNITY_SUMMARY_SYSTEM_PROMPT },
-            { role: 'user', content: lines.join('\n') },
+            { role: 'user', content: buildCommunityUserPrompt(members, relations) },
           ],
           temperature: 0,
           maxTokens: 300,
