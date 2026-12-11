@@ -474,9 +474,15 @@
               </el-button>
             </div>
 
-            <el-empty v-if="modelsStore.providers.length === 0" :description="t('models.noProviders')">
-              <el-button type="primary" @click="handleAddProvider">{{ t('models.addProvider') }}</el-button>
-            </el-empty>
+            <EmptyState
+              v-if="modelsStore.providers.length === 0"
+              :icon="Cpu"
+              :title="t('models.noProviders')"
+            >
+              <template #action>
+                <el-button type="primary" @click="handleAddProvider">{{ t('models.addProvider') }}</el-button>
+              </template>
+            </EmptyState>
 
             <div v-else class="provider-grid">
               <el-card
@@ -609,9 +615,11 @@
               </div>
             </div>
 
-            <el-empty v-if="mcpServers.length === 0" description="暂无 MCP Server 配置">
-              <el-button type="primary" @click="openAddDialog">添加 MCP Server</el-button>
-            </el-empty>
+            <EmptyState v-if="mcpServers.length === 0" :icon="Connection" title="暂无 MCP Server 配置">
+              <template #action>
+                <el-button type="primary" @click="openAddDialog">添加 MCP Server</el-button>
+              </template>
+            </EmptyState>
 
             <div v-else class="mcp-grid">
               <McpServerCard
@@ -1131,7 +1139,7 @@
     <el-dialog v-model="manageModelsDialogVisible" :title="t('models.manageModelsTitle')" width="600px">
       <div v-if="currentProvider">
         <div class="model-list">
-          <el-empty v-if="editingModels.length === 0" description="暂无模型" />
+          <EmptyState v-if="editingModels.length === 0" :icon="Box" title="暂无模型" />
           <div v-else>
             <div v-for="(model, index) in editingModels" :key="model.id" class="model-item">
               <div class="model-item-main">
@@ -1212,10 +1220,11 @@ import InsightsDashboard from '@/components/settings/InsightsDashboard.vue';
 import PluginPanel from '@/components/settings/PluginPanel.vue';
 import OfficeTemplatePanel from '@/components/settings/OfficeTemplatePanel.vue';
 import ErrorLedgerPanel from '@/components/settings/ErrorLedgerPanel.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 import { useAppStore } from '@/stores/app';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useModelsStore } from '@/stores/models';
-import { Plus, Refresh } from '@element-plus/icons-vue';
+import { Plus, Refresh, Cpu, Box, Connection } from '@element-plus/icons-vue';
 import { SETTINGS_LINKS } from '@/components/layout/nav-config';
 import { useBackupManager } from '@/composables/useBackupManager';
 import { useAutoUpdater } from '@/composables/useAutoUpdater';

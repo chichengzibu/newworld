@@ -76,7 +76,7 @@ test.describe('Settings P7', () => {
 
     // provider 计数 或 空状态(中英文)
     // strict mode 兼容:用 locator() 而不是 .first().or()
-    const counterOrEmpty = window.locator('.provider-count:visible, .el-empty:visible').first()
+    const counterOrEmpty = window.locator('.provider-count:visible, .empty-state:visible').first()
     await expect(counterOrEmpty).toBeVisible({ timeout: 5_000 })
     // 验证 counter 显示 "Enabled" 或 "已启用"
     const text = await counterOrEmpty.textContent()
