@@ -10,6 +10,11 @@
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
+import {
+  chunkForChannelLimit,
+  DISCORD_TEXT_CHUNK_LIMIT,
+  DISCORD_SOFT_MAX_LINES,
+} from './MessageChunker'
 import type {
   Channel,
   ChannelMessage,
@@ -34,17 +39,24 @@ export class DiscordChannel implements Channel {
     if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
     const url = `https://discord.com/api/v10/channels/${msg.to}/messages`
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bot ${config.botToken}`,
-      },
-      body: JSON.stringify({ content: msg.text ?? '' }),
+    // 出站分块：Discord content 官方上限 2000 + 软行数上限 17（对标 openclaw，见 MessageChunker）；
+    // 顺序逐块发送，任一块失败即抛出（不发布成功事件）。空文本不产生请求。
+    const chunks = chunkForChannelLimit(msg.text ?? '', DISCORD_TEXT_CHUNK_LIMIT, {
+      softMaxLines: DISCORD_SOFT_MAX_LINES,
     })
-    if (!res.ok) {
-      const errText = await res.text()
-      throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
+    for (const chunk of chunks) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bot ${config.botToken}`,
+        },
+        body: JSON.stringify({ content: chunk }),
+      })
+      if (!res.ok) {
+        const errText = await res.text()
+        throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
+      }
     }
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'DiscordChannel')
     this.log.info(`DiscordChannel: 消息已发送到 ${msg.to}`)

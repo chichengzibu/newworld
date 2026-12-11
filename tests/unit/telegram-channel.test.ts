@@ -20,6 +20,7 @@ import {
   resolveTelegramApiBase,
   TELEGRAM_DEFAULT_API_BASE,
 } from '../../electron/channel/TelegramChannel'
+import { TELEGRAM_TEXT_CHUNK_LIMIT } from '../../electron/channel/MessageChunker'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
 
 interface Seen {
@@ -186,5 +187,24 @@ describe('TG-3: 共享请求管线的超时与取消', () => {
     })
     ctrl.abort()
     await expect(p).rejects.toThrow()
+  })
+})
+
+describe('TG-4: inc-234 长度限制分块发送', () => {
+  it('超 4000 码点文本 → 多次 sendMessage，每块达限内且顺序保真', async () => {
+    const line = 'x'.repeat(100)
+    const text = Array.from({ length: 60 }, () => line).join('\n')
+    await new TelegramChannel('tg-test').send({ to: 'chat-1', text })
+    const sends = seen.filter((s) => s.url.includes('/sendMessage'))
+    expect(sends.length).toBeGreaterThan(1)
+    for (const s of sends) {
+      expect(Array.from(s.body.text as string).length).toBeLessThanOrEqual(TELEGRAM_TEXT_CHUNK_LIMIT)
+    }
+    expect(sends.map((s) => s.body.text as string).join('\n')).toBe(text)
+  })
+
+  it('空文本不产生请求（旧行为直发空文本会被平台拒绝）', async () => {
+    await new TelegramChannel('tg-test').send({ to: 'chat-1', text: '' })
+    expect(seen.filter((s) => s.url.includes('/sendMessage'))).toHaveLength(0)
   })
 })
