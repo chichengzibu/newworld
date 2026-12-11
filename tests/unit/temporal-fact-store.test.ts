@@ -5,7 +5,8 @@
  *   ① N1-N3 持久化纪律: record → 落盘 → 重启(新实例)加载完整;
  *   ② 淘汰纪律: 容量超限时**先淘汰已失效事实**, 有效事实在失效事实用尽前永不淘汰;
  *   ③ 防御: 坏文件/坏条目/版本不符 → 按空库继续, 不毒化不崩溃;
- *   ④ 失效幂等与来源反查(as-of 回放的数据基础)。
+ *   ④ 失效幂等与来源反查(as-of 回放的数据基础);
+ *   ⑤ validityBySourceAt 锚点时刻状态索引(inc-221): 「当前」重定义为「锚点时刻成立」。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import * as fs from 'fs'
@@ -212,5 +213,30 @@ describe('clear', () => {
     s.record(mkFact({ value: 'v', sourceId: 'm1' }))
     s.clear()
     expect(s.snapshot()).toHaveLength(0)
+  })
+})
+
+describe('validityBySourceAt 锚点时刻状态索引 (inc-221)', () => {
+  it('被 supersede 关闭的事实, 锚定到关闭前时刻仍是「当前」', () => {
+    const s = freshStore(tmpFile())
+    s.record(mkFact({ id: 'f1', value: '我以前住在北京', sourceId: 'm1', validFrom: T0 - 3 * DAY, validUntil: T0 - DAY, invalidatedAt: T0 - DAY }))
+    expect(s.validityBySource().get('m1')!.hasCurrent).toBe(false)
+    expect(s.validityBySourceAt(T0 - 2 * DAY).get('m1')!.hasCurrent).toBe(true)
+  })
+
+  it('validFrom 未到达的事实 → 锚点时刻 hasOnlyInvalidated', () => {
+    const s = freshStore(tmpFile())
+    s.record(mkFact({ id: 'f1', value: 'v', sourceId: 'm1', validFrom: T0 + DAY }))
+    const idx = s.validityBySourceAt(T0)
+    expect(idx.get('m1')!.hasCurrent).toBe(false)
+    expect(idx.get('m1')!.hasOnlyInvalidated).toBe(true)
+  })
+
+  it('无事实的来源不进索引(零侵入不变)', () => {
+    const s = freshStore(tmpFile())
+    s.record(mkFact({ id: 'f1', value: 'v', sourceId: 'm1' }))
+    const idx = s.validityBySourceAt(T0)
+    expect(idx.has('m2')).toBe(false)
+    expect(idx.get('m1')!.hasCurrent).toBe(true)
   })
 })

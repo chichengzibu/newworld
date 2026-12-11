@@ -24,6 +24,7 @@ import { LogManager } from '../core/LogManager'
 import {
   TEMPORAL_MAX_FACTS,
   planInvalidationForSource,
+  temporalStateAt,
   temporalStateOf,
 } from './TemporalGraph'
 import type { TemporalFact, SourceTemporalState } from './TemporalGraph'
@@ -144,6 +145,23 @@ export class TemporalFactStore {
    * 每次 recall 构建一次: O(n), n ≤ 500, 微秒级。
    */
   validityBySource(): Map<string, SourceTemporalState> {
+    return this.buildValidityIndex((list) => temporalStateOf(list))
+  }
+
+  /**
+   * sourceId → 时效状态索引 **截至时刻 at**(inc-221, 锚点条件化召回的输入)。
+   * 与 validityBySource 同构, 但「当前」重定义为「知识时间轴在 at 时刻成立」
+   * (temporalStateAt 口径): 被 supersede 关闭区间的来源, 锚定到关闭时刻之前
+   * 仍是「当前」 —— Mem0 式 Observation Date grounding 的数据基础。
+   */
+  validityBySourceAt(at: number): Map<string, SourceTemporalState> {
+    return this.buildValidityIndex((list) => temporalStateAt(list, at))
+  }
+
+  /** 共享分组 + 状态汇总: 两个索引只差汇总口径(此刻 vs 锚点时刻) */
+  private buildValidityIndex(
+    stateOf: (list: TemporalFact[]) => SourceTemporalState | null,
+  ): Map<string, SourceTemporalState> {
     if (!this.hasLoaded) this.loadFromDisk()
     const bySource = new Map<string, TemporalFact[]>()
     for (const f of this.facts.values()) {
@@ -153,7 +171,7 @@ export class TemporalFactStore {
     }
     const out = new Map<string, SourceTemporalState>()
     for (const [sourceId, list] of bySource) {
-      const state = temporalStateOf(list)
+      const state = stateOf(list)
       if (state) out.set(sourceId, state)
     }
     return out
