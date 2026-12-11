@@ -66,6 +66,8 @@ export interface CuratorRunReport {
   reflection?: { topics: number; synthesized: number }
   /** 图谱抽取阶段（inc-209）：新增实体与新增关系数；未触发或失败时缺省 */
   graph?: { entities: number; relations: number }
+  /** 社区摘要阶段（inc-210）：新摘要社区数与跳过数；未触发或失败时缺省 */
+  community?: { summaries: number; skipped: number }
   durationMs?: number
 }
 
@@ -92,7 +94,7 @@ export class MemoryCuratorScheduler {
   private consecutiveFailures = 0
 
   constructor(
-    private adapter: Pick<HermesAdapter, 'curate'> & Partial<Pick<HermesAdapter, 'evolve' | 'reflect' | 'buildEntityGraph'>>,
+    private adapter: Pick<HermesAdapter, 'curate'> & Partial<Pick<HermesAdapter, 'evolve' | 'reflect' | 'buildEntityGraph' | 'buildCommunitySummaries'>>,
     options: CuratorOptions = {},
   ) {
     const { now, ...rest } = options
@@ -198,6 +200,18 @@ export class MemoryCuratorScheduler {
         }
       }
 
+      // 社区摘要阶段（inc-210, GraphRAG 式）：增量阶段 ——
+      // 失败只记日志，不计入策展退避，不改变本轮 ran。
+      let community: { summaries: number; skipped: number } | undefined
+      if (typeof this.adapter.buildCommunitySummaries === 'function') {
+        try {
+          const communityReport = await this.adapter.buildCommunitySummaries()
+          if (communityReport.ran) community = { summaries: communityReport.summarized, skipped: communityReport.skipped }
+        } catch (e) {
+          this.log.warn('[MemoryCurator] 社区摘要失败（不影响本轮策展结果）', { error: String(e) })
+        }
+      }
+
       this.lastCuratedAt = this.now()
       this.consecutiveFailures = 0
       const durationMs = this.lastCuratedAt - startedAt
@@ -211,11 +225,12 @@ export class MemoryCuratorScheduler {
         semanticMerged,
         reflection,
         graph,
+        community,
         durationMs,
       })
       void EventBus.getInstance().publish(
         'memory:curated',
-        { removed: report.removed, promoted: report.promoted, boosted: report.boosted, cooled: report.cooled, evolved, semanticMerged, reflection, graph, durationMs },
+        { removed: report.removed, promoted: report.promoted, boosted: report.boosted, cooled: report.cooled, evolved, semanticMerged, reflection, graph, community, durationMs },
         'MemoryCuratorScheduler',
       )
 
@@ -230,6 +245,7 @@ export class MemoryCuratorScheduler {
         semanticMerged,
         reflection,
         graph,
+        community,
         durationMs,
       }
     } catch (e) {

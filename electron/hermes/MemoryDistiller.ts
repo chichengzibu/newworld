@@ -38,6 +38,8 @@ import type { LlmProvider } from '../llm/types'
 import { parseConflictVerdict } from './MemoryConflict'
 import type { ConflictPlan } from './MemoryConflict'
 import { parseGraphExtraction } from './EntityGraph'
+import { parseCommunitySummary } from './GraphCommunity'
+import type { CommunitySummary } from './GraphCommunity'
 import type { GraphExtraction } from './EntityGraph'
 
 /** 提炼出的记忆（LLM 输出的结构化结果） */
@@ -114,6 +116,23 @@ const GRAPH_EXTRACT_SYSTEM_PROMPT = `
 - 只抽取稳定信息: 一次性任务的临时细节不抽
 - 没有可抽实体或关系时返回 {"entities":[],"relations":[]}
 `
+/** 社区摘要超时(inc-210) —— 空闲窗驱动, 比图谱抽取宽一些(输出是一段成文) */
+const COMMUNITY_SUMMARY_TIMEOUT_MS = 20_000
+
+const COMMUNITY_SUMMARY_SYSTEM_PROMPT = `
+你是社区摘要器。下面是一组知识图谱实体及其内部关系, 这些实体属于同一个社区。
+请为这个社区写一段摘要 —— 回答「这些实体是谁, 这一簇在讲什么」。
+
+只输出一个 JSON 对象, 不要任何其他文字:
+{"title":"社区名","summary":"一段摘要"}
+
+规则:
+- title 是短名词短语(≤ 12 字), 概括社区主题
+- summary 是 2-4 句话(≤ 150 字), 描述社区里的主要实体、角色与关系
+- 只归纳实体与关系中出现的信息, 不要虚构
+- 信息太稀疏无法归纳时返回 {"title":"","summary":""}
+`
+
 const REFLECTION_SYSTEM_PROMPT = `
 你是记忆反思器。下面是一组关于用户的同主题记忆, 请合成更高阶的洞察 —— 单条记忆之上, 被多条记忆共同支持的模式, 偏好或结论。
 
@@ -362,6 +381,53 @@ export class MemoryDistiller {
       return parseGraphExtraction(res.content)
     } catch (e) {
       this.log.warn('[MemoryDistiller] 图谱抽取失败(图谱不更新, 不影响策展)', e)
+      return null
+    } finally {
+      this.inFlight -= 1
+    }
+  }
+  /**
+   * 社区摘要(inc-210, GraphRAG 式 community reports)。
+   *
+   * 输入 = 社区成员实体(名+类别) + 内部关系; 严格 JSON 契约 + parseCommunitySummary 防御。
+   * LLM 不可用/超时/解析失败一律 null —— 社区不更新, 绝不拖垂策展(红线同 extractGraphFacts)。
+   * LLM 显式返回空串(信息不足以归纳)同样按 null 处理(调用方计 failed)。
+   */
+  async summarizeCommunity(
+    members: ReadonlyArray<{ name: string; kind: string }>,
+    relations: ReadonlyArray<{ from: string; to: string; label: string }>,
+  ): Promise<CommunitySummary | null> {
+    const resolved = this.resolveModel()
+    if (!resolved || members.length === 0) return null
+    if (this.inFlight >= MemoryDistiller.MAX_CONCURRENT) return null
+    this.inFlight += 1
+    try {
+      const lines: string[] = ['## 实体']
+      members.slice(0, 30).forEach((m, i) => lines.push((i + 1) + '. ' + m.name + ' (' + m.kind + ')'))
+      lines.push('## 关系')
+      const rels = relations.slice(0, 40)
+      if (rels.length === 0) lines.push('(无)')
+      for (const r of rels) lines.push(r.from + ' --' + r.label + '--> ' + r.to)
+      const res = await this.withTimeout(
+        LlmClient.getInstance().chat({
+          model: resolved.model,
+          messages: [
+            { role: 'system', content: COMMUNITY_SUMMARY_SYSTEM_PROMPT },
+            { role: 'user', content: lines.join('\n') },
+          ],
+          temperature: 0,
+          maxTokens: 300,
+          ...(resolved.inline ? { config: resolved.inline } : {}),
+          ...(resolved.provider ? { provider: resolved.provider } : {}),
+        }),
+        COMMUNITY_SUMMARY_TIMEOUT_MS,
+      )
+      if (!res.ok || !res.content) return null
+      const parsed = parseCommunitySummary(res.content)
+      if (!parsed || (!parsed.title && !parsed.summary)) return null
+      return parsed
+    } catch (e) {
+      this.log.warn('[MemoryDistiller] 社区摘要失败(社区不更新, 不影响策展)', e)
       return null
     } finally {
       this.inFlight -= 1

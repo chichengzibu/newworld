@@ -13,6 +13,16 @@ import { TemporalFactStore } from './TemporalFactStore'
 import { createFact, isStateFact, temporalAdjustmentOf, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
 import { EntityGraphStore } from './EntityGraphStore'
 import { GRAPH_MIN_NEW_FACTS, GRAPH_BATCH_CAP, GRAPH_QUERY_BOOST } from './EntityGraph'
+import type { GraphEntity } from './EntityGraph'
+import { CommunityStore } from './CommunityStore'
+import {
+  detectCommunities,
+  internalRelations,
+  COMMUNITY_MIN_ENTITIES,
+  COMMUNITY_MIN_SIZE,
+  COMMUNITY_SUMMARY_MEMBER_CAP,
+  COMMUNITY_BATCH_CAP,
+} from './GraphCommunity'
 import { LogManager } from '../core/LogManager'
 import { ConfigStore } from '../core/ConfigStore'
 import type { HermesMemory as HermesMemoryInterface, Memory, RecallOptions, CuratorReport, EvolutionReport } from '../contracts/types'
@@ -47,6 +57,18 @@ export interface GraphBuildReport {
   updatedRelations: number
   /** 本轮审过的事实条数(已审事实不重复审) */
   factsProcessed: number
+}
+
+/** 社区摘要报告(inc-210) —— MemoryCuratorScheduler 的增量阶段产物。 */
+export interface CommunityBuildReport {
+  ran: boolean
+  reason: string
+  /** 本轮新摘要的社区数 */
+  summarized: number
+  /** 成员未变跳过的社区数 */
+  skipped: number
+  /** 摘要失败的社区数(LLM 不可用/解析失败/信息不足) */
+  failed: number
 }
 
 /**
@@ -138,6 +160,8 @@ export class HermesAdapter implements HermesMemoryInterface {
   private temporalStore = TemporalFactStore.getInstance()
   /** 实体关系图谱存储(inc-209): LLM 抽取 + 查询实体命中加成 */
   private entityGraphStore = EntityGraphStore.getInstance()
+  /** 社区摘要存储(inc-210): GraphRAG 式社区层, 指纹驱动增量摘要 */
+  private communityStore = CommunityStore.getInstance()
 
   private constructor() {}
 
@@ -486,6 +510,86 @@ export class HermesAdapter implements HermesMemoryInterface {
       }
     } catch (e) {
       this.log.warn('[HermesAdapter] 图谱构建异常(不影响本轮策展)', e)
+      return noRun('异常: ' + String(e))
+    }
+  }
+  /**
+   * 社区摘要构建(inc-210, GraphRAG 式 community reports)。
+   *
+   * 材料 = inc-209 实体图谱的社区划分(确定性标签传播, 见 GraphCommunity);
+   * 增量纪律: 指纹(成员集)未变 → 不调 LLM; 变更 → 重新摘要覆盖。
+   * 批量: 单轮 ≤ COMMUNITY_BATCH_CAP 个社区; 成员取材 ≤ COMMUNITY_SUMMARY_MEMBER_CAP(重要度序)。
+   * 失败按社区 fail-open: 单社区 LLM 失败只计 failed, 不影响本轮其他社区;
+   * 任何异常整体捕获记日志(红线同 buildEntityGraph)。
+   * 本轮不接召回 —— 社区摘要是全局视图记忆底座, 查询面走工具面批次(§五)。
+   */
+  async buildCommunitySummaries(): Promise<CommunityBuildReport> {
+    const noRun = (reason: string): CommunityBuildReport => ({ ran: false, reason, summarized: 0, skipped: 0, failed: 0 })
+    try {
+      const entities = this.entityGraphStore.entitiesSnapshot()
+      if (entities.length < COMMUNITY_MIN_ENTITIES) return noRun(`实体不足(${entities.length}/${COMMUNITY_MIN_ENTITIES})`)
+      const relations = this.entityGraphStore.relationsSnapshot()
+      const communities = detectCommunities(entities, relations)
+      const eligible = communities.filter((c) => c.size >= COMMUNITY_MIN_SIZE)
+      if (eligible.length === 0) return noRun('无达标社区')
+      const entityById = new Map(entities.map((e) => [e.id, e]))
+      const now = Date.now()
+      let summarized = 0
+      let skipped = 0
+      let failed = 0
+      let batched = 0
+      for (const com of eligible) {
+        if (batched >= COMMUNITY_BATCH_CAP) break
+        const existing = this.communityStore.get(com.id)
+        if (existing && existing.fingerprint === com.fingerprint) {
+          skipped += 1
+          continue
+        }
+        batched += 1
+        const members = com.memberIds.slice(0, COMMUNITY_SUMMARY_MEMBER_CAP)
+        const memberSet = new Set(members)
+        const ents = members
+          .map((id) => entityById.get(id))
+          .filter((e): e is GraphEntity => e !== undefined)
+        const rels = internalRelations(relations, memberSet)
+        const summary = await this.distiller.summarizeCommunity(
+          ents.map((e) => ({ name: e.displayName || e.name, kind: e.kind })),
+          rels.map((r) => {
+            const a = entityById.get(r.fromId)
+            const b = entityById.get(r.toId)
+            return {
+              from: a?.displayName || a?.name || r.fromId,
+              to: b?.displayName || b?.name || r.toId,
+              label: r.label,
+            }
+          }),
+        )
+        if (!summary) {
+          failed += 1
+          continue
+        }
+        this.communityStore.put({
+          id: com.id,
+          fingerprint: com.fingerprint,
+          memberIds: com.memberIds,
+          title: summary.title,
+          summary: summary.summary,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        })
+        summarized += 1
+      }
+      // 同步剪枝: 存储中指纹与当前任何检测社区都不匹配的记录 = 陈旧摘要
+      // (成员变更但批量上限未及重摘要 / 社区跌破门槛) —— 宁缺毋错, 下轮重摘要补回。
+      const currentIds = new Set(communities.map((c) => c.id))
+      for (const rec of this.communityStore.snapshot()) {
+        if (!currentIds.has(rec.id)) this.communityStore.remove(rec.id)
+      }
+      if (summarized === 0 && failed === 0) return noRun('无可摘要社区(成员未变或达批量上限)')
+      this.log.info('[HermesAdapter] 社区摘要', { summarized, skipped, failed, eligible: eligible.length })
+      return { ran: true, reason: 'ok', summarized, skipped, failed }
+    } catch (e) {
+      this.log.warn('[HermesAdapter] 社区摘要异常(不影响本轮策展)', e)
       return noRun('异常: ' + String(e))
     }
   }
