@@ -76,6 +76,8 @@
 | `TemporalFactStore.ts` | 事实存储 (inc-208, N1-N3 纪律同款, 容量 500, 淘汰先失效后新鲜; userData/hermes-memory/temporal-facts.json) |
 | `EntityGraph.ts` | 实体关系图谱纯函数 (inc-209, Graphiti 式: 确定性实体 id, 归一化名精确匹配, 关系双时间轴有效性, 提及式溯源, 查询词边界匹配) |
 | `EntityGraphStore.ts` | 图谱存储 (inc-209, N1-N3 纪律同款, 实体 300/关系 1000/已审 2000 容量, 提及最少先走/最老先走; userData/hermes-memory/entity-graph.json) |
+| `GraphCommunity.ts` | 社区检测纯函数 (inc-210, GraphRAG 式: 确定性标签传播, 指纹契约, 摘要解析防御; 层次嵌套/模块度切分见调研报告 §五) |
+| `CommunityStore.ts` | 社区摘要存储 (inc-210, N1-N3 纪律同款, 容量 200 最久未更新先走, remove 同步剪枝; userData/hermes-memory/community-summaries.json) |
 
 ## 容量遗忘 (B.2)
 
