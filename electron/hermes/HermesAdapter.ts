@@ -38,6 +38,14 @@ export interface AdapterRecallOptions extends RecallOptions {
    *  优先于查询文本派生锚(specificity 链: 显式参数 > 文本锚 > 意图条件化)。
    *  无法解析 → 防御式按缺位处理(召回主链不因参数错误失败)。 */
   referenceDate?: number | string
+  /** inc-224: 结构性时间窗过滤(候选层) —— openclaw memory_search filters 的 created_at gte/lte 与
+   *  mem0 get_all 的 start_date/end_date 等价语义("查询处理语义相关, 过滤处理结构约束")。
+   *  毫秒时间戳, 闭区间 [timeFrom, timeTo]; 给定后候选池在检索前按 createdAt 收口,
+   *  关键词/向量两路同约束(向量路搜全库, 结果再按候选 id 集收口)。
+   *  防御口径: 非有限数按缺位; 倒挂窗(timeFrom > timeTo)按约束不可满足 → 空结果
+   *  (工具层已对倒挂显式报错, 此处为第二道防线 —— 召回主链不因参数错误失败)。 */
+  timeFrom?: number
+  timeTo?: number
 }
 
 /** 反思合成报告(inc-207) —— 策展调度器的增量阶段产物。 */
@@ -214,7 +222,28 @@ export class HermesAdapter implements HermesMemoryInterface {
     const useKeyword = isStubEmbedding || adapterOpts.useKeyword !== false
 
     const legacyMemories = this.legacy.getAllMemories()
-    const candidates: Memory[] = legacyMemories.map(m => ({
+
+    /**
+     * 【inc-224】结构性时间窗过滤(候选层) —— openclaw memory_search filters 的 created_at gte/lte
+     * 与 mem0 get_all 的 start_date/end_date 等价语义("查询处理语义相关, 过滤处理结构约束",
+     * openclaw recall-protocol 实取)。闭区间 [timeFrom, timeTo]; 候选池在检索前收口 ——
+     * 关键词路只搜池内候选, 向量路(搜全库)结果再按池 id 集收口(见 vecResults 处),
+     * 结构性约束作用于检索时而非输出后修剪(topK 窗口不被窗外命中占用)。
+     * 防御口径: 非有限数按缺位; 倒挂窗(timeFrom > timeTo)按约束不可满足 → 空结果
+     * (工具层已对倒挂显式报错, 此处为第二道防线 —— 召回主链不因参数错误失败)。
+     */
+    const tfRaw = opts.timeFrom
+    const ttRaw = opts.timeTo
+    const tf = typeof tfRaw === 'number' && Number.isFinite(tfRaw) ? tfRaw : null
+    const tt = typeof ttRaw === 'number' && Number.isFinite(ttRaw) ? ttRaw : null
+    const hasWindow = tf !== null || tt !== null
+    const windowInverted = tf !== null && tt !== null && tf > tt
+    const pool = hasWindow
+      ? legacyMemories.filter(m => !(windowInverted || (tf !== null && m.timestamp < tf) || (tt !== null && m.timestamp > tt)))
+      : legacyMemories
+    const allowedIds = hasWindow ? new Set(pool.map(m => m.id)) : null
+
+    const candidates: Memory[] = pool.map(m => ({
       id: m.id,
       content: m.content,
       score: m.importance,
@@ -288,7 +317,8 @@ export class HermesAdapter implements HermesMemoryInterface {
           score: r.score,
         })
       }
-      vecResults = collected
+      // 【inc-224】向量路搜全库(不受候选池约束) —— 按候选层 id 集收口, 结构性约束作用于检索时。
+      vecResults = allowedIds ? collected.filter(r => allowedIds.has(r.memory.id)) : collected
     }
 
     /**

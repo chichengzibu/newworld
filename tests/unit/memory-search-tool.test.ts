@@ -8,7 +8,8 @@
  *      显式报错(type/range/unparseable 三分支, 与 memory_graph asOf 同形态);
  *   ④ 如实报告: 0 命中 ok:true 但如实说明未命中并给下一步建议, 不编造结果;
  *   ⑤ 上限纪律: 展示条数封顶 10(渐进披露同源);
- *   ⑥ 不可信内容纪律: 摘要回显单行化 + 定界符中和(inc-190 家族同精神)。
+ *   ⑥ 不可信内容纪律: 摘要回显单行化 + 定界符中和(inc-190 家族同精神);
+ *   ⑦ 时间窗过滤(inc-224): timeFrom/timeTo 闭区间候选层收口(检索前约束而非输出后修剪), 倒挂显式报错。
  *
  * 【测试环境】零配置记忆栈(NW_TMP_ROOT 隔离 + MemoryDistiller mock),
  * recall 走 stub 伪向量 → 关键词召回路径(与 temporal-wiring.test.ts 同接线)。
@@ -225,5 +226,92 @@ describe('如实报告与不可信内容纪律', () => {
     expect(snippet.endsWith('…')).toBe(true)
     expect(snippet.length).toBe(121) // 120 字 + 省略号
     expect(snippet).toContain('截断测试标记')
+  })
+})
+describe('时间窗过滤 (inc-224)', () => {
+  /**
+   * 【种子时间戳纪律】HermesAdapter.store() 的文本层时间戳来自保存时刻(addExperienceMemory 硬编码
+   * Date.now(), 调用方 createdAt 不透传 —— 时序事实层用调用方值, 文本层不用, 两处口径不一致已记 backlog)。
+   * 旧时间戳种子用 toFake:['Date'] 精准伪造 Date(vi.setSystemTime), 种子完立即恢复真实时钟 ——
+   * 不用全局 fake timers, 避免波及 recall 主链的 Date 消费点。
+   */
+  async function seedAt(timestamp: number, seed: () => Promise<void>): Promise<void> {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(timestamp)
+      await seed()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('timeFrom 收口: 只返回窗内命中, 窗外同词面记忆不进结果', async () => {
+    const adapter = HermesAdapter.getInstance()
+    await seedAt(NOW - 30 * DAY, () => adapter.store({ id: 'ms-win-old', content: '窗口旧新探针: 旧记忆内容', score: 50, createdAt: NOW - 30 * DAY }))
+    await seedAt(NOW - 60 * 60000, () => adapter.store({ id: 'ms-win-new', content: '窗口旧新探针: 新记忆内容', score: 50, createdAt: NOW - 60 * 60000 }))
+    const r = await tool.execute({ query: '窗口旧新探针', timeFrom: NOW - 2 * DAY })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('ms-win-new')
+    expect(r.result).not.toContain('ms-win-old')
+  })
+
+  it('timeTo 收口: 只返回该时刻之前创建的记忆', async () => {
+    const r = await tool.execute({ query: '窗口旧新探针', timeTo: NOW - 15 * DAY })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('ms-win-old')
+    expect(r.result).not.toContain('ms-win-new')
+  })
+
+  it('闭区间: 恰好处于 timeFrom 边界的记忆命中', async () => {
+    const adapter = HermesAdapter.getInstance()
+    const edge = NOW - 10 * DAY
+    await seedAt(edge, () => adapter.store({ id: 'ms-win-edge', content: '窗口边界探针内容', score: 50, createdAt: edge }))
+    const r = await tool.execute({ query: '窗口边界探针内容', timeFrom: edge })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('ms-win-edge')
+  })
+
+  it('YYYY-MM-DD 日期字符串 → 合法(openclaw filter 日期格式同口径)', async () => {
+    const adapter = HermesAdapter.getInstance()
+    await seedAt(NOW - 60 * 60000, () => adapter.store({ id: 'ms-win-date', content: '窗口日期探针内容', score: 50, createdAt: NOW - 60 * 60000 }))
+    const day = new Date(NOW - 2 * DAY).toISOString().slice(0, 10)
+    const r = await tool.execute({ query: '窗口日期探针内容', timeFrom: day })
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('ms-win-date')
+  })
+
+  it('timeFrom 不可解析 → 显式报错', async () => {
+    const r = await tool.execute({ query: '窗口旧新探针', timeFrom: '不是时间' })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('timeFrom 无法解析为时间')
+  })
+
+  it('timeTo 类型不支持 → 显式报错', async () => {
+    const r = await tool.execute({ query: '窗口旧新探针', timeTo: {} })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('timeTo 参数类型不支持')
+  })
+
+  it('倒挂窗(timeFrom 晚于 timeTo) → 显式报错, 不静默兜底', async () => {
+    const r = await tool.execute({ query: '窗口旧新探针', timeFrom: NOW, timeTo: NOW - DAY })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('时间窗倒挂')
+  })
+
+  it('候选层收口(非输出后修剪): 窗外命中超出 topK 也不占窗口', async () => {
+    const adapter = HermesAdapter.getInstance()
+    // 8 条窗外记忆(同词面, 超出 topK 默认 5) + 1 条窗内记忆。
+    // 查询词面「判别专属词面」与其他已种子记忆的 bigram 零重叠(KeywordRetriever 无分数门,
+    // hit>0 即进窗口 —— 「窗口」系词面会与本组交叉污染, 故判别组不用「窗口」前缀)。
+    for (let i = 1; i <= 8; i++) {
+      await seedAt(NOW - 30 * DAY, () => adapter.store({ id: `ms-winf-out-${i}`, content: `判别专属词面 ${i} 号旧记录`, score: 50, createdAt: NOW - 30 * DAY }))
+    }
+    await seedAt(NOW - 60 * 60000, () => adapter.store({ id: 'ms-winf-in', content: '判别专属词面 9 号新记录', score: 50, createdAt: NOW - 60 * 60000 }))
+    const r = await tool.execute({ query: '判别专属词面', timeFrom: NOW - 2 * DAY })
+    expect(r.ok).toBe(true)
+    const hitLines = (r.result ?? '').split('\n').filter(l => l.startsWith('- ['))
+    // 若过滤在输出后做, 窗外命中会占满 topK 窗口致结果不稳(0 或 5 条); 候选层收口必为恰好 1 条
+    expect(hitLines.length).toBe(1)
+    expect(hitLines[0]).toContain('ms-winf-in')
   })
 })
