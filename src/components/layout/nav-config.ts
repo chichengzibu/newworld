@@ -12,10 +12,14 @@
  *   1. 工作对象  PRIMARY_NAV   → rail 常驻（对话 / 技能 / 定时任务）
  *   2. 输入能力  INPUT_TOOLS   → ChatInput 工具条（搜索 / 语音）
  *   3. 配置容器  SETTINGS_*    → 设置页内的配置导航（模型 / IM / 权限 / 账号）
- *   4. 内容浏览  MORE_GROUPS   → 「更多」面板（私有技能仓库）
+ *   4. 内容浏览  BROWSE_NAV    → rail 常驻（私有技能仓库）
  *
  * 命令面板 Ctrl+K 仍是全量兜底。设置入口留在 rail 底部（a.nav-icon），
  * 既满足「配置容器」的入口语义，又兼容大量既有 e2e 选择器。
+ *
+ * 【v4.8 验收反馈：「更多」抽屉退役】抽屉里只剩一个同质浏览项时，抽屉
+ * 本身就是噪音。浏览项直接上 rail，与底部设置入口上下分列；不再保留
+ * 单项抽屉机制（MoreFilled 触发器 / 弹出面板一并移除）。
  *
  * 【契约】PRODUCTION_ROUTES 必须与 router/index.ts 的生产路由一一对应；
  * 四层路径加起来必须恰好覆盖它、且无重复。由 tests/unit/nav-ia.test.ts 锁定。
@@ -38,14 +42,6 @@ export interface NavLinkItem {
   titleKey: string
   descKey: string
   icon: Component
-}
-
-export type MoreNavItem = NavLinkItem
-
-export interface MoreNavGroup {
-  key: string
-  labelKey: string
-  items: MoreNavItem[]
 }
 
 export const SETTINGS_PATH = '/settings'
@@ -100,19 +96,10 @@ export const SETTINGS_LINKS: NavLinkItem[] = [
  */
 export const SETTINGS_EMBEDDED_PATHS: string[] = ['/models']
 
-/** 第 4 层：内容浏览 —— 「更多」现在只剩同质的浏览项，不再是杂物抽屉 */
-export const MORE_GROUPS: MoreNavGroup[] = [
-  {
-    key: 'browse',
-    labelKey: 'nav.groupBrowse',
-    items: [
-      { path: '/clawhub', titleKey: 'nav.clawhub', descKey: 'nav.descClawhub', icon: Goods },
-    ],
-  },
+/** 第 4 层：内容浏览 —— v4.8：单项抽屉退役，浏览项直接上 rail */
+export const BROWSE_NAV: NavLinkItem[] = [
+  { path: '/clawhub', titleKey: 'nav.clawhub', descKey: 'nav.descClawhub', icon: Goods },
 ]
-
-/** 拍平，供「更多」按钮高亮判定与测试使用 */
-export const MORE_ITEMS: MoreNavItem[] = MORE_GROUPS.flatMap((g) => g.items)
 
 /** 四层合起来的完整可达清单（契约单测直接比对 PRODUCTION_ROUTES） */
 export const ALL_NAV_PATHS: string[] = [
@@ -121,5 +108,5 @@ export const ALL_NAV_PATHS: string[] = [
   ...SETTINGS_LINKS.map((i) => i.path),
   ...SETTINGS_EMBEDDED_PATHS,
   SETTINGS_PATH,
-  ...MORE_ITEMS.map((i) => i.path),
+  ...BROWSE_NAV.map((i) => i.path),
 ]

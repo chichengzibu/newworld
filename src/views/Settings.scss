@@ -39,9 +39,23 @@
   flex-direction: column;
   gap: 2px;
   padding: 0;
-  align-self: start;
-  position: sticky;
-  top: 0;
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: var(--border-base);
+    border-radius: 3px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
 
   &__btn {
     appearance: none;

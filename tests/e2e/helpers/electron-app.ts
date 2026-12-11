@@ -83,34 +83,6 @@ export async function gotoViaInputTool(window: Page, path: string): Promise<void
   await tool.click()
 }
 
-/** 尝试从「更多」面板进入;面板里没有该路径就收起并返回 false */
-async function tryGotoByMore(window: Page, path: string): Promise<boolean> {
-  const trigger = window.locator('[data-testid="nav-more-trigger"]')
-  await trigger.waitFor({ state: 'visible', timeout: 10_000 })
-  const panel = window.locator('[data-testid="nav-more-panel"]')
-  if (!(await panel.isVisible().catch(() => false))) {
-    await trigger.click()
-  }
-  await panel.waitFor({ state: 'visible', timeout: 8_000 })
-  const item = panel.locator(`a.nav-more-item[href$="#${path}"]`).first()
-  if (await item.count() === 0) {
-    await window.keyboard.press('Escape')
-    await panel.waitFor({ state: 'hidden', timeout: 8_000 }).catch(() => {})
-    return false
-  }
-  await item.waitFor({ state: 'visible', timeout: 8_000 })
-  await item.click()
-  // 点完应自动收起,不残留浮层遮住页面
-  await panel.waitFor({ state: 'hidden', timeout: 8_000 }).catch(() => {})
-  return true
-}
-
-/** 通过「更多」面板进入内容浏览页面(v4.6 新增,v4.7 收敛为 3 项) */
-export async function gotoByMore(window: Page, path: string): Promise<void> {
-  const ok = await tryGotoByMore(window, path)
-  if (!ok) throw new Error(`「更多」面板里没有入口 ${path}`)
-}
-
 /** 通过设置页「配置中心」进入配置类页面(v4.7 新增) */
 export async function gotoViaSettings(window: Page, path: string): Promise<void> {
   await gotoRoute(window, '/settings')
@@ -120,8 +92,7 @@ export async function gotoViaSettings(window: Page, path: string): Promise<void>
 }
 
 /**
- * 直接跳路由 —— 用于**侧栏没有入口**的页面(如 /clawhub 只在命令面板与
- * 「更多」面板里有入口)。比点不存在的导航项诚实。
+ * 直接跳路由 —— 用于**侧栏没有入口**的页面。比点不存在的导航项诚实。
  */
 export async function gotoRoute(window: Page, path: string): Promise<void> {
   await window.evaluate((p: string) => { window.location.hash = p }, path)
