@@ -10,6 +10,7 @@ import { LogManager } from '../core/LogManager';
 import { ConfigStore } from '../core/ConfigStore';
 import { writeFileAtomic } from '../core/atomicWrite';
 import { neutralizeUntrustedDelimiters } from '../agent/tools/untrustedContent';
+import { rankMemories } from './MemoryRetrieval';
 
 export interface MemoryItem {
   id: string;
@@ -75,26 +76,6 @@ export function extractTitle(content: string, maxLen = 40): string {
   if (!firstLine) return '(无标题)'
   const firstSentence = firstLine.split(/[。！？.!?]/)[0].trim() || firstLine
   return firstSentence.length > maxLen ? `${firstSentence.slice(0, maxLen)}…` : firstSentence
-}
-
-/**
- * 轻量分词：中文按 2-gram 切、拉丁按词切，全部小写。
- *
- * 【为什么不用完整分词器】文本层排序是兜底，不是主力检索；
- * 引入分词库要为这一个用途增加依赖与启动开销，不值得。
- * 2-gram 对中文的召回效果已经足够（"文件整理" → 文件/件整/整理）。
- */
-function tokenizeForScore(text: string): string[] {
-  const s = (text ?? '').toLowerCase().trim();
-  if (!s) return [];
-  const out = new Set<string>();
-  // 拉丁词
-  for (const w of s.match(/[a-z0-9_]{2,}/g) ?? []) out.add(w);
-  // 中文 2-gram（连续 CJK 段内滑动）
-  for (const seg of s.match(/[\u4e00-\u9fa5]{2,}/g) ?? []) {
-    for (let i = 0; i + 2 <= seg.length; i++) out.add(seg.slice(i, i + 2));
-  }
-  return [...out];
 }
 
 /** 剥掉文件开头的 `# 标题` 行（避免 prompt 里出现两层标题） */
@@ -372,40 +353,18 @@ export class HermesMemory {
     return out;
   }
 
-  /**
+    /**
    * 检索相关记忆。
    *
-   * 【M4.9 修：query 此前被完全忽略】
-   * 旧实现只有 `importance - 天数` 排序，query 参数根本没用到 ——
-   * 换句话说无论用户问什么，都返回同一批"最重要的旧记忆"。
-   * 现改为「词面相关度 + 重要性 + 时间衰减」三因子加权，query 真正参与排序
-   * （真正的语义排序在 HermesAdapter 的向量路，这里是文本层的兜底排序）。
+   * 【M4.9 修: query 此前被完全忽略】→【inc-207 融合检索评分】
+   * 三因子加权迁移到 MemoryRetrieval.rankMemories: 时间衰减改指数半衰期(30 天),
+   * 权重显式化, 等分记忆有确定性裁决(分数 → 时间新 → 文本长 → id 字典序)。
+   * 口径与基准测试详见该模块头注释。
+   * (真正的语义排序在 HermesAdapter 的向量路, 这里是文本层的兜底排序;
+   * semanticById 为文本层直接接向量预留, 当前无调用方传。)
    */
-  public retrieveRelevantMemories(query: string, limit: number = 5): MemoryItem[] {
-    const q = (query ?? '').trim();
-    const terms = tokenizeForScore(q);
-    const now = Date.now();
-
-    const scored = this.memories.map((m) => {
-      // 词面相关度：命中 term 数 / term 总数（无 term 时给中性值 0.5，不干扰排序）
-      let lexical = 0.5;
-      if (terms.length > 0) {
-        const text = m.content.toLowerCase();
-        let hit = 0;
-        for (const t of terms) if (text.includes(t)) hit += 1;
-        lexical = hit / terms.length;
-      }
-      // 重要性归一（0-100 → 0-1）
-      const importance = Math.max(0, Math.min(100, m.importance ?? 30)) / 100;
-      // 时间衰减：半衰期 30 天，越新越高（0-1）
-      const ageDays = Math.max(0, (now - m.timestamp) / 86400000);
-      const recency = 1 / (1 + ageDays / 30);
-      // 权重：词面 0.5 / 重要性 0.3 / 时间 0.2 —— 相关度优先，但不让最新一条碾压
-      return { item: m, score: lexical * 0.5 + importance * 0.3 + recency * 0.2 };
-    });
-
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, limit).map((s) => s.item);
+  public retrieveRelevantMemories(query: string, limit: number = 5, semanticById?: ReadonlyMap<string, number>): MemoryItem[] {
+    return rankMemories(this.memories, query, { limit, ...(semanticById ? { semanticById } : {}) }).map((r) => r.item);
   }
 
   /**

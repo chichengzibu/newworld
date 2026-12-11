@@ -62,6 +62,8 @@ export interface CuratorRunReport {
   evolved?: number
   /** 演化阶段（v2）：其中语义归并的条数 */
   semanticMerged?: number
+  /** 反思合成阶段（v2 接线, inc-207）：话题数与合成条数；未触发或失败时缺省 */
+  reflection?: { topics: number; synthesized: number }
   durationMs?: number
 }
 
@@ -88,7 +90,7 @@ export class MemoryCuratorScheduler {
   private consecutiveFailures = 0
 
   constructor(
-    private adapter: Pick<HermesAdapter, 'curate'> & Partial<Pick<HermesAdapter, 'evolve'>>,
+    private adapter: Pick<HermesAdapter, 'curate'> & Partial<Pick<HermesAdapter, 'evolve' | 'reflect'>>,
     options: CuratorOptions = {},
   ) {
     const { now, ...rest } = options
@@ -171,6 +173,18 @@ export class MemoryCuratorScheduler {
         }
       }
 
+      // 反思合成阶段（v2 接线, inc-207, Generative Agents）：增量阶段 ——
+      // 失败只记日志, 不计入策展退避, 不改变本轮 ran。
+      let reflection: { topics: number; synthesized: number } | undefined
+      if (typeof this.adapter.reflect === 'function') {
+        try {
+          const reflectionReport = await this.adapter.reflect()
+          if (reflectionReport.ran) reflection = { topics: reflectionReport.topics, synthesized: reflectionReport.synthesized }
+        } catch (e) {
+          this.log.warn('[MemoryCurator] 反思合成失败（不影响本轮策展结果）', { error: String(e) })
+        }
+      }
+
       this.lastCuratedAt = this.now()
       this.consecutiveFailures = 0
       const durationMs = this.lastCuratedAt - startedAt
@@ -182,11 +196,12 @@ export class MemoryCuratorScheduler {
         cooled: report.cooled,
         evolved,
         semanticMerged,
+        reflection,
         durationMs,
       })
       void EventBus.getInstance().publish(
         'memory:curated',
-        { removed: report.removed, promoted: report.promoted, boosted: report.boosted, cooled: report.cooled, evolved, semanticMerged, durationMs },
+        { removed: report.removed, promoted: report.promoted, boosted: report.boosted, cooled: report.cooled, evolved, semanticMerged, reflection, durationMs },
         'MemoryCuratorScheduler',
       )
 
@@ -199,6 +214,7 @@ export class MemoryCuratorScheduler {
         cooled: report.cooled,
         evolved,
         semanticMerged,
+        reflection,
         durationMs,
       }
     } catch (e) {
