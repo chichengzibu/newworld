@@ -71,6 +71,10 @@ export const TEMPORAL_VALID_BOOST = 1.15
  *  折减而非剔除: 历史事实仍可能相关("我以前用什么"),只是不该压过当前事实。 */
 export const TEMPORAL_STALE_FACTOR = 0.9
 
+/** 过去意图乘性加成(inc-220): 仅剩已失效事实的来源是过去的「right dated instance」
+ *  (Mem0 temporal reasoning 口径的 OSS 等价实现)。量级纪律同 TEMPORAL_VALID_BOOST。 */
+export const TEMPORAL_PAST_BOOST = 1.15
+
 /** 事实存储容量上限(超限淘汰: 先失效后新鲜, 见 TemporalFactStore) */
 export const TEMPORAL_MAX_FACTS = 500
 
@@ -231,4 +235,80 @@ export function temporalStateOf(
 export function temporalAdjustmentOf(state: SourceTemporalState | null): number {
   if (!state) return 1
   return state.hasCurrent ? TEMPORAL_VALID_BOOST : TEMPORAL_STALE_FACTOR
+}
+
+// ── 查询时序意图(inc-220) ─────────────────────────────────────────────────────────
+
+/** 查询时序意图: current(缺省, 无线索) / past(过去事件) / future(未来计划)。 */
+export type TemporalQueryIntent = 'current' | 'past' | 'future'
+
+/**
+ * 过去时线索(中文) —— 子串匹配(CJK 无词边界)。已记录取舍: 「曾」兼姓氏(曾先生)、
+ * 「原来」兼语篇标记 —— 意图只影响召回乘性因子, 误判成本低(见调研报告)。
+ */
+const PAST_CUES_ZH: readonly string[] = ['以前', '过去', '曾经', '未曾', '何曾', '曾', '当时', '原来', '之前', '历史', '从前', '以往', '起初', '最早', '旧时']
+
+/** 未来时线索(中文) —— 裸「会」刻意排除(能力/将来两可)。 */
+const FUTURE_CUES_ZH: readonly string[] = ['未来', '将来', '计划', '打算', '准备', '将要', '即将', '将会', '以后', '下一步', '后续', '规划']
+
+/** 过去时线索(英文) —— 词边界匹配, 大小写不敏感。 */
+const PAST_CUES_EN: readonly string[] = ['used to', 'previously', 'originally', 'in the past', 'at the time', 'back then', 'earlier', 'ago']
+
+/** 未来时线索(英文) —— 与 graphiti temporal_edge_utils._FUTURE_ASSERTION_RE 口径对齐(will|going to|plans to|intends to|...)。 */
+const FUTURE_CUES_EN: readonly string[] = ['will', 'shall', 'going to', 'plan to', 'plans to', 'planned to', 'planning to', 'intend to', 'intends to', 'intended to', 'expect to', 'expects to', 'expected to', 'promise to', 'promises to', 'promised to', 'scheduled to', 'aim to', 'aims to', 'from now on', 'upcoming', 'in the future']
+
+function escapeIntentCue(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** 线索表最早命中位置(无命中 → -1); 英文走词边界正则(防 Chicago⊃ago 类子串误报)。 */
+function earliestIntentCue(query: string, zhCues: readonly string[], enCues: readonly string[]): number {
+  let best = -1
+  for (const cue of zhCues) {
+    const i = query.indexOf(cue)
+    if (i !== -1 && (best === -1 || i < best)) best = i
+  }
+  const lower = query.toLowerCase()
+  for (const cue of enCues) {
+    const m = new RegExp('\\b' + escapeIntentCue(cue) + '\\b', 'i').exec(lower)
+    if (m && (best === -1 || m.index < best)) best = m.index
+  }
+  return best
+}
+
+/**
+ * 查询时序意图检测(确定性零 LLM, 与 2612.09244 System One 优先同精神):
+ *   · 无线索 → current(缺省, 既有行为不变);
+ *   · 过去与未来线索并存 → 查询中最早位置者胜(语篇顺序);
+ *   · 同位冲突 → current(理论上不可达, 确定性兜底)。
+ * 中文子串 + 英文词边界大小写不敏感(与 detectQueryEntities 同纪律)。
+ */
+export function detectTemporalIntent(query: string): TemporalQueryIntent {
+  const q = (query ?? '').trim()
+  if (!q) return 'current'
+  const pastAt = earliestIntentCue(q, PAST_CUES_ZH, PAST_CUES_EN)
+  const futureAt = earliestIntentCue(q, FUTURE_CUES_ZH, FUTURE_CUES_EN)
+  if (pastAt === -1 && futureAt === -1) return 'current'
+  if (pastAt === -1) return 'future'
+  if (futureAt === -1) return 'past'
+  if (pastAt !== futureAt) return pastAt < futureAt ? 'past' : 'future'
+  return 'current'
+}
+
+/**
+ * 意图条件化的 时效 → 召回乘性因子(inc-220):
+ *   current: 如旧 —— hasCurrent → TEMPORAL_VALID_BOOST / staleOnly → TEMPORAL_STALE_FACTOR
+ *   past:    staleOnly → TEMPORAL_PAST_BOOST(过去的 right dated instance); hasCurrent → 1(中性不降)
+ *   future:  全部 → 1(事实层暂不记录未来生效计划, 无信号可用; 写侧对齐 graphiti
+ *            future-assertion 归一: valid_at = 断言参考时刻, 未来日期留在文本)
+ *   null(无事实) → 1(零侵入不变)
+ */
+export function temporalAdjustmentForIntent(
+  state: SourceTemporalState | null,
+  intent: TemporalQueryIntent,
+): number {
+  if (!state) return 1
+  if (intent === 'past') return state.hasCurrent ? 1 : TEMPORAL_PAST_BOOST
+  if (intent === 'future') return 1
+  return temporalAdjustmentOf(state)
 }

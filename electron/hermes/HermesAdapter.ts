@@ -10,7 +10,7 @@ import { findConflictCandidates, applyConflictPlan, CONFLICT_MAX_CANDIDATES, CON
 import type { ConflictExistingInput } from './MemoryConflict'
 import { planReflection } from './MemoryReflection'
 import { TemporalFactStore } from './TemporalFactStore'
-import { createFact, isStateFact, matchStateMarker, temporalAdjustmentOf, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
+import { createFact, detectTemporalIntent, isStateFact, matchStateMarker, temporalAdjustmentForIntent, TEMPORAL_FACT_ID_PREFIX } from './TemporalGraph'
 import { EntityGraphStore } from './EntityGraphStore'
 import { GRAPH_MIN_NEW_FACTS, GRAPH_BATCH_CAP, GRAPH_QUERY_BOOST } from './EntityGraph'
 import type { GraphEntity } from './EntityGraph'
@@ -318,17 +318,20 @@ export class HermesAdapter implements HermesMemoryInterface {
     )
 
     /**
-     * 【inc-208】时效调整(乘性, 量纲安全) —— Zep/Graphiti 式时序融合。
-     *
-     * 仍有效事实的来源 ×1.15, 仅剩已失效事实的来源 ×0.9, 无事实来源不动。
+     * 【inc-208/inc-220】时效调整(乘性, 量纲安全) —— Zep/Graphiti 式时序融合,
+     * 并按查询时序意图条件化(Mem0 temporal reasoning 的 OSS 等价口径):
+     * current 意图如旧(仍有效 ×1.15 / 仅剩失效 ×0.9); past 意图把「仅剩失效」来源
+     * 视为过去的 right dated instance 抬升 ×1.15(current 来源中性); future 意图全中性
+     * (事实层暂不记录未来生效计划, 无信号可用)。无事实来源恒不动。
      * 乘性因子对 RRF 融合分(顶格约 0.033)不构成碾压; 异常回退原排序, 召回主链不受影响。
      */
     try {
       const validity = this.temporalStore.validityBySource()
       if (validity.size > 0) {
+        const intent = detectTemporalIntent(query)
         for (const m of merged) {
           const state = validity.get(m.id)
-          if (state) m._score *= temporalAdjustmentOf(state)
+          if (state) m._score *= temporalAdjustmentForIntent(state, intent)
         }
         merged.sort((a, b) => b._score - a._score)
       }

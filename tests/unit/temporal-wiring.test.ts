@@ -6,7 +6,8 @@
  *      普通记忆不进事实库(高精度守门);
  *   ② supersede 时序侧: 被取代记忆的事实**失效而非删除**(as-of 可回放),
  *      文本层删除照常; 裁决由 mock LLM 驱动, 验证的是接线不是裁决质量;
- *   ③ 召回时序通路: 事实库非空时 recall 正常返回(乘性调整不破坏主链)。
+ *   ③ 召回时序通路: 事实库非空时 recall 正常返回(乘性调整不破坏主链);
+ *   ④ 意图条件调整(inc-220): 过去意图把 stale-only 来源抬为首位, 当前意图反转 —— 同一对记忆随查询意图换位。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import * as os from 'os'
@@ -47,7 +48,7 @@ process.env.NW_TMP_ROOT = tmpRoot
 
 const { HermesAdapter } = await import('../../electron/hermes/HermesAdapter')
 const { TemporalFactStore } = await import('../../electron/hermes/TemporalFactStore')
-const { TEMPORAL_FACT_ID_PREFIX } = await import('../../electron/hermes/TemporalGraph')
+const { TEMPORAL_FACT_ID_PREFIX, createFact } = await import('../../electron/hermes/TemporalGraph')
 
 const NOW = Date.now()
 
@@ -136,5 +137,49 @@ describe('召回时序通路', () => {
     // 时序调整已生效(该来源有当前有效事实 → validityBySource 非空)
     const validity = TemporalFactStore.getInstance().validityBySource()
     expect(validity.get('tw-recall-1')!.hasCurrent).toBe(true)
+  })
+})
+
+describe('召回时序意图条件化(inc-220)', () => {
+  /**
+   * 【对称词面设计】stale-only 来源 A 与 current 来源 B 共享唯一词「公寓」,
+   * 关键词路评分 = 命中数/查询词数(与内容长度无关) → 两候选词面同分,
+   * 次序只由时序乘性因子决定。A 的事实手工登记为已关闭(内容无状态标记,
+   * 文本层不派生); B 的内容含「现在」→ store 自动派生当前有效事实。
+   */
+  async function seedPair(): Promise<void> {
+    const adapter = HermesAdapter.getInstance()
+    await adapter.store({ id: 'ti-int-stale', content: '我住在公寓楼南翼', score: 50, createdAt: NOW - 2 * 86400000 })
+    TemporalFactStore.getInstance().record(createFact({
+      value: '我住在公寓楼南翼',
+      sourceId: 'ti-int-stale',
+      validFrom: NOW - 2 * 86400000,
+      validUntil: NOW - 86400000,
+      observedAt: NOW - 2 * 86400000,
+      invalidatedAt: NOW - 86400000,
+    }, NOW))
+    await adapter.store({ id: 'ti-int-current', content: '她住在公寓北翼, 现在用深色主题', score: 50, createdAt: NOW - 86400000 })
+  }
+
+  it('过去意图(以前): stale-only 来源抬为首位', async () => {
+    await seedPair()
+    const results = await HermesAdapter.getInstance().recall('以前住在公寓哪', { topK: 5 })
+    const ids = results.map((m) => m.id)
+    const a = ids.indexOf('ti-int-stale')
+    const b = ids.indexOf('ti-int-current')
+    expect(a).toBeGreaterThanOrEqual(0)
+    expect(b).toBeGreaterThanOrEqual(0)
+    expect(a).toBeLessThan(b)
+  })
+
+  it('当前意图(目前): current 来源抬回首位(同一对记忆换位)', async () => {
+    await seedPair()
+    const results = await HermesAdapter.getInstance().recall('目前住在公寓哪', { topK: 5 })
+    const ids = results.map((m) => m.id)
+    const a = ids.indexOf('ti-int-stale')
+    const b = ids.indexOf('ti-int-current')
+    expect(a).toBeGreaterThanOrEqual(0)
+    expect(b).toBeGreaterThanOrEqual(0)
+    expect(b).toBeLessThan(a)
   })
 })
