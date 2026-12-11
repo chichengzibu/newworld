@@ -49,6 +49,7 @@ import {
 import type { ChannelMessage } from '../../contracts/types'
 import { IMConfigStore, type IMConfig } from '../IMConfigStore'
 import { normalizeCallbackPort } from './CallbackPort'
+import { normalizeProviderTimestamp } from '../InboundEnvelope'
 import {
   decryptFeishuEvent,
   verifyFeishuSignature,
@@ -177,7 +178,10 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   const senderId = asPlainRecord(asPlainRecord(event.sender)?.sender_id)
   const openId = senderId?.open_id
   if (typeof openId !== 'string' || openId.length === 0) return { kind: 'malformed' }
-  return { kind: 'text', message: { to: openId, from: openId, text } }
+  // 【inc-231】provider 原生时间: v2 header.create_time(毫秒字符串) / v1 顶层 ts(秒级字符串);
+  // 非法 → undefined, 路由收口盖印到达时刻
+  const header = asPlainRecord(payload.header)
+  return { kind: 'text', message: { to: openId, from: openId, text, receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts) } }
 }
 
 function decryptFailureStatus(reason: FeishuDecryptFailureReason): number {

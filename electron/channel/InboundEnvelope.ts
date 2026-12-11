@@ -17,6 +17,38 @@
 
 import { resolveTemporalAnchor } from '../core/TemporalAnchor'
 
+/**
+ * Provider 时间戳归一(inc-231, openclaw normalizeTimestamp 纪律等价 —— date-time.ts 实取:
+ * Date / 数字秒毫秒启发 / 数字字符串启发 / Date.parse 四形态收口):
+ *   - Date → getTime(); 有限数字 → < 1e12 视为秒 ×1000, 否则毫秒(Math.round);
+ *   - 字符串 → trim 后纯数字串(含小数点或不足 13 位视为秒, 否则毫秒), 其余走 Date.parse;
+ *   - 非安全整数或越界(±8.64e15, 与 TemporalAnchor 及 openclaw MAX_DATE_TIMESTAMP_MS 同界)→ undefined。
+ * undefined 即 provider 时间不可用 —— ChannelRouter 收口点盖印到达时刻兜底(inc-230 纪律)。
+ */
+export function normalizeProviderTimestamp(raw: unknown): number | undefined {
+  let ms: number | undefined
+  if (raw instanceof Date) {
+    ms = raw.getTime()
+  } else if (typeof raw === 'number' && Number.isFinite(raw)) {
+    ms = raw < 1e12 ? Math.round(raw * 1000) : Math.round(raw)
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return undefined
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      const num = Number(trimmed)
+      if (Number.isFinite(num)) {
+        ms = Math.round(num * (trimmed.includes('.') || trimmed.length < 13 ? 1000 : 1))
+      }
+    } else {
+      const parsed = Date.parse(trimmed)
+      if (!Number.isNaN(parsed)) ms = parsed
+    }
+  }
+  if (ms === undefined || !Number.isSafeInteger(ms)) return undefined
+  if (Math.abs(ms) > 8.64e15) return undefined
+  return ms
+}
+
 /** 通道显示名映射: ChannelKind → 信封通道名(openclaw 用 provider 原生名) */
 const CHANNEL_DISPLAY: Record<string, string> = {
   'im-feishu': 'Feishu',

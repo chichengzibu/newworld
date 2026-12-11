@@ -29,6 +29,7 @@ import {
   TELEGRAM_POLL_TIMEOUT_MS,
 } from './TelegramChannel'
 import type { ChannelMessage } from '../contracts/types'
+import { normalizeProviderTimestamp } from './InboundEnvelope'
 
 export interface TelegramUpdate {
   update_id: number
@@ -190,6 +191,8 @@ export class TelegramPoller {
       from: m.from?.id != null ? String(m.from.id) : String(m.chat.id),
       text,
       subject: `tg-${m.message_id}`,
+      // 【inc-231】provider 原生时间: Telegram Message.date(Unix 秒); 非法 → undefined, 路由收口盖印到达时刻
+      receivedAt: normalizeProviderTimestamp(m.date),
     }
   }
 

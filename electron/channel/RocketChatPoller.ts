@@ -27,6 +27,7 @@ import * as path from 'node:path'
 import { getHost } from '../platform/runtime'
 import { LogManager } from '../core/LogManager'
 import type { ChannelMessage } from '../contracts/types'
+import { normalizeProviderTimestamp } from './InboundEnvelope'
 
 export interface RocketChatPollerOptions {
   /** 服务器根地址，如 https://chat.example.com */
@@ -237,6 +238,8 @@ export class RocketChatPoller {
           from: String(m.u?._id ?? m.u?.username ?? 'unknown'),
           text: String(m.msg).trim(),
           subject: `rc-${m._id}`,
+          // 【inc-231】provider 原生时间: Rocket.Chat message.ts(ISO 字符串); 非法 → undefined, 路由收口盖印
+          receivedAt: normalizeProviderTimestamp(m.ts),
         })
 
         if (m.ts) this.state.lastTs = m.ts

@@ -394,8 +394,9 @@ describe('事件接收 —— 映射、幂等与注入', () => {
     })
     expect(res.status).toBe(200)
     expect(res.text).toBe('{}')
+    // 【inc-231】provider 原生时间: v2 header.create_time(毫秒字符串)进 receivedAt
     expect(harness.pushed).toEqual([
-      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'hello feishu' },
+      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'hello feishu', receivedAt: 1700000000000 },
     ])
     expect(harness.server.getStatus().accepted).toBe(1)
   })
@@ -409,8 +410,9 @@ describe('事件接收 —— 映射、幂等与注入', () => {
       headers: { 'content-type': 'application/json' },
     })
     expect(res.status).toBe(200)
+    // 【inc-231】provider 原生时间: v1 顶层 ts(秒级字符串, 含小数点视为秒)进 receivedAt
     expect(harness.pushed).toEqual([
-      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'hello v1 event' },
+      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'hello v1 event', receivedAt: 1700000000000 },
     ])
   })
 
@@ -427,7 +429,7 @@ describe('事件接收 —— 映射、幂等与注入', () => {
     })
     expect(res.status).toBe(200)
     expect(harness.pushed).toEqual([
-      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'encrypted hello' },
+      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'encrypted hello', receivedAt: 1700000000000 },
     ])
   })
 

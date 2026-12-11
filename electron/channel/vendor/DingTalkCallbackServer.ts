@@ -52,6 +52,7 @@ import {
 import type { ChannelMessage } from '../../contracts/types'
 import { IMConfigStore, type IMConfig } from '../IMConfigStore'
 import { normalizeCallbackPort } from './CallbackPort'
+import { normalizeProviderTimestamp } from '../InboundEnvelope'
 import {
   verifyDingTalkSignature,
   type DingTalkVerifyFailureReason,
@@ -159,7 +160,8 @@ function parseDingTalkMessagePayload(payload: DingTalkPayload): DingTalkParseRes
   if (content.trim().length === 0) return { kind: 'ignored' }
   const staffId = payload.senderStaffId
   if (typeof staffId !== 'string' || staffId.length === 0) return { kind: 'malformed' }
-  return { kind: 'text', message: { to: staffId, from: staffId, text: content } }
+  // 【inc-231】provider 原生时间: 钉钉回调 createAt(毫秒); 非法 → undefined, 路由收口盖印到达时刻
+  return { kind: 'text', message: { to: staffId, from: staffId, text: content, receivedAt: normalizeProviderTimestamp(payload.createAt) } }
 }
 
 /** 幂等键 msgId(加密的消息ID);缺失返回 undefined(不去重)。 */

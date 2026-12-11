@@ -21,7 +21,7 @@ vi.mock('electron-log', () => ({
   },
 }))
 
-import { formatInboundEnvelope, sanitizeEnvelopeToken, displayChannelName } from '../../electron/channel/InboundEnvelope'
+import { formatInboundEnvelope, sanitizeEnvelopeToken, displayChannelName, normalizeProviderTimestamp } from '../../electron/channel/InboundEnvelope'
 import { ChannelRouter } from '../../electron/channel/ChannelRouter'
 import { InboundBridge } from '../../electron/channel/InboundBridge'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
@@ -210,5 +210,34 @@ describe('戊 InboundBridge 信封接线', () => {
     expect(generator).toHaveBeenCalledOnce()
     const ctx = generator.mock.calls[0][0]
     expect(ctx.envelope).toMatch(/^\[Telegram user-555 周[日一二三四五六] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC([+-]\d{1,2}(:\d{2})?)?\]$/)
+  })
+})
+
+describe('己 Provider 时间戳归一: normalizeProviderTimestamp(openclaw normalizeTimestamp 等价)', () => {
+  it('Date → getTime; 秒级数字 ×1000; 毫秒级数字原样', () => {
+    const d = new Date(2026, 11, 12, 6, 20, 31)
+    expect(normalizeProviderTimestamp(d)).toBe(d.getTime())
+    expect(normalizeProviderTimestamp(1733999999)).toBe(1733999999000)
+    expect(normalizeProviderTimestamp(1733999999000)).toBe(1733999999000)
+  })
+
+  it('1e12 边界: 小于视为秒, 不小于视为毫秒', () => {
+    expect(normalizeProviderTimestamp(999999999999)).toBe(999999999999000)
+    expect(normalizeProviderTimestamp(1000000000000)).toBe(1000000000000)
+  })
+
+  it('数字字符串: 含小数点或不足 13 位视为秒(Slack ts 形态), 13 位以上视为毫秒', () => {
+    expect(normalizeProviderTimestamp('1733999999.000200')).toBe(1733999999000)
+    expect(normalizeProviderTimestamp('1700000000000')).toBe(1700000000000)
+  })
+
+  it('非数字字符串走 Date.parse(ISO 形态)', () => {
+    expect(normalizeProviderTimestamp('2026-01-01T00:00:01.000Z')).toBe(Date.parse('2026-01-01T00:00:01.000Z'))
+  })
+
+  it('垃圾/缺位/越界 → undefined(路由收口盖印兜底)', () => {
+    for (const bad of [undefined, null, '', '   ', 'not-a-date', {}, [], NaN, Infinity, true, 1e16, -1e16]) {
+      expect(normalizeProviderTimestamp(bad), `bad=${String(bad)}`).toBeUndefined()
+    }
   })
 })

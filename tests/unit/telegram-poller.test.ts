@@ -28,13 +28,14 @@ let forcedPayload: unknown = null
 let forcedStatus = 200
 let offsetPath = ''
 
-const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; chatId?: number } = {}) => ({
+const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; chatId?: number; date?: number } = {}) => ({
   update_id: updateId,
   message: {
     message_id: 1000 + updateId,
     from: { id: 555, is_bot: opts.isBot ?? false, first_name: 'Ada' },
     chat: { id: opts.chatId ?? -100123, type: 'private' },
     text,
+    date: opts.date,
   },
 })
 
@@ -100,6 +101,36 @@ describe('PL-1: getUpdates → ChannelMessage 映射', () => {
       text: '你好，帮我查一下日程',
       subject: 'tg-1010',
     })
+  })
+
+  it('message.date → receivedAt 毫秒(provider 原生时间, Unix 秒 ×1000)', async () => {
+    updates = [makeUpdate(11, '今天几号', { date: 1733999999 })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({
+      onMessage: (m) => { received.push(m) },
+      offsetPath,
+      pollTimeoutSec: 0,
+      skipDeleteWebhook: true,
+    })
+
+    const handled = await poller.pollOnce()
+    expect(handled).toBe(1)
+    expect(received[0].receivedAt).toBe(1733999999000)
+  })
+
+  it('message.date 缺位 → receivedAt undefined(路由收口盖印到达时刻)', async () => {
+    updates = [makeUpdate(12, '在吗')]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({
+      onMessage: (m) => { received.push(m) },
+      offsetPath,
+      pollTimeoutSec: 0,
+      skipDeleteWebhook: true,
+    })
+
+    const handled = await poller.pollOnce()
+    expect(handled).toBe(1)
+    expect(received[0].receivedAt).toBeUndefined()
   })
 
   it('请求带 offset / timeout / allowed_updates', async () => {

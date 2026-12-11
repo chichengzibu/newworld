@@ -271,8 +271,9 @@ describe('验签 —— 钉钉 timestamp/sign 口径', () => {
     })
     expect(res.status).toBe(200)
     expect(res.text).toBe('{}')
+    // 【inc-231】provider 原生时间: 钉钉回调 createAt(毫秒)进 receivedAt
     expect(pushed).toEqual([
-      { to: 'staff-001', from: 'staff-001', text: ' 你好世界' },
+      { to: 'staff-001', from: 'staff-001', text: ' 你好世界', receivedAt: 1700000000000 },
     ])
   })
 
