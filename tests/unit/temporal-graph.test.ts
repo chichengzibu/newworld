@@ -6,7 +6,9 @@
  *      (左闭右开), null 端点的 -∞/+∞ 语义;
  *   ② 失效的只增不删不变量: supersede 关闭区间, 历史任何时刻 as-of 可回放;
  *   ③ 状态标记检测的高精度纪律: 普通句子零误报, 显式变更/当前声明必中;
- *   ④ 检索调整的乘性口径: 当前有效 ×1.15 / 仅剩失效 ×0.9 / 无事实不动。
+ *   ④ 检索调整的乘性口径: 当前有效 ×1.15 / 仅剩失效 ×0.9 / 无事实不动;
+ *   ⑤ 时序意图条件化(inc-220): detectTemporalIntent 确定性检测(词边界防误报) +
+ *      temporalAdjustmentForIntent 意图条件因子(past 抬 stale / future 中性 / current 与旧口径一致)。
  */
 import { describe, it, expect } from 'vitest'
 import {
@@ -22,9 +24,12 @@ import {
   factsKnownAt,
   temporalStateOf,
   temporalAdjustmentOf,
+  detectTemporalIntent,
+  temporalAdjustmentForIntent,
   TEMPORAL_FACT_ID_PREFIX,
   TEMPORAL_VALID_BOOST,
   TEMPORAL_STALE_FACTOR,
+  TEMPORAL_PAST_BOOST,
   TEMPORAL_MAX_FACTS,
 } from '../../electron/hermes/TemporalGraph'
 import type { TemporalFact } from '../../electron/hermes/TemporalGraph'
@@ -52,6 +57,7 @@ describe('常量口径', () => {
     expect(TEMPORAL_FACT_ID_PREFIX).toBe('tf_')
     expect(TEMPORAL_VALID_BOOST).toBe(1.15)
     expect(TEMPORAL_STALE_FACTOR).toBe(0.9)
+    expect(TEMPORAL_PAST_BOOST).toBe(1.15)
     expect(TEMPORAL_MAX_FACTS).toBe(500)
   })
 })
@@ -266,5 +272,72 @@ describe('temporalStateOf + temporalAdjustmentOf 检索调整', () => {
     const state = temporalStateOf([dead, live])
     expect(state!.hasCurrent).toBe(true)
     expect(temporalAdjustmentOf(state)).toBe(TEMPORAL_VALID_BOOST)
+  })
+})
+
+describe('detectTemporalIntent 查询时序意图 (inc-220)', () => {
+  it('无线索 → current(缺省, 既有行为不变)', () => {
+    expect(detectTemporalIntent('住在哪')).toBe('current')
+    expect(detectTemporalIntent('Hello world')).toBe('current')
+    expect(detectTemporalIntent('')).toBe('current')
+  })
+
+  it('中文过去线索 → past', () => {
+    expect(detectTemporalIntent('以前住哪')).toBe('past')
+    expect(detectTemporalIntent('过去的项目用了什么')).toBe('past')
+    expect(detectTemporalIntent('他曾经供职于哪家公司')).toBe('past')
+    expect(detectTemporalIntent('当时的情况是怎样的')).toBe('past')
+  })
+
+  it('中文未来线索 → future', () => {
+    expect(detectTemporalIntent('未来计划是什么')).toBe('future')
+    expect(detectTemporalIntent('打算搬去哪')).toBe('future')
+    expect(detectTemporalIntent('系统将要升级吗')).toBe('future')
+  })
+
+  it('英文线索: 大小写不敏感 + 词边界(Chicago⊃ago 不误报)', () => {
+    expect(detectTemporalIntent('used to live here')).toBe('past')
+    expect(detectTemporalIntent('USED TO live here')).toBe('past')
+    expect(detectTemporalIntent('what happened 3 days ago')).toBe('past')
+    expect(detectTemporalIntent('plan to move next year')).toBe('future')
+    expect(detectTemporalIntent('Chicago 住哪')).toBe('current')
+  })
+
+  it('过去与未来线索并存 → 最早位置胜(语篇顺序)', () => {
+    expect(detectTemporalIntent('以前打算搬去哪')).toBe('past')
+    expect(detectTemporalIntent('以后会怎样, 以前呢')).toBe('future')
+  })
+
+  it('「曾」兼姓氏的已记录取舍: 曾先生 → past(意图只影响乘性因子, 成本低)', () => {
+    expect(detectTemporalIntent('曾先生住哪')).toBe('past')
+  })
+})
+
+
+describe('temporalAdjustmentForIntent 意图条件因子 (inc-220)', () => {
+  const current = { hasCurrent: true, hasOnlyInvalidated: false }
+  const staleOnly = { hasCurrent: false, hasOnlyInvalidated: true }
+
+  it('null(无事实) → 三种意图都 1.0(零侵入不变)', () => {
+    expect(temporalAdjustmentForIntent(null, 'current')).toBe(1)
+    expect(temporalAdjustmentForIntent(null, 'past')).toBe(1)
+    expect(temporalAdjustmentForIntent(null, 'future')).toBe(1)
+  })
+
+  it('current 意图与 temporalAdjustmentOf 完全一致(防口径漂移)', () => {
+    expect(temporalAdjustmentForIntent(current, 'current')).toBe(temporalAdjustmentOf(current))
+    expect(temporalAdjustmentForIntent(staleOnly, 'current')).toBe(temporalAdjustmentOf(staleOnly))
+    expect(temporalAdjustmentForIntent(current, 'current')).toBe(TEMPORAL_VALID_BOOST)
+    expect(temporalAdjustmentForIntent(staleOnly, 'current')).toBe(TEMPORAL_STALE_FACTOR)
+  })
+
+  it('past 意图: staleOnly → TEMPORAL_PAST_BOOST, hasCurrent → 1(中性不降)', () => {
+    expect(temporalAdjustmentForIntent(staleOnly, 'past')).toBe(TEMPORAL_PAST_BOOST)
+    expect(temporalAdjustmentForIntent(current, 'past')).toBe(1)
+  })
+
+  it('future 意图: 全部中性 1.0(事实层暂无未来生效计划, 无信号可用)', () => {
+    expect(temporalAdjustmentForIntent(staleOnly, 'future')).toBe(1)
+    expect(temporalAdjustmentForIntent(current, 'future')).toBe(1)
   })
 })
