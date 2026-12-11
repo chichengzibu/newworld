@@ -216,4 +216,29 @@ describe('QQ Gateway 入站', () => {
     await r.stop()
     expect(r.isRunning()).toBe(false)
   })
+
+  it('⑥ 【inc-233】timestamp 接线: 官方示例 RFC3339 → receivedAt; 缺位 → undefined(路由盖印)', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    vi.stubGlobal('fetch', mockQqFetch().fn)
+
+    const { QQGatewayReceiver } = await import('../../electron/channel/QQGatewayReceiver')
+    const got: any[] = []
+    const r = new QQGatewayReceiver({ appId: 'a', appSecret: 's', onMessage: (m) => got.push(m) })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ op: 10, d: { heartbeat_interval: 45000 } })
+    await vi.waitFor(() => expect(ws.sentJson().some((p) => p?.op === 2)).toBe(true), { timeout: 3000 })
+    ws.push({ op: 0, s: 1, t: 'READY', d: { session_id: 's1', user: { id: 'bot' } } })
+    // 官方文档示例 timestamp(消息生产时间, RFC3339)
+    ws.push({ op: 0, s: 2, t: 'C2C_MESSAGE_CREATE', d: { id: 't1', author: { id: 'u1', user_openid: 'U1', bot: false }, content: '有时间戳', timestamp: '2023-11-06T13:37:18+08:00' } })
+    // 缺位 → undefined(ChannelRouter 收口盖印到达时刻)
+    ws.push({ op: 0, s: 3, t: 'C2C_MESSAGE_CREATE', d: { id: 't2', author: { id: 'u2', user_openid: 'U2', bot: false }, content: '无时间戳' } })
+
+    await vi.waitFor(() => expect(got.length).toBe(2), { timeout: 3000 })
+    expect(got[0].receivedAt).toBe(Date.parse('2023-11-06T13:37:18+08:00'))
+    expect(got[1].receivedAt).toBeUndefined()
+
+    await r.stop()
+  })
 })

@@ -116,6 +116,31 @@ describe('② Discord Gateway 入站', () => {
     await r.stop()
   })
 
+  it('【inc-233】timestamp 缺位 → snowflake id 推导兜底(官方文档示例值)', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    const { DiscordGatewayReceiver } = await import('../../electron/channel/DiscordGatewayReceiver')
+    const got: any[] = []
+    const r = new DiscordGatewayReceiver({
+      botToken: 't', onMessage: (m) => got.push(m), gatewayUrl: 'wss://fake',
+    })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ op: 10, d: { heartbeat_interval: 41250 } })
+    await vi.waitFor(() => {
+      expect(ws.sentJson().some((p) => p?.op === 2)).toBe(true)
+    }, { timeout: 3000 })
+    ws.push({ op: 0, s: 1, t: 'READY', d: { session_id: 's', user: { id: 'bot-1' } } })
+    // 无 timestamp 字段, 仅 snowflake id(官方文档示例: 175928847299117063 → 1462015105796)
+    ws.push({
+      op: 0, s: 2, t: 'MESSAGE_CREATE',
+      d: { id: '175928847299117063', channel_id: 'c1', content: '兜底测试', author: { id: 'u1', bot: false } },
+    })
+    await vi.waitFor(() => expect(got.length).toBe(1), { timeout: 3000 })
+    expect(got[0].receivedAt).toBe(1462015105796)
+    await r.stop()
+  })
+
   it('过滤 bot 自己发的消息（防自问自答）', async () => {
     ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
     const { DiscordGatewayReceiver } = await import('../../electron/channel/DiscordGatewayReceiver')

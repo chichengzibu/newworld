@@ -48,6 +48,29 @@ export function normalizeProviderTimestamp(raw: unknown): number | undefined {
   if (Math.abs(ms) > 8.64e15) return undefined
   return ms
 }
+/**
+ * Snowflake id → 毫秒时间戳推导(inc-233 —— Discord 官方规范 + openclaw 等价实现)。
+ *   官方规范(discord-api-docs reference 实取): snowflake 高 41 位 = 距 Discord Epoch
+ *   (1420070400000, 2015 年头几秒)的毫秒数, 低 22 位 = worker/process/increment;
+ *   推导式 timestamp_ms = (snowflake >> 22) + 1420070400000。
+ *   openclaw 等价: team-reports/src/sources/discord/index.ts 的
+ *   epochMs = 1420070400000n + Number((id >> 22n) + epochMs); 其 ingress 纪律要求
+ *   MESSAGE_CREATE 必须带 snowflake —— id 是必带字段, 比可选的 timestamp 更可靠。
+ * 用途: Discord MESSAGE_CREATE 的 timestamp 缺位/非法时的兜底(inc-233)。
+ * 校验收口与 normalizeProviderTimestamp 同族: 仅收纯数字串(Discord id 在 payload 里
+ * 是字符串; 数字类型有 > 2^53 精度丢失风险, 不收), 推导结果非安全整数或越界
+ * (±8.64e15, 与 normalizeProviderTimestamp 同界)→ undefined, 由 ChannelRouter
+ * 收口盖印到达时刻兜底(inc-230 纪律不变)。
+ */
+export function deriveSnowflakeTimestamp(raw: unknown): number | undefined {
+  if (typeof raw !== 'string') return undefined
+  const text = raw.trim()
+  if (!/^\d+$/.test(text)) return undefined
+  const ms = Number((BigInt(text) >> 22n) + 1420070400000n)
+  if (!Number.isSafeInteger(ms)) return undefined
+  if (Math.abs(ms) > 8.64e15) return undefined
+  return ms
+}
 
 /** 通道显示名映射: ChannelKind → 信封通道名(openclaw 用 provider 原生名) */
 const CHANNEL_DISPLAY: Record<string, string> = {

@@ -21,7 +21,7 @@ vi.mock('electron-log', () => ({
   },
 }))
 
-import { formatInboundEnvelope, sanitizeEnvelopeToken, displayChannelName, normalizeProviderTimestamp } from '../../electron/channel/InboundEnvelope'
+import { formatInboundEnvelope, sanitizeEnvelopeToken, displayChannelName, normalizeProviderTimestamp, deriveSnowflakeTimestamp } from '../../electron/channel/InboundEnvelope'
 import { ChannelRouter } from '../../electron/channel/ChannelRouter'
 import { InboundBridge } from '../../electron/channel/InboundBridge'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
@@ -239,5 +239,32 @@ describe('己 Provider 时间戳归一: normalizeProviderTimestamp(openclaw norm
     for (const bad of [undefined, null, '', '   ', 'not-a-date', {}, [], NaN, Infinity, true, 1e16, -1e16]) {
       expect(normalizeProviderTimestamp(bad), `bad=${String(bad)}`).toBeUndefined()
     }
+  })
+})
+
+describe('庚 Snowflake 推导: deriveSnowflakeTimestamp(Discord 官方规范 + openclaw team-reports 等价)', () => {
+  it('官方文档示例值: 175928847299117063 → 1462015105796(2016-04-30T11:18:25.796Z)', () => {
+    expect(deriveSnowflakeTimestamp('175928847299117063')).toBe(1462015105796)
+  })
+
+  it('位结构自洽: 高 41 位 >> 22 + Discord Epoch = 示例值(官方位布局)', () => {
+    expect((BigInt('175928847299117063') >> 22n) + 1420070400000n).toBe(1462015105796n)
+  })
+
+  it('构造一致性: 由已知毫秒构造 id(低位为 0) → 推导还原同一毫秒', () => {
+    const ms = 1765000000000
+    const id = ((BigInt(ms) - 1420070400000n) << 22n).toString()
+    expect(deriveSnowflakeTimestamp(id)).toBe(ms)
+  })
+
+  it('非纯数字/非字符串族 → undefined(字符串纪律; 数字类型有精度丢失风险)', () => {
+    const bad = [undefined, null, '', '   ', 'abc', '12a456', '-123', '1.5', ' 175928847299117063x ', {}, [], true, false, Number('175928847299117063')]
+    for (const b of bad) {
+      expect(deriveSnowflakeTimestamp(b), `bad=${String(b)}`).toBeUndefined()
+    }
+  })
+
+  it('推导结果越界 → undefined(±8.64e15 界与 normalizeProviderTimestamp 同界)', () => {
+    expect(deriveSnowflakeTimestamp('9'.repeat(25))).toBeUndefined()
   })
 })
