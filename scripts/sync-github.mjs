@@ -67,6 +67,24 @@ async function api(path, init = {}) {
   return body
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function apiWithRetry(path, init, maxAttempts = 6) {
+  let delay = 30_000
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await api(path, init)
+    } catch (e) {
+      const msg = String(e?.message ?? '')
+      const retryable = msg.includes('secondary rate limit') || msg.includes('API 429')
+      if (!retryable || attempt >= maxAttempts) throw e
+      console.log(`[sync] 触发二级速率限制, ${Math.round(delay / 1000)}s 后重试(第 ${attempt} 次失败)`)
+      await sleep(delay)
+      delay = Math.min(delay * 2, 5 * 60_000)
+    }
+  }
+}
+
 function git(args) {
   return execSync(`git ${args}`, { cwd: ROOT, maxBuffer: 256 * 1024 * 1024 }).toString()
 }
@@ -102,14 +120,6 @@ async function remoteTree(treeSha) {
   return map
 }
 
-async function uploadBlob(path, content) {
-  const j = await api('/git/blobs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content: content.toString('base64'), encoding: 'base64' }),
-  })
-  return j.sha
-}
 
 async function main() {
   const args = process.argv.slice(2)
@@ -126,11 +136,9 @@ async function main() {
 
   // 1) 远端 ref
   let remoteTip = null
-  let remoteTreeSha = null
   try {
     const ref = await api(`/git/ref/heads/${BRANCH}`)
     remoteTip = ref.object.sha
-    remoteTreeSha = ref.object.sha
   } catch (e) {
     if (!String(e.message).includes('404')) throw e
     console.log('[sync] 远端无 master 分支(空仓路径)')
@@ -177,7 +185,7 @@ async function main() {
 
   // 3) 上传差异 blob(并发 6,有序回填)
   const shaByPath = new Map()
-  const CONCURRENCY = 6
+  const CONCURRENCY = 2
   let cursor = 0
   let done = 0
   async function worker() {
@@ -185,9 +193,14 @@ async function main() {
       const i = cursor++
       const item = toUpload[i]
       const content = readFileSync(resolve(ROOT, item.path))
-      const sha = await uploadBlob(item.path, content)
+      const sha = await apiWithRetry('/git/blobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: content.toString('base64'), encoding: 'base64' }),
+      })
       shaByPath.set(item.path, sha)
       done += 1
+      await sleep(150)
       if (done % 25 === 0 || done === toUpload.length) console.log(`[sync] blob ${done}/${toUpload.length}`)
     }
   }
@@ -206,7 +219,7 @@ async function main() {
   }
   const treePayload = { tree: treeChanges }
   if (baseTreeSha) treePayload.base_tree = baseTreeSha
-  const newTree = await api('/git/trees', {
+  const newTree = await apiWithRetry('/git/trees', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(treePayload),
@@ -216,7 +229,7 @@ async function main() {
   // 5) 提交(parent = 远端 tip;空仓则无 parent)
   const commitPayload = { message, tree: newTree.sha }
   if (remoteTip) commitPayload.parents = [remoteTip]
-  const newCommit = await api('/git/commits', {
+  const newCommit = await apiWithRetry('/git/commits', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(commitPayload),
@@ -225,7 +238,7 @@ async function main() {
 
   // 6) 更新 ref(非快进直接失败,不 force)
   if (remoteTip) {
-    await api(`/git/ref/heads/${BRANCH}`, {
+    await apiWithRetry(`/git/ref/heads/${BRANCH}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sha: newCommit.sha }),
