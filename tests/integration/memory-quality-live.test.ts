@@ -14,6 +14,7 @@
 //        inc-215 追加 v2 产物: 关系语义裁决维度(memory-quality-baseline-v2.json)。
 //        inc-216 起: golden 集 v2(用户锚点/忠实标签/更新关系/否定纪律) → v3 产物(memory-quality-baseline-v3.json)。
 //        v1/v2 产物为 golden v1 时代历史基线, 冻结在库不再再生。
+//        inc-217 起: 混合裁决 + 置换探针 → v4 产物(memory-quality-baseline-v4.json)。
 
 import { describe, it, expect, beforeAll } from 'vitest'
 import { vi } from 'vitest'
@@ -55,7 +56,15 @@ import {
   scoreCommunitySummary,
   QUALITY_NOTES,
 } from '../../electron/hermes/MemoryQuality'
-import { parseRelationJudge, scoreRelationExtractionSemantic } from '../../electron/hermes/MemoryJudge'
+import {
+  parseRelationJudge,
+  scoreRelationExtractionSemantic,
+  autoMatchRelations,
+  parseRelationVerify,
+  combineHybridMatches,
+  RELATION_VERIFY_SYSTEM_PROMPT,
+  buildRelationVerifyUserPrompt,
+} from '../../electron/hermes/MemoryJudge'
 import type { SemanticRelationScore } from '../../electron/hermes/MemoryJudge'
 
 const ENABLED = process.env.NW_MEMORY_QUALITY === '1'
@@ -115,6 +124,64 @@ interface SemanticRecord {
   contract: boolean
 }
 const semantics: SemanticRecord[] = []
+
+interface HybridCandidate {
+  extractedIndex: number
+  goldenIndex: number
+  extracted: { from: string; to: string; label: string }
+  golden: { from: string; to: string; label: string }
+}
+interface HybridRecord {
+  id: string
+  autoMatches: Array<{ extracted: number; golden: number }>
+  verifyCandidates: number
+  contract: boolean | null
+  raw: string
+  score: ReturnType<typeof scoreRelationExtractionSemantic> | null
+  permAgreement: number | null
+  permContract: boolean | null
+  permRaw: string
+}
+const hybrids: HybridRecord[] = []
+
+// 置换探针辅助(inc-217): FNV-1a 种子 + xorshift32 + Fisher-Yates —— golden 顺序扰动的确定性来源
+function shuffleWithSeed<T>(items: ReadonlyArray<T>, seedText: string): { items: T[]; order: number[] } {
+  let seed = 2166136261
+  for (let i = 0; i < seedText.length; i++) {
+    seed ^= seedText.charCodeAt(i)
+    seed = Math.imul(seed, 16777619)
+  }
+  const rand = (): number => {
+    seed ^= seed << 13
+    seed ^= seed >>> 17
+    seed ^= seed << 5
+    return (seed >>> 0) / 4294967296
+  }
+  const arr = items.slice()
+  const order = items.map((_, i) => i)
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
+    const ti = arr[i]
+    const tj = arr[j]
+    arr[i] = tj
+    arr[j] = ti
+    const oi = order[i]
+    const oj = order[j]
+    order[i] = oj
+    order[j] = oi
+  }
+  return { items: arr, order }
+}
+
+// 匹配集合一致率(Jaccard) —— 两种输入顺序下裁决路径的稳定性度量
+function matchSetAgreement(a: Array<{ extracted: number; golden: number }>, b: Array<{ extracted: number; golden: number }>): number {
+  const ka = new Set(a.map((m) => m.extracted + ':' + m.golden))
+  const kb = new Set(b.map((m) => m.extracted + ':' + m.golden))
+  if (ka.size === 0 && kb.size === 0) return 1
+  let inter = 0
+  for (const k of ka) if (kb.has(k)) inter++
+  return inter / (ka.size + kb.size - inter)
+}
 
 const round4 = (x: number): number => Math.round(x * 10000) / 10000
 const avg = (xs: number[]): number => (xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length)
@@ -192,6 +259,93 @@ describe('记忆质量真实评测基线(golden v2, 门禁 NW_MEMORY_QUALITY=1)'
       }
       semantics.push({ id: scenario.id, semantic: semanticResult, raw: semanticRaw, contract: semanticContract })
 
+      // (a3) 混合裁决(inc-217): 确定性精确匹配打底 + 未匹配残余逐对 LLM 校验 —— 单次分配任务分解为独立对判定, 根治分配不稳定
+      let hybridAuto: ReturnType<typeof autoMatchRelations> | null = null
+      const hybridCandidates: HybridCandidate[] = []
+      let hybridResult: ReturnType<typeof scoreRelationExtractionSemantic> | null = null
+      let hybridRaw = ''
+      let hybridContract: boolean | null = null
+      let hybridFinalMatches: Array<{ extracted: number; golden: number }> = []
+      let permAgreement: number | null = null
+      let permContract: boolean | null = null
+      let permRaw = ''
+      if (parsed) {
+        hybridAuto = autoMatchRelations(parsed.relations, scenario.relations)
+        for (const ei of hybridAuto.unmatchedExtracted) {
+          for (const gi of hybridAuto.unmatchedGolden) {
+            hybridCandidates.push({ extractedIndex: ei, goldenIndex: gi, extracted: parsed.relations[ei], golden: scenario.relations[gi] })
+          }
+        }
+        let hybridVerified: ReturnType<typeof parseRelationVerify> = null
+        if (hybridCandidates.length > 0) {
+          const verifyRes = await client.chat({
+            model: MODEL,
+            messages: [
+              { role: 'system', content: RELATION_VERIFY_SYSTEM_PROMPT },
+              { role: 'user', content: buildRelationVerifyUserPrompt(hybridCandidates) },
+            ],
+            temperature: 0,
+            maxTokens: 600,
+          })
+          expect(verifyRes.ok, '混合校验传输失败: ' + (verifyRes.error ?? '')).toBe(true)
+          hybridRaw = verifyRes.content
+          hybridVerified = parseRelationVerify(verifyRes.content, hybridCandidates.length)
+          hybridContract = hybridVerified !== null
+        }
+        hybridFinalMatches = combineHybridMatches(hybridAuto, hybridVerified, hybridCandidates)
+        hybridResult = scoreRelationExtractionSemantic(hybridFinalMatches, parsed.relations.length, scenario.relations.length)
+      }
+
+      // (a4) 置换探针(inc-217): golden 顺序确定性扰动后重跑混合裁决 —— 匹配集合一致率 = 裁决稳定性信号(自动门禁前提)
+      if (parsed && hybridAuto) {
+        const { items: shuffled, order: permOrder } = shuffleWithSeed(scenario.relations, scenario.id)
+        const permAuto = autoMatchRelations(parsed.relations, shuffled)
+        const permCandidates: HybridCandidate[] = []
+        for (const ei of permAuto.unmatchedExtracted) {
+          for (const gi of permAuto.unmatchedGolden) {
+            permCandidates.push({ extractedIndex: ei, goldenIndex: gi, extracted: parsed.relations[ei], golden: shuffled[gi] })
+          }
+        }
+        let permVerified: ReturnType<typeof parseRelationVerify> = null
+        if (permCandidates.length > 0) {
+          const permRes = await client.chat({
+            model: MODEL,
+            messages: [
+              { role: 'system', content: RELATION_VERIFY_SYSTEM_PROMPT },
+              { role: 'user', content: buildRelationVerifyUserPrompt(permCandidates) },
+            ],
+            temperature: 0,
+            maxTokens: 600,
+          })
+          expect(permRes.ok, '置换校验传输失败: ' + (permRes.error ?? '')).toBe(true)
+          permRaw = permRes.content
+          permVerified = parseRelationVerify(permRes.content, permCandidates.length)
+          permContract = permVerified !== null
+        }
+        const permMatches = combineHybridMatches(permAuto, permVerified, permCandidates)
+        const remapped = permMatches.map((m) => ({ extracted: m.extracted, golden: permOrder[m.golden] }))
+        permAgreement = matchSetAgreement(hybridFinalMatches, remapped)
+      }
+
+      hybrids.push({
+        id: scenario.id,
+        autoMatches: hybridAuto?.matches ?? [],
+        verifyCandidates: hybridCandidates.length,
+        contract: hybridContract,
+        raw: hybridRaw,
+        score: hybridResult,
+        permAgreement,
+        permContract,
+        permRaw,
+      })
+      if (hybridResult) {
+        console.log(
+          `  ${scenario.id} 混合: auto ${hybridAuto?.matches.length ?? 0} + 候选 ${hybridCandidates.length}` +
+            ` → F1 ${hybridResult.f1.toFixed(3)}` +
+            (permAgreement !== null ? ` / 置换一致率 ${permAgreement.toFixed(3)}` : ''),
+        )
+      }
+
       // (b) 社区摘要: 输入 = golden 成员实体 + 内部关系(摘要质量单独度量; 聚类质量不在本基线范围)
       const memberNames = scenario.community?.memberNames ?? []
       const members = scenario.entities.filter((e) => memberNames.includes(e.name))
@@ -243,28 +397,44 @@ describe('记忆质量真实评测基线(golden v2, 门禁 NW_MEMORY_QUALITY=1)'
     }, 240000)
   }
 
-  it('真实评测: 写出基线 v3 产物(golden v2 + 关系语义裁决)', async (ctx) => {
+  it('真实评测: 写出基线 v4 产物(golden v2 + 单裁决 + 混合裁决 + 置换探针)', async (ctx) => {
     if (!ENABLED) return ctx.skip('[SKIP] NW_MEMORY_QUALITY!=1 — 真实评测门禁未开')
     if (!MODEL_PRESENT) return ctx.skip(`[SKIP] Ollama 缺模型 ${MODEL}`)
     expect(OLLAMA_UP).toBe(true)
     expect(records.length).toBe(annotations.scenarios.length)
     expect(semantics.length).toBe(annotations.scenarios.length)
+    expect(hybrids.length).toBe(annotations.scenarios.length)
 
-    const semanticRound = (xs: number[]): number =>
-      xs.length === 0 ? 0 : Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10000) / 10000
-    const semanticPicks = (pick: (s: SemanticRelationScore) => number): number =>
-      semanticRound(semantics.filter((r) => r.semantic !== null).map((r) => pick(r.semantic as SemanticRelationScore)))
-    const baselineV3 = {
-      version: 3,
-      artifact: 'memory-quality-baseline-v3',
+    const semanticPicks = (pick: (s: SemanticRelationScore) => number): number => {
+      const xs = semantics.filter((r) => r.semantic !== null).map((r) => pick(r.semantic as SemanticRelationScore))
+      return xs.length === 0 ? 0 : round4(avg(xs))
+    }
+    const hybridPicks = (pick: (s: NonNullable<HybridRecord['score']>) => number): number => {
+      const xs = hybrids.filter((h) => h.score !== null).map((h) => pick(h.score as NonNullable<HybridRecord['score']>))
+      return xs.length === 0 ? 0 : round4(avg(xs))
+    }
+    const hybridContractDenom = hybrids.filter((h) => h.contract !== null).length
+    const permDenom = hybrids.filter((h) => h.permAgreement !== null).length
+    const baselineV4 = {
+      version: 4,
+      artifact: 'memory-quality-baseline-v4',
       generatedAt: new Date().toISOString(),
       generator: 'tests/integration/memory-quality-live.test.ts (NW_MEMORY_QUALITY=1)',
       goldenSet: 'benchmarks/memory-quality/v2/annotations.json version ' + annotations.version,
       model: MODEL,
-      judge: {
-        method: 'LLM-as-judge (RELATION_JUDGE_SYSTEM_PROMPT, temperature 0, 一对一分配)',
-        reference: 'MT-Bench 2306.05685 裁决纪律; rubric 伪影警惕 2609.02942',
-        note: '语义天花板与严格地板(MemoryQuality)并列记录 —— 不替代严格分; v1/v2 产物为 golden v1 时代历史基线冻结在库',
+      judges: {
+        singleCall: {
+          method: 'LLM-as-judge (RELATION_JUDGE_SYSTEM_PROMPT, temperature 0, 一对一分配)',
+          note: '语义天花板与严格地板(MemoryQuality)并列记录 —— 不替代严格分; 单判分配在 9b 实测不稳定(完美匹配对可能丢失, 跨上下文不一致)',
+        },
+        hybrid: {
+          method: '确定性精确匹配(autoMatchRelations, 与 MemoryQuality 同口径) + 未匹配残余逐对校验(RELATION_VERIFY_SYSTEM_PROMPT) + 一对一再合并(combineHybridMatches)',
+          reference: 'System One 决策模型优先 2612.09244; 评审团不必然优于单判 2612.11523',
+        },
+        permutationProbe: {
+          method: 'golden 顺序确定性扰动(FNV-1a 种子 = 场景 id)后重跑混合裁决, 匹配集合 Jaccard 一致率',
+          note: '裁决稳定性度量 —— 一致率 1 = 裁决不随输入顺序漂移; 自动门禁前提信号',
+        },
       },
       runtime: { provider: 'ollama-native (LlmClient → OllamaAdapter, 与生产链路同型)', think: false, numCtx: 8192, temperature: 0 },
       scenarios: records.map((r, i) => ({
@@ -274,6 +444,18 @@ describe('记忆质量真实评测基线(golden v2, 门禁 NW_MEMORY_QUALITY=1)'
           relationsSemantic: semantics[i].semantic,
           relationsSemanticRaw: semantics[i].raw,
           relationsSemanticContract: semantics[i].contract,
+          relationsHybrid: {
+            autoMatches: hybrids[i].autoMatches,
+            verifyCandidates: hybrids[i].verifyCandidates,
+            contract: hybrids[i].contract,
+            score: hybrids[i].score,
+            raw: hybrids[i].raw,
+          },
+          relationsPermutation: {
+            agreement: hybrids[i].permAgreement,
+            contract: hybrids[i].permContract,
+            raw: hybrids[i].permRaw,
+          },
         },
       })),
       overall: {
@@ -282,7 +464,11 @@ describe('记忆质量真实评测基线(golden v2, 门禁 NW_MEMORY_QUALITY=1)'
         relationF1SemanticAvg: semanticPicks((s) => s.f1),
         relationPrecisionSemanticAvg: semanticPicks((s) => s.precision),
         relationRecallSemanticAvg: semanticPicks((s) => s.recall),
-        relationSemanticContractRate: round4(semantics.filter((r) => r.contract).length / semantics.length),
+        relationF1HybridAvg: hybridPicks((s) => s.f1),
+        relationPrecisionHybridAvg: hybridPicks((s) => s.precision),
+        relationRecallHybridAvg: hybridPicks((s) => s.recall),
+        hybridContractRate: hybridContractDenom === 0 ? null : round4(hybrids.filter((h) => h.contract).length / hybridContractDenom),
+        permutationAgreementAvg: permDenom === 0 ? null : round4(avg(hybrids.filter((h) => h.permAgreement !== null).map((h) => h.permAgreement as number))),
         communityScoreAvg: round4(avg(records.map((r) => r.community.score.score))),
         extractContractHoldRate: round4(records.filter((r) => r.extraction.contractHeld).length / records.length),
         summaryContractHoldRate: round4(records.filter((r) => r.community.contractHeld).length / records.length),
@@ -290,19 +476,20 @@ describe('记忆质量真实评测基线(golden v2, 门禁 NW_MEMORY_QUALITY=1)'
       notes: [
         ...QUALITY_NOTES,
         '无重试纪律: JSON 契约失败计 0 并原样记录(rawOutput 在场), 不靠重试抬分。',
-        '语义分依赖模型且裁决分配不稳定(9b 实测: 完美匹配对可能在分配中丢失, 跨上下文裁决不一致) —— 与严格分并列记录, 不混用; 裁决加固(两步裁决/交叉验证)在 backlog。',
-        '抽取契约未保持(parsed=null)时语义维度记 null(无物可判), 不计 0。',
-        'golden v2(inc-216): 用户锚点事实 + 忠实标签(所有者→拥有) + 更新关系(新账本) + 否定纪律 —— v1 标注对这三类事实欠采, 严格/语义分在 v2 上重新度量。',
-        'v1/v2 产物为 golden v1 时代历史基线(冻结在库); v3 起随 golden v2 再生。',
+        '混合裁决(inc-217): 确定性精确匹配打底 + 未匹配残余逐对 yes/no 校验 —— 单次分配任务分解为独立对判定, 根治分配不稳定; 严格/语义/混合三口径并列记录不混用。',
+        '置换探针(inc-217): golden 顺序扰动后重跑混合裁决 —— 一致率度量裁决稳定性; 评审团不盲目集成(2612.11523), 稳定性信号供后续自动门禁。',
+        '抽取契约未保持(parsed=null)时语义/混合维度记 null(无物可判), 不计 0。',
+        'golden v2(inc-216): 用户锚点事实 + 忠实标签 + 更新关系 + 否定纪律 —— v1 标注对这三类事实欠采。',
+        'v1/v2/v3 产物为历史基线(冻结在库); v4 起随混合裁决再生。',
       ],
     }
 
-    const outPath = path.join(__dirname, '..', '..', 'docs', 'release', 'memory-quality-baseline-v3.json')
-    fs.writeFileSync(outPath, JSON.stringify(baselineV3, null, 2) + '\n', 'utf8')
+    const outPath = path.join(__dirname, '..', '..', 'docs', 'release', 'memory-quality-baseline-v4.json')
+    fs.writeFileSync(outPath, JSON.stringify(baselineV4, null, 2) + '\n', 'utf8')
 
     // 回读结构断言(数字合理性, 非质量阈值)
-    const back = JSON.parse(fs.readFileSync(outPath, 'utf8')) as typeof baselineV3
-    expect(back.version).toBe(3)
+    const back = JSON.parse(fs.readFileSync(outPath, 'utf8')) as typeof baselineV4
+    expect(back.version).toBe(4)
     expect(back.scenarios.length).toBe(annotations.scenarios.length)
     expect(back.model).toBe(MODEL)
     expect(back.generatedAt).toBeTruthy()
@@ -318,7 +505,17 @@ describe('记忆质量真实评测基线(golden v2, 门禁 NW_MEMORY_QUALITY=1)'
         expect(sem.f1).toBeGreaterThanOrEqual(0)
         expect(sem.f1).toBeLessThanOrEqual(1)
       }
+      const hyb = s.extraction.relationsHybrid.score
+      if (hyb !== null) {
+        expect(hyb.f1).toBeGreaterThanOrEqual(0)
+        expect(hyb.f1).toBeLessThanOrEqual(1)
+      }
+      const perm = s.extraction.relationsPermutation.agreement
+      if (perm !== null) {
+        expect(perm).toBeGreaterThanOrEqual(0)
+        expect(perm).toBeLessThanOrEqual(1)
+      }
     }
-    console.log('  v3 产物已写出: ' + outPath)
+    console.log('  v4 产物已写出: ' + outPath)
   }, 30000)
 })

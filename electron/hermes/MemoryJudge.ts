@@ -17,8 +17,10 @@
  * 【红线】
  *   · 裁决输出是严格 JSON 契约 —— parseRelationJudge 与 parseGraphExtraction 同款防御;
  *   · 一对一分配: 每条 golden 最多被匹配一次, 防裁决器「一条 golden 重复计分」;
- *   · 本模块零依赖(LLM 调用由调用方编排 —— 与 MemoryPrompts/MemoryQuality 同模式)。
+ *   · 本模块仅依赖 EntityGraph 纯归一化函数(inc-217, 与严格地板同口径); LLM 调用由调用方编排 —— 与 MemoryPrompts/MemoryQuality 同模式。
  */
+
+import { normalizeEntityName, normalizeRelationLabel } from './EntityGraph'
 
 /** 关系语义裁决结果(parse 防御产出)。 */
 export interface RelationJudgeResult {
@@ -134,4 +136,158 @@ export function scoreRelationExtractionSemantic(
   const spuriousExtracted: number[] = []
   for (let i = 0; i < extractedCount; i++) if (!seenE.has(i)) spuriousExtracted.push(i)
   return { precision, recall, f1, matched, missedGolden, spuriousExtracted }
+}
+
+// ── 混合裁决(inc-217): 确定性精确匹配先行 + 逐对 LLM 校验 ─────────────────────
+//
+// 【为什么混合】inc-215/216 实证: 单次分配裁决不稳定 —— 完美匹配对从分配中丢失,
+// 出现 golden:null 非法条目, 裁决随 golden 上下文不一致。2612.09244(System One
+// 决策模型在 rubric 评分匹敌/超越 LLM judge)支持: 完美匹配由确定性代码判定
+// (与 MemoryQuality 同归一化口径), LLM 只校验剩余转述对 —— 把「分配」组合任务
+// 分解为逐对独立 yes/no。2612.11523(评审团可能不如单裁决)告诫: 不盲目集成,
+// 先测稳定性(置换探针在评测链路)。
+
+/** 混合裁决自动匹配结果: 确定性精确匹配对 + 两侧未匹配关系索引。 */
+export interface RelationAutoMatchResult {
+  matches: Array<{ extracted: number; golden: number }>
+  unmatchedExtracted: number[]
+  unmatchedGolden: number[]
+}
+
+/**
+ * 确定性精确匹配自动对 —— 与 MemoryQuality.scoreRelationExtraction 同口径:
+ * normalizeEntityName(from) + normalizeRelationLabel(label) + normalizeEntityName(to)
+ * 三元组键, 一对一先到先得。抽取侧重复键只匹配首个; golden 侧重复键只有首个可被匹配。
+ */
+export function autoMatchRelations(
+  extracted: ReadonlyArray<{ from: string; to: string; label: string }>,
+  golden: ReadonlyArray<{ from: string; to: string; label: string }>,
+): RelationAutoMatchResult {
+  const key = (r: { from: string; to: string; label: string }): string =>
+    [normalizeEntityName(r?.from ?? ''), normalizeRelationLabel(r?.label ?? ''), normalizeEntityName(r?.to ?? '')].join('\u0000')
+  const goldenFirst = new Map<string, number>()
+  for (let g = 0; g < (golden ?? []).length; g++) {
+    const k = key(golden[g])
+    if (!goldenFirst.has(k)) goldenFirst.set(k, g)
+  }
+  const matches: Array<{ extracted: number; golden: number }> = []
+  const usedGolden = new Set<number>()
+  const unmatchedExtracted: number[] = []
+  for (let e = 0; e < (extracted ?? []).length; e++) {
+    const g = goldenFirst.get(key(extracted[e]))
+    if (g !== undefined && !usedGolden.has(g)) {
+      matches.push({ extracted: e, golden: g })
+      usedGolden.add(g)
+    } else {
+      unmatchedExtracted.push(e)
+    }
+  }
+  const unmatchedGolden: number[] = []
+  for (let g = 0; g < (golden ?? []).length; g++) if (!usedGolden.has(g)) unmatchedGolden.push(g)
+  return { matches, unmatchedExtracted, unmatchedGolden }
+}
+
+/** 关系校验 system 提示词(inc-217): 逐对 yes/no —— 单次分配任务分解为独立对判定。 */
+export const RELATION_VERIFY_SYSTEM_PROMPT = `
+你是关系等价校验器。对下面列出的每个候选关系对, 判断两者是否记录了同一个事实。
+
+只输出一个 JSON 对象, 不要任何其他文字:
+{"verdicts":[{"pair":0,"equivalent":true}]}
+
+规则:
+- pair 是候选对编号(从 0 开始), 每对必须给出恰好一次裁决
+- pair 编号必须是候选清单范围内的整数, 不允许 null 或越界
+- equivalent 成立: 两端指向同一实体, 方向一致, 且关系含义成立
+- 第一人称「我/本人/me」与「用户」视为同一实体; 标签措辞可以不同(如「使用」与「技术栈」可能描述同一事实)
+- 主语或宾语指向不同事物时不等价(如「我--负责-->X」与「Alice--负责-->X」不等价)
+- 不要猜测: 只有明确记录同一事实时才判 equivalent=true; 不确定时判 false
+`
+
+/** 关系校验结果(parse 防御产出)。 */
+export interface RelationVerifyResult {
+  verdicts: Array<{ pair: number; equivalent: boolean }>
+}
+
+/**
+ * 校验结果防御解析 —— 与 parseRelationJudge 同款纪律:
+ * fence 剥离 → 花括号截取 → JSON.parse; verdicts 非数组 → null(契约违反);
+ * pair 非整数/负数/越界 → 丢弃该条不拖垮整批; 重复 pair → 保留首次;
+ * equivalent 只认布尔 true(字符串 "true" 按 false —— 保守, 与「不要猜测」一致);
+ * 全部无效 → 合法空结果(非错误)。
+ */
+export function parseRelationVerify(raw: string, candidateCount: number): RelationVerifyResult | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  let text = raw.trim()
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/)
+  if (fence) text = fence[1].trim()
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text.slice(start, end + 1))
+  } catch {
+    return null
+  }
+  const o = (parsed ?? {}) as Record<string, unknown>
+  if (!Array.isArray(o.verdicts)) return null
+
+  const verdicts: RelationVerifyResult['verdicts'] = []
+  const seen = new Set<number>()
+  for (const item of o.verdicts) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    if (!Number.isInteger(rec.pair)) continue
+    const pi = rec.pair as number
+    if (pi < 0 || pi >= candidateCount) continue
+    if (seen.has(pi)) continue
+    seen.add(pi)
+    verdicts.push({ pair: pi, equivalent: rec.equivalent === true })
+  }
+  return { verdicts }
+}
+
+/** 关系校验 user 载荷(inc-217): 候选对逐条列出, A#/B# 索引可溯源。 */
+export function buildRelationVerifyUserPrompt(
+  candidates: ReadonlyArray<{
+    extractedIndex: number
+    goldenIndex: number
+    extracted: { from: string; to: string; label: string }
+    golden: { from: string; to: string; label: string }
+  }>,
+): string {
+  const lines = ['## 候选关系对(逐对判断是否记录同一事实)']
+  if ((candidates ?? []).length === 0) return lines[0] + '\n(无)'
+  candidates.forEach((c, i) => {
+    lines.push(
+      i + '. A#' + c.extractedIndex + ' ' + c.extracted.from + ' --' + c.extracted.label + '--> ' + c.extracted.to
+        + '  <=>  B#' + c.goldenIndex + ' ' + c.golden.from + ' --' + c.golden.label + '--> ' + c.golden.to,
+    )
+  })
+  return lines.join('\n')
+}
+
+/**
+ * 混合匹配合并: auto(确定性) + 校验等价对(LLM), 一对一再校验。
+ * 校验对与 auto 对冲突(同 extracted 或同 golden)丢弃 —— 评分器对输入完整性负责。
+ * candidates 与 user 载荷 pair 编号同序; verified.pair 经 candidates 映射回索引。
+ */
+export function combineHybridMatches(
+  auto: RelationAutoMatchResult,
+  verified: RelationVerifyResult | null,
+  candidates: ReadonlyArray<{ extractedIndex: number; goldenIndex: number }>,
+): Array<{ extracted: number; golden: number }> {
+  const matches: Array<{ extracted: number; golden: number }> = [...(auto?.matches ?? [])]
+  const usedE = new Set(matches.map((m) => m.extracted))
+  const usedG = new Set(matches.map((m) => m.golden))
+  for (const v of verified?.verdicts ?? []) {
+    if (!v.equivalent) continue
+    const c = candidates?.[v.pair]
+    if (!c) continue
+    if (usedE.has(c.extractedIndex) || usedG.has(c.goldenIndex)) continue
+    usedE.add(c.extractedIndex)
+    usedG.add(c.goldenIndex)
+    matches.push({ extracted: c.extractedIndex, golden: c.goldenIndex })
+  }
+  return matches
 }
