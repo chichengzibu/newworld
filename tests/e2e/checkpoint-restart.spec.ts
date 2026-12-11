@@ -144,7 +144,6 @@ test.describe('run checkpoint across a real process restart', () => {
       await second.window.waitForURL(/#\/chat/, { timeout: 10_000 })
       await second.window.locator(`.conversation-item:has-text("checkpoint-restart")`).first().click()
       await expect(second.window.locator('.checkpoint-recovery-banner')).toBeVisible({ timeout: 15_000 })
-      await expect(second.window.locator('.floating-cmd-btn.floating-cmd-btn--recovery')).toHaveCount(1)
 
       const resumed = await second.window.evaluate(async (conversationId: string) => {
         const api = (window as any).electronAPI
@@ -250,7 +249,6 @@ test.describe('run checkpoint across a real process restart', () => {
 
       const banner = second.window.locator('.checkpoint-recovery-banner')
       await expect(banner).toBeVisible({ timeout: 15_000 })
-      await expect(second.window.locator('.floating-cmd-btn.floating-cmd-btn--recovery')).toHaveCount(1)
       await expect(banner).toContainText('工具执行结果待核对')
       await expect(banner).toContainText('系统不会自动重放')
       await expect(banner.getByRole('button', { name: '恢复执行' })).toHaveCount(0)

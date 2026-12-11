@@ -20,21 +20,6 @@
       <BrowserPanel v-if="browser.visible" />
     </div>
 
-    <!-- Floating command button (macOS Spotlight style) -->
-    <button
-      class="floating-cmd-btn"
-      :class="{
-        'floating-cmd-btn--raised': isChatRoute,
-        'floating-cmd-btn--recovery': hasRecoverableChatRun,
-      }"
-      :style="floatingCommandStyle"
-      title="命令面板 (Ctrl+K)"
-      @click="openPalette"
-    >
-      <el-icon><Search /></el-icon>
-      <span class="cmd-label">命令</span>
-      <kbd>{{ cmdKbdLabel }}</kbd>
-    </button>
 
     <!-- 全局命令面板 (Cmd+K) -->
     <CommandPalette />
@@ -42,37 +27,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { defineAsyncComponent, onMounted, onUnmounted } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 import { useAppStore } from '@/stores/app';
-import { useChatLayoutStore } from '@/stores/chatLayout';
-const route = useRoute();
-/**
- * Chat 页把悬浮命令按钮抬到输入区实际高度之上。
- *
- * 附件预览、引用消息和恢复操作会让输入区高度变化，固定像素偏移仍会遮挡
- * 发送按钮。ChatInput 通过 ResizeObserver 上报实际高度，这里只负责定位。
- */
-const isChatRoute = computed(() => route.path.startsWith('/chat'));
-const chatLayoutStore = useChatLayoutStore();
-const hasRecoverableChatRun = computed(
-  () => isChatRoute.value && chatLayoutStore.recoveryBannerVisible
-);
-const floatingCommandStyle = computed(() => {
-  const recoveryOffset = hasRecoverableChatRun.value ? 88 : 0;
-  const bottom = isChatRoute.value
-    ? chatLayoutStore.composerHeightPx + 24 + recoveryOffset
-    : 24;
-  return { bottom: `${bottom}px` };
-});
+
 import { useGatewayStore } from '@/stores/gateway';
 import TitleBar from './TitleBar.vue';
 import SideNav from './SideNav.vue';
 import CommandPalette from '@/components/common/CommandPalette.vue';
 import UpdateBanner from '@/components/common/UpdateBanner.vue';
 import RecoveryBanner from '@/components/common/RecoveryBanner.vue';
-import { Search } from '@element-plus/icons-vue';
 import { useBrowserStore } from '@/stores/browser';
 
 const BrowserPanel = defineAsyncComponent(() => import('@/components/browser/BrowserPanel.vue'));
@@ -85,8 +49,6 @@ function openPalette(): void {
   window.dispatchEvent(new CustomEvent('cmd:open-palette'));
 }
 
-/** 命令面板快捷键在 macOS 与 Windows/Linux 显示各自正确的符号线(inc-205) */
-const cmdKbdLabel = /mac/i.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
 interface ToastDetail {
   type: 'success' | 'error' | 'warning' | 'info';
@@ -172,58 +134,4 @@ function onGlobalKeydown(e: KeyboardEvent): void {
   /* padding 由各 view 自管 — 防止重复 padding */
 }
 
-/* ========== Floating command button (Spotlight style) ========== */
-.floating-cmd-btn {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: 100;
-
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 44px;
-  padding: 0 16px 0 14px;
-  border: none;
-  border-radius: 22px;
-  background: var(--bg-elevated);
-  color: var(--fg-secondary);
-  font-family: inherit;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-  box-shadow: var(--shadow-md);
-  /* v4.9：收敛重度毛玻璃（saturate 180% blur 20px → 轻量 blur），减少「AI 概念图」观感 */
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid var(--border-base);
-  transition: transform var(--duration-fast) var(--ease-spring),
-    box-shadow var(--duration-fast) var(--ease-standard),
-    background-color var(--duration-fast) var(--ease-standard);
-
-  .el-icon {
-    font-size: 16px;
-  }
-
-  kbd {
-    font-family: var(--font-family-mono);
-    font-size: 11px;
-    background: var(--bg-tertiary);
-    border-radius: var(--radius-xs);
-    padding: 1px 6px;
-    margin-left: 4px;
-    color: var(--fg-tertiary);
-  }
-
-  &:hover {
-    transform: translateY(-2px) scale(1.02);
-    box-shadow: var(--shadow-xl);
-    background: var(--bg-elevated);
-  }
-
-  &:active {
-    transform: translateY(0) scale(0.97);
-    transition-duration: 80ms;
-  }
-}
 </style>

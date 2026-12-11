@@ -1,6 +1,6 @@
 <template>
   <!-- 消息输入区 (P1-3c) -->
-  <div ref="inputArea" class="input-area">
+  <div class="input-area">
     <!-- 文件/图片预览 -->
     <FilePreview
       v-if="attachedFiles.length > 0"
@@ -229,7 +229,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onBeforeUnmount, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Compass, DataLine } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
@@ -240,7 +240,6 @@ import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useOrbStore } from '@/stores/orb';
 import { useModelRouterStore } from '@/stores/modelRouter';
 import { useCostBudgetStore, formatUsd } from '@/stores/costBudget';
-import { useChatLayoutStore } from '@/stores/chatLayout';
 import type { ChatMessage } from '@/stores/chat';
 import type { ProviderConfig, ModelInfo } from '@/stores/models';
 
@@ -355,28 +354,7 @@ const hermes = useHermesMemoryStore();
 const orb = useOrbStore();
 const modelRouter = useModelRouterStore();
 const costBudget = useCostBudgetStore();
-const chatLayout = useChatLayoutStore();
 const fileInput = ref<HTMLInputElement | null>(null);
-const inputArea = ref<HTMLElement | null>(null);
-let composerResizeObserver: ResizeObserver | null = null;
-
-function syncComposerHeight(): void {
-  if (!inputArea.value) return;
-  chatLayout.setComposerHeightPx(inputArea.value.getBoundingClientRect().height);
-}
-
-onMounted(() => {
-  syncComposerHeight();
-  if (typeof ResizeObserver === 'undefined') return;
-  composerResizeObserver = new ResizeObserver(syncComposerHeight);
-  composerResizeObserver.observe(inputArea.value as Element);
-});
-
-onBeforeUnmount(() => {
-  composerResizeObserver?.disconnect();
-  composerResizeObserver = null;
-  chatLayout.setComposerHeightPx(0);
-});
 
 const routingTitle = computed(() => {
   if (!modelRouter.isAutoMode) {

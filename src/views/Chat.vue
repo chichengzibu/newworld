@@ -537,7 +537,6 @@ import ChatSidebar from '@/components/chat/ChatSidebar.vue';
 import ChatInput from '@/components/chat/ChatInput.vue';
 import NovaOrb from '@/components/nova/NovaOrb.vue';
 import { useChatStore } from '@/stores/chat';
-import { useChatLayoutStore } from '@/stores/chatLayout';
 import { useModelsStore } from '@/stores/models';
 import { useExecutionModeStore } from '@/stores/executionMode';
 import { useModelRouterStore } from '@/stores/modelRouter';
@@ -556,7 +555,6 @@ import { useChatSidebarResize } from '@/composables/useChatSidebarResize';
 import { useChatPresentation } from '@/composables/useChatPresentation';
 
 const chatStore = useChatStore();
-const chatLayoutStore = useChatLayoutStore();
 const modelsStore = useModelsStore();
 const executionModeStore = useExecutionModeStore();
 const modelRouterStore = useModelRouterStore();
@@ -608,11 +606,7 @@ const messagesContainer = ref<HTMLElement | null>(null);
 const recoveryBannerVisible = computed(
   () => !!chatStore.currentRecoverableRun && !chatStore.isGenerating
 );
-watch(
-  recoveryBannerVisible,
-  (visible) => chatLayoutStore.setRecoveryBannerVisible(visible),
-  { immediate: true },
-);
+
 // 滚动簇(useChatScroll):虚拟滚动与智能跟随 —— 模板绑定(handleScroll/virtualRows/measureRow/virtualizer)
 // 与 messagesContainer 模板 ref 口径不变;M4-K 等知识注释随代码迁入 composable。
 const { virtualizer, virtualRows, measureRow, handleScroll, scrollToBottom } = useChatScroll({ container: messagesContainer });
@@ -699,7 +693,6 @@ function handleFillChat(e: CustomEvent<{ text: string }>): void {
 }
 
 onUnmounted(() => {
-  chatLayoutStore.reset();
   detachResizeListeners();
   window.removeEventListener('cmd:new-chat', handleNewChat);
   window.removeEventListener('cmd:fill-chat', handleFillChat as EventListener);
