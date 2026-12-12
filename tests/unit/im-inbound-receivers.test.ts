@@ -213,6 +213,42 @@ describe('② Discord Gateway 入站', () => {
     expect(got[2].canDetectMention).toBe(true)
     await r.stop()
   })
+  it('【inc-247】MESSAGE_CREATE referenced_message 作者 = bot → reply_to_bot 隐式提及事实', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    const { DiscordGatewayReceiver } = await import('../../electron/channel/DiscordGatewayReceiver')
+    const got: any[] = []
+    const r = new DiscordGatewayReceiver({
+      botToken: 't', onMessage: (m) => got.push(m), gatewayUrl: 'wss://fake',
+    })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ op: 10, d: { heartbeat_interval: 41250 } })
+    await vi.waitFor(() => {
+      expect(ws.sentJson().some((p) => p?.op === 2)).toBe(true)
+    }, { timeout: 3000 })
+    ws.push({ op: 0, s: 1, t: 'READY', d: { session_id: 's', user: { id: 'bot-1' } } })
+    // ① guild 回复消息: referenced_message 作者 = 本 bot
+    ws.push({
+      op: 0, s: 2, t: 'MESSAGE_CREATE',
+      d: { id: 'm1', guild_id: 'g1', channel_id: 'c1', content: '谢谢', author: { id: 'u1', bot: false }, referenced_message: { author: { id: 'bot-1' } } },
+    })
+    // ② guild 回复消息: referenced_message 作者是他人
+    ws.push({
+      op: 0, s: 3, t: 'MESSAGE_CREATE',
+      d: { id: 'm2', guild_id: 'g1', channel_id: 'c1', content: '不是', author: { id: 'u2', bot: false }, referenced_message: { author: { id: 'u3' } } },
+    })
+    // ③ DM 回复(无 guild_id) → 不计
+    ws.push({
+      op: 0, s: 4, t: 'MESSAGE_CREATE',
+      d: { id: 'm3', channel_id: 'c2', content: '私聊', author: { id: 'u4', bot: false }, referenced_message: { author: { id: 'bot-1' } } },
+    })
+    await vi.waitFor(() => expect(got.length).toBe(3), { timeout: 3000 })
+    expect(got[0].implicitMentionKinds).toEqual(['reply_to_bot'])
+    expect(got[1].implicitMentionKinds).toEqual([])
+    expect(got[2].implicitMentionKinds).toEqual([]) // DM 回复不计(openclaw DM → kinds [] 等价)
+    await r.stop()
+  })
   it('过滤 bot 自己发的消息（防自问自答）', async () => {
     ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
     const { DiscordGatewayReceiver } = await import('../../electron/channel/DiscordGatewayReceiver')
@@ -383,6 +419,51 @@ describe('③ Slack Socket Mode 入站', () => {
     expect(got[1].wasMentioned).toBe(false)
     expect(got[2].wasMentioned).toBe(true) // app_mention 事件
     expect(got[3].wasMentioned).toBe(false) // <!channel> 不计
+    await r.stop()
+  })
+
+  it('【inc-247】线程回复 parent_user_id = bot → reply_to_bot 隐式提及事实', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    globalThis.fetch = vi.fn(async (url: unknown) => {
+      if (String(url).includes('auth.test')) {
+        return { ok: true, json: async () => ({ ok: true, user: 'U_BOT' }) } as unknown as Response
+      }
+      return { ok: true, json: async () => ({ ok: true, url: 'wss://fake' }) } as unknown as Response
+    }) as unknown as typeof fetch
+
+    const { SlackSocketReceiver } = await import('../../electron/channel/SlackSocketReceiver')
+    const got: any[] = []
+    const r = new SlackSocketReceiver({ botToken: 'xoxb-1', appToken: 'xapp-1', onMessage: (m) => got.push(m) })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ type: 'hello' })
+    // ① 房间线程回复, 父消息作者 = 本 bot
+    ws.push({
+      type: 'events_api', envelope_id: 'e1',
+      payload: { event: { type: 'message', channel: 'C1', channel_type: 'channel', user: 'U1', text: '接着说', ts: '111.1', thread_ts: '100.1', parent_user_id: 'U_BOT' } },
+    })
+    // ② 房间线程回复, 父消息作者是他人
+    ws.push({
+      type: 'events_api', envelope_id: 'e2',
+      payload: { event: { type: 'message', channel: 'C1', channel_type: 'channel', user: 'U2', text: '接着说', ts: '222.1', thread_ts: '200.1', parent_user_id: 'U9' } },
+    })
+    // ③ 普通消息(无 thread_ts) → 不计
+    ws.push({
+      type: 'events_api', envelope_id: 'e3',
+      payload: { event: { type: 'message', channel: 'C1', channel_type: 'channel', user: 'U3', text: '新消息', ts: '333.1' } },
+    })
+    // ④ 显式优先: 线程回复父 = bot 但文本已含 <@U_BOT> → !wasMentioned 守卫, 跳过隐式收集
+    ws.push({
+      type: 'events_api', envelope_id: 'e4',
+      payload: { event: { type: 'message', channel: 'C1', channel_type: 'channel', user: 'U4', text: '<@U_BOT> 看看', ts: '444.1', thread_ts: '400.1', parent_user_id: 'U_BOT' } },
+    })
+    await vi.waitFor(() => expect(got.length).toBe(4), { timeout: 3000 })
+    expect(got[0].implicitMentionKinds).toEqual(['reply_to_bot'])
+    expect(got[1].implicitMentionKinds).toEqual([])
+    expect(got[2].implicitMentionKinds).toEqual([])
+    expect(got[3].wasMentioned).toBe(true)
+    expect(got[3].implicitMentionKinds).toEqual([]) // 显式提及优先, 守卫等价
     await r.stop()
   })
 })

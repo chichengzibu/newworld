@@ -30,7 +30,7 @@ import {
 } from './TelegramChannel'
 import type { ChannelMessage } from '../contracts/types'
 import { normalizeProviderTimestamp } from './InboundEnvelope'
-import { hasTelegramBotMention } from './MentionDetection'
+import { hasTelegramBotMention, isTelegramForumServiceMessage } from './MentionDetection'
 
 export interface TelegramUpdate {
   update_id: number
@@ -43,6 +43,17 @@ export interface TelegramUpdate {
     caption?: string
     /** inc-245: Telegram MessageEntity —— 平台原生 mention 检测输入(hasBotMention entity 路径) */
     entities?: Array<{ type: string; offset: number; length: number; user?: { id?: number } }>
+    /** inc-247: 回复目标 —— reply_to_bot 隐式提及证据(openclaw bot-message-context.body 等价);
+     *  论坛服务标识字段只需存在性(isTelegramForumServiceMessage 等价, 值形态不关心) */
+    reply_to_message?: {
+      from?: { id?: number }
+      forum_topic_created?: unknown
+      forum_topic_edited?: unknown
+      forum_topic_closed?: unknown
+      forum_topic_reopened?: unknown
+      general_forum_topic_hidden?: unknown
+      general_forum_topic_unhidden?: unknown
+    }
   }
 }
 
@@ -231,6 +242,16 @@ export class TelegramPoller {
     if (m.from?.is_bot) return null
     const text = (m.text ?? m.caption ?? '').trim()
     if (!text) return null
+    // 【inc-247】隐式提及事实(openclaw bot-message-context.body 等价): 仅群消息;
+    // 回复目标作者 = 本 bot 且非论坛服务消息 → reply_to_bot。身份来自惰性 getMe —— 缺位 → 无事实(诚实不猜);
+    // DM 回复不计(isGroup ? kinds : [] 等价)。
+    const replyFromId = m.reply_to_message?.from?.id
+    const replyToBot =
+      m.chat.type !== 'private' &&
+      this.botIdentity?.botId != null &&
+      replyFromId != null &&
+      replyFromId === this.botIdentity.botId &&
+      !isTelegramForumServiceMessage(m.reply_to_message)
     return {
       // to = chat_id，回复时原样回这个会话；from = 发送者，供权限与审计
       to: String(m.chat.id),
@@ -248,6 +269,8 @@ export class TelegramPoller {
         botId: this.botIdentity?.botId,
       }),
       canDetectMention: Boolean(this.botIdentity && (this.botIdentity.botUsername || this.botIdentity.botId !== undefined)),
+      // 【inc-247】隐式提及事实(策略层由 InboundBridge 合入 effectiveWasMentioned)
+      implicitMentionKinds: replyToBot ? ['reply_to_bot'] : [],
       // 【inc-231】provider 原生时间: Telegram Message.date(Unix 秒); 非法 → undefined, 路由收口盖印到达时刻
       receivedAt: normalizeProviderTimestamp(m.date),
     }

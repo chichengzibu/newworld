@@ -29,7 +29,7 @@ let forcedStatus = 200
 let forcedMe: unknown = null
 let offsetPath = ''
 
-const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; chatId?: number; date?: number; type?: string; entities?: unknown[] } = {}) => ({
+const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; chatId?: number; date?: number; type?: string; entities?: unknown[]; replyTo?: unknown } = {}) => ({
   update_id: updateId,
   message: {
     message_id: 1000 + updateId,
@@ -38,6 +38,7 @@ const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; cha
     text,
     date: opts.date,
     entities: opts.entities,
+    reply_to_message: opts.replyTo,
   },
 })
 
@@ -289,5 +290,50 @@ describe('PL-3: 错误处理与生命周期', () => {
     await Promise.resolve()
     await p.stop()
     expect(p.isRunning()).toBe(false)
+  })
+})
+
+describe('inc-247: reply_to_bot 隐式提及事实(openclaw bot-message-context.body 等价)', () => {
+  it('群消息 + reply_to_message 作者 = bot(getMe 身份) → implicitMentionKinds [reply_to_bot]', async () => {
+    updates = [makeUpdate(41, '谢谢', { type: 'supergroup', replyTo: { from: { id: 555001 } } })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    expect(await poller.pollOnce()).toBe(1)
+    expect(received[0].conversationType).toBe('group')
+    expect(received[0].implicitMentionKinds).toEqual(['reply_to_bot'])
+  })
+
+  it('群消息 + 回复目标是他人的消息 → 无隐式事实', async () => {
+    updates = [makeUpdate(42, '不是给你的', { type: 'supergroup', replyTo: { from: { id: 777 } } })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    expect(await poller.pollOnce()).toBe(1)
+    expect(received[0].implicitMentionKinds).toEqual([])
+  })
+
+  it('私聊回复 bot → 不计(仅群消息, isGroup ? kinds : [] 等价)', async () => {
+    updates = [makeUpdate(43, '私聊里回复', { type: 'private', replyTo: { from: { id: 555001 } } })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    expect(await poller.pollOnce()).toBe(1)
+    expect(received[0].implicitMentionKinds).toEqual([])
+  })
+
+  it('群消息 + 回复目标 = bot 但为论坛服务消息 → 不计(isTelegramForumServiceMessage 守卫)', async () => {
+    updates = [makeUpdate(44, '话题服务消息', { type: 'supergroup', replyTo: { from: { id: 555001 }, forum_topic_created: { name: 't' } } })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    expect(await poller.pollOnce()).toBe(1)
+    expect(received[0].implicitMentionKinds).toEqual([])
+  })
+
+  it('getMe 失败 + 回复 bot → 无隐式事实(身份缺位诚实不猜)', async () => {
+    forcedMe = { ok: false, error_code: 400, description: 'Bad Request: getMe failed' }
+    updates = [makeUpdate(45, '谢谢', { type: 'supergroup', replyTo: { from: { id: 555001 } } })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    expect(await poller.pollOnce()).toBe(1)
+    expect(received[0].implicitMentionKinds).toEqual([])
+    expect(received[0].canDetectMention).toBe(false)
   })
 })
