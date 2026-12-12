@@ -16,6 +16,10 @@
  * IMPermissionManager 默认拒绝 + IMSecurityManager)→ im:channel:incoming → InboundBridge。
  * 与签名 webhook 中继同一注入点、同一安全管线。
  *
+ * inc-237: provider 时间戳面接线 —— 官方文档 90239《消息格式》明确 CreateTime =
+ * 消息创建时间(整型, 示例 1348831860 为 10 位秒); normalizeProviderTimestamp 归一为
+ * 毫秒, 缺位/非法回落 ChannelRouter 到达盖印(inc-230 纪律不变)。
+ *
  * 边界(诚实声明):
  *   - v1 只映射 MsgType=text 消息;事件等其它类型确认 "success" 但不注入。
  *   - 响应固定明文 "success"(兼容模式官方示例语义);
@@ -44,6 +48,7 @@ import {
   type WechatWorkDecryptFailureReason,
 } from './WechatWorkCallbackCrypto'
 import { normalizeCallbackPort } from './CallbackPort'
+import { normalizeProviderTimestamp } from '../InboundEnvelope'
 
 export const WECHAT_WORK_CALLBACK_PATH = '/wecom/callback'
 
@@ -131,6 +136,8 @@ type WechatWorkMessageParseResult =
  * 解密后的消息明文 → ChannelMessage。
  * to = FromUserName:企微主动发送接口 message/send 的 touser 是发送者,
  * InboundBridge 按 message.to 回复,两者必须一致。
+ * receivedAt = normalizeProviderTimestamp(CreateTime)(inc-237, 官方 90239 消息创建时间整型秒);
+ * 缺位/非法 → undefined 由 ChannelRouter 到达盖印兜底。
  */
 function parseWechatWorkMessage(xml: string): WechatWorkMessageParseResult {
   if (xmlTextField(xml, 'MsgType') !== 'text') return { kind: 'ignored' }
@@ -138,7 +145,7 @@ function parseWechatWorkMessage(xml: string): WechatWorkMessageParseResult {
   const content = xmlTextField(xml, 'Content')
   if (!from || !content) return { kind: 'malformed' }
   if (content.length > MAX_TEXT_LENGTH) return { kind: 'malformed' }
-  return { kind: 'text', message: { to: from, from, text: content } }
+  return { kind: 'text', message: { to: from, from, text: content, receivedAt: normalizeProviderTimestamp(xmlTextField(xml, 'CreateTime')) } }
 }
 
 function decryptFailureStatus(reason: WechatWorkDecryptFailureReason): number {

@@ -14,6 +14,11 @@
  * IMPermissionManager 默认拒绝 + IMSecurityManager)→ im:channel:incoming → InboundBridge。
  * 与签名 webhook 中继、企微/飞书/钉钉/公众号回调同一注入点、同一安全管线。
  *
+ * inc-237: provider 时间戳面接线 —— Meta 官方文档本环境不可达, 证据级如实标注: 生产样本
+ * 实证(calacot webhook 解析器 zod schema: messages[].timestamp = 数字串秒 ×1000 毫秒)
+ * + 双模拟器同构(technext-edge whatsapp-sim / mockpost whatsapp router) + openclaw
+ * messageTimestamp 秒转毫秒纪律同构; 缺位/非法回落 ChannelRouter 到达盖印(inc-230 纪律不变)。
+ *
  * 边界(诚实声明):
  *   - v1 只映射 messages[].type === 'text';图片/文件/语音/位置等媒体类型
  *     确认 EVENT_RECEIVED 但不注入(媒体下载需 Graph API 调用,尚未接入)。
@@ -40,6 +45,7 @@ import {
 import type { ChannelMessage } from '../../contracts/types'
 import { IMConfigStore, type IMConfig } from '../IMConfigStore'
 import { normalizeCallbackPort } from './CallbackPort'
+import { normalizeProviderTimestamp } from '../InboundEnvelope'
 
 export const WHATSAPP_CALLBACK_PATH = '/whatsapp/callback'
 
@@ -161,7 +167,7 @@ function parseWhatsAppPayload(payload: unknown, phoneNumberId?: string): WhatsAp
             : ''
         if (!from || !body) return { kind: 'malformed' }
         if (body.length > MAX_TEXT_LENGTH) return { kind: 'malformed' }
-        messages.push({ to: from, from, text: body })
+        messages.push({ to: from, from, text: body, receivedAt: normalizeProviderTimestamp(msg.timestamp) })
       }
     }
   }
