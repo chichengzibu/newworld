@@ -165,6 +165,18 @@ export class TelegramChannel implements Channel {
     this.log.info(`TelegramChannel: 消息已发送到 ${msg.to}`)
   }
 
+  /**
+   * 输入状态指示器(inc-243): sendChatAction typing —— 平台指示器约 5 秒过期(openclaw
+   * chat-action-timing.ts 实取常量 4s 刷新纪律), keepalive 刷新由 TypingIndicator 统一治理。
+   * stop 为 no-op: Telegram 无 typing 停止原语, 指示器自然过期。未配置时抛错(控制器跳闸纪律如实)。
+   */
+  async typing(action: 'start' | 'stop', ref: string): Promise<void> {
+    if (action === 'stop') return
+    const { apiBase, botToken } = this.requireConfig()
+    await callTelegramApi(apiBase, botToken, 'sendChatAction', {
+      body: { chat_id: ref, action: 'typing' },
+    })
+  }
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)
     return {

@@ -64,6 +64,26 @@ export class DiscordChannel implements Channel {
     this.log.info(`DiscordChannel: 消息已发送到 ${msg.to}`)
   }
 
+  /**
+   * 输入状态指示器(inc-243): POST /channels/{id}/typing(openclaw send.typing.ts 实取
+   * Routes.channelTyping 等价)。平台指示器自然过期, stop 为 no-op; keepalive 刷新由
+   * TypingIndicator 统一治理。未配置时抛错(控制器跳闸纪律如实)。
+   */
+  async typing(action: 'start' | 'stop', ref: string): Promise<void> {
+    if (action === 'stop') return
+    const config = this.configStore.get('im-discord')
+    if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
+    const url = `https://discord.com/api/v10/channels/${ref}/typing`
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bot ${config.botToken}` },
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
+    }
+  }
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)
     return { dispose: () => { const i = this.handlers.indexOf(handler); if (i >= 0) this.handlers.splice(i, 1) } }
