@@ -1,0 +1,192 @@
+/**
+ * New World - electron/channel/ChannelSendGuard (inc-236)
+ *
+ * 出站发送失败治理：每通道失败冷却 + 发送失败台账（dead letter 语义）。
+ *
+ * 【问题】ChannelRouter.send 此前只有 RetryPolicy（3 次尝试、1s/2s/4s 退避），两个真实缺陷：
+ *  1. 失败风暴 —— InboundBridge 自动回复由入站消息触发，出站通道坏掉（token 失效/网络断）时，
+ *     每条入站消息都会触发 3 次退避重试，入站量越大越猛敲已坏通道。
+ *  2. 静默失败 —— send:fail 只是事件，无失败记录留存、无部分投递信息：
+ *     分块发送中途失败后，上层不知道前几块已经投递成功。
+ *
+ * 【对标来源（活体实取，存档 .tmp-build-logs/inc236-research-raw1..7.json）】
+ *  - openclaw src/gateway/channel-health-monitor.ts（7776B）：5 分钟健康检查 + 60 秒启动宽限 +
+ *    每账户重启冷却（2 个检查周期）+ 终端态（terminal-disconnect/blocked）不复活 ——
+ *    失败依赖不得被无界猛敲。
+ *  - openclaw src/cron/service/failure-alerts.ts（30289B）：失败告警去重冷却
+ *    DEFAULT_FAILURE_ALERT_COOLDOWN_MS = 1h、同一失败重复提醒 SAME_FAILURE_REMINDER_MS = 24h ——
+ *    失败信号的冷却去重。
+ *  - openclaw src/channels/message/ingress-retry-policy.ts（7227B）：DEFAULT_INGRESS_RETRY_MAX_ATTEMPTS = 8
+ *    + 死信保留龄 DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS = 24h —— 重试预算有界，超出进死信。
+ *  - openclaw src/commands/channels/dead-letters.ts（3712B）：死信条目带 id/reason/attempts/failedAt，
+ *    可 list 可 resubmit —— 失败条目可检视（dead letter 可见性纪律）。
+ *  - openclaw src/infra/outbound/deliver-types.ts（8291B）：OutboundDeliveryError 中途失败携带
+ *    部分投递结果（sentBeforeError / payloadOutcomes）—— 部分失败语义。
+ *  - 本仓 electron/agent/RetryPolicy.ts 设计注记（业界共识调研）：熔断三态、连续失败开闸、
+ *    30-60s 冷却、half-open 放行探测、成功才完全关闭。
+ *
+ * 【设计】每通道连续失败计数 → 达阈值开冷却（默认 60s，业界共识 30-60s 区间上沿，
+ * 与 openclaw 60 秒族常量同量级）→ 冷却窗内 fail-fast（0 请求、诚实错误）→ 冷却期满后
+ * 下一次发送即探测（half-open 语义）：成功清零重置，失败重臂冷却。每次最终失败与每次
+ * 冷却拒绝都入内存台账（FIFO 上限）可检视。
+ *
+ * 【与 openclaw 的偏离（如实声明）】openclaw 的冷却作用于入站运行时重启与 cron 失败告警，
+ * 出站路径没有每通道发送冷却（其出站靠 durable 投递队列 + SQLite 死信，24h 保留）。
+ * 本模块是出站发送路径自身的冷却治理；台账为内存轻量实现，持久化留 backlog。
+ */
+
+import { randomUUID } from 'node:crypto'
+import { isChunkSendError } from './MessageChunker'
+
+export interface SendGuardOptions {
+  /** 连续多少次用户可见发送失败后开冷却（默认 3；每次发送内部已有 RetryPolicy 3 次尝试） */
+  failureThreshold?: number
+  /** 冷却时长（默认 60_000 ms） */
+  cooldownMs?: number
+  /** 内存台账 FIFO 上限（默认 200 条） */
+  maxLedgerEntries?: number
+  /** 注入时钟（测试确定性用） */
+  now?: () => number
+}
+
+export interface SendFailureRecord {
+  id: string
+  channelId: string
+  ts: number
+  error: string
+  /** 本次失败是否已有部分块投递成功（分块部分失败语义） */
+  partial: boolean
+  sentChunks?: number
+  totalChunks?: number
+  /** 本次失败是否触发/重置了冷却 */
+  cooldownArmed: boolean
+  /** 是否为冷却窗内拒绝的发送（fail-fast，非真实发送失败） */
+  rejectedByCooldown: boolean
+  /** 本次失败后的冷却剩余（ms，0 = 不在冷却） */
+  cooldownRemainingMs: number
+}
+
+export interface SendGateState {
+  allowed: boolean
+  retryAfterMs: number
+}
+
+export interface CooldownState {
+  inCooldown: boolean
+  remainingMs: number
+  consecutiveFailures: number
+}
+
+interface ChannelFailureState {
+  consecutiveFailures: number
+  cooldownUntil?: number
+}
+
+const DEFAULT_FAILURE_THRESHOLD = 3
+const DEFAULT_COOLDOWN_MS = 60_000
+const DEFAULT_MAX_LEDGER_ENTRIES = 200
+
+/**
+ * ChannelSendGuard：每通道失败冷却状态机 + 发送失败台账。
+ * 由 ChannelRouter 持有（每 router 实例独立），测试可注入时钟与阈值。
+ */
+export class ChannelSendGuard {
+  private readonly failureThreshold: number
+  private readonly cooldownMs: number
+  private readonly maxLedgerEntries: number
+  private readonly now: () => number
+  private readonly states = new Map<string, ChannelFailureState>()
+  private ledgerEntries: SendFailureRecord[] = []
+
+  constructor(opts: SendGuardOptions = {}) {
+    this.failureThreshold = opts.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD
+    this.cooldownMs = opts.cooldownMs ?? DEFAULT_COOLDOWN_MS
+    this.maxLedgerEntries = opts.maxLedgerEntries ?? DEFAULT_MAX_LEDGER_ENTRIES
+    this.now = opts.now ?? (() => Date.now())
+    if (this.failureThreshold < 1) throw new Error('ChannelSendGuard: failureThreshold must be >= 1')
+    if (this.cooldownMs < 0) throw new Error('ChannelSendGuard: cooldownMs must be >= 0')
+    if (this.maxLedgerEntries < 1) throw new Error('ChannelSendGuard: maxLedgerEntries must be >= 1')
+  }
+
+  /** 是否允许发送；冷却窗内返回 allowed=false + 剩余 ms（fail-fast 门） */
+  canAttempt(channelId: string): SendGateState {
+    const st = this.states.get(channelId)
+    if (!st || st.cooldownUntil === undefined) return { allowed: true, retryAfterMs: 0 }
+    const now = this.now()
+    if (now < st.cooldownUntil) return { allowed: false, retryAfterMs: st.cooldownUntil - now }
+    // 冷却期满：放行下一次发送作探测（half-open 语义 —— 探测失败由 recordFailure 重臂冷却）
+    return { allowed: true, retryAfterMs: 0 }
+  }
+
+  /** 发送成功：清零连续失败计数与冷却（完全重置） */
+  recordSuccess(channelId: string): void {
+    this.states.delete(channelId)
+  }
+
+  /** 最终发送失败：计数、达阈值臂冷却、入台账；返回是否臂冷却与剩余 ms */
+  recordFailure(channelId: string, error?: unknown): { cooldownArmed: boolean; retryAfterMs: number } {
+    const st = this.states.get(channelId) ?? { consecutiveFailures: 0 }
+    st.consecutiveFailures += 1
+    let armed = false
+    if (st.consecutiveFailures >= this.failureThreshold) {
+      st.cooldownUntil = this.now() + this.cooldownMs
+      armed = true
+    }
+    this.states.set(channelId, st)
+    this.pushLedger({
+      channelId,
+      error: error === undefined ? 'unknown error' : error instanceof Error ? error.message : String(error),
+      partial: isChunkSendError(error),
+      sentChunks: isChunkSendError(error) ? error.sentChunks : undefined,
+      totalChunks: isChunkSendError(error) ? error.totalChunks : undefined,
+      cooldownArmed: armed,
+      rejectedByCooldown: false,
+      cooldownRemainingMs: armed ? this.cooldownMs : 0,
+    })
+    return { cooldownArmed: armed, retryAfterMs: armed ? this.cooldownMs : 0 }
+  }
+
+  /** 冷却窗内拒绝的发送：入台账可见（不延长冷却 —— 冷却由自身计时器有界） */
+  recordCooldownRejection(channelId: string, retryAfterMs: number): void {
+    this.pushLedger({
+      channelId,
+      error: `send rejected during cooldown (${Math.ceil(retryAfterMs / 1000)}s remaining)`,
+      partial: false,
+      cooldownArmed: false,
+      rejectedByCooldown: true,
+      cooldownRemainingMs: retryAfterMs,
+    })
+  }
+
+  /** 当前冷却状态（健康检查 / UI 检视用） */
+  getCooldownState(channelId: string): CooldownState {
+    const st = this.states.get(channelId)
+    if (!st || st.cooldownUntil === undefined) {
+      return { inCooldown: false, remainingMs: 0, consecutiveFailures: st?.consecutiveFailures ?? 0 }
+    }
+    const remaining = Math.max(0, st.cooldownUntil - this.now())
+    return { inCooldown: remaining > 0, remainingMs: remaining, consecutiveFailures: st.consecutiveFailures }
+  }
+
+  /** 台账全量（副本，新条目在后） */
+  ledger(): SendFailureRecord[] {
+    return [...this.ledgerEntries]
+  }
+
+  /** 台账按通道过滤 */
+  ledgerFor(channelId: string): SendFailureRecord[] {
+    return this.ledgerEntries.filter((r) => r.channelId === channelId)
+  }
+
+  /** 清空状态与台账（测试 / 手动重置用） */
+  reset(): void {
+    this.states.clear()
+    this.ledgerEntries = []
+  }
+
+  private pushLedger(rec: Omit<SendFailureRecord, 'id' | 'ts'>): void {
+    const entry: SendFailureRecord = { id: randomUUID(), ts: this.now(), ...rec }
+    this.ledgerEntries.push(entry)
+    if (this.ledgerEntries.length > this.maxLedgerEntries) this.ledgerEntries.shift()
+  }
+}

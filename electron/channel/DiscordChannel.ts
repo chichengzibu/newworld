@@ -12,6 +12,7 @@ import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
 import {
   chunkForChannelLimit,
+  sendChunksSequentially,
   DISCORD_TEXT_CHUNK_LIMIT,
   DISCORD_SOFT_MAX_LINES,
 } from './MessageChunker'
@@ -40,11 +41,12 @@ export class DiscordChannel implements Channel {
     if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
     const url = `https://discord.com/api/v10/channels/${msg.to}/messages`
     // 出站分块：Discord content 官方上限 2000 + 软行数上限 17（对标 openclaw，见 MessageChunker）；
-    // 顺序逐块发送，任一块失败即抛出（不发布成功事件）。空文本不产生请求。
+    // 顺序逐块发送（sendChunksSequentially），任一块失败即抛出 ChunkSendError（携带已发块数/总块数，
+    // 不发布成功事件）。空文本不产生请求。
     const chunks = chunkForChannelLimit(msg.text ?? '', DISCORD_TEXT_CHUNK_LIMIT, {
       softMaxLines: DISCORD_SOFT_MAX_LINES,
     })
-    for (const chunk of chunks) {
+    await sendChunksSequentially(chunks, async (chunk) => {
       const res = await fetch(url, {
         method: 'POST',
         headers: {
@@ -57,7 +59,7 @@ export class DiscordChannel implements Channel {
         const errText = await res.text()
         throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
       }
-    }
+    })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'DiscordChannel')
     this.log.info(`DiscordChannel: 消息已发送到 ${msg.to}`)
   }

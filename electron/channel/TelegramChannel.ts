@@ -19,7 +19,7 @@ import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import type { IMConfig } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
-import { chunkForChannelLimit, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
+import { chunkForChannelLimit, sendChunksSequentially, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import type {
   Channel,
   ChannelMessage,
@@ -151,16 +151,16 @@ export class TelegramChannel implements Channel {
 
   /**
    * 出站发送：文本按 Telegram 4000 码点分块（Bot API 硬限 4096，见 MessageChunker），
-   * 顺序逐块发送；任一块失败即抛出（不发布成功事件）。空文本不产生请求。
+   * 顺序逐块发送；任一块失败即抛出 ChunkSendError（携带已发块数/总块数，不发布成功事件）。空文本不产生请求。
    */
   async send(msg: ChannelMessage): Promise<void> {
     const { apiBase, botToken } = this.requireConfig()
     const chunks = chunkForChannelLimit(msg.text ?? '', TELEGRAM_TEXT_CHUNK_LIMIT)
-    for (const chunk of chunks) {
+    await sendChunksSequentially(chunks, async (chunk) => {
       await callTelegramApi(apiBase, botToken, 'sendMessage', {
         body: { chat_id: msg.to, text: chunk },
       })
-    }
+    })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'TelegramChannel')
     this.log.info(`TelegramChannel: 消息已发送到 ${msg.to}`)
   }

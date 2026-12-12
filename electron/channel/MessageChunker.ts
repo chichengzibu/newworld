@@ -327,3 +327,60 @@ export function chunkForChannelLimit(
   pushCur()
   return chunks
 }
+
+/**
+ * 分块发送部分失败错误（inc-236）。
+ *
+ * 对标 openclaw src/infra/outbound/deliver-types.ts —— 其注释明确：
+ * "Error carrying partial delivery results when an outbound send fails mid-batch"
+ * （OutboundDeliveryError 携带 results / payloadOutcomes / sentBeforeError）。
+ * 块级等价：部分块已投递成功、后续块失败时，错误携带 sentChunks / totalChunks，
+ * 上层可如实记录「已投递至第 N 块」而非整条按全败处理。
+ * message 恒含原始错误文本（保全既有测试的子串匹配纪律）。
+ */
+export class ChunkSendError extends Error {
+  readonly sentChunks: number
+  readonly totalChunks: number
+
+  constructor(
+    message: string,
+    sentChunks: number,
+    totalChunks: number,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options)
+    this.name = 'ChunkSendError'
+    this.sentChunks = sentChunks
+    this.totalChunks = totalChunks
+  }
+}
+
+/** 类型守卫：是否分块部分失败错误 */
+export function isChunkSendError(e: unknown): e is ChunkSendError {
+  return e instanceof ChunkSendError
+}
+
+/**
+ * 顺序分块发送（inc-236）：逐块 await；任一块失败抛出携带已发块数的 ChunkSendError
+ * （openclaw sentBeforeError 部分失败语义的块级等价）。sendOne 自身抛 ChunkSendError
+ * 时原样重抛（保留已构造的部分信息）。空数组 → 0 次调用。
+ */
+export async function sendChunksSequentially(
+  chunks: readonly string[],
+  sendOne: (chunk: string, index: number) => Promise<void>,
+): Promise<void> {
+  for (let i = 0; i < chunks.length; i++) {
+    try {
+      await sendOne(chunks[i], i)
+    } catch (e) {
+      if (isChunkSendError(e)) throw e
+      const msg = e instanceof Error ? e.message : String(e)
+      throw new ChunkSendError(
+        `ChunkSendError: ${i}/${chunks.length} chunks sent before failure: ${msg}`,
+        i,
+        chunks.length,
+        { cause: e },
+      )
+    }
+  }
+}
