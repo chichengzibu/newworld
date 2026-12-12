@@ -18,6 +18,7 @@ import {
   allowedImplicitMentionKindsFromConfig,
   resolveImplicitMentionDecision,
   isTelegramForumServiceMessage,
+  normalizeImplicitMentionsConfig,
 } from '../../electron/channel/MentionDetection'
 
 describe('inc-245: hasStandaloneTelegramMention 词界语义(openclaw 等价)', () => {
@@ -230,5 +231,28 @@ describe('inc-247: 隐式 mention 策略层(openclaw mention-gating 等价)', ()
     expect(isTelegramForumServiceMessage({ message_id: 1 })).toBe(false)
     expect(isTelegramForumServiceMessage(null)).toBe(false)
     expect(isTelegramForumServiceMessage('str')).toBe(false)
+  })
+})
+
+describe('inc-248: normalizeImplicitMentionsConfig(openclaw zod strictObject 等价)', () => {
+  it('非对象 → 空对象', () => {
+    expect(normalizeImplicitMentionsConfig(undefined)).toEqual({})
+    expect(normalizeImplicitMentionsConfig(null)).toEqual({})
+    expect(normalizeImplicitMentionsConfig('yes')).toEqual({})
+    expect(normalizeImplicitMentionsConfig(42)).toEqual({})
+  })
+
+  it('显式布尔保留; 缺位键保持缺位(缺位 = 允许语义由 !== false 承载)', () => {
+    expect(normalizeImplicitMentionsConfig({ replyToBot: false })).toEqual({ replyToBot: false })
+    expect(normalizeImplicitMentionsConfig({ replyToBot: true, quotedBot: false, threadParticipation: true })).toEqual({ replyToBot: true, quotedBot: false, threadParticipation: true })
+    expect(normalizeImplicitMentionsConfig({})).toEqual({})
+  })
+
+  it('非布尔值丢弃(按缺位处理)', () => {
+    expect(normalizeImplicitMentionsConfig({ replyToBot: 'yes', quotedBot: 0, threadParticipation: null })).toEqual({})
+  })
+
+  it('未知键丢弃', () => {
+    expect(normalizeImplicitMentionsConfig({ replyToBot: false, evil: true })).toEqual({ replyToBot: false })
   })
 })

@@ -22,6 +22,7 @@ import {
   type PersistenceHealth,
 } from '../core/persistedJson'
 import { migrateLegacyPlaintextFile } from '../core/legacyConfigMigration'
+import type { ImplicitMentionsConfig } from './MentionDetection'
 
 export interface IMConfig {
   channelKind: ChannelKind
@@ -92,6 +93,15 @@ export interface IMConfig {
    * 见 vendor/FeishuCallbackServer。
    */
   callbackEncryptKey?: string
+  /**
+   * 【inc-248】群聊隐式提及开关(openclaw channels.<channel>.implicitMentions 等价,
+   * ChannelImplicitMentionsSchema 三可选布尔)。每项缺位 = 允许(replyToBot !== false 语义),
+   * 等价 openclaw shipped defaults 全 true; openclaw account/defaults 两层解析本项目无对应物
+   * (单账号通道), 偏离如实声明。v1 仅产出 reply_to_bot 种类(Telegram/Discord/Slack),
+   * quotedBot/threadParticipation 字段为策略面预留(证据源落地即生效)。
+   * 消费方: InboundBridge 经 resolveImplicitMentionDecision(运行时归一经 normalizeImplicitMentionsConfig)。
+   */
+  implicitMentions?: ImplicitMentionsConfig
   /** 元信息 */
   enabled: boolean
   updatedAt: number

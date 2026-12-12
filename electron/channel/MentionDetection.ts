@@ -196,3 +196,21 @@ export function isTelegramForumServiceMessage(msg: unknown): boolean {
   const record = msg as Record<(typeof TELEGRAM_FORUM_SERVICE_FIELDS)[number], unknown>
   return TELEGRAM_FORUM_SERVICE_FIELDS.some((field) => field in record && record[field] != null)
 }
+
+/**
+ * 【inc-248】隐式提及配置运行时归一(openclaw zod ChannelImplicitMentionsSchema strictObject 等价):
+ * 只收三个显式布尔键, 未知键丢弃; 非布尔值按缺位丢弃(缺位 = 允许, !== false 语义);
+ * 非对象 → 空对象。配置来自加密盘 + IPC 透传, 运行时卫生不能只靠 TS 类型
+ * (openclaw 靠 zod schema 校验; 本项目 IMConfigStore 为通用 JSON 清洗, 此处补纯函数兜底层)。
+ */
+export function normalizeImplicitMentionsConfig(raw: unknown): ImplicitMentionsConfig {
+  const out: ImplicitMentionsConfig = {}
+  if (!raw || typeof raw !== 'object') return out
+  const record = raw as Record<string, unknown>
+  const keys = ['replyToBot', 'quotedBot', 'threadParticipation'] as const
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'boolean') out[key] = value
+  }
+  return out
+}
