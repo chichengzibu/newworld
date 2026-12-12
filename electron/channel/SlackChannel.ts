@@ -17,8 +17,71 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelReactionRef,
 } from '../contracts/types'
 
+/**
+ * 【inc-246】Slack emoji shortcode 映射(openclaw extensions/slack/src/actions.ts SLACK_EMOJI_SHORTNAME_BY_GLYPH 等价)。
+ * Slack reactions.add/remove 只收 shortcode 名, 永不收原始 Unicode 字形 —— 映射常见项使反应不被静默丢弃;
+ * 未知字形原样透传(无回归)。肤色修饰符剥离后按 shortname::skin-tone-N 组合(openclaw 同)。
+ */
+const SLACK_EMOJI_SKIN_TONE_MODIFIER_RE = /[\u{1F3FB}-\u{1F3FF}]/u
+const SLACK_EMOJI_VARIATION_SELECTOR_RE = /[\uFE0E\uFE0F]/g
+const SLACK_EMOJI_SKIN_TONE_BY_MODIFIER = new Map([
+  ['🏻', 2],
+  ['🏼', 3],
+  ['🏽', 4],
+  ['🏾', 5],
+  ['🏿', 6],
+])
+const SLACK_EMOJI_SHORTNAME_BY_GLYPH = new Map([
+  ['✅', 'white_check_mark'],
+  ['❌', 'x'],
+  ['👍', 'thumbsup'],
+  ['👎', 'thumbsdown'],
+  ['🎉', 'tada'],
+  ['❤', 'heart'],
+  ['😄', 'smile'],
+  ['😂', 'joy'],
+  ['🚀', 'rocket'],
+  ['👀', 'eyes'],
+  ['🙏', 'pray'],
+  ['🔥', 'fire'],
+  ['🞯', '100'],
+  ['⚠', 'warning'],
+  ['➕', 'heavy_plus_sign'],
+  ['➖', 'heavy_minus_sign'],
+  ['🤔', 'thinking_face'],
+  ['👨‍💻', 'male-technologist'],
+  ['👨💻', 'male-technologist'],
+  ['👩‍💻', 'female-technologist'],
+  ['⚡', 'zap'],
+  ['🌐', 'globe_with_meridians'],
+  ['😱', 'scream'],
+  ['🥱', 'yawning_face'],
+  ['😨', 'fearful'],
+  ['⏳', 'hourglass_flowing_sand'],
+  ['✍', 'writing_hand'],
+  ['🗜', 'compression'],
+  ['🧠', 'brain'],
+  ['🛠', 'hammer_and_wrench'],
+  ['💻', 'computer'],
+])
+
+/** openclaw normalizeSlackEmojiName 等价: 去冒号/剥肤色修饰/剥变化选择符/字形→shortcode 映射; 空 → 抛错 */
+function normalizeSlackEmojiName(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) throw new Error('SlackChannel: reaction 需要非空 emoji')
+  const withoutColons = trimmed.replace(/^:+|:+$/g, '')
+  const modifier = withoutColons.match(SLACK_EMOJI_SKIN_TONE_MODIFIER_RE)?.[0]
+  const glyphKey = withoutColons
+    .replace(SLACK_EMOJI_SKIN_TONE_MODIFIER_RE, '')
+    .replace(SLACK_EMOJI_VARIATION_SELECTOR_RE, '')
+  const shortname = SLACK_EMOJI_SHORTNAME_BY_GLYPH.get(glyphKey)
+  const skinTone = modifier ? SLACK_EMOJI_SKIN_TONE_BY_MODIFIER.get(modifier) : undefined
+  if (!shortname || !skinTone) return shortname ?? withoutColons
+  return shortname + '::skin-tone-' + skinTone
+}
 export class SlackChannel implements Channel {
   public readonly id: string
   private log = LogManager.getInstance()
@@ -54,6 +117,36 @@ export class SlackChannel implements Channel {
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'SlackChannel')
     this.log.info(`SlackChannel: 消息已发送到 ${msg.to}`)
+  }
+
+  /**
+   * 消息反应(inc-246): reactions.add / reactions.remove —— openclaw extensions/slack/src/actions.ts 取证等价。
+   * Slack 只收 shortcode 名(openclaw SLACK_EMOJI_SHORTNAME_BY_GLYPH 映射, 👀 → eyes);
+   * 幂等纪律(openclaw createSlackReactionUpdater 等价): add 遇 already_reacted / remove 遇 no_reaction 视为无操作,
+   * 其余 envelope ok:false 与非 2xx 如实抛错(调用方句柄失败纪律); 未配置抛错。
+   */
+  async reaction(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void> {
+    const config = this.configStore.get('im-slack')
+    if (!config?.enabled) throw new Error('SlackChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('SlackChannel: 缺少 botToken')
+    const name = normalizeSlackEmojiName(ref.emoji)
+    const method = action === 'add' ? 'add' : 'remove'
+    const res = await fetch('https://slack.com/api/reactions.' + method, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        Authorization: `Bearer ${config.botToken}`,
+      },
+      body: JSON.stringify({ channel: ref.chatRef, timestamp: ref.messageRef, name }),
+    })
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string }
+    if (!res.ok) throw new Error('SlackChannel: HTTP ' + res.status)
+    if (!data.ok) {
+      // openclaw 幂等纪律: 仅本方法的 unchangedError 视为无操作, 其余如实抛错
+      const unchanged = action === 'add' ? 'already_reacted' : 'no_reaction'
+      if (data.error === unchanged) return
+      throw new Error('SlackChannel: ' + (data.error ?? 'unknown error'))
+    }
   }
 
   onMessage(handler: MessageHandler): Disposable {
