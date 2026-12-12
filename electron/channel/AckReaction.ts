@@ -15,20 +15,29 @@
  *    (PUT/DELETE /channels/{ch}/messages/{msg}/reactions/{emoji}/@me)。
  *
  * 【与 openclaw 的偏离(如实声明)】
- *  - v1 门控 scope 用常量 direct(仅直聊/DM): group-mentions 需要 mention 检测证据(Telegram entities /
- *    Discord mentions 未取证), 在此之前群消息不 ack(保守如实); 门控函数本体按 openclaw 全 scope 实现并测试。
+ *  - 【inc-245】scope 按会话类型解析(resolveAckScope): DM = direct(保留 inc-244 已发布行为), 群 = group-mentions
+ *    (openclaw 缺省 scope, 需平台 mention 事实 —— MentionDetection.ts 取证接线)。openclaw 缺省 group-mentions 不 ack
+ *    DM(isMentionableGroup: isGroup 调用点取证, 见 inc-245 调研文档) —— 本项目保留 DM ack 属产品决策, 偏离如实声明。
  *  - 句柄错误回调单一化(openclaw 二级 catch 链简化为单 catch —— onError 为日志回调不再抛)。
  */
 
 /** ack 反应 emoji —— openclaw status-reactions.ts DEFAULT_EMOJIS.queued = 👀(消息已见/回复在途) */
 export const ACK_REACTION_EMOJI = '👀'
 /**
- * v1 门控 scope —— 仅直聊/DM。group-mentions 需要 mention 检测证据(Telegram entities / Discord mentions
- * 未取证), 在此之前群消息不 ack(保守如实, 不越权承诺); 门控函数本体支持 openclaw 全 scope。
+ * DM 的 ack scope —— 保留 inc-244 已发布行为(inc-245 起群走 group-mentions, 见 resolveAckScope)。
  */
-export const ACK_REACTION_SCOPE_V1: AckReactionScope = 'direct'
+export const ACK_REACTION_SCOPE_DM: AckReactionScope = 'direct'
 
 export type AckReactionScope = 'all' | 'direct' | 'group-all' | 'group-mentions' | 'off' | 'none'
+
+/**
+ * 【inc-245】ack scope 按会话类型解析 —— DM 走 direct(保留 inc-244 已发布行为), 群走 group-mentions
+ * (openclaw 缺省 scope, 需平台 mention 事实: canDetectMention + effectiveWasMentioned, MentionDetection.ts 接线)。
+ * conversationType 缺位 → direct(isDirect 亦 false → 门控 false, 诚实不 ack)。
+ */
+export function resolveAckScope(conversationType: 'direct' | 'group' | undefined): AckReactionScope {
+  return conversationType === 'group' ? 'group-mentions' : ACK_REACTION_SCOPE_DM
+}
 
 export interface AckReactionGateParams {
   scope: AckReactionScope | undefined

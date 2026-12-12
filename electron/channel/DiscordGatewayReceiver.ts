@@ -30,6 +30,7 @@
 import { LogManager } from '../core/LogManager'
 import type { ChannelMessage } from '../contracts/types'
 import { normalizeProviderTimestamp, deriveSnowflakeTimestamp } from './InboundEnvelope'
+import { hasDiscordBotMention } from './MentionDetection'
 import { WebSocketPoller, type WsConnection, type WsConnectionContext } from './WebSocketPoller'
 
 const GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json'
@@ -263,6 +264,10 @@ export class DiscordGatewayReceiver {
       // 【inc-244】平台消息 id(reaction 参照) + 会话类型(guild_id 有 = guild 消息 → group, 无/null = DM → direct; ack 门控元数据)
       providerMessageId: d?.id != null ? String(d.id) : undefined,
       conversationType: d?.guild_id != null ? 'group' : 'direct',
+      // 【inc-245】mention 检测事实(openclaw resolveDiscordMentionState 等价): mentions 数组含本 bot 或 mention_everyone
+      // (bot 消息过滤已保证作者非 bot, everyone 如实计入); canDetectMention 依赖 READY 捕获的 botUserId —— 缺位不猜
+      wasMentioned: hasDiscordBotMention({ mentions: d?.mentions, mentionEveryone: d?.mention_everyone, botUserId: this.botUserId }),
+      canDetectMention: Boolean(this.botUserId),
       // 【inc-231】provider 原生时间: Discord MESSAGE_CREATE timestamp(ISO 8601); 非法 → undefined
       // 【inc-233】snowflake 推导兜底: timestamp 缺位/非法时由消息 id 推导(高 41 位 = 距 Discord Epoch 毫秒数) ——
       // openclaw ingress 纪律: snowflake 是 MESSAGE_CREATE 必带字段, 比可选的 timestamp 更可靠; 仍 undefined → 路由收口盖印

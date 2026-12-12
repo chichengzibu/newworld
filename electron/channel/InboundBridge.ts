@@ -30,7 +30,7 @@ import {
   removeAckReactionAfterReply,
   shouldAckReaction,
   ACK_REACTION_EMOJI,
-  ACK_REACTION_SCOPE_V1,
+  resolveAckScope,
 } from './AckReaction'
 import type { AckReactionHandle } from './AckReaction'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
@@ -169,8 +169,8 @@ export class InboundBridge {
     }
 
     // inc-244: ack 反应 —— 回复回合开始给入站消息加「已见」反应(openclaw ack-reactions 等价)。
-    // 门控(shouldAckReaction, v1 scope=direct): 仅直聊/DM, 且平台实现了 reaction 原语并带平台消息 id;
-    // group-mentions 需 mention 检测证据(留 backlog), 在此之前群消息不 ack(保守如实)。
+    // 门控(shouldAckReaction, 【inc-245】scope 按会话类型解析): DM = direct, 群 = group-mentions;
+    // 均需平台实现 reaction 原语 + 平台消息 id; 群消息另需平台 mention 事实(接收端接线, 缺位不 ack)。
     const reactionFn = channel?.reaction ? channel.reaction.bind(channel) : undefined
     let ackHandle: AckReactionHandle | null = null
     if (
@@ -178,13 +178,17 @@ export class InboundBridge {
       ev.message.providerMessageId &&
       ev.message.to &&
       shouldAckReaction({
-        scope: ACK_REACTION_SCOPE_V1,
+        // 【inc-245】scope 按会话类型解析: DM = direct(保留 inc-244 行为), 群 = group-mentions(openclaw 缺省 scope)
+        scope: resolveAckScope(ev.message.conversationType),
         inboundEventKind: 'user_request',
         isDirect: ev.message.conversationType === 'direct',
         isGroup: ev.message.conversationType === 'group',
-        isMentionableGroup: false,
-        canDetectMention: false,
-        effectiveWasMentioned: false,
+        // 【inc-245】openclaw 调用点等价(telegram bot-message-context / discord process-reactions): isMentionableGroup: isGroup
+        isMentionableGroup: ev.message.conversationType === 'group',
+        // 【inc-245】平台 mention 事实 —— 接收端已接线(Telegram getMe + entities / Discord READY + mentions);
+        // 其余平台无事实 → false(保守如实)
+        canDetectMention: ev.message.canDetectMention === true,
+        effectiveWasMentioned: ev.message.wasMentioned === true,
       })
     ) {
       const chatRef = ev.message.to

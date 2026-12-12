@@ -173,6 +173,46 @@ describe('② Discord Gateway 入站', () => {
     expect(got[1].conversationType).toBe('direct')
     await r.stop()
   })
+
+  it('【inc-245】MESSAGE_CREATE mentions/mention_everyone → mention 事实(群 ack 门控元数据)', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    const { DiscordGatewayReceiver } = await import('../../electron/channel/DiscordGatewayReceiver')
+    const got: any[] = []
+    const r = new DiscordGatewayReceiver({
+      botToken: 't', onMessage: (m) => got.push(m), gatewayUrl: 'wss://fake',
+    })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ op: 10, d: { heartbeat_interval: 41250 } })
+    await vi.waitFor(() => {
+      expect(ws.sentJson().some((p) => p?.op === 2)).toBe(true)
+    }, { timeout: 3000 })
+    ws.push({ op: 0, s: 1, t: 'READY', d: { session_id: 's', user: { id: 'bot-1' } } })
+    // ① guild 消息: mentions 含本 bot
+    ws.push({
+      op: 0, s: 2, t: 'MESSAGE_CREATE',
+      d: { id: 'm1', guild_id: 'g1', channel_id: 'c1', content: '帮我看看', author: { id: 'u1', bot: false }, mentions: [{ id: 'bot-1' }] },
+    })
+    // ② guild 消息: @everyone(无显式 bot 提及 —— 作者非 bot 由过滤保证, 如实计入)
+    ws.push({
+      op: 0, s: 3, t: 'MESSAGE_CREATE',
+      d: { id: 'm2', guild_id: 'g1', channel_id: 'c1', content: '大家看看', author: { id: 'u2', bot: false }, mention_everyone: true },
+    })
+    // ③ guild 消息: 无任何提及
+    ws.push({
+      op: 0, s: 4, t: 'MESSAGE_CREATE',
+      d: { id: 'm3', guild_id: 'g1', channel_id: 'c1', content: '随便聊聊', author: { id: 'u3', bot: false } },
+    })
+    await vi.waitFor(() => expect(got.length).toBe(3), { timeout: 3000 })
+    expect(got[0].conversationType).toBe('group')
+    expect(got[0].canDetectMention).toBe(true) // READY 已捕获 botUserId
+    expect(got[0].wasMentioned).toBe(true) // mentions 含本 bot
+    expect(got[1].wasMentioned).toBe(true) // mention_everyone
+    expect(got[2].wasMentioned).toBe(false)
+    expect(got[2].canDetectMention).toBe(true)
+    await r.stop()
+  })
   it('过滤 bot 自己发的消息（防自问自答）', async () => {
     ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
     const { DiscordGatewayReceiver } = await import('../../electron/channel/DiscordGatewayReceiver')

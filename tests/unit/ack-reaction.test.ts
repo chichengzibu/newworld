@@ -6,6 +6,7 @@
  *    direct/group-all 按会话形态; group-mentions 需 mentionable+canDetect+mentioned(或上游 bypass); 未知 scope 不猜。
  *  ② 句柄: eager send; 空 emoji 返 null; 同步抛出折算进同一 Promise<boolean> 流; 失败经 onSendError 上报。
  *  ③ 移除: 仅附加成功才移除; handle 缺位/removeAfterReply=false 不动; 移除失败经 onError 上报非致命。
+ *  ④ 【inc-245】resolveAckScope 按会话类型解析: DM = direct, 群 = group-mentions。
  */
 import { describe, it, expect, vi } from 'vitest'
 
@@ -14,7 +15,8 @@ import {
   createAckReactionHandle,
   removeAckReactionAfterReply,
   ACK_REACTION_EMOJI,
-  ACK_REACTION_SCOPE_V1,
+  ACK_REACTION_SCOPE_DM,
+  resolveAckScope,
 } from '../../electron/channel/AckReaction'
 import type { AckReactionGateParams } from '../../electron/channel/AckReaction'
 
@@ -32,9 +34,9 @@ function gate(overrides: Partial<AckReactionGateParams> = {}): AckReactionGatePa
 }
 
 describe('inc-244: ack 反应门控 shouldAckReaction', () => {
-  it('常量纪律: emoji = 👀(openclaw queued 同值), v1 scope = direct', () => {
+  it('常量纪律: emoji = 👀(openclaw queued 同值), DM scope = direct', () => {
     expect(ACK_REACTION_EMOJI).toBe('👀')
-    expect(ACK_REACTION_SCOPE_V1).toBe('direct')
+    expect(ACK_REACTION_SCOPE_DM).toBe('direct')
   })
 
   it('scope 缺省 = group-mentions(openclaw 同): 未提及不 ack', () => {
@@ -132,5 +134,18 @@ describe('inc-244: ack 反应句柄 createAckReactionHandle / removeAckReactionA
     removeAckReactionAfterReply({ removeAfterReply: true, handle: h2, onError: (e) => { errs.push(e) } })
     await new Promise((r) => setTimeout(r, 0))
     expect(errs).toHaveLength(1)
+  })
+})
+
+describe('inc-245: resolveAckScope 按会话类型解析', () => {
+  it('DM → direct(保留 inc-244 行为); 群 → group-mentions(openclaw 缺省 scope)', () => {
+    expect(resolveAckScope('direct')).toBe('direct')
+    expect(resolveAckScope('group')).toBe('group-mentions')
+    expect(resolveAckScope(undefined)).toBe('direct') // 缺位 → direct(isDirect 亦 false → 门控 false, 诚实不 ack)
+  })
+
+  it('DM 臂与 ACK_REACTION_SCOPE_DM 常量同值; 群臂不同', () => {
+    expect(resolveAckScope('direct')).toBe(ACK_REACTION_SCOPE_DM)
+    expect(resolveAckScope('group')).not.toBe(ACK_REACTION_SCOPE_DM)
   })
 })
