@@ -113,6 +113,43 @@
           </p>
         </div>
 
+        <!-- 【inc-240】失败冷却态可视化 —— openclaw channels-status-issues 退化可见纪律等价:
+             冷却/连续失败数直接暴露, 不藏在「状态可能过期」后面; 倒计时本地 tick, 无轮询风暴。 -->
+        <div class="cooldown-panel">
+          <div class="inbound-head">
+            <div>
+              <h3>失败冷却</h3>
+              <p class="inbound-hint">
+                同一通道连续 3 次发送失败即臂冷却 60 秒（窗内 fail-fast 0 请求，防自动回复风暴猛敲坏通道）；
+                期满放行一次探测发送 —— 成功清零，失败重臂冷却。
+              </p>
+            </div>
+            <el-button size="small" :loading="cooldownLoading" @click="refreshCooldown(true)">
+              刷新冷却状态
+            </el-button>
+          </div>
+          <div v-if="cooldownRows.length === 0" class="cooldown-empty">
+            当前没有通道处于失败冷却，出站通道健康。
+          </div>
+          <div
+            v-for="row in cooldownRows"
+            :key="row.channelId"
+            class="cooldown-row"
+            :class="{ 'cooldown-row-armed': row.inCooldown }"
+          >
+            <div class="cooldown-row-main">
+              <strong>{{ row.displayName }}</strong>
+              <span class="cooldown-row-id">{{ row.channelId }}</span>
+            </div>
+            <el-tag v-if="row.inCooldown" type="danger" size="small" disable-transitions>
+              冷却中 · {{ cooldownRemainingSec(row) }}s 后探测
+            </el-tag>
+            <el-tag v-else type="warning" size="small" disable-transitions>
+              连续失败 {{ row.consecutiveFailures }} 次
+            </el-tag>
+          </div>
+        </div>
+
         <!-- 【inc-239】发送失败台账（dead letter）—— openclaw 死信可见性纪律等价：
              跨重启可见、部分投递块数可查、有载荷可重投；保留 24 小时自动裁剪。 -->
         <div class="deadletter-panel">
@@ -511,7 +548,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index"
 import { Plus, Warning, ChatDotRound } from '@element-plus/icons-vue'
@@ -946,6 +983,62 @@ async function handleResend(id: string): Promise<void> {
   }
 }
 
+// ---------- 【inc-240】失败冷却态可视化 ----------
+const guardStates = ref<any[]>([])
+const cooldownLoading = ref(false)
+const cooldownNow = ref(Date.now())
+let cooldownTimer: number | null = null
+
+// 仅展示有失败历史的通道(consecutiveFailures > 0) —— 健康通道不列, 退化不隐藏
+const cooldownRows = computed(() => guardStates.value.filter((r) => (r.consecutiveFailures ?? 0) > 0))
+
+function cooldownRemainingSec(row: any): number {
+  if (!row.cooldownUntil) return 0
+  return Math.max(0, Math.ceil((row.cooldownUntil - cooldownNow.value) / 1000))
+}
+
+async function refreshCooldown(manual = false): Promise<void> {
+  cooldownLoading.value = true
+  try {
+    const res = await window.electronAPI.channel.sendGuardState()
+    guardStates.value = res?.success && Array.isArray(res.data) ? res.data : []
+  } catch (e) {
+    if (manual) ElMessage.error('读取失败冷却状态失败：' + String(e))
+    guardStates.value = []
+  } finally {
+    cooldownLoading.value = false
+  }
+  syncCooldownTimer()
+}
+
+// 倒计时本地 tick(1s): 有通道冷却中才起定时器; 归零后自动向 IPC 刷新一次
+// (探测结果 —— 成功清零/失败重臂 —— 以主进程为真源, 不本地编造)
+function syncCooldownTimer(): void {
+  const armed = guardStates.value.some((r) => r.inCooldown && r.cooldownUntil && r.cooldownUntil > Date.now())
+  if (!armed) {
+    stopCooldownTimer()
+    return
+  }
+  if (cooldownTimer !== null) return
+  cooldownTimer = window.setInterval(() => {
+    cooldownNow.value = Date.now()
+    const stillArmed = guardStates.value.some((r) => r.inCooldown && r.cooldownUntil && r.cooldownUntil > Date.now())
+    if (!stillArmed) {
+      stopCooldownTimer()
+      void refreshCooldown()
+    }
+  }, 1000)
+}
+
+function stopCooldownTimer(): void {
+  if (cooldownTimer !== null) {
+    window.clearInterval(cooldownTimer)
+    cooldownTimer = null
+  }
+}
+
+onUnmounted(stopCooldownTimer)
+
 async function refreshHealth(): Promise<void> {
   healthLoading.value = true
   try {
@@ -1349,6 +1442,7 @@ onMounted(async () => {
   // 入站状态依赖 channels（要先知道哪些通道被启用），所以放在其后
   await refreshInbound()
   await refreshDeadLetters()
+  await refreshCooldown()
   initialLoading.value = false
 })
 </script>
@@ -1496,6 +1590,40 @@ onMounted(async () => {
   border: 1px solid var(--border-color, #e4e7ed);
 }
 .deadletter-no-payload {
+  font-size: 12px;
+  color: var(--text-secondary, #999);
+}
+/* inc-240: 失败冷却态面板 —— 与入站连通性/死信面板同族形态(监控/健康面) */
+.cooldown-panel {
+  margin-bottom: 20px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e4e7ed);
+}
+.cooldown-empty {
+  font-size: 13px;
+  color: var(--text-secondary, #999);
+}
+.cooldown-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #e4e7ed);
+}
+.cooldown-row-armed {
+  border-color: var(--el-color-danger-light-5, #fcd3d3);
+}
+.cooldown-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cooldown-row-id {
   font-size: 12px;
   color: var(--text-secondary, #999);
 }

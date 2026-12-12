@@ -153,6 +153,30 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-240】失败冷却态可见(openclaw channels-status-issues 退化可见纪律等价:
+    //  冷却/连续失败数直接暴露, 不藏在「状态可能过期」后面; handler 合并登记表 displayName)
+    ipcMain.handle(channelChannels.sendGuardState, async () => {
+      try {
+        const router = ChannelRouter.getInstance();
+        const states = router.sendGuard.snapshotAll();
+        const byId = new Map(states.map((s) => [s.channelId, s]));
+        const rows = router.listMetadata().map((m) => {
+          const s = byId.get(m.id);
+          return {
+            channelId: m.id,
+            displayName: m.displayName,
+            inCooldown: s?.inCooldown ?? false,
+            ...(s?.cooldownUntil !== undefined ? { cooldownUntil: s.cooldownUntil } : {}),
+            remainingMs: s?.remainingMs ?? 0,
+            consecutiveFailures: s?.consecutiveFailures ?? 0,
+          };
+        });
+        return { success: true, data: rows };
+      } catch (error) {
+        return { success: false, error: String(error) };
+      }
+    });
+
   // ---------- IM 用户授权（permission:*，5 个）----------
   // 注意：这是 permission:*（单数），与 permissions:*（复数，权限集 CRUD）
   // 是完全不同的两套东西。此处管的是"某个 IM 用户能不能用 bot"，
