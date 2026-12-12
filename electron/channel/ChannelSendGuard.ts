@@ -94,6 +94,18 @@ export interface CooldownState {
   consecutiveFailures: number
 }
 
+/** inc-240: 每通道失败/冷却状态快照视图(UI 可视化用 —— openclaw channels-status-issues 退化可见纪律等价) */
+export interface SendGuardChannelState {
+  channelId: string
+  inCooldown: boolean
+  /** 冷却绝对截止(epoch ms); 缺位 = 未臂冷却 */
+  cooldownUntil?: number
+  /** 冷却剩余 ms(0 = 不在冷却) */
+  remainingMs: number
+  /** 连续失败计数(成功清零; 冷却期满行仍驻留 —— absence is unknown never fine) */
+  consecutiveFailures: number
+}
+
 interface ChannelFailureState {
   consecutiveFailures: number
   cooldownUntil?: number
@@ -186,6 +198,26 @@ export class ChannelSendGuard {
     }
     const remaining = Math.max(0, st.cooldownUntil - this.now())
     return { inCooldown: remaining > 0, remainingMs: remaining, consecutiveFailures: st.consecutiveFailures }
+  }
+
+  /**
+   * 全部已跟踪失败状态快照(inc-240, UI 可视化用): 仅有失败历史的通道出现;
+   * 无失败记录的通道不出现(UI 结合登记表展示「无冷却」—— 本方法不编造健康通道)。
+   */
+  snapshotAll(): SendGuardChannelState[] {
+    const out: SendGuardChannelState[] = []
+    for (const [channelId, st] of this.states) {
+      const until = st.cooldownUntil
+      const remaining = until === undefined ? 0 : Math.max(0, until - this.now())
+      out.push({
+        channelId,
+        inCooldown: remaining > 0,
+        ...(until !== undefined ? { cooldownUntil: until } : {}),
+        remainingMs: remaining,
+        consecutiveFailures: st.consecutiveFailures,
+      })
+    }
+    return out.sort((a, b) => a.channelId.localeCompare(b.channelId))
   }
 
   /** 台账全量（副本，新条目在后） */

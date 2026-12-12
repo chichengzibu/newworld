@@ -1723,6 +1723,7 @@ export const channelChannels = {
   inboundStatus: 'channel:inbound-status',
   sendFailureLedger: 'channel:send-failure-ledger',
   sendFailureResend: 'channel:send-failure-resend',
+  sendGuardState: 'channel:send-guard-state',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1785,6 +1786,21 @@ export type SendFailureResendView = {
 }
 
 /**
+ * inc-240: 每通道冷却状态视图 —— handler 合并 ChannelSendGuard.snapshotAll 与登记表(displayName);
+ * 仅有失败历史的通道行(consecutiveFailures > 0)被 UI 展示, 健康通道不列(退化不隐藏, 噪音不制造)。
+ */
+export type SendGuardStateView = {
+  channelId: string
+  displayName: string
+  inCooldown: boolean
+  /** 冷却绝对截止(epoch ms); 缺位 = 不在冷却 */
+  cooldownUntil?: number
+  /** 快照时刻冷却剩余 ms(0 = 不在冷却); UI 倒计时按 cooldownUntil 本地 tick, 不轮询风暴 */
+  remainingMs: number
+  consecutiveFailures: number
+}
+
+/**
  * 请求/响应 schema,口径同既有域(响应 = data 载荷)。list 的健康检查并行 +
  * 8s 截止(不可达端点不拖死 UI);send 的请求 replyToId 字段已声明但 handler
  * 不消费(如实记录),data 只回真实已发送的 channelId/to、不编造平台
@@ -1827,6 +1843,10 @@ export interface ChannelChannelSchemas {
   sendFailureResend: {
     request: { id: string }
     response: SendFailureResendView
+  }
+  sendGuardState: {
+    request: never
+    response: SendGuardStateView[]
   }
 }
 
