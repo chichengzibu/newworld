@@ -34,7 +34,7 @@ import { LogManager } from '../core/LogManager'
 import type { ChannelMessage } from '../contracts/types'
 import { WebSocketPoller, type WsConnection, type WsConnectionContext } from './WebSocketPoller'
 import { QQ_GROUP_TARGET_PREFIX } from './QQChannel'
-import { normalizeProviderTimestamp } from './InboundEnvelope'
+import { normalizeProviderTimestamp, extractProviderUtcOffsetMinutes } from './InboundEnvelope'
 
 /** 默认开放平台统一域名（官方文档现网地址；apiBaseUrl 可覆盖，便于自托管/测试） */
 const DEFAULT_API_BASE = 'https://api.bot.qq.com'
@@ -342,6 +342,9 @@ export class QQGatewayReceiver {
       // 【inc-233】provider 原生时间: QQ v2 消息事件 timestamp = 消息生产时间(RFC3339, tencent-connect/bot-docs 官方文档实取:
       // C2C_MESSAGE_CREATE / GROUP_AT_MESSAGE_CREATE 等事件均带); 缺位/非法 → undefined, 路由收口盖印到达时刻
       receivedAt: normalizeProviderTimestamp(d?.timestamp),
+      // 【inc-238】provider 上报发送者 UTC 偏移: QQ RFC3339 timestamp 尾部偏移 = 消息生产时刻发送者客户端偏移;
+      // 缺位/非法/越界 → undefined, 信封回落宿主时区渲染(readSenderArrival 等价纪律, 偏离依据见 InboundEnvelope 注记)
+      senderUtcOffsetMinutes: extractProviderUtcOffsetMinutes(d?.timestamp),
     })
   }
 

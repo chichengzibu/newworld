@@ -61,6 +61,34 @@ function pad2(n: number): string {
 }
 
 /**
+ * UTC 偏移标签(UTC / UTC+8 / UTC-5:30) —— 宿主锚点与发送者时区渲染共享单一真源(inc-238)。
+ */
+export function formatUtcOffsetLabel(offsetMinutes: number): string {
+  if (offsetMinutes === 0) return 'UTC'
+  const sign = offsetMinutes > 0 ? '+' : '-'
+  const abs = Math.abs(offsetMinutes)
+  const h = Math.floor(abs / 60)
+  const m = abs % 60
+  return `UTC${sign}${h}${m > 0 ? `:${pad2(m)}` : ''}`
+}
+
+/**
+ * 发送者时区墙钟视图(inc-238, readSenderArrival 等价的时间面): 同一时刻按固定 UTC 偏移换算
+ * 日期/时间/星期/偏移标签。数字偏移无 DST 歧义 —— 仅用于单时刻渲染; 相对日期解读仍以宿主
+ * IANA 锚点为准(时间上下文块不变)。越界(偏移后超 Date 可表示范围)→ null, 调用方回落宿主渲染。
+ */
+export function resolveAnchorFieldsAtOffset(
+  epochMs: number,
+  offsetMinutes: number,
+): { weekday: string; date: string; time: string; utcOffsetLabel: string } | null {
+  const shifted = new Date(epochMs + offsetMinutes * 60_000)
+  if (Number.isNaN(shifted.getTime())) return null
+  const date = `${String(shifted.getUTCFullYear()).padStart(4, '0')}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`
+  const time = `${pad2(shifted.getUTCHours())}:${pad2(shifted.getUTCMinutes())}:${pad2(shifted.getUTCSeconds())}`
+  const weekday = `周${WEEKDAY_CN[shifted.getUTCDay()]}`
+  return { weekday, date, time, utcOffsetLabel: formatUtcOffsetLabel(offsetMinutes) }
+}
+/**
  * 解析时间锚点。nowMs 缺位/非有限/越界回落 Date.now() —— 锚点恒为合法时刻
  * (诚实不依赖输入合法, 与本仓库防御式口径一致)。
  */
@@ -74,17 +102,7 @@ export function resolveTemporalAnchor(nowMs?: number): TemporalAnchor {
   const date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
   const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
   const weekday = `周${WEEKDAY_CN[d.getDay()]}`
-  const offsetMinutes = -d.getTimezoneOffset()
-  let utcOffsetLabel: string
-  if (offsetMinutes === 0) {
-    utcOffsetLabel = 'UTC'
-  } else {
-    const sign = offsetMinutes > 0 ? '+' : '-'
-    const abs = Math.abs(offsetMinutes)
-    const h = Math.floor(abs / 60)
-    const m = abs % 60
-    utcOffsetLabel = `UTC${sign}${h}${m > 0 ? `:${pad2(m)}` : ''}`
-  }
+  const utcOffsetLabel = formatUtcOffsetLabel(-d.getTimezoneOffset())
   let ianaTimeZone = 'UTC'
   try {
     const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone

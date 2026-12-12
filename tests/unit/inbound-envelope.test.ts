@@ -21,7 +21,7 @@ vi.mock('electron-log', () => ({
   },
 }))
 
-import { formatInboundEnvelope, sanitizeEnvelopeToken, displayChannelName, normalizeProviderTimestamp, deriveSnowflakeTimestamp } from '../../electron/channel/InboundEnvelope'
+import { formatInboundEnvelope, sanitizeEnvelopeToken, displayChannelName, normalizeProviderTimestamp, deriveSnowflakeTimestamp, extractProviderUtcOffsetMinutes } from '../../electron/channel/InboundEnvelope'
 import { ChannelRouter } from '../../electron/channel/ChannelRouter'
 import { InboundBridge } from '../../electron/channel/InboundBridge'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
@@ -266,5 +266,66 @@ describe('庚 Snowflake 推导: deriveSnowflakeTimestamp(Discord 官方规范 + 
 
   it('推导结果越界 → undefined(±8.64e15 界与 normalizeProviderTimestamp 同界)', () => {
     expect(deriveSnowflakeTimestamp('9'.repeat(25))).toBeUndefined()
+  })
+})
+
+describe('辛 Provider 上报发送者 UTC 偏移(inc-238, readSenderArrival 发送者时区上报等价)', () => {
+  it('RFC3339 尾部偏移: +08:00 → 480; Z/z → 0; -05:30 → -330; ±HHMM 紧凑形态; ±14h 界内', () => {
+    expect(extractProviderUtcOffsetMinutes('2023-11-06T13:37:18+08:00')).toBe(480)
+    expect(extractProviderUtcOffsetMinutes('2023-11-06T05:37:18Z')).toBe(0)
+    expect(extractProviderUtcOffsetMinutes('2023-11-06T05:37:18z')).toBe(0)
+    expect(extractProviderUtcOffsetMinutes('2023-11-06T08:37:18-05:30')).toBe(-330)
+    expect(extractProviderUtcOffsetMinutes('2023-11-06T08:37:18+0530')).toBe(330)
+    expect(extractProviderUtcOffsetMinutes('2023-11-06T13:37:18+14:00')).toBe(840)
+  })
+
+  it('越界(>±14h)/无偏移尾部/非字符串 → undefined(信封回落宿主时区)', () => {
+    expect(extractProviderUtcOffsetMinutes('2023-11-06T13:37:18+15:00')).toBeUndefined()
+    expect(extractProviderUtcOffsetMinutes('2023-11-06T13:37:18')).toBeUndefined()
+    expect(extractProviderUtcOffsetMinutes('2023-11-06')).toBeUndefined()
+    const bad = [undefined, null, '', '   ', 'abc', {}, [], true, 480, Number('480')]
+    for (const b of bad) {
+      expect(extractProviderUtcOffsetMinutes(b), `bad=${String(b)}`).toBeUndefined()
+    }
+  })
+
+  it('信封发送者时区渲染: 同一时刻按发送者偏移换算墙钟 + ·发送者时区 声明(宿主无关确定性)', () => {
+    const epoch = Date.parse('2023-11-06T13:37:18+08:00')
+    expect(formatInboundEnvelope({ channelKind: 'im-qq', sender: 'user-1', receivedAt: epoch, senderUtcOffsetMinutes: 480 }))
+      .toBe('[QQ user-1 周一 2023-11-06 13:37:18 UTC+8·发送者时区]')
+    expect(formatInboundEnvelope({ channelKind: 'im-qq', sender: 'user-1', receivedAt: epoch, senderUtcOffsetMinutes: -300 }))
+      .toBe('[QQ user-1 周一 2023-11-06 00:37:18 UTC-5·发送者时区]')
+    expect(formatInboundEnvelope({ channelKind: 'im-qq', sender: 'user-1', receivedAt: epoch, senderUtcOffsetMinutes: 0 }))
+      .toBe('[QQ user-1 周一 2023-11-06 05:37:18 UTC·发送者时区]')
+  })
+
+  it('偏移缺位/非法/越界 → 宿主时区渲染不变(既有形态, 无声明后缀)', () => {
+    const epoch = Date.parse('2023-11-06T13:37:18+08:00')
+    const base = formatInboundEnvelope({ channelKind: 'im-qq', sender: 'user-1', receivedAt: epoch })
+    expect(base).not.toContain('发送者时区')
+    expect(formatInboundEnvelope({ channelKind: 'im-qq', sender: 'user-1', receivedAt: epoch, senderUtcOffsetMinutes: 999 })).toBe(base)
+    expect(formatInboundEnvelope({ channelKind: 'im-qq', sender: 'user-1', receivedAt: epoch, senderUtcOffsetMinutes: 1.5 })).toBe(base)
+    expect(formatInboundEnvelope({ channelKind: 'im-qq', sender: 'user-1', receivedAt: epoch, senderUtcOffsetMinutes: NaN })).toBe(base)
+  })
+
+  it('InboundBridge 接线: message 携带 senderUtcOffsetMinutes → 信封含发送者时区声明', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      { id: 'im-qq', send: async () => {}, onMessage: () => ({ dispose: () => {} }), healthCheck: async () => ({ healthy: true }) },
+      meta('im-qq', 'im-qq'),
+    )
+    const generator = vi.fn(async () => '收到')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle({
+      channelId: 'im-qq',
+      channelKind: 'im-qq',
+      message: { to: 'group:g1', from: 'user-9', text: '现在几点了?', receivedAt: Date.parse('2023-11-06T13:37:18+08:00'), senderUtcOffsetMinutes: 480 },
+      allowed: true,
+      sanitized: true,
+      cleanContent: '现在几点了?',
+    })
+    expect(generator).toHaveBeenCalledOnce()
+    const ctx = generator.mock.calls[0][0]
+    expect(ctx.envelope).toBe('[QQ user-9 周一 2023-11-06 13:37:18 UTC+8·发送者时区]')
   })
 })

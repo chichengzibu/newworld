@@ -135,6 +135,7 @@ export class InboundBridge {
         channelKind: ev.channelKind,
         sender: ev.message.from,
         receivedAt: ev.message.receivedAt,
+        senderUtcOffsetMinutes: ev.message.senderUtcOffsetMinutes,
       }),
       ...(ev.matchedRule ? { matchedRule: ev.matchedRule } : {}),
     }

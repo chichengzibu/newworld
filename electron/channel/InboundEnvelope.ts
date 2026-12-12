@@ -15,7 +15,7 @@
  *   - 通道显示名走固定映射表(11 个 ChannelKind), 未知 kind 净化后透传(不编造)。
  */
 
-import { resolveTemporalAnchor } from '../core/TemporalAnchor'
+import { resolveTemporalAnchor, resolveAnchorFieldsAtOffset } from '../core/TemporalAnchor'
 
 /**
  * Provider 时间戳归一(inc-231, openclaw normalizeTimestamp 纪律等价 —— date-time.ts 实取:
@@ -72,6 +72,32 @@ export function deriveSnowflakeTimestamp(raw: unknown): number | undefined {
   return ms
 }
 
+/**
+ * Provider 上报的发送者 UTC 偏移提取(inc-238 —— openclaw readSenderArrival 发送者时区上报纪律等价)。
+ * 取证口径(openclaw 活体实取, 存档 .tmp-build-logs/inc238-research-raw2..4.json):
+ *   · readSenderArrival 读 transport.senderTimeZone(客户端上报 IANA 名, admission 盖印, 含重放保全),
+ *     resolveReportedTimeZone 只收 IANA 名拒数字偏移 —— 注释明言「具名时区可随 DST, 数字偏移不能」;
+ *     其消费点在 temporal context 与信封时间戳渲染, 数字偏移被拒是为相对日期解读的 DST 正确性;
+ *   · 本函数用途不同且更窄: QQ RFC3339 timestamp 尾部偏移(官方示例 2023-11-06T13:37:18+08:00,
+ *     tencent-connect/bot-docs 事件页实取)是消息生产时刻发送者客户端的 UTC 偏移 —— 数字偏移对
+ *     单一时刻的墙钟渲染恰好无歧义(该时刻的偏移就是偏移本身, DST 不改变已发生事实)。
+ *   · 因此: 偏移只用于信封单时刻渲染(inc-238), 不用于相对日期解读(时间锚点块仍宿主 IANA, 不变);
+ *     这是与 openclaw「数字偏移一律拒收」的有意偏离, 偏离依据即上述用途差。
+ * 口径: 尾部 Z/z → 0; ±HH:MM / ±HHMM → 有符号分钟; |偏移| ≤ 840(±14h, 现实极值界)之外 →
+ * undefined; 非字符串/无偏移尾部 → undefined。undefined → 信封宿主时区渲染(既有形态不变)。
+ */
+export function extractProviderUtcOffsetMinutes(raw: unknown): number | undefined {
+  if (typeof raw !== 'string') return undefined
+  const text = raw.trim()
+  const m = /([+-])(\d{2}):?(\d{2})$/.exec(text)
+  if (m) {
+    const minutes = Number(m[2]) * 60 + Number(m[3])
+    const signed = m[1] === '-' ? -minutes : minutes
+    return Number.isSafeInteger(signed) && Math.abs(signed) <= 840 ? signed : undefined
+  }
+  if (/Z$/i.test(text)) return 0
+  return undefined
+}
 /** 通道显示名映射: ChannelKind → 信封通道名(openclaw 用 provider 原生名) */
 const CHANNEL_DISPLAY: Record<string, string> = {
   'im-feishu': 'Feishu',
@@ -115,10 +141,19 @@ export function formatInboundEnvelope(params: {
   channelKind: string
   sender?: string
   receivedAt?: number
+  /** Provider 上报的发送者 UTC 偏移(分钟, inc-238) —— 合法时信封按发送者墙钟渲染并显式声明; 缺位/非法回落宿主时区(既有形态) */
+  senderUtcOffsetMinutes?: number
 }): string {
   const anchor = resolveTemporalAnchor(params.receivedAt)
   const channel = displayChannelName(params.channelKind)
   const sender = params.sender ? sanitizeEnvelopeToken(params.sender) : ''
   const senderPart = sender ? ` ${sender}` : ''
+  const offset = params.senderUtcOffsetMinutes
+  if (typeof offset === 'number' && Number.isSafeInteger(offset) && Math.abs(offset) <= 840) {
+    const view = resolveAnchorFieldsAtOffset(anchor.epochMs, offset)
+    if (view) {
+      return `[${channel}${senderPart} ${view.weekday} ${view.date} ${view.time} ${view.utcOffsetLabel}·发送者时区]`
+    }
+  }
   return `[${channel}${senderPart} ${anchor.weekday} ${anchor.date} ${anchor.time} ${anchor.utcOffsetLabel}]`
 }
