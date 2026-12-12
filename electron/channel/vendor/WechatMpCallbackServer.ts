@@ -17,6 +17,11 @@
  * IMPermissionManager 默认拒绝 + IMSecurityManager)→ im:channel:incoming → InboundBridge。
  * 与签名 webhook 中继、企微/飞书/钉钉回调同一注入点、同一安全管线。
  *
+ * inc-237: provider 时间戳面接线 —— 官方文档不可达, 证据级如实标注: 企微官方 90239 同族
+ * 口径(腾讯系 XML 消息字段同构) + 本仓 KAT fixture 同构(官方加解密文档示例含 CreateTime)
+ * + 社区多源(itchat4j 等解析器均读 CreateTime); normalizeProviderTimestamp 归一为毫秒,
+ * 缺位/非法回落 ChannelRouter 到达盖印(inc-230 纪律不变)。
+ *
  * 边界(诚实声明):
  *   - v1 只支持安全模式(callbackEncodingAesKey 必填,失败关闭);明文/兼容模式
  *     (消息推送无 msg_signature)尚未适配 —— 公众号后台须选「安全模式」才能启动端点。
@@ -46,6 +51,7 @@ import {
   type WXBizDecryptFailureReason,
 } from './WXBizMsgCrypt'
 import { normalizeCallbackPort } from './CallbackPort'
+import { normalizeProviderTimestamp } from '../InboundEnvelope'
 
 export const WECHAT_MP_CALLBACK_PATH = '/wechat-mp/callback'
 
@@ -127,6 +133,8 @@ type WechatMpMessageParseResult =
  * 解密后的消息明文 → ChannelMessage。
  * to = FromUserName:公众号客服接口 message/custom/send 的 touser 是发送者(openid),
  * InboundBridge 按 message.to 回复,两者必须一致。
+ * receivedAt = normalizeProviderTimestamp(CreateTime)(inc-237, 证据级见文件头注);
+ * 缺位/非法 → undefined 由 ChannelRouter 到达盖印兜底。
  */
 function parseWechatMpMessage(xml: string): WechatMpMessageParseResult {
   if (xmlTextField(xml, 'MsgType') !== 'text') return { kind: 'ignored' }
@@ -134,7 +142,7 @@ function parseWechatMpMessage(xml: string): WechatMpMessageParseResult {
   const content = xmlTextField(xml, 'Content')
   if (!from || !content) return { kind: 'malformed' }
   if (content.length > MAX_TEXT_LENGTH) return { kind: 'malformed' }
-  return { kind: 'text', message: { to: from, from, text: content } }
+  return { kind: 'text', message: { to: from, from, text: content, receivedAt: normalizeProviderTimestamp(xmlTextField(xml, 'CreateTime')) } }
 }
 
 function decryptFailureStatus(reason: WXBizDecryptFailureReason): number {

@@ -180,7 +180,7 @@ describe('WechatWorkCallbackServer —— 官方 KAT 端到端', () => {
     })
     expect(res.status).toBe(200)
     expect(res.text).toBe('success')
-    expect(harness.pushed).toEqual([{ to: 'mycreate', from: 'mycreate', text: 'hello' }])
+    expect(harness.pushed).toEqual([{ to: 'mycreate', from: 'mycreate', text: 'hello', receivedAt: 1409659813000 }])
     expect(harness.server.getStatus().accepted).toBe(1)
   })
 })
@@ -197,10 +197,28 @@ describe('消息接收与字段映射', () => {
     })
     expect(res.status).toBe(200)
     expect(res.text).toBe('success')
-    expect(harness.pushed).toEqual([{ to: 'zhangsan', from: 'zhangsan', text: '你好，世界' }])
+    expect(harness.pushed).toEqual([{ to: 'zhangsan', from: 'zhangsan', text: '你好，世界', receivedAt: 1700000000000 }])
     expect(harness.server.getStatus().accepted).toBe(1)
   })
 
+  it('inc-237: CreateTime 缺位 → receivedAt undefined(路由到达盖印兜底)', async () => {
+    const harness = await startHarness()
+    const xml = '<xml><ToUserName><![CDATA[' + CONFIG.corpId + ']]></ToUserName>' +
+      '<FromUserName><![CDATA[noTime]]></FromUserName>' +
+      '<MsgType><![CDATA[text]]></MsgType>' +
+      '<Content><![CDATA[hi]]></Content>' +
+      '<MsgId>999</MsgId></xml>'
+    const { body, query } = encryptRequest(xml)
+    const res = await request({
+      method: 'POST',
+      path: WECHAT_WORK_CALLBACK_PATH + '?' + query,
+      body,
+      headers: { 'content-type': 'text/xml' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(1)
+    expect(harness.pushed[0].receivedAt).toBeUndefined()
+  })
   it('事件等非文本消息:确认但不注入', async () => {
     const harness = await startHarness()
     const xml = '<xml><ToUserName><![CDATA[' + CONFIG.corpId + ']]></ToUserName>' +

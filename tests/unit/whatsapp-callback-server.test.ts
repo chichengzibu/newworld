@@ -169,7 +169,7 @@ describe('WhatsAppCallbackServer —— 固定向量 KAT', () => {
     })
     expect(res.status).toBe(200)
     expect(res.text).toBe('EVENT_RECEIVED')
-    expect(harness.pushed).toEqual([{ to: '8613800138000', from: '8613800138000', text: 'hello world' }])
+    expect(harness.pushed).toEqual([{ to: '8613800138000', from: '8613800138000', text: 'hello world', receivedAt: 1700000000000 }])
     expect(harness.server.getStatus().accepted).toBe(1)
   })
 })
@@ -241,7 +241,7 @@ describe('消息接收与字段映射（POST）', () => {
     })
     expect(res.status).toBe(200)
     expect(res.text).toBe('EVENT_RECEIVED')
-    expect(harness.pushed).toEqual([{ to: '8613900139000', from: '8613900139000', text: '你好，世界' }])
+    expect(harness.pushed).toEqual([{ to: '8613900139000', from: '8613900139000', text: '你好，世界', receivedAt: 1700000000000 }])
     expect(harness.server.getStatus().accepted).toBe(1)
   })
 
@@ -273,9 +273,69 @@ describe('消息接收与字段映射（POST）', () => {
     })
     expect(res.status).toBe(200)
     expect(harness.pushed).toEqual([
-      { to: '8613800138000', from: '8613800138000', text: 'first' },
-      { to: '8613900139000', from: '8613900139000', text: 'second' },
+      { to: '8613800138000', from: '8613800138000', text: 'first', receivedAt: 1700000000000 },
+      { to: '8613900139000', from: '8613900139000', text: 'second', receivedAt: 1700000001000 },
     ])
+  })
+
+  it('inc-237: timestamp 缺位 → receivedAt undefined(路由到达盖印兜底)', async () => {
+    const harness = await startHarness()
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [{
+        id: CONFIG.phoneNumberId,
+        changes: [{
+          value: {
+            messaging_product: 'whatsapp',
+            metadata: { display_phone_number: '15551234567', phone_number_id: CONFIG.phoneNumberId },
+            messages: [
+              { from: '8613800138000', id: 'wamid.NOTS', type: 'text', text: { body: 'no time' } },
+            ],
+          },
+          field: 'messages',
+        }],
+      }],
+    }
+    const body = JSON.stringify(payload)
+    const res = await request({
+      method: 'POST',
+      path: WHATSAPP_CALLBACK_PATH,
+      body,
+      headers: { 'x-hub-signature-256': signBody(body) },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(1)
+    expect(harness.pushed[0].receivedAt).toBeUndefined()
+  })
+
+  it('inc-237: timestamp 非法(非数字串)→ receivedAt undefined(到达盖印兜底)', async () => {
+    const harness = await startHarness()
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [{
+        id: CONFIG.phoneNumberId,
+        changes: [{
+          value: {
+            messaging_product: 'whatsapp',
+            metadata: { display_phone_number: '15551234567', phone_number_id: CONFIG.phoneNumberId },
+            messages: [
+              { from: '8613800138000', id: 'wamid.BADT', timestamp: 'not-a-time', type: 'text', text: { body: 'bad time' } },
+            ],
+          },
+          field: 'messages',
+        }],
+      }],
+    }
+    const body = JSON.stringify(payload)
+    const res = await request({
+      method: 'POST',
+      path: WHATSAPP_CALLBACK_PATH,
+      body,
+      headers: { 'x-hub-signature-256': signBody(body) },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(1)
+    expect(harness.pushed[0].receivedAt).toBeUndefined()
   })
 
   it('篡改 body(保留原签名)→ 401 INVALID_SIGNATURE 且不注入', async () => {
