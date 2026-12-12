@@ -25,6 +25,14 @@ import { ChannelRouter } from './ChannelRouter'
 import { formatInboundEnvelope } from './InboundEnvelope'
 import { createTypingController } from './TypingIndicator'
 import type { TypingController } from './TypingIndicator'
+import {
+  createAckReactionHandle,
+  removeAckReactionAfterReply,
+  shouldAckReaction,
+  ACK_REACTION_EMOJI,
+  ACK_REACTION_SCOPE_V1,
+} from './AckReaction'
+import type { AckReactionHandle } from './AckReaction'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
 import type { ChannelMessage } from '../contracts/types'
@@ -160,6 +168,36 @@ export class InboundBridge {
       void typing.onReplyStart()
     }
 
+    // inc-244: ack 反应 —— 回复回合开始给入站消息加「已见」反应(openclaw ack-reactions 等价)。
+    // 门控(shouldAckReaction, v1 scope=direct): 仅直聊/DM, 且平台实现了 reaction 原语并带平台消息 id;
+    // group-mentions 需 mention 检测证据(留 backlog), 在此之前群消息不 ack(保守如实)。
+    const reactionFn = channel?.reaction ? channel.reaction.bind(channel) : undefined
+    let ackHandle: AckReactionHandle | null = null
+    if (
+      reactionFn &&
+      ev.message.providerMessageId &&
+      ev.message.to &&
+      shouldAckReaction({
+        scope: ACK_REACTION_SCOPE_V1,
+        inboundEventKind: 'user_request',
+        isDirect: ev.message.conversationType === 'direct',
+        isGroup: ev.message.conversationType === 'group',
+        isMentionableGroup: false,
+        canDetectMention: false,
+        effectiveWasMentioned: false,
+      })
+    ) {
+      const chatRef = ev.message.to
+      const messageRef = ev.message.providerMessageId
+      ackHandle = createAckReactionHandle({
+        ackReactionValue: ACK_REACTION_EMOJI,
+        send: () => reactionFn('add', { chatRef, messageRef, emoji: ACK_REACTION_EMOJI }),
+        remove: () => reactionFn('remove', { chatRef, messageRef, emoji: ACK_REACTION_EMOJI }),
+        onSendError: (err) =>
+          this.log.warn('InboundBridge: ack 反应附加失败(非致命): ' + (err instanceof Error ? err.message : String(err))),
+      })
+    }
+
     let reply: string
     try {
       reply = (await this.replyGenerator(ctx)).trim()
@@ -190,6 +228,13 @@ export class InboundBridge {
       targetChannelId: target.channelId,
       to: target.to,
       ...(result.ok ? {} : { stage: 'send', error: result.error }),
+    })
+    // inc-244: 回复路径已结束 —— 移除 ack 反应(仅附加真正成功才移除, openclaw removeAckReactionAfterReply 纪律; 非致命)
+    removeAckReactionAfterReply({
+      removeAfterReply: true,
+      handle: ackHandle,
+      onError: (err) =>
+        this.log.warn('InboundBridge: ack 反应移除失败(非致命): ' + (err instanceof Error ? err.message : String(err))),
     })
   }
 

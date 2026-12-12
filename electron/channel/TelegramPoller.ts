@@ -191,6 +191,9 @@ export class TelegramPoller {
       from: m.from?.id != null ? String(m.from.id) : String(m.chat.id),
       text,
       subject: `tg-${m.message_id}`,
+      // 【inc-244】平台消息 id(reaction 参照) + 会话类型(private→direct, group/supergroup/channel→group; ack 门控元数据)
+      providerMessageId: String(m.message_id),
+      conversationType: m.chat.type === 'private' ? 'direct' : 'group',
       // 【inc-231】provider 原生时间: Telegram Message.date(Unix 秒); 非法 → undefined, 路由收口盖印到达时刻
       receivedAt: normalizeProviderTimestamp(m.date),
     }

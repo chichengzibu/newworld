@@ -28,12 +28,12 @@ let forcedPayload: unknown = null
 let forcedStatus = 200
 let offsetPath = ''
 
-const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; chatId?: number; date?: number } = {}) => ({
+const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; chatId?: number; date?: number; type?: string } = {}) => ({
   update_id: updateId,
   message: {
     message_id: 1000 + updateId,
     from: { id: 555, is_bot: opts.isBot ?? false, first_name: 'Ada' },
-    chat: { id: opts.chatId ?? -100123, type: 'private' },
+    chat: { id: opts.chatId ?? -100123, type: opts.type ?? 'private' },
     text,
     date: opts.date,
   },
@@ -101,6 +101,37 @@ describe('PL-1: getUpdates → ChannelMessage 映射', () => {
       text: '你好，帮我查一下日程',
       subject: 'tg-1010',
     })
+  })
+
+  it('【inc-244】message_id → providerMessageId; private → conversationType direct(ack 门控元数据)', async () => {
+    updates = [makeUpdate(21, 'ack 反应接线')]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({
+      onMessage: (m) => { received.push(m) },
+      offsetPath,
+      pollTimeoutSec: 0,
+      skipDeleteWebhook: true,
+    })
+    const handled = await poller.pollOnce()
+    expect(handled).toBe(1)
+    expect(received[0].providerMessageId).toBe('1021') // String(message_id), message_id = 1000 + update_id
+    expect(received[0].conversationType).toBe('direct') // chat.type = private
+  })
+
+  it('【inc-244】supergroup → conversationType group(群会话如实标注, 不猜)', async () => {
+    updates = [makeUpdate(22, '群里的消息', { type: 'supergroup', chatId: -100999 })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({
+      onMessage: (m) => { received.push(m) },
+      offsetPath,
+      pollTimeoutSec: 0,
+      skipDeleteWebhook: true,
+    })
+    const handled = await poller.pollOnce()
+    expect(handled).toBe(1)
+    expect(received[0].providerMessageId).toBe('1022')
+    expect(received[0].conversationType).toBe('group') // chat.type = supergroup
+    expect(received[0].to).toBe('-100999')
   })
 
   it('message.date → receivedAt 毫秒(provider 原生时间, Unix 秒 ×1000)', async () => {

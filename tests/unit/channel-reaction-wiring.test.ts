@@ -1,0 +1,222 @@
+/**
+ * inc-244: ack 反应接驳测试 —— Telegram/Discord 原生 reaction 原语 + InboundBridge ack 生命周期集成。
+ *
+ * 锁住红线:
+ *  ① Telegram reaction add → setMessageReaction(chat_id + message_id + reaction:[{type:emoji, emoji}]);
+ *    remove → reaction: [](Telegram 无逐 emoji 移除原语, 空列表整体清除 —— 语义差异如实声明);
+ *  ② Discord add → PUT /channels/{ch}/messages/{msg}/reactions/{emoji}/@me; remove → DELETE(Bot 鉴权);
+ *  ③ 未配置 / 平台拒绝 → 如实抛错(调用方句柄失败纪律, 不静默不谎称);
+ *  ④ InboundBridge: 直聊消息带平台消息 id → 生成前加反应, 回复路径结束后移除;
+ *    群消息 / 无平台消息 id → 不 ack(v1 scope=direct, 保守如实);
+ *    ack 附加失败非致命(回复路径照常)。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+vi.mock('electron-log', () => ({
+  default: {
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    debug: () => {},
+    transports: { file: { resolvePathFn: () => {}, maxSize: 0, format: '' }, console: { level: 'info' } },
+  },
+}))
+
+import { TelegramChannel } from '../../electron/channel/TelegramChannel'
+import { DiscordChannel } from '../../electron/channel/DiscordChannel'
+import { IMConfigStore } from '../../electron/channel/IMConfigStore'
+import { ChannelRouter } from '../../electron/channel/ChannelRouter'
+import { InboundBridge } from '../../electron/channel/InboundBridge'
+import type { InboundEvent } from '../../electron/channel/InboundBridge'
+import { EventBus } from '../../electron/runtime/bridge/EventBus'
+import { IMMessageStore } from '../../electron/channel/IMMessageStore'
+import type { Channel, ChannelHealth } from '../../electron/contracts/types'
+import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
+
+let mockFetch: any
+
+function resetSingletons(): void {
+  ;(IMConfigStore as unknown as { instance: unknown }).instance = null
+  ;(ChannelRouter as unknown as { instance: unknown }).instance = null
+  InboundBridge.reset()
+  EventBus.getInstance().clear()
+  IMMessageStore.getInstance().clear()
+}
+
+beforeEach(() => {
+  resetSingletons()
+  mockFetch = vi.fn()
+  vi.stubGlobal('fetch', mockFetch)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+function mockOkJson(payload: unknown): void {
+  mockFetch.mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => payload,
+    text: async () => JSON.stringify(payload),
+  })
+}
+
+function meta(id: string, kind: ChannelKind): Omit<ChannelMetadata, 'createdAt'> {
+  return { id, kind, displayName: id, enabled: true, priority: 1, configRef: id }
+}
+
+function inboundEvent(overrides: Partial<InboundEvent> = {}): InboundEvent {
+  return {
+    channelId: 'im-telegram',
+    channelKind: 'im-telegram',
+    message: { to: 'chat-777', from: 'user-555', text: '帮我总结一下' },
+    allowed: true,
+    sanitized: true,
+    cleanContent: '帮我总结一下',
+    ...overrides,
+  }
+}
+
+describe('inc-244: TelegramChannel.reaction 原生原语', () => {
+  it('add → setMessageReaction(chat_id + message_id + reaction 列表)', async () => {
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, botToken: '123:abc' })
+    mockOkJson({ ok: true, result: true })
+    const ch = new TelegramChannel('im-telegram')
+    await ch.reaction('add', { chatRef: 'chat-777', messageRef: 'msg-42', emoji: '👀' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toContain('/setMessageReaction')
+    expect(String(call[0])).toContain('/bot123:abc/')
+    expect(JSON.parse(String(call[1].body))).toEqual({
+      chat_id: 'chat-777',
+      message_id: 'msg-42',
+      reaction: [{ type: 'emoji', emoji: '👀' }],
+    })
+  })
+
+  it('remove → reaction: [](Telegram 无逐 emoji 移除原语, 空列表整体清除)', async () => {
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, botToken: '123:abc' })
+    mockOkJson({ ok: true, result: true })
+    const ch = new TelegramChannel('im-telegram')
+    await ch.reaction('remove', { chatRef: 'chat-777', messageRef: 'msg-42', emoji: '👀' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toContain('/setMessageReaction')
+    expect(JSON.parse(String(call[1].body)).reaction).toEqual([])
+  })
+
+  it('未配置 → 如实抛错, 不发请求(调用方句柄失败纪律)', async () => {
+    IMConfigStore.getInstance().set('im-telegram', { enabled: false, botToken: '' })
+    const ch = new TelegramChannel('im-telegram')
+    await expect(ch.reaction('add', { chatRef: 'chat-777', messageRef: 'msg-42', emoji: '👀' })).rejects.toThrow()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('envelope ok:false → 抛错(HTTP 200 但 API 拒绝不谎称成功)', async () => {
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, botToken: '123:abc' })
+    mockOkJson({ ok: false, error_code: 400, description: 'Bad Request: reaction unavailable' })
+    const ch = new TelegramChannel('im-telegram')
+    await expect(ch.reaction('add', { chatRef: 'chat-777', messageRef: 'msg-42', emoji: '👀' })).rejects.toThrow('reaction unavailable')
+  })
+})
+
+describe('inc-244: DiscordChannel.reaction 原生原语', () => {
+  it('add → PUT /channels/{ch}/messages/{msg}/reactions/{emoji}/@me(Bot 鉴权)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    const ch = new DiscordChannel('im-discord')
+    await ch.reaction('add', { chatRef: 'ch-42', messageRef: 'msg-7', emoji: '👀' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://discord.com/api/v10/channels/ch-42/messages/msg-7/reactions/%F0%9F%91%80/@me')
+    expect(call[1].method).toBe('PUT')
+    expect((call[1].headers as Record<string, string>).Authorization).toBe('Bot tok-1')
+  })
+
+  it('remove → DELETE 同一 URL(移除自己的 emoji 反应)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    const ch = new DiscordChannel('im-discord')
+    await ch.reaction('remove', { chatRef: 'ch-42', messageRef: 'msg-7', emoji: '👀' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://discord.com/api/v10/channels/ch-42/messages/msg-7/reactions/%F0%9F%91%80/@me')
+    expect(call[1].method).toBe('DELETE')
+  })
+
+  it('HTTP 非 2xx → 抛错; 未配置 → 抛错', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => 'Forbidden' })
+    const ch = new DiscordChannel('im-discord')
+    await expect(ch.reaction('add', { chatRef: 'ch-42', messageRef: 'msg-7', emoji: '👀' })).rejects.toThrow('HTTP 403')
+    IMConfigStore.getInstance().set('im-discord', { enabled: false, botToken: '' })
+    await expect(ch.reaction('add', { chatRef: 'ch-42', messageRef: 'msg-7', emoji: '👀' })).rejects.toThrow()
+  })
+})
+
+describe('inc-244: InboundBridge ack 反应生命周期集成', () => {
+  function stubWithReaction(id: string, reactionImpl: () => Promise<void>) {
+    const events: string[] = []
+    const sendSpy = vi.fn(async () => { events.push('send') })
+    const ch: Channel = {
+      id,
+      send: sendSpy,
+      reaction: async (action, ref) => {
+        events.push('reaction-' + action + ':' + ref.chatRef + ':' + ref.messageRef)
+        await reactionImpl()
+      },
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async (): Promise<ChannelHealth> => ({ healthy: true }),
+    }
+    return { ch, sendSpy, events }
+  }
+
+  it('直聊消息带平台消息 id → 生成前加反应, 回复路径结束后移除', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    const generator = vi.fn(async () => { stub.events.push('generate'); return '回复内容' })
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '帮我总结一下', providerMessageId: '1001', conversationType: 'direct' } }))
+    expect(stub.events[0]).toBe('reaction-add:chat-777:1001') // ack 反应在回合开始 eager 发出
+    expect(stub.events.indexOf('generate')).toBeGreaterThan(0) // 先于生成
+    await new Promise((r) => setTimeout(r, 0)) // remove 是回复路径后的 fire-and-forget 微任务链
+    expect(stub.events.indexOf('reaction-remove:chat-777:1001')).toBeGreaterThan(stub.events.indexOf('send'))
+    expect(stub.sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('群消息 → 不 ack(v1 scope=direct, group-mentions 需 mention 检测证据, 留 backlog)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => '回复内容' })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '群消息', providerMessageId: '1002', conversationType: 'group' } }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stub.events).toEqual(['send'])
+    expect(stub.sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('缺少平台消息 id → 不 ack(无物可加, 如实不猜)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => '回复内容' })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '无消息 id', conversationType: 'direct' } }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stub.events).toEqual(['send'])
+  })
+
+  it('ack 附加失败 → 非致命, 回复照常发出(且不尝试移除)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => { throw new Error('platform down') })
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    const generator = vi.fn(async () => '回复内容')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '帮我总结一下', providerMessageId: '1001', conversationType: 'direct' } }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(generator).toHaveBeenCalledOnce()
+    expect(stub.sendSpy).toHaveBeenCalledOnce() // ack 失败不影响回复路径
+    expect(stub.events).toEqual(['reaction-add:chat-777:1001', 'send']) // 附加未成功 → 不尝试移除
+  })
+})

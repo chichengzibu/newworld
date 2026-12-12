@@ -141,6 +141,38 @@ describe('② Discord Gateway 入站', () => {
     await r.stop()
   })
 
+  it('【inc-244】MESSAGE_CREATE guild_id 有无 → conversationType group/direct + providerMessageId', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    const { DiscordGatewayReceiver } = await import('../../electron/channel/DiscordGatewayReceiver')
+    const got: any[] = []
+    const r = new DiscordGatewayReceiver({
+      botToken: 't', onMessage: (m) => got.push(m), gatewayUrl: 'wss://fake',
+    })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ op: 10, d: { heartbeat_interval: 41250 } })
+    await vi.waitFor(() => {
+      expect(ws.sentJson().some((p) => p?.op === 2)).toBe(true)
+    }, { timeout: 3000 })
+    ws.push({ op: 0, s: 1, t: 'READY', d: { session_id: 's', user: { id: 'bot-1' } } })
+    // ① 服务器 guild 消息: guild_id 存在 → group
+    ws.push({
+      op: 0, s: 2, t: 'MESSAGE_CREATE',
+      d: { id: '9001', guild_id: '777', channel_id: 'c1', content: '群消息', author: { id: 'u1', bot: false } },
+    })
+    // ② 私聊 DM: 无 guild_id → direct
+    ws.push({
+      op: 0, s: 3, t: 'MESSAGE_CREATE',
+      d: { id: '9002', channel_id: 'c2', content: '私聊消息', author: { id: 'u2', bot: false } },
+    })
+    await vi.waitFor(() => expect(got.length).toBe(2), { timeout: 3000 })
+    expect(got[0].providerMessageId).toBe('9001')
+    expect(got[0].conversationType).toBe('group')
+    expect(got[1].providerMessageId).toBe('9002')
+    expect(got[1].conversationType).toBe('direct')
+    await r.stop()
+  })
   it('过滤 bot 自己发的消息（防自问自答）', async () => {
     ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
     const { DiscordGatewayReceiver } = await import('../../electron/channel/DiscordGatewayReceiver')

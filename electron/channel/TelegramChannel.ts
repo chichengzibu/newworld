@@ -26,6 +26,7 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelReactionRef,
 } from '../contracts/types'
 
 export const TELEGRAM_DEFAULT_API_BASE = 'https://api.telegram.org'
@@ -175,6 +176,20 @@ export class TelegramChannel implements Channel {
     const { apiBase, botToken } = this.requireConfig()
     await callTelegramApi(apiBase, botToken, 'sendChatAction', {
       body: { chat_id: ref, action: 'typing' },
+    })
+  }
+  /**
+   * 消息反应(inc-244): setMessageReaction —— 跨实现取证(openclaw reactMessageTelegram, send-actions.ts 实取)。
+   * add → reaction: [{type:emoji, emoji}]; remove → reaction: [] —— Telegram 无逐 emoji 移除原语,
+   * 空列表整体清除(语义差异如实声明)。未配置抛错(调用方句柄失败纪律如实)。
+   */
+  async reaction(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void> {
+    const { apiBase, botToken } = this.requireConfig()
+    const reaction = action === 'add' && ref.emoji.trim()
+      ? [{ type: 'emoji', emoji: ref.emoji.trim() }]
+      : []
+    await callTelegramApi(apiBase, botToken, 'setMessageReaction', {
+      body: { chat_id: ref.chatRef, message_id: ref.messageRef, reaction },
     })
   }
   onMessage(handler: MessageHandler): Disposable {
