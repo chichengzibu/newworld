@@ -36,6 +36,7 @@ import { LogManager } from '../core/LogManager'
 import { readVersionedJson, writeVersionedJson, isPlainRecord } from '../core/persistedJson'
 import { getHost } from '../platform/runtime'
 import type { SendFailureRecord } from './ChannelSendGuard'
+import { isDeliveryCertainty } from './DeliveryCertainty'
 
 /** 台账文件 schema 版本(readVersionedJson/writeVersionedJson 口径) */
 export const SEND_FAILURE_LEDGER_SCHEMA_VERSION = 1
@@ -94,6 +95,7 @@ function coerceLedgerRecord(raw: unknown): SendFailureRecord | undefined {
       ? raw.cooldownRemainingMs
       : 0,
     attempts,
+    ...(isDeliveryCertainty(raw.certainty) ? { certainty: raw.certainty } : {}),
     ...(payload ? { payload } : {}),
   }
 }
@@ -154,6 +156,7 @@ export class SendFailureLedgerStore {
           rejectedByCooldown: r.rejectedByCooldown,
           cooldownRemainingMs: r.cooldownRemainingMs,
           attempts: r.attempts,
+          ...(r.certainty ? { certainty: r.certainty } : {}),
           ...(r.payload
             ? { payload: { to: r.payload.to, ...(r.payload.from !== undefined ? { from: r.payload.from } : {}), text: r.payload.text } }
             : {}),

@@ -1017,6 +1017,8 @@ export interface NWElectronAPI {
       rejectedByCooldown: boolean
       cooldownRemainingMs: number
       attempts: number
+      /** inc-241: 投递确定性(传输层判定; 旧版快照记录可缺位) */
+      certainty?: 'definitely-not-delivered' | 'possibly-delivered' | 'unknown'
       payload?: { to: string; from?: string; text: string }
     }>>>
     /** inc-239: 死信重投 —— 按原目标原文本重发一次 */

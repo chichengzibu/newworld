@@ -58,6 +58,13 @@ export class DingTalkChannel implements Channel {
       const errText = await res.text()
       throw new Error(`DingTalkChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
     }
+    // inc-241: 钉钉业务错误同为 HTTP 200 + errcode≠0(oapi 语义) —— 此前只查 res.ok,
+    // 提交失败被静默当成功; 现在进失败路径。诚实注记: asyncsend_v2 的 errcode 0 仅代表
+    // 异步任务受理, 实际投递结果需 getsendresult 回查(官方页不可达, 回查面留 backlog)。
+    const data = (await res.json()) as { errcode?: number; errmsg?: string }
+    if (typeof data.errcode === 'number' && data.errcode !== 0) {
+      throw new Error(`DingTalkChannel: errcode ${data.errcode} ${data.errmsg ?? ''}`.trim())
+    }
     void this.bus.publish(
       'im:channel:send:ok',
       { channelId: this.id, msgTo: msg.to },
@@ -99,13 +106,15 @@ export class DingTalkChannel implements Channel {
 
   private async getAccessToken(): Promise<string | null> {
     const config = this.configStore.get('im-dingtalk')
-    if (!config?.appId || !config?.appSecret) return null
     if (this.accessToken && this.accessTokenExpiresAt > Date.now() + 60_000) {
       return this.accessToken
     }
     // IM 真连通:UI 表单保存的是 appKey(钉钉术语)，老配置用 appId —— 双向兼容
-    const appKey = config.appKey ?? config.appId ?? ''
-    const appSecret = config.appSecret ?? config.corpSecret ?? ''
+    // inc-241: 守卫此前只认 appId —— UI 实存字段是 appKey(见 ImManagement 钉钉表单),
+    // 只存 appKey 的配置 token 获取恒失败; 改为先算兼容字段再守卫(守卫意图是凭证齐备, 非字段名限定)
+    const appKey = config?.appKey ?? config?.appId ?? ''
+    const appSecret = config?.appSecret ?? config?.corpSecret ?? ''
+    if (!appKey || !appSecret) return null
     const url = `https://oapi.dingtalk.com/gettoken?appkey=${encodeURIComponent(appKey)}&appsecret=${encodeURIComponent(appSecret)}`
     const res = await fetch(url, { method: 'GET' })
     if (!res.ok) return null

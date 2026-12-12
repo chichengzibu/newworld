@@ -45,6 +45,7 @@ import type { UserProfileStats } from '../hermes/UserProfile'
 import type { SkillAcceptance } from '../learning/AcceptanceLog'
 import type { SkillProposal } from '../learning/SelfLearner'
 import type { RouteRule, ChannelKind } from '../channel/ChannelTypes'
+import type { DeliveryCertainty } from '../channel/DeliveryCertainty'
 import type { CrashReportData } from '../insight/CrashReport'
 import type { GatewayStatus } from '../openclaw/OpenClawGateway'
 import type { OpenClawAuditLogEntry } from '../types/openclaw'
@@ -1775,6 +1776,8 @@ export type SendFailureRecordView = {
   rejectedByCooldown: boolean
   cooldownRemainingMs: number
   attempts: number
+  /** inc-241: 投递确定性(传输层判定; 旧版快照记录可缺位) */
+  certainty?: DeliveryCertainty
   payload?: { to: string; from?: string; text: string }
 }
 

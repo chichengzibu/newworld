@@ -66,6 +66,13 @@ export class WechatWorkChannel implements Channel {
         const errText = await res.text()
         throw new Error(`WechatWorkChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
       }
+      // inc-241: 企微业务错误返回 HTTP 200 + errcode≠0(官方 API 语义) —— 此前只查 res.ok,
+      // 业务失败(如频率超限/token 失效)被静默当成功发送; 现在进失败路径(冷却/台账/确定性可见)。
+      // 响应体非合法 JSON 时 json() 抛出同样进失败路径 —— 无法确认的投递不得谎称成功。
+      const data = (await res.json()) as { errcode?: number; errmsg?: string }
+      if (typeof data.errcode === 'number' && data.errcode !== 0) {
+        throw new Error(`WechatWorkChannel: errcode ${data.errcode} ${data.errmsg ?? ''}`.trim())
+      }
     })
     void this.bus.publish(
       'im:channel:send:ok',
