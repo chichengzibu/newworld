@@ -23,6 +23,8 @@ import { LogManager } from '../core/LogManager'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { ChannelRouter } from './ChannelRouter'
 import { formatInboundEnvelope } from './InboundEnvelope'
+import { createTypingController } from './TypingIndicator'
+import type { TypingController } from './TypingIndicator'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
 import type { ChannelMessage } from '../contracts/types'
@@ -140,6 +142,24 @@ export class InboundBridge {
       ...(ev.matchedRule ? { matchedRule: ev.matchedRule } : {}),
     }
 
+    // inc-243: typing 指示器生命周期 —— 仅实现了 typing 原语的平台启用(Telegram/Discord 原生,
+    // 其余平台如实不启用); 生命周期失败一律非致命 —— typing 指示器是活性信号, 永不影响回复路径。
+    // typing 发生在入站通道(用户在等待这个会话), 路由改道回复目标也不改变。
+    const channel = this.router.get(ev.channelId)
+    const typingFn = channel?.typing ? channel.typing.bind(channel) : undefined
+    let typing: TypingController | null = null
+    if (typingFn && ev.message.to) {
+      const typingRef = ev.message.to
+      typing = createTypingController({
+        start: () => typingFn('start', typingRef),
+        // inc-243: stop 原语透传 —— 无停止原语的平台(Telegram/Discord)实现为 no-op, 有实现的平台如实被调用
+        stop: () => typingFn('stop', typingRef),
+        onStartError: (err) =>
+          this.log.warn('InboundBridge: typing 指示器启动失败(非致命): ' + (err instanceof Error ? err.message : String(err))),
+      })
+      void typing.onReplyStart()
+    }
+
     let reply: string
     try {
       reply = (await this.replyGenerator(ctx)).trim()
@@ -154,6 +174,8 @@ export class InboundBridge {
       // 诚实回执：把可操作的原因告诉 IM 用户，而不是伪造一个回答
       reply = `[New World] 暂时无法生成回复：${reason}`
     }
+    // inc-243: 回复生成完毕(成功/失败均计) —— 发送最终消息前停 typing 刷新
+    typing?.onCleanup()
     if (!reply) return
 
     const target = this.resolveTarget(ev)

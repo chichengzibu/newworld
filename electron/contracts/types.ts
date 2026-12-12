@@ -91,6 +91,11 @@ export interface Channel {
   send(msg: ChannelMessage): Promise<void>
   onMessage(handler: MessageHandler): Disposable
   healthCheck(): Promise<ChannelHealth>
+  /** 输入状态指示器(inc-243, openclaw typing-lifecycle 等价) —— 可选能力: 无原生原语的平台不实现。
+   *  'start' 触发平台 typing 指示器(Telegram sendChatAction typing / Discord POST /channels/{id}/typing);
+   *  'stop' 在无停止原语的平台为 no-op(指示器自然过期, 只停刷新)。ref = 会话参照(同 msg.to)。
+   *  生命周期纪律(失败跳闸 + TTL + in-flight 门)由 TypingIndicator 统一治理, 失败非致命。 */
+  typing?(action: 'start' | 'stop', ref: string): Promise<void>
 }
 
 /**
