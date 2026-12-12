@@ -178,6 +178,10 @@ export interface ChannelMessage {
   providerMessageId?: string
   /** 会话类型(inc-244; Telegram chat.type private→direct, group/supergroup/channel→group; Discord guild_id 有→group, 无/null→direct) —— ack 反应门控元数据; 出站消息不携带 */
   conversationType?: 'direct' | 'group'
+  /** mention 事实(inc-245; openclaw InboundMentionFacts 等价) —— wasMentioned: 平台证据表明本消息 @ 了本 bot(Discord 含 @everyone, 作者非 bot 由接收端过滤保证); 出站消息不携带 */
+  wasMentioned?: boolean
+  /** canDetectMention(inc-245) —— 平台侧具备 mention 检测所需身份(Telegram getMe / Discord READY botUserId); 缺位则群消息不 ack(保守如实) */
+  canDetectMention?: boolean
   /** 标题/主题 —— 检索时权重更高(命中 +2) */
   subject?: string
   attachments?: unknown[]

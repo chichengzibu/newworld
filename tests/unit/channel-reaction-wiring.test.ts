@@ -186,7 +186,7 @@ describe('inc-244: InboundBridge ack 反应生命周期集成', () => {
     expect(stub.sendSpy).toHaveBeenCalledOnce()
   })
 
-  it('群消息 → 不 ack(v1 scope=direct, group-mentions 需 mention 检测证据, 留 backlog)', async () => {
+  it('群消息无 mention 事实 → 不 ack(group-mentions 需平台 mention 事实)', async () => {
     const router = ChannelRouter.getInstance()
     const stub = stubWithReaction('im-telegram', async () => {})
     router.register(stub.ch, meta('im-telegram', 'im-telegram'))
@@ -195,6 +195,30 @@ describe('inc-244: InboundBridge ack 反应生命周期集成', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(stub.events).toEqual(['send'])
     expect(stub.sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('群消息 + mention 事实 → ack(group-mentions 门通过: 生成前加反应, 回复路径结束后移除)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    const generator = vi.fn(async () => { stub.events.push('generate'); return '回复内容' })
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '@bot 帮我看看', providerMessageId: '1003', conversationType: 'group', wasMentioned: true, canDetectMention: true } }))
+    expect(stub.events[0]).toBe('reaction-add:chat-777:1003') // 生成前 eager 附加
+    expect(stub.events.indexOf('generate')).toBeGreaterThan(0)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stub.events.indexOf('reaction-remove:chat-777:1003')).toBeGreaterThan(stub.events.indexOf('send'))
+    expect(stub.sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('群消息有身份但无提及 → 不 ack(canDetectMention true 而 wasMentioned false)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => '回复内容' })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '群里随便聊聊', providerMessageId: '1004', conversationType: 'group', canDetectMention: true } }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stub.events).toEqual(['send'])
   })
 
   it('缺少平台消息 id → 不 ack(无物可加, 如实不猜)', async () => {

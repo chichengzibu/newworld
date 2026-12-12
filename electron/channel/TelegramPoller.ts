@@ -30,6 +30,7 @@ import {
 } from './TelegramChannel'
 import type { ChannelMessage } from '../contracts/types'
 import { normalizeProviderTimestamp } from './InboundEnvelope'
+import { hasTelegramBotMention } from './MentionDetection'
 
 export interface TelegramUpdate {
   update_id: number
@@ -40,6 +41,8 @@ export interface TelegramUpdate {
     date?: number
     text?: string
     caption?: string
+    /** inc-245: Telegram MessageEntity —— 平台原生 mention 检测输入(hasBotMention entity 路径) */
+    entities?: Array<{ type: string; offset: number; length: number; user?: { id?: number } }>
   }
 }
 
@@ -84,6 +87,11 @@ export class TelegramPoller {
   /** 【v4.13】累计成功分发的消息数 —— 供入站状态面板展示「真收到几条」 */
   private messageCount = 0
 
+  /** 【inc-245】bot 身份(getMe 惰性获取) —— mention 检测需要 botUsername/botId; null = 未获取或失败 */
+  private botIdentity: { botId?: number; botUsername?: string } | null = null
+  /** 【inc-245】getMe 尝试过(含失败) —— 每生命周期一次, 不重复敲 API */
+  private botIdentityAttempted = false
+
   constructor(opts: TelegramPollerOptions) {
     this.opts = opts
     this.offsetPath =
@@ -103,6 +111,34 @@ export class TelegramPoller {
     if (!botToken) return null
     const apiBase = this.opts.apiBaseUrl ?? resolveTelegramApiBase(cfg)
     return { apiBase, botToken }
+  }
+
+  /**
+   * 【inc-245】bot 身份惰性获取(getMe) —— mention 检测需要 botUsername/botId。
+   * 每生命周期尝试一次(含失败: 告警一次, mention 检测关闭; 失败重试策略留 backlog);
+   * 失败非致命 —— 只影响群消息 ack 门控的 mention 事实, 其余路径不受影响。
+   */
+  private async ensureBotIdentity(): Promise<void> {
+    if (this.botIdentityAttempted) return
+    this.botIdentityAttempted = true
+    const creds = this.creds()
+    if (!creds) return
+    try {
+      const me = await callTelegramApi<Record<string, unknown>>(creds.apiBase, creds.botToken, 'getMe', {
+        timeoutMs: 10_000,
+        fetchImpl: this.opts.fetchImpl,
+        signal: this.abort.signal,
+      })
+      const id = me && typeof me === 'object' ? me.id : undefined
+      const username = me && typeof me === 'object' ? me.username : undefined
+      this.botIdentity = {
+        botId: typeof id === 'number' ? id : undefined,
+        botUsername: typeof username === 'string' && username.trim() ? username.trim() : undefined,
+      }
+      this.log.info('TelegramPoller: getMe 身份已获取(mention 检测启用)')
+    } catch (e) {
+      this.log.warn('TelegramPoller: getMe 失败(非致命, mention 检测关闭)', e)
+    }
   }
 
   private loadOffset(): void {
@@ -153,6 +189,16 @@ export class TelegramPoller {
       },
     )
 
+    // 【inc-245】bot 身份惰性获取 —— 本批存在可映射群消息时才发 getMe(mention 检测需要身份);
+    // 纯私聊 bot 永不发此请求; 失败非致命(mention 检测关闭, 群消息不 ack, 私聊 ack/typing/回复均不受影响)。
+    const hasGroupCandidate = (Array.isArray(updates) ? updates : []).some((u) => {
+      const m = u?.message
+      return Boolean(
+        m && !m.from?.is_bot && !!(m.text ?? m.caption ?? '').trim() && m.chat && m.chat.type !== 'private',
+      )
+    })
+    if (hasGroupCandidate) await this.ensureBotIdentity()
+
     let handled = 0
     for (const update of Array.isArray(updates) ? updates : []) {
       // nextOffset 按「最后处理 update_id + 1」推进，即使该 update 被过滤也不回退
@@ -194,6 +240,14 @@ export class TelegramPoller {
       // 【inc-244】平台消息 id(reaction 参照) + 会话类型(private→direct, group/supergroup/channel→group; ack 门控元数据)
       providerMessageId: String(m.message_id),
       conversationType: m.chat.type === 'private' ? 'direct' : 'group',
+      // 【inc-245】mention 检测事实(openclaw hasBotMention 等价; 身份来自惰性 getMe —— 缺位/失败 → canDetectMention false, 诚实不猜)
+      wasMentioned: hasTelegramBotMention({
+        text,
+        entities: m.entities,
+        botUsername: this.botIdentity?.botUsername,
+        botId: this.botIdentity?.botId,
+      }),
+      canDetectMention: Boolean(this.botIdentity && (this.botIdentity.botUsername || this.botIdentity.botId !== undefined)),
       // 【inc-231】provider 原生时间: Telegram Message.date(Unix 秒); 非法 → undefined, 路由收口盖印到达时刻
       receivedAt: normalizeProviderTimestamp(m.date),
     }

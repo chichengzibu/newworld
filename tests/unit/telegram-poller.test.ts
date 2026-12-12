@@ -26,9 +26,10 @@ let seen: Seen[] = []
 let updates: unknown[] = []
 let forcedPayload: unknown = null
 let forcedStatus = 200
+let forcedMe: unknown = null
 let offsetPath = ''
 
-const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; chatId?: number; date?: number; type?: string } = {}) => ({
+const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; chatId?: number; date?: number; type?: string; entities?: unknown[] } = {}) => ({
   update_id: updateId,
   message: {
     message_id: 1000 + updateId,
@@ -36,6 +37,7 @@ const makeUpdate = (updateId: number, text: string, opts: { isBot?: boolean; cha
     chat: { id: opts.chatId ?? -100123, type: opts.type ?? 'private' },
     text,
     date: opts.date,
+    entities: opts.entities,
   },
 })
 
@@ -50,6 +52,8 @@ beforeAll(async () => {
       let out: { status: number; payload: unknown }
       if ((req.url || '').includes('/deleteWebhook')) {
         out = { status: 200, payload: { ok: true, result: true } }
+      } else if ((req.url || '').includes('/getMe')) {
+        out = { status: 200, payload: forcedMe !== null ? forcedMe : { ok: true, result: { id: 555001, username: 'nw_test_bot', first_name: 'NW Test' } } }
       } else if (forcedPayload !== null) {
         out = { status: forcedStatus, payload: forcedPayload }
       } else {
@@ -72,6 +76,7 @@ beforeEach(() => {
   updates = []
   forcedPayload = null
   forcedStatus = 200
+  forcedMe = null
   offsetPath = path.join(os.tmpdir(), `nw-tg-offset-${process.pid}-${Math.random().toString(36).slice(2)}.json`)
   try { fs.unlinkSync(offsetPath) } catch { /* noop */ }
   IMConfigStore.getInstance().set('im-telegram', {
@@ -132,6 +137,46 @@ describe('PL-1: getUpdates → ChannelMessage 映射', () => {
     expect(received[0].providerMessageId).toBe('1022')
     expect(received[0].conversationType).toBe('group') // chat.type = supergroup
     expect(received[0].to).toBe('-100999')
+  })
+
+  it('【inc-245】群消息 + getMe 身份 + mention entity → wasMentioned/canDetectMention true', async () => {
+    updates = [makeUpdate(31, 'hey @nw_test_bot help', { type: 'supergroup', entities: [{ type: 'mention', offset: 4, length: 12 }] })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    const handled = await poller.pollOnce()
+    expect(handled).toBe(1)
+    expect(received[0].conversationType).toBe('group')
+    expect(received[0].canDetectMention).toBe(true) // getMe 返回 nw_test_bot 身份
+    expect(received[0].wasMentioned).toBe(true) // mention entity 切片 @nw_test_bot 与身份匹配
+  })
+
+  it('【inc-245】群消息无提及 → wasMentioned false(canDetectMention 仍 true, 身份已具备)', async () => {
+    updates = [makeUpdate(32, '群聊没提机器人', { type: 'supergroup' })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    expect(await poller.pollOnce()).toBe(1)
+    expect(received[0].wasMentioned).toBe(false)
+    expect(received[0].canDetectMention).toBe(true)
+  })
+
+  it('【inc-245】getMe 失败 → 非致命: canDetectMention false, 消息照常派发', async () => {
+    forcedMe = { ok: false, error_code: 400, description: 'Bad Request: getMe failed' }
+    updates = [makeUpdate(33, '群消息', { type: 'supergroup' })]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    expect(await poller.pollOnce()).toBe(1)
+    expect(received[0].text).toBe('群消息')
+    expect(received[0].canDetectMention).toBe(false)
+    expect(received[0].wasMentioned).toBe(false)
+  })
+
+  it('【inc-245】纯私聊批次 → 不发 getMe(身份惰性, 纯私聊 bot 零额外请求)', async () => {
+    updates = [makeUpdate(34, '私聊消息')]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({ onMessage: (m) => { received.push(m) }, offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true })
+    expect(await poller.pollOnce()).toBe(1)
+    expect(received[0].canDetectMention).toBe(false) // 身份未取(无需取)
+    expect(seen.some((s) => s.url.includes('/getMe'))).toBe(false)
   })
 
   it('message.date → receivedAt 毫秒(provider 原生时间, Unix 秒 ×1000)', async () => {
