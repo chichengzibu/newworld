@@ -113,6 +113,57 @@
           </p>
         </div>
 
+        <!-- 【inc-239】发送失败台账（dead letter）—— openclaw 死信可见性纪律等价：
+             跨重启可见、部分投递块数可查、有载荷可重投；保留 24 小时自动裁剪。 -->
+        <div class="deadletter-panel">
+          <div class="inbound-head">
+            <div>
+              <h3>发送失败台账</h3>
+              <p class="inbound-hint">
+                最终发送失败与冷却拒绝的记录，保留 24 小时（openclaw 死信保留纪律等价）。
+                带载荷的条目可按原目标原文本重投；无载荷（如冷却拒绝）不可重投。
+              </p>
+            </div>
+            <el-button size="small" :loading="deadletterLoading" @click="refreshDeadLetters">
+              刷新台账
+            </el-button>
+          </div>
+          <el-table
+            :data="deadLetters"
+            stripe
+            size="small"
+            empty-text="暂无失败记录 —— 出站链路健康"
+          >
+            <el-table-column label="时间" width="170">
+              <template #default="{ row }">{{ formatLedgerTs(row.ts) }}</template>
+            </el-table-column>
+            <el-table-column label="通道" prop="channelId" width="130" />
+            <el-table-column label="错误" prop="error" min-width="220" show-overflow-tooltip />
+            <el-table-column label="部分投递" width="90">
+              <template #default="{ row }">
+                <span v-if="row.partial">{{ row.sentChunks }}/{{ row.totalChunks }} 块</span>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="尝试" prop="attempts" width="60" />
+            <el-table-column label="操作" width="90">
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.payload"
+                  size="small"
+                  type="warning"
+                  plain
+                  :loading="resendingId === row.id"
+                  @click="handleResend(row.id)"
+                >
+                  重投
+                </el-button>
+                <span v-else class="deadletter-no-payload">无载荷</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
         <div class="status-summary">
           <el-statistic title="在线" :value="statusSummary.online" />
           <el-statistic title="离线" :value="statusSummary.offline" />
@@ -845,6 +896,56 @@ async function refreshInbound(): Promise<void> {
   }
 }
 
+// ---------- 【inc-239】发送失败台账（dead letter）----------
+const deadLetters = ref<any[]>([])
+const deadletterLoading = ref(false)
+const resendingId = ref('')
+
+function formatLedgerTs(ts: number): string {
+  try {
+    const d = new Date(ts)
+    const p = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  } catch {
+    return String(ts)
+  }
+}
+
+async function refreshDeadLetters(): Promise<void> {
+  deadletterLoading.value = true
+  try {
+    const res = await window.electronAPI.channel.sendFailureLedger()
+    deadLetters.value = res?.success && res.data ? res.data : []
+  } catch (e) {
+    ElMessage.error('读取发送失败台账失败：' + String(e))
+    deadLetters.value = []
+  } finally {
+    deadletterLoading.value = false
+  }
+}
+
+async function handleResend(id: string): Promise<void> {
+  resendingId.value = id
+  try {
+    const res = await window.electronAPI.channel.sendFailureResend(id)
+    const data = res?.data as { kind?: string } | undefined
+    if (res?.success) {
+      ElMessage.success('已按原目标原文本重投')
+    } else if (data?.kind === 'not-found') {
+      ElMessage.warning('条目已不存在（可能已被保留龄裁剪），已刷新台账')
+    } else if (data?.kind === 'unrecoverable') {
+      ElMessage.warning('该条目无保留载荷，无法重投')
+    } else {
+      ElMessage.error('重投失败：' + (res?.error ?? '未知错误'))
+    }
+    await refreshDeadLetters()
+  } catch (e) {
+    ElMessage.error('重投失败：' + String(e))
+  } finally {
+    resendingId.value = ''
+  }
+}
+
 async function refreshHealth(): Promise<void> {
   healthLoading.value = true
   try {
@@ -1247,6 +1348,7 @@ onMounted(async () => {
   ])
   // 入站状态依赖 channels（要先知道哪些通道被启用），所以放在其后
   await refreshInbound()
+  await refreshDeadLetters()
   initialLoading.value = false
 })
 </script>
@@ -1384,6 +1486,18 @@ onMounted(async () => {
   border-radius: 10px;
   background: var(--card-bg, #fff);
   border: 1px solid var(--border-color, #e4e7ed);
+}
+/* inc-239: 发送失败台账面板 —— 与入站连通性同族形态(监控/健康面) */
+.deadletter-panel {
+  margin-bottom: 20px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e4e7ed);
+}
+.deadletter-no-payload {
+  font-size: 12px;
+  color: var(--text-secondary, #999);
 }
 .inbound-head {
   display: flex;

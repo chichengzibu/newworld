@@ -143,7 +143,8 @@ export class ChannelRouter {
       return { ok: true }
     } catch (e) {
       // inc-236: 失败计数 + 台账入记; ChunkSendError 携带分块部分失败信息(已投递至第 N 块)
-      const fail = this.sendGuard.recordFailure(channelId, e)
+      // inc-239: 失败记录携带待重投载荷(openclaw 死信保留载荷等价 —— 无载荷不可重投)
+      const fail = this.sendGuard.recordFailure(channelId, e, { to: message.to, ...(message.from ? { from: message.from } : {}), text: message.text ?? '' })
       const partial = isChunkSendError(e)
         ? { sentChunks: e.sentChunks, totalChunks: e.totalChunks }
         : undefined
@@ -156,6 +157,29 @@ export class ChannelRouter {
       })
       return { ok: false, error: String(e) }
     }
+  }
+
+  /**
+   * 死信重投(inc-239, openclaw dead-letters resubmit 等价): 按台账条目的原目标原文本重发一次。
+   * 成功 → 移出台账(已投递不再是死信); 失败 → 原条目尝试计数 +1(常规失败路径同时入记一条带载荷的新条目, 每次尝试留痕)。
+   * kind: resubmitted(已按载荷尝试发送) / failed(尝试后发送失败) / not-found(条目不存在) / unrecoverable(无保留载荷不可重投)。
+   */
+  async resendFailed(id: string): Promise<{ ok: boolean; kind: 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string }> {
+    const entry = this.sendGuard.ledger().find((r) => r.id === id)
+    if (!entry) return { ok: false, kind: 'not-found' }
+    if (!entry.payload) return { ok: false, kind: 'unrecoverable' }
+    const payload = entry.payload
+    const result = await this.send(entry.channelId, {
+      to: payload.to,
+      ...(payload.from !== undefined ? { from: payload.from } : {}),
+      text: payload.text,
+    })
+    if (result.ok) {
+      this.sendGuard.removeLedgerEntry(id)
+      return { ok: true, kind: 'resubmitted' }
+    }
+    this.sendGuard.markResubmitAttempt(id, result.error)
+    return { ok: false, kind: 'failed', error: result.error }
   }
 
   /** 订阅 channel 收到的事件(已通过 IMMessageRouter 处理) */

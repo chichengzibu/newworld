@@ -280,16 +280,17 @@ describe('IpcServer 拆分完整性', () => {
    * 这四个域原来都散落在非相邻位置（insight 2 处、nova 3 处、channel 2 处），
    * 批量搬迁最容易漏。
    */
-  it('第三轮四域 channel 数守恒（sandbox4 / insight14 / nova6 / channel7+5）', () => {
+  it('第三轮四域 channel 数守恒（sandbox4 / insight14 / nova6 / channel9+5）', () => {
     const expectCount: Record<string, number> = {
       // channel.ts 在第七轮把 permission:*（IM 用户授权，5 个）并了进来，
-      // 所以是 7 + 5 = 12。不是回归，是有意的归档。
+      // 所以是 7 + 5 = 12; inc-239 新增死信台账检视/重投 2 通道(channel:send-failure-ledger /
+      // channel:send-failure-resend,有真实渲染端消费者)后是 9 + 5 = 14。不是回归,是有意的归档。
       // insight.ts 在趋势告警追加 alerts:view / alerts:config 后是 8 + 2 = 10，
       // 用户画像 v2 可见性追加 agent-runs:user-profile 后是 10 + 1 = 11，
       // P1-9 多维下钻追加 agent-runs:breakdown 后是 11 + 1 = 12。
       // P1-6 预算预测追加 agent-runs:budget-forecast 后是 12 + 1 = 13。
       // inc-88 路由证据追加 agent-runs:routing-evidence 后是 13 + 1 = 14。
-      'sandbox.ts': 4, 'insight.ts': 14, 'nova.ts': 6, 'channel.ts': 12,
+      'sandbox.ts': 4, 'insight.ts': 14, 'nova.ts': 6, 'channel.ts': 14,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const src = readFileSync(join(ipcDir, file), 'utf8')

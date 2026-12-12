@@ -193,3 +193,85 @@ describe('P2-01: ChannelRouter.send IM 消息快捷回复', () => {
     expect(sendSpy).toHaveBeenCalledTimes(3)
   })
 })
+
+describe('inc-239: ChannelRouter 死信重投 resendFailed', () => {
+  beforeEach(() => {
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  it('重投成功 → kind=resubmitted 且条目移出台账(已投递不再是死信)', async () => {
+    const router = ChannelRouter.getInstance()
+    let fail = true
+    router.register(
+      makeStubChannel('im-feishu', async () => {
+        if (fail) throw new Error('HTTP 401: unauthorized')
+      }),
+      makeMeta('im-feishu', 'im-feishu'),
+    )
+    const first = await router.send('im-feishu', { to: 'u1', text: 'hello' })
+    expect(first.ok).toBe(false)
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.payload).toEqual({ to: 'u1', text: 'hello' })
+    expect(entry?.attempts).toBe(1)
+    fail = false
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(true)
+    expect(res.kind).toBe('resubmitted')
+    expect(router.sendGuard.ledger()).toHaveLength(0)
+  })
+
+  it('重投失败 → kind=failed, 原条目 attempts+1 且错误刷新(轨迹连续, 新失败另入一条带载荷条目)', async () => {
+    const router = ChannelRouter.getInstance()
+    let n = 0
+    router.register(
+      makeStubChannel('im-feishu', async () => {
+        n += 1
+        throw new Error(`HTTP 401: attempt ${n}`)
+      }),
+      makeMeta('im-feishu', 'im-feishu'),
+    )
+    await router.send('im-feishu', { to: 'u1', text: 'hello' })
+    const entry = router.sendGuard.ledger()[0]
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(false)
+    expect(res.kind).toBe('failed')
+    const after = router.sendGuard.ledger()
+    expect(after).toHaveLength(2)
+    const original = after.find((r) => r.id === entry?.id)
+    expect(original?.attempts).toBe(2)
+    expect(original?.error).toContain('attempt 2')
+    expect(original?.payload).toEqual({ to: 'u1', text: 'hello' })
+  })
+
+  it('不存在的 id → kind=not-found', async () => {
+    const router = ChannelRouter.getInstance()
+    const res = await router.resendFailed('ghost-id')
+    expect(res.ok).toBe(false)
+    expect(res.kind).toBe('not-found')
+  })
+
+  it('无保留载荷的条目(冷却拒绝记录) → kind=unrecoverable(openclaw 死信纪律等价)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      makeStubChannel('im-feishu', async () => {
+        throw new Error('HTTP 401: unauthorized')
+      }),
+      makeMeta('im-feishu', 'im-feishu'),
+    )
+    // 3 次失败臂冷却(阈值 3); 第 4 次被冷却门 fail-fast 拒绝 —— 该记录无载荷(未发生真实发送)
+    for (let i = 0; i < 3; i += 1) {
+      const r = await router.send('im-feishu', { to: 'u1', text: `boom ${i}` })
+      expect(r.ok).toBe(false)
+    }
+    expect(router.sendGuard.getCooldownState('im-feishu').inCooldown).toBe(true)
+    const rejected = await router.send('im-feishu', { to: 'u1', text: 'during cooldown' })
+    expect(rejected.ok).toBe(false)
+    const rejection = router.sendGuard.ledger().find((r) => r.rejectedByCooldown)
+    expect(rejection).toBeDefined()
+    expect(rejection?.payload).toBeUndefined()
+    const res = await router.resendFailed(rejection?.id ?? '')
+    expect(res.ok).toBe(false)
+    expect(res.kind).toBe('unrecoverable')
+  })
+})

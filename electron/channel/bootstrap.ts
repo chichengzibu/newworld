@@ -13,6 +13,7 @@
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { ChannelRouter } from './ChannelRouter'
+import { SendFailureLedgerStore } from './SendFailureLedger'
 import { createChannelByKind, ALL_CHANNEL_KINDS } from './factory'
 import { TelegramChannel } from './TelegramChannel'
 import { TelegramPoller } from './TelegramPoller'
@@ -594,7 +595,19 @@ async function stopWhatsAppCallback(): Promise<void> {
   })
 }
 /** 应用启动入口（main.ts 调用） */
+/**
+ * inc-239: 发送失败台账持久化挂接(dead letter 跨重启可见 + 可重投; 存储故障非致命)。
+ */
+function attachSendFailureLedger(): void {
+  try {
+    ChannelRouter.getInstance().sendGuard.attachLedger(new SendFailureLedgerStore(SendFailureLedgerStore.defaultPath()))
+  } catch (e) {
+    LogManager.getInstance().warn('[bootstrap] 发送失败台账挂接失败(非致命)', e)
+  }
+}
+
 export function initChannels(): void {
+  attachSendFailureLedger()
   registerEnabledChannels()
   ensureBridge()
   startPoller()

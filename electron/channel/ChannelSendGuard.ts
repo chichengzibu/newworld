@@ -38,6 +38,19 @@
 import { randomUUID } from 'node:crypto'
 import { isChunkSendError } from './MessageChunker'
 
+/** 死信重投载荷（inc-239）：重投 = 按原目标原文本重发一次 */
+export interface FailedMessagePayload {
+  to: string
+  from?: string
+  text: string
+}
+
+/** 台账持久层挂接点（inc-239，SendFailureLedgerStore 实现；快照整表落盘） */
+export interface LedgerSink {
+  load(now?: number): SendFailureRecord[]
+  save(records: readonly SendFailureRecord[]): void
+}
+
 export interface SendGuardOptions {
   /** 连续多少次用户可见发送失败后开冷却（默认 3；每次发送内部已有 RetryPolicy 3 次尝试） */
   failureThreshold?: number
@@ -64,6 +77,10 @@ export interface SendFailureRecord {
   rejectedByCooldown: boolean
   /** 本次失败后的冷却剩余（ms，0 = 不在冷却） */
   cooldownRemainingMs: number
+  /** 重投尝试计数（inc-239；新记录 1，每次重投失败 +1 —— openclaw dead letter attempts 口径） */
+  attempts: number
+  /** 待重投载荷（inc-239；失败消息的目标与文本 —— openclaw 死信保留载荷等价，无载荷不可重投） */
+  payload?: FailedMessagePayload
 }
 
 export interface SendGateState {
@@ -97,6 +114,8 @@ export class ChannelSendGuard {
   private readonly now: () => number
   private readonly states = new Map<string, ChannelFailureState>()
   private ledgerEntries: SendFailureRecord[] = []
+  /** inc-239: 持久层挂接点（缺位 = 纯内存台账，既有测试口径不变） */
+  private ledgerSink?: LedgerSink
 
   constructor(opts: SendGuardOptions = {}) {
     this.failureThreshold = opts.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD
@@ -124,7 +143,7 @@ export class ChannelSendGuard {
   }
 
   /** 最终发送失败：计数、达阈值臂冷却、入台账；返回是否臂冷却与剩余 ms */
-  recordFailure(channelId: string, error?: unknown): { cooldownArmed: boolean; retryAfterMs: number } {
+  recordFailure(channelId: string, error?: unknown, payload?: FailedMessagePayload): { cooldownArmed: boolean; retryAfterMs: number } {
     const st = this.states.get(channelId) ?? { consecutiveFailures: 0 }
     st.consecutiveFailures += 1
     let armed = false
@@ -142,6 +161,7 @@ export class ChannelSendGuard {
       cooldownArmed: armed,
       rejectedByCooldown: false,
       cooldownRemainingMs: armed ? this.cooldownMs : 0,
+      ...(payload ? { payload } : {}),
     })
     return { cooldownArmed: armed, retryAfterMs: armed ? this.cooldownMs : 0 }
   }
@@ -178,15 +198,71 @@ export class ChannelSendGuard {
     return this.ledgerEntries.filter((r) => r.channelId === channelId)
   }
 
-  /** 清空状态与台账（测试 / 手动重置用） */
+  /** 清空状态与台账（测试 / 手动重置用）；挂接持久层时同步清空快照 */
   reset(): void {
     this.states.clear()
     this.ledgerEntries = []
+    this.persistLedger()
   }
 
-  private pushLedger(rec: Omit<SendFailureRecord, 'id' | 'ts'>): void {
-    const entry: SendFailureRecord = { id: randomUUID(), ts: this.now(), ...rec }
+  /**
+   * 挂接持久层（inc-239）：载入既有快照（保留龄/上限已裁剪，形状已校验）并入内存台账
+   *（按 id 去重，上限截断），之后每次台账变更整表快照落盘。
+   * 载入失败非致命（存储故障不得拖垮发送路径 —— openclaw 健康纪律等价）。
+   */
+  attachLedger(sink: LedgerSink): void {
+    this.ledgerSink = sink
+    let hydrated: SendFailureRecord[] = []
+    try {
+      hydrated = sink.load(this.now())
+    } catch {
+      hydrated = []
+    }
+    if (hydrated.length > 0) {
+      const byId = new Map(this.ledgerEntries.map((r) => [r.id, r]))
+      for (const rec of hydrated) byId.set(rec.id, rec)
+      this.ledgerEntries = [...byId.values()]
+        .sort((a, b) => a.ts - b.ts)
+        .slice(-this.maxLedgerEntries)
+      this.persistLedger()
+    }
+  }
+
+  /** 移除一条台账（重投成功后 —— 已投递不再是死信）；返回是否存在并移除 */
+  removeLedgerEntry(id: string): boolean {
+    const before = this.ledgerEntries.length
+    this.ledgerEntries = this.ledgerEntries.filter((r) => r.id !== id)
+    if (this.ledgerEntries.length !== before) {
+      this.persistLedger()
+      return true
+    }
+    return false
+  }
+
+  /** 重投尝试失败：原条目计数 +1 并刷新错误/时刻（轨迹连续，不产生新条目）；返回是否存在 */
+  markResubmitAttempt(id: string, error?: unknown): boolean {
+    const rec = this.ledgerEntries.find((r) => r.id === id)
+    if (!rec) return false
+    rec.attempts += 1
+    rec.ts = this.now()
+    rec.error = error === undefined ? rec.error : error instanceof Error ? error.message : String(error)
+    this.persistLedger()
+    return true
+  }
+
+  private pushLedger(rec: Omit<SendFailureRecord, 'id' | 'ts' | 'attempts'>): void {
+    const entry: SendFailureRecord = { id: randomUUID(), ts: this.now(), attempts: 1, ...rec }
     this.ledgerEntries.push(entry)
     if (this.ledgerEntries.length > this.maxLedgerEntries) this.ledgerEntries.shift()
+    this.persistLedger()
+  }
+
+  /** 整表快照落盘（挂接持久层时；未挂接 = 纯内存，行为与 inc-236 完全一致） */
+  private persistLedger(): void {
+    try {
+      this.ledgerSink?.save(this.ledger())
+    } catch {
+      /* 持久层自身已降级；双保险不抛 */
+    }
   }
 }

@@ -1721,6 +1721,8 @@ export const channelChannels = {
   messageHistory: 'channel:message-history',
   send: 'channel:send',
   inboundStatus: 'channel:inbound-status',
+  sendFailureLedger: 'channel:send-failure-ledger',
+  sendFailureResend: 'channel:send-failure-resend',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1757,6 +1759,32 @@ export type TelegramPollerStatusView = ReturnType<typeof getTelegramPollerStatus
 export type ChannelInboundStatusView = ReturnType<typeof getInboundStatus>
 
 /**
+ * inc-239: 发送失败台账条目视图(dead letter) —— 与 ChannelSendGuard.SendFailureRecord 同构;
+ * payload 存在才可重投(openclaw 死信保留载荷纪律等价)。
+ */
+export type SendFailureRecordView = {
+  id: string
+  channelId: string
+  ts: number
+  error: string
+  partial: boolean
+  sentChunks?: number
+  totalChunks?: number
+  cooldownArmed: boolean
+  rejectedByCooldown: boolean
+  cooldownRemainingMs: number
+  attempts: number
+  payload?: { to: string; from?: string; text: string }
+}
+
+/** inc-239: 死信重投结果(openclaw resubmit kind 语义 + failed 尝试态) */
+export type SendFailureResendView = {
+  ok: boolean
+  kind: 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'
+  error?: string
+}
+
+/**
  * 请求/响应 schema,口径同既有域(响应 = data 载荷)。list 的健康检查并行 +
  * 8s 截止(不可达端点不拖死 UI);send 的请求 replyToId 字段已声明但 handler
  * 不消费(如实记录),data 只回真实已发送的 channelId/to、不编造平台
@@ -1791,6 +1819,14 @@ export interface ChannelChannelSchemas {
   inboundStatus: {
     request: never
     response: ChannelInboundStatusView
+  }
+  sendFailureLedger: {
+    request: never
+    response: SendFailureRecordView[]
+  }
+  sendFailureResend: {
+    request: { id: string }
+    response: SendFailureResendView
   }
 }
 

@@ -1004,6 +1004,23 @@ export interface NWElectronAPI {
       /** inc-25/28/30/32/34：企业微信/飞书/钉钉/微信公众号/WhatsApp 回调端点状态（仅回调配置齐备且启用时存在） */
       callback?: { running: boolean; host: string; port: number; path: string; accepted: number; rejected: number; portSource?: 'configured' | 'ephemeral'; lastError?: string; lastAcceptedAt?: number }
     }>>>
+    /** inc-239: 发送失败台账(dead letter) —— 跨重启可见; payload 存在才可重投 */
+    sendFailureLedger: () => Promise<IpcResponse<Array<{
+      id: string
+      channelId: string
+      ts: number
+      error: string
+      partial: boolean
+      sentChunks?: number
+      totalChunks?: number
+      cooldownArmed: boolean
+      rejectedByCooldown: boolean
+      cooldownRemainingMs: number
+      attempts: number
+      payload?: { to: string; from?: string; text: string }
+    }>>>
+    /** inc-239: 死信重投 —— 按原目标原文本重发一次 */
+    sendFailureResend: (id: string) => Promise<IpcResponse<{ ok: boolean; kind: 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string }>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{
       id: string

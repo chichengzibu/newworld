@@ -41,6 +41,12 @@ export const channel = {
     inboundStatus: (): Promise<IpcResponse<Record<string, { running: boolean; messages: number }>>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_INBOUND_STATUS),
 
+    // 【inc-239】发送失败台账(dead letter) —— 跨重启可见, 可重投
+    sendFailureLedger: (): Promise<IpcResponse<any[]>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_SEND_FAILURE_LEDGER),
+    sendFailureResend: (id: string): Promise<IpcResponse<{ ok: boolean; kind: string; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_SEND_FAILURE_RESEND, { id }),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),
