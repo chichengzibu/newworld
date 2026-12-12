@@ -152,6 +152,8 @@ export interface ChannelMessage {
   text?: string
   /** 入站到达时刻(毫秒 epoch) —— ChannelRouter 单点收口盖印(inc-230, openclaw admitted-message 时间等价); 出站消息不携带 */
   receivedAt?: number
+  /** Provider 上报的发送者 UTC 偏移(分钟, inc-238; QQ RFC3339 timestamp 尾部偏移) —— 信封发送者时区渲染元数据(readSenderArrival 等价); 出站消息不携带 */
+  senderUtcOffsetMinutes?: number
   /** 标题/主题 —— 检索时权重更高(命中 +2) */
   subject?: string
   attachments?: unknown[]

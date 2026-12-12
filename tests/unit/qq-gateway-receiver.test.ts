@@ -241,4 +241,32 @@ describe('QQ Gateway 入站', () => {
 
     await r.stop()
   })
+
+  it('⑦ 【inc-238】senderUtcOffsetMinutes 接线: RFC3339 尾部偏移 → 有符号分钟; 缺位 → undefined', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    vi.stubGlobal('fetch', mockQqFetch().fn)
+
+    const { QQGatewayReceiver } = await import('../../electron/channel/QQGatewayReceiver')
+    const got: any[] = []
+    const r = new QQGatewayReceiver({ appId: 'a', appSecret: 's', onMessage: (m) => got.push(m) })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ op: 10, d: { heartbeat_interval: 45000 } })
+    await vi.waitFor(() => expect(ws.sentJson().some((p) => p?.op === 2)).toBe(true), { timeout: 3000 })
+    ws.push({ op: 0, s: 1, t: 'READY', d: { session_id: 's1', user: { id: 'bot' } } })
+    // 官方文档事件页示例 timestamp: +08:00 → 480
+    ws.push({ op: 0, s: 2, t: 'C2C_MESSAGE_CREATE', d: { id: 'o1', author: { id: 'u1', user_openid: 'U1', bot: false }, content: '偏移', timestamp: '2023-11-06T13:37:18+08:00' } })
+    // Z 后缀 → 0
+    ws.push({ op: 0, s: 3, t: 'C2C_MESSAGE_CREATE', d: { id: 'o2', author: { id: 'u2', user_openid: 'U2', bot: false }, content: 'utc', timestamp: '2023-11-06T05:37:18Z' } })
+    // 缺位 → undefined(信封回落宿主时区渲染)
+    ws.push({ op: 0, s: 4, t: 'C2C_MESSAGE_CREATE', d: { id: 'o3', author: { id: 'u3', user_openid: 'U3', bot: false }, content: '无偏移' } })
+
+    await vi.waitFor(() => expect(got.length).toBe(3), { timeout: 3000 })
+    expect(got[0].senderUtcOffsetMinutes).toBe(480)
+    expect(got[1].senderUtcOffsetMinutes).toBe(0)
+    expect(got[2].senderUtcOffsetMinutes).toBeUndefined()
+
+    await r.stop()
+  })
 })
