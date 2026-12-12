@@ -260,6 +260,9 @@ export class DiscordGatewayReceiver {
       from: String(d.author?.id ?? 'unknown'),
       text: content,
       subject: `dc-${d.id}`,
+      // 【inc-244】平台消息 id(reaction 参照) + 会话类型(guild_id 有 = guild 消息 → group, 无/null = DM → direct; ack 门控元数据)
+      providerMessageId: d?.id != null ? String(d.id) : undefined,
+      conversationType: d?.guild_id != null ? 'group' : 'direct',
       // 【inc-231】provider 原生时间: Discord MESSAGE_CREATE timestamp(ISO 8601); 非法 → undefined
       // 【inc-233】snowflake 推导兜底: timestamp 缺位/非法时由消息 id 推导(高 41 位 = 距 Discord Epoch 毫秒数) ——
       // openclaw ingress 纪律: snowflake 是 MESSAGE_CREATE 必带字段, 比可选的 timestamp 更可靠; 仍 undefined → 路由收口盖印

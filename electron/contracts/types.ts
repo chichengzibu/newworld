@@ -96,6 +96,21 @@ export interface Channel {
    *  'stop' 在无停止原语的平台为 no-op(指示器自然过期, 只停刷新)。ref = 会话参照(同 msg.to)。
    *  生命周期纪律(失败跳闸 + TTL + in-flight 门)由 TypingIndicator 统一治理, 失败非致命。 */
   typing?(action: 'start' | 'stop', ref: string): Promise<void>
+  /** 消息反应(inc-244, openclaw ack-reactions 原语等价) —— 可选能力: 无原生原语的平台不实现。
+   *  'add' 给消息附加 emoji(Telegram setMessageReaction / Discord PUT reactions/@me);
+   *  'remove' 移除(Telegram 无逐 emoji 移除原语 → 空列表整体清除, 语义差异如实; Discord DELETE 该 emoji 自己的反应)。
+   *  失败经调用方治理(ack 句柄 Promise<boolean> + 非致命纪律), 本原语失败抛错。 */
+  reaction?(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void>
+}
+
+/** 消息反应参照(inc-244) */
+export interface ChannelReactionRef {
+  /** 会话参照(Telegram chat_id / Discord channel id) */
+  chatRef: string
+  /** 平台消息 id(ChannelMessage.providerMessageId) */
+  messageRef: string
+  /** emoji */
+  emoji: string
 }
 
 /**
@@ -159,6 +174,10 @@ export interface ChannelMessage {
   receivedAt?: number
   /** Provider 上报的发送者 UTC 偏移(分钟, inc-238; QQ RFC3339 timestamp 尾部偏移) —— 信封发送者时区渲染元数据(readSenderArrival 等价); 出站消息不携带 */
   senderUtcOffsetMinutes?: number
+  /** 平台消息 id(inc-244; Telegram message_id / Discord message id) —— reaction 等消息级操作的参照; 出站消息不携带 */
+  providerMessageId?: string
+  /** 会话类型(inc-244; Telegram chat.type private→direct, group/supergroup/channel→group; Discord guild_id 有→group, 无/null→direct) —— ack 反应门控元数据; 出站消息不携带 */
+  conversationType?: 'direct' | 'group'
   /** 标题/主题 —— 检索时权重更高(命中 +2) */
   subject?: string
   attachments?: unknown[]

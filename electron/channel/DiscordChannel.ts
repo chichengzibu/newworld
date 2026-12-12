@@ -22,6 +22,7 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelReactionRef,
 } from '../contracts/types'
 
 export class DiscordChannel implements Channel {
@@ -77,6 +78,27 @@ export class DiscordChannel implements Channel {
     const url = `https://discord.com/api/v10/channels/${ref}/typing`
     const res = await fetch(url, {
       method: 'POST',
+      headers: { Authorization: `Bot ${config.botToken}` },
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
+    }
+  }
+  /**
+   * 消息反应(inc-244): PUT/DELETE /channels/{ch}/messages/{msg}/reactions/{emoji}/@me
+   * (openclaw send.reactions.ts createOwnMessageReaction/deleteOwnMessageReaction 等价取证)。
+   * add → PUT(204); remove → DELETE 该 emoji 自己的反应。未配置抛错; 非 2xx 抛错(调用方句柄失败纪律如实)。
+   */
+  async reaction(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void> {
+    const config = this.configStore.get('im-discord')
+    if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
+    const emoji = ref.emoji.trim()
+    if (!emoji) throw new Error('DiscordChannel: reaction 需要非空 emoji')
+    const url = `https://discord.com/api/v10/channels/${ref.chatRef}/messages/${ref.messageRef}/reactions/${encodeURIComponent(emoji)}/@me`
+    const res = await fetch(url, {
+      method: action === 'add' ? 'PUT' : 'DELETE',
       headers: { Authorization: `Bot ${config.botToken}` },
     })
     if (!res.ok) {
