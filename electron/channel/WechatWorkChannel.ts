@@ -9,7 +9,7 @@
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
-import { chunkForChannelLimit, WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES } from './MessageChunker'
+import { chunkForChannelLimit, sendChunksSequentially, WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES } from './MessageChunker'
 import type {
   Channel,
   ChannelMessage,
@@ -42,10 +42,11 @@ export class WechatWorkChannel implements Channel {
     }
     // inc-235: 出站分块发送 —— 企业微信应用消息 text content 官方上限 2048 字节(超过截断,
     // developer.work.weixin.qq.com/document/path/90236 实取);字节上限必须 unit: 'utf8bytes'。
+    // inc-236: 顺序发送走 sendChunksSequentially —— 中途失败抛 ChunkSendError 携带已发块数/总块数。
     const chunks = chunkForChannelLimit(msg.text ?? '', WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES, {
       unit: 'utf8bytes',
     })
-    for (const chunk of chunks) {
+    await sendChunksSequentially(chunks, async (chunk) => {
       const body = {
         touser: msg.to,
         msgtype: 'text',
@@ -65,7 +66,7 @@ export class WechatWorkChannel implements Channel {
         const errText = await res.text()
         throw new Error(`WechatWorkChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
       }
-    }
+    })
     void this.bus.publish(
       'im:channel:send:ok',
       { channelId: this.id, msgTo: msg.to },

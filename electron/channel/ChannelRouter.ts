@@ -21,6 +21,8 @@ import { EventBus } from '../runtime/bridge/EventBus'
 import { IMMessageRouter } from './IMMessageRouter'
 import { IMMessageStore } from './IMMessageStore'
 import { RetryPolicy } from '../agent/RetryPolicy'
+import { ChannelSendGuard } from './ChannelSendGuard'
+import { isChunkSendError } from './MessageChunker'
 import type {
   Channel,
   ChannelMessage,
@@ -38,6 +40,8 @@ export class ChannelRouter {
   private bus = EventBus.getInstance()
   private messageRouter = IMMessageRouter.getInstance()
   private messageStore = IMMessageStore.getInstance()
+  /** inc-236: 每通道发送失败冷却 + 发送失败台账（对标 openclaw 冷却族 + dead letter 纪律） */
+  readonly sendGuard = new ChannelSendGuard()
   private channels: Map<string, Channel> = new Map()
   private metadata: Map<string, ChannelMetadata> = new Map()
   private handlers: Map<string, MessageHandler> = new Map()
@@ -112,18 +116,44 @@ export class ChannelRouter {
   async send(channelId: string, message: ChannelMessage): Promise<{ ok: boolean; error?: string }> {
     const channel = this.channels.get(channelId)
     if (!channel) return { ok: false, error: `channel ${channelId} not found` }
+    // inc-236: 冷却窗 fail-fast —— 连续失败达阈值后, 冷却窗内直接拒绝(0 请求, 诚实错误),
+    // 防 InboundBridge 自动回复风暴猛敲已坏通道(openclaw 冷却族纪律, 详见 ChannelSendGuard)。
+    const gate = this.sendGuard.canAttempt(channelId)
+    if (!gate.allowed) {
+      const cooldownErr = `channel ${channelId} in send cooldown, ${Math.ceil(gate.retryAfterMs / 1000)}s remaining`
+      this.sendGuard.recordCooldownRejection(channelId, gate.retryAfterMs)
+      void this.bus.publish('im:channel:send:fail', {
+        channelId,
+        error: cooldownErr,
+        cooldown: true,
+        retryAfterMs: gate.retryAfterMs,
+      })
+      return { ok: false, error: cooldownErr }
+    }
     // P3-04: 失败重试 (exponential backoff via RetryPolicy)
     // maxAttempts=3, baseDelay=1s, backoff 2x: 1s → 2s → 4s
     // 不可重试错误 (4xx 等) 会立即抛出,不走 retry
     const retry = new RetryPolicy({ maxAttempts: 3, baseDelayMs: 1000, maxDelayMs: 8000, backoffMultiplier: 2 })
     try {
       await retry.execute(() => channel.send(message), `channel-send:${channelId}`)
+      this.sendGuard.recordSuccess(channelId)
       // 出站消息入台账：IM 回复 / UI 快速回复都能在消息查看器里看到
       this.messageStore.record(channelId, 'out', message)
       void this.bus.publish('im:channel:send:ok', { channelId })
       return { ok: true }
     } catch (e) {
-      void this.bus.publish('im:channel:send:fail', { channelId, error: String(e) })
+      // inc-236: 失败计数 + 台账入记; ChunkSendError 携带分块部分失败信息(已投递至第 N 块)
+      const fail = this.sendGuard.recordFailure(channelId, e)
+      const partial = isChunkSendError(e)
+        ? { sentChunks: e.sentChunks, totalChunks: e.totalChunks }
+        : undefined
+      void this.bus.publish('im:channel:send:fail', {
+        channelId,
+        error: String(e),
+        cooldown: fail.cooldownArmed,
+        retryAfterMs: fail.retryAfterMs,
+        partial,
+      })
       return { ok: false, error: String(e) }
     }
   }

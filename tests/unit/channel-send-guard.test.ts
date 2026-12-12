@@ -1,0 +1,357 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  app: { getPath: vi.fn(() => '/tmp/newworld-sendguard-test') },
+}))
+
+vi.mock('electron-log', () => ({
+  default: {
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    debug: () => {},
+    transports: { file: { resolvePathFn: () => {}, maxSize: 0, format: '' }, console: { level: 'info' } },
+  },
+}))
+
+/**
+ * inc-236: 出站发送失败治理 —— 每通道失败冷却 + 发送失败台账(dead letter 语义) + 部分失败语义。
+ * 对标 openclaw: channel-health-monitor 重启冷却 / failure-alerts 冷却去重 /
+ * ingress-retry-policy 重试预算 + 死信 / deliver-types OutboundDeliveryError 部分失败
+ * (活体实取存档 .tmp-build-logs/inc236-research-raw1..7.json,详见 ChannelSendGuard.ts 头注)。
+ */
+import { ChannelSendGuard } from '../../electron/channel/ChannelSendGuard'
+import {
+  ChunkSendError,
+  isChunkSendError,
+  sendChunksSequentially,
+  SLACK_TEXT_CHUNK_LIMIT,
+} from '../../electron/channel/MessageChunker'
+import { ChannelRouter } from '../../electron/channel/ChannelRouter'
+import { EventBus } from '../../electron/runtime/bridge/EventBus'
+import { IMConfigStore } from '../../electron/channel/IMConfigStore'
+import { SlackChannel } from '../../electron/channel/SlackChannel'
+import type { Channel, ChannelMessage } from '../../electron/contracts/types'
+import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
+
+describe('ChannelSendGuard: 冷却状态机(注入时钟)', () => {
+  it('连续失败达阈值 → 臂冷却; 窗内 canAttempt 拒绝且 retryAfterMs 倒数', () => {
+    let t = 1_000_000
+    const guard = new ChannelSendGuard({ failureThreshold: 3, cooldownMs: 60_000, now: () => t })
+    expect(guard.canAttempt('c1')).toEqual({ allowed: true, retryAfterMs: 0 })
+    guard.recordFailure('c1', new Error('e1'))
+    guard.recordFailure('c1', new Error('e2'))
+    expect(guard.canAttempt('c1').allowed).toBe(true) // 2 < 3 阈值
+    const r3 = guard.recordFailure('c1', new Error('e3'))
+    expect(r3.cooldownArmed).toBe(true)
+    expect(r3.retryAfterMs).toBe(60_000)
+    const gate = guard.canAttempt('c1')
+    expect(gate.allowed).toBe(false)
+    expect(gate.retryAfterMs).toBe(60_000)
+    t += 30_000
+    expect(guard.canAttempt('c1')).toEqual({ allowed: false, retryAfterMs: 30_000 })
+  })
+
+  it('冷却期满放行探测; 探测失败重臂冷却(half-open 语义)', () => {
+    let t = 0
+    const guard = new ChannelSendGuard({ failureThreshold: 2, cooldownMs: 10_000, now: () => t })
+    guard.recordFailure('c1')
+    guard.recordFailure('c1')
+    expect(guard.canAttempt('c1').allowed).toBe(false)
+    t += 10_000
+    expect(guard.canAttempt('c1').allowed).toBe(true) // 探测放行
+    const r = guard.recordFailure('c1', new Error('probe failed'))
+    expect(r.cooldownArmed).toBe(true)
+    expect(guard.canAttempt('c1').retryAfterMs).toBe(10_000) // 重臂
+  })
+
+  it('探测成功 → 完全重置(计数与冷却清零)', () => {
+    let t = 0
+    const guard = new ChannelSendGuard({ failureThreshold: 2, cooldownMs: 10_000, now: () => t })
+    guard.recordFailure('c1')
+    guard.recordFailure('c1')
+    t += 10_000
+    guard.recordSuccess('c1')
+    expect(guard.canAttempt('c1')).toEqual({ allowed: true, retryAfterMs: 0 })
+    expect(guard.getCooldownState('c1')).toEqual({ inCooldown: false, remainingMs: 0, consecutiveFailures: 0 })
+  })
+
+  it('通道间隔离: 一个通道的失败不影响另一通道', () => {
+    const guard = new ChannelSendGuard({ failureThreshold: 2, cooldownMs: 60_000, now: () => 0 })
+    guard.recordFailure('c1')
+    guard.recordFailure('c1')
+    expect(guard.canAttempt('c1').allowed).toBe(false)
+    expect(guard.canAttempt('c2').allowed).toBe(true)
+  })
+
+  it('getCooldownState 报告冷却状态与连续失败计数', () => {
+    let t = 0
+    const guard = new ChannelSendGuard({ failureThreshold: 3, cooldownMs: 60_000, now: () => t })
+    guard.recordFailure('c1')
+    expect(guard.getCooldownState('c1')).toEqual({ inCooldown: false, remainingMs: 0, consecutiveFailures: 1 })
+    guard.recordFailure('c1')
+    guard.recordFailure('c1')
+    expect(guard.getCooldownState('c1')).toEqual({ inCooldown: true, remainingMs: 60_000, consecutiveFailures: 3 })
+    t += 60_000
+    expect(guard.getCooldownState('c1')).toEqual({ inCooldown: false, remainingMs: 0, consecutiveFailures: 3 })
+  })
+
+  it('未知通道状态: 允许发送 + 全零', () => {
+    const guard = new ChannelSendGuard()
+    expect(guard.canAttempt('ghost')).toEqual({ allowed: true, retryAfterMs: 0 })
+    expect(guard.getCooldownState('ghost')).toEqual({ inCooldown: false, remainingMs: 0, consecutiveFailures: 0 })
+  })
+
+  it('参数校验: 阈值/冷却/上限非法即抛', () => {
+    expect(() => new ChannelSendGuard({ failureThreshold: 0 })).toThrow()
+    expect(() => new ChannelSendGuard({ cooldownMs: -1 })).toThrow()
+    expect(() => new ChannelSendGuard({ maxLedgerEntries: 0 })).toThrow()
+  })
+})
+
+describe('ChannelSendGuard: 失败台账(dead letter 语义)', () => {
+  it('最终失败入台账: 错误文本 + cooldownArmed 标志', () => {
+    const t = 0
+    const guard = new ChannelSendGuard({ failureThreshold: 2, cooldownMs: 60_000, now: () => t })
+    guard.recordFailure('c1', new Error('token 失效'))
+    const led = guard.ledger()
+    expect(led).toHaveLength(1)
+    expect(led[0].channelId).toBe('c1')
+    expect(led[0].error).toBe('token 失效')
+    expect(led[0].partial).toBe(false)
+    expect(led[0].cooldownArmed).toBe(false)
+    expect(led[0].rejectedByCooldown).toBe(false)
+    expect(led[0].ts).toBe(0)
+    guard.recordFailure('c1', new Error('token 失效'))
+    expect(guard.ledger()[1].cooldownArmed).toBe(true)
+    expect(guard.ledger()[1].cooldownRemainingMs).toBe(60_000)
+  })
+
+  it('ChunkSendError → 台账携带部分失败信息(sentChunks/totalChunks)', () => {
+    const guard = new ChannelSendGuard()
+    const err = new ChunkSendError('ChunkSendError: 1/2 chunks sent before failure: boom', 1, 2)
+    guard.recordFailure('c1', err)
+    const rec = guard.ledger()[0]
+    expect(rec.partial).toBe(true)
+    expect(rec.sentChunks).toBe(1)
+    expect(rec.totalChunks).toBe(2)
+    expect(isChunkSendError(err)).toBe(true)
+    expect(isChunkSendError(new Error('plain'))).toBe(false)
+  })
+
+  it('冷却拒绝入台账(rejectedByCooldown)且不延长冷却', () => {
+    let t = 0
+    const guard = new ChannelSendGuard({ failureThreshold: 2, cooldownMs: 60_000, now: () => t })
+    guard.recordFailure('c1')
+    guard.recordFailure('c1')
+    guard.recordCooldownRejection('c1', 60_000)
+    t += 59_000
+    // 拒绝发生在 t=0, 若拒绝延长冷却则此处仍拒绝; 实际冷却止于 t=60000 → 仍拒绝但剩余 1s
+    expect(guard.canAttempt('c1')).toEqual({ allowed: false, retryAfterMs: 1_000 })
+    const rec = guard.ledger().find((r) => r.rejectedByCooldown)
+    expect(rec).toBeDefined()
+    expect(rec?.error).toContain('cooldown')
+    t += 1_000
+    expect(guard.canAttempt('c1').allowed).toBe(true) // 冷却按自身计时器有界, 未被拒绝延长
+  })
+
+  it('台账 FIFO 上限: 超出上限丢最旧', () => {
+    const guard = new ChannelSendGuard({ maxLedgerEntries: 3 })
+    for (let i = 1; i <= 5; i++) guard.recordFailure('c1', new Error('e' + i))
+    const led = guard.ledger()
+    expect(led).toHaveLength(3)
+    expect(led.map((r) => r.error)).toEqual(['e3', 'e4', 'e5'])
+  })
+
+  it('ledgerFor 按通道过滤; reset 清空', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('c1', new Error('a'))
+    guard.recordFailure('c2', new Error('b'))
+    expect(guard.ledgerFor('c1')).toHaveLength(1)
+    expect(guard.ledgerFor('c1')[0].error).toBe('a')
+    guard.reset()
+    expect(guard.ledger()).toHaveLength(0)
+    expect(guard.canAttempt('c1').allowed).toBe(true)
+  })
+})
+
+describe('sendChunksSequentially: 部分失败语义', () => {
+  it('全部块按序发送(顺序保真)', async () => {
+    const order: number[] = []
+    await sendChunksSequentially(['a', 'b', 'c'], async (chunk, i) => {
+      order.push(i)
+      expect(chunk).toBe(['a', 'b', 'c'][i])
+    })
+    expect(order).toEqual([0, 1, 2])
+  })
+
+  it('首块失败 → sentChunks=0, message 含原文与块计数', async () => {
+    await expect(
+      sendChunksSequentially(['a', 'b'], async () => {
+        throw new Error('网络超时')
+      }),
+    ).rejects.toMatchObject({ name: 'ChunkSendError', sentChunks: 0, totalChunks: 2 })
+    try {
+      await sendChunksSequentially(['a'], async () => {
+        throw new Error('网络超时')
+      })
+    } catch (e) {
+      expect((e as Error).message).toContain('网络超时')
+      expect((e as Error).message).toContain('0/1')
+      expect((e as ChunkSendError).cause).toBeInstanceOf(Error)
+    }
+  })
+
+  it('中间块失败 → sentChunks=已发块数', async () => {
+    let n = 0
+    await expect(
+      sendChunksSequentially(['a', 'b', 'c'], async () => {
+        n++
+        if (n === 3) throw new Error('HTTP 500')
+      }),
+    ).rejects.toMatchObject({ sentChunks: 2, totalChunks: 3 })
+  })
+
+  it('sendOne 抛 ChunkSendError → 原样重抛(同一实例)', async () => {
+    const inner = new ChunkSendError('inner', 1, 3)
+    let caught: unknown
+    try {
+      await sendChunksSequentially(['a', 'b', 'c'], async (_chunk, i) => {
+        if (i === 1) throw inner
+      })
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBe(inner)
+  })
+
+  it('空块数组 → 0 次调用', async () => {
+    let calls = 0
+    await sendChunksSequentially([], async () => {
+      calls++
+    })
+    expect(calls).toBe(0)
+  })
+})
+
+describe('ChannelRouter 集成: 冷却 fail-fast + 部分失败事件 + recordSuccess 重置', () => {
+  function makeStubChannel(id: string, sendImpl: (msg: ChannelMessage) => Promise<void>): Channel {
+    return {
+      id,
+      send: sendImpl,
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async () => ({ healthy: true }),
+    }
+  }
+
+  function makeMeta(id: string, kind: ChannelKind = 'im-feishu'): Omit<ChannelMetadata, 'createdAt'> {
+    return { id, kind, displayName: id, enabled: true, priority: 50, configRef: 'cfg-' + id }
+  }
+
+  beforeEach(() => {
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    ;(IMConfigStore as unknown as { instance: unknown }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('连续失败达阈值 → 下次发送 fail-fast(0 请求) + send:fail 携带 cooldown + 拒绝入台账', async () => {
+    const router = ChannelRouter.getInstance()
+    let sends = 0
+    router.register(
+      makeStubChannel('im-x-1', async () => {
+        sends++
+        throw new Error('broken channel')
+      }),
+      makeMeta('im-x-1'),
+    )
+    // 预臂冷却: 直接经 guard 记满阈值(避免真实重试等待)
+    router.sendGuard.recordFailure('im-x-1', new Error('pre-1'))
+    router.sendGuard.recordFailure('im-x-1', new Error('pre-2'))
+    router.sendGuard.recordFailure('im-x-1', new Error('pre-3'))
+    const busSpy = vi.fn()
+    EventBus.getInstance().subscribe('im:channel:send:fail', busSpy)
+    const result = await router.send('im-x-1', { to: 'u', text: 'hi' })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('cooldown')
+    expect(sends).toBe(0) // fail-fast: channel.send 完全未调
+    await new Promise((r) => setTimeout(r, 0))
+    const arg = busSpy.mock.calls[0][0] as { channelId: string; cooldown: boolean; retryAfterMs: number }
+    expect(arg.channelId).toBe('im-x-1')
+    expect(arg.cooldown).toBe(true)
+    expect(arg.retryAfterMs).toBeGreaterThan(0)
+    expect(router.sendGuard.ledgerFor('im-x-1').some((r) => r.rejectedByCooldown)).toBe(true)
+  })
+
+  it('成功发送 → guard 计数重置(recordSuccess 接线证据)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(makeStubChannel('im-x-2', async () => {}), makeMeta('im-x-2'))
+    router.sendGuard.recordFailure('im-x-2', new Error('a'))
+    router.sendGuard.recordFailure('im-x-2', new Error('b'))
+    expect(router.sendGuard.getCooldownState('im-x-2').consecutiveFailures).toBe(2)
+    const result = await router.send('im-x-2', { to: 'u', text: 'hi' })
+    expect(result.ok).toBe(true)
+    expect(router.sendGuard.getCooldownState('im-x-2').consecutiveFailures).toBe(0)
+  })
+
+  it('ChunkSendError → send:fail 事件携带 partial 信息 + 台账 partial 记录', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      makeStubChannel('im-x-3', async () => {
+        throw new ChunkSendError('ChunkSendError: 1/2 chunks sent before failure: boom', 1, 2)
+      }),
+      makeMeta('im-x-3'),
+    )
+    const busSpy = vi.fn()
+    EventBus.getInstance().subscribe('im:channel:send:fail', busSpy)
+    const result = await router.send('im-x-3', { to: 'u', text: 'hi' })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('1/2')
+    await new Promise((r) => setTimeout(r, 0))
+    const arg = busSpy.mock.calls[0][0] as { partial?: { sentChunks: number; totalChunks: number } }
+    expect(arg.partial).toEqual({ sentChunks: 1, totalChunks: 2 })
+    const rec = router.sendGuard.ledgerFor('im-x-3')[0]
+    expect(rec.partial).toBe(true)
+    expect(rec.sentChunks).toBe(1)
+  })
+})
+
+describe('inc-236: Slack 分块中途失败 → ChunkSendError 部分信息(真实通道 + fetch 桩)', () => {
+  it('9000 字符两块, 第二块平台拒绝 → sentChunks=1/totalChunks=2, 仅 2 次 POST', async () => {
+    IMConfigStore.getInstance().set('im-slack' as never, { enabled: true, botToken: 'xoxb-t' } as never)
+    let n = 0
+    const mockFetch = vi.fn(async () => {
+      n++
+      if (n === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: vi.fn().mockResolvedValue({ ok: true, ts: '1700000000.000100' }),
+          text: vi.fn().mockResolvedValue(JSON.stringify({ ok: true })),
+        } as unknown as Response
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: vi.fn().mockResolvedValue({ ok: false, error: 'rate_limited' }),
+        text: vi.fn().mockResolvedValue(JSON.stringify({ ok: false, error: 'rate_limited' })),
+      } as unknown as Response
+    })
+    vi.stubGlobal('fetch', mockFetch)
+    let caught: unknown
+    try {
+      await new SlackChannel('slack-test').send({ id: 'm1', text: 's'.repeat(9000), channel: 'slack', from: 'u', to: 'C123', ts: 0 } as any)
+    } catch (e) {
+      caught = e
+    }
+    expect(isChunkSendError(caught)).toBe(true)
+    const err = caught as ChunkSendError
+    expect(err.sentChunks).toBe(1)
+    expect(err.totalChunks).toBe(2)
+    expect(err.message).toContain('SlackChannel: rate_limited')
+    expect(n).toBe(2) // 第一块已发, 第二块失败, 无更多请求
+  })
+})
