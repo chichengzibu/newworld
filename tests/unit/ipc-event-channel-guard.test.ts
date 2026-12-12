@@ -267,9 +267,9 @@ describe('IPC 事件面桥接守卫', () => {
     const overlap = [...eventWires].filter((wire) => registryWires.has(wire)).sort()
     expect(overlap, `事件与 handler 共用 wire:${overlap.join(', ')}`).toEqual([])
     // registry 通道总数金丝雀:301→299(inc-159 收口决策队列 #3,移除 task:executeTool/
-    // task:confirm-preview 两个损坏死通道)→287(inc-162 零消费者审计,移除 12 个零消费通道)→288(inc-165 新增 file:extract-office,office 附件内容提取,有真实渲染端消费者)→290(inc-169 新增 app:isAutoLaunch/app:setAutoLaunch,开机自启开关接线,有真实渲染端消费者)。
+    // task:confirm-preview 两个损坏死通道)→287(inc-162 零消费者审计,移除 12 个零消费通道)→288(inc-165 新增 file:extract-office,office 附件内容提取,有真实渲染端消费者)→290(inc-169 新增 app:isAutoLaunch/app:setAutoLaunch,开机自启开关接线,有真实渲染端消费者)→292(inc-239 新增 channel:send-failure-ledger/channel:send-failure-resend,死信台账检视/重投,有真实渲染端消费者)。
     // 通道集变化时须在此同步确认,防无声漂移。
-    expect(registryWires.size).toBe(290)
+    expect(registryWires.size).toBe(292)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

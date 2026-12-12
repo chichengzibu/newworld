@@ -331,6 +331,8 @@ export const IpcChannels = {
   CHANNEL_MESSAGE_HISTORY: 'channel:message-history',
   CHANNEL_POLLER_STATUS: 'channel:poller-status',
   CHANNEL_INBOUND_STATUS: 'channel:inbound-status',
+  CHANNEL_SEND_FAILURE_LEDGER: 'channel:send-failure-ledger',
+  CHANNEL_SEND_FAILURE_RESEND: 'channel:send-failure-resend',
 
   // 路由规则
   ROUTING_LIST: 'routing:list',

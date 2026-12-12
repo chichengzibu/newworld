@@ -21,6 +21,7 @@ vi.mock('electron-log', () => ({
  * (活体实取存档 .tmp-build-logs/inc236-research-raw1..7.json,详见 ChannelSendGuard.ts 头注)。
  */
 import { ChannelSendGuard } from '../../electron/channel/ChannelSendGuard'
+import type { SendFailureRecord } from '../../electron/channel/ChannelSendGuard'
 import {
   ChunkSendError,
   isChunkSendError,
@@ -353,5 +354,110 @@ describe('inc-236: Slack 分块中途失败 → ChunkSendError 部分信息(真�
     expect(err.totalChunks).toBe(2)
     expect(err.message).toContain('SlackChannel: rate_limited')
     expect(n).toBe(2) // 第一块已发, 第二块失败, 无更多请求
+  })
+})
+
+describe('inc-239: 台账持久层挂接与重投语义', () => {
+  const NOW = 1733999999000
+
+  function recOf(id: string, ts: number): SendFailureRecord {
+    return {
+      id,
+      channelId: 'im-qq',
+      ts,
+      error: `boom ${id}`,
+      partial: false,
+      cooldownArmed: false,
+      rejectedByCooldown: false,
+      cooldownRemainingMs: 0,
+      attempts: 1,
+    }
+  }
+
+  function makeSink(initial: SendFailureRecord[] = []) {
+    const sink = {
+      initial,
+      saved: [] as SendFailureRecord[][],
+      saveThrows: false,
+      load(_now?: number) {
+        return sink.initial.map((r) => ({ ...r }))
+      },
+      save(records: readonly SendFailureRecord[]) {
+        if (sink.saveThrows) throw new Error('disk on fire')
+        sink.saved.push(records.map((r) => ({ ...r })))
+      },
+    }
+    return sink
+  }
+
+  it('recordFailure 携带待重投载荷且 attempts=1; 挂接持久层后变更即快照', () => {
+    const t = NOW
+    const guard = new ChannelSendGuard({ now: () => t })
+    const sink = makeSink()
+    guard.attachLedger(sink)
+    guard.recordFailure('im-qq', new Error('HTTP 401: unauthorized'), { to: 'u1', from: 'bot', text: 'hi' })
+    const ledger = guard.ledger()
+    expect(ledger).toHaveLength(1)
+    expect(ledger[0]?.attempts).toBe(1)
+    expect(ledger[0]?.payload).toEqual({ to: 'u1', from: 'bot', text: 'hi' })
+    expect(sink.saved.length).toBe(1)
+    expect(sink.saved[0]).toHaveLength(1)
+  })
+
+  it('attachLedger 水合既有快照(按 id 去重、按 ts 排序)并回写快照', () => {
+    const t = NOW
+    const guard = new ChannelSendGuard({ now: () => t })
+    // 磁盘顺序打乱: 新条目在前 —— 水合后必须按 ts 排序
+    const sink = makeSink([recOf('fresh', NOW), recOf('old', NOW - 1000)])
+    guard.attachLedger(sink)
+    expect(guard.ledger().map((r) => r.id)).toEqual(['old', 'fresh'])
+    const last = sink.saved[sink.saved.length - 1]
+    expect(last.map((r) => r.id)).toEqual(['old', 'fresh'])
+  })
+
+  it('removeLedgerEntry 移除并快照空表; 不存在 id 返回 false 且不落盘', () => {
+    const t = NOW
+    const guard = new ChannelSendGuard({ now: () => t })
+    const sink = makeSink()
+    guard.attachLedger(sink)
+    guard.recordFailure('im-qq', new Error('boom'), { to: 'u', text: 't' })
+    const id = guard.ledger()[0]?.id ?? ''
+    expect(guard.removeLedgerEntry(id)).toBe(true)
+    expect(guard.ledger()).toHaveLength(0)
+    expect(sink.saved[sink.saved.length - 1]).toHaveLength(0)
+    const savesBefore = sink.saved.length
+    expect(guard.removeLedgerEntry('ghost')).toBe(false)
+    expect(sink.saved.length).toBe(savesBefore)
+  })
+
+  it('markResubmitAttempt 原条目 attempts+1 并刷新错误/时刻(轨迹连续, 不产生新条目)', () => {
+    let t = NOW
+    const guard = new ChannelSendGuard({ now: () => t })
+    const sink = makeSink()
+    guard.attachLedger(sink)
+    guard.recordFailure('im-qq', new Error('first'), { to: 'u', text: 't' })
+    const id = guard.ledger()[0]?.id ?? ''
+    t = NOW + 5000
+    expect(guard.markResubmitAttempt(id, 'second')).toBe(true)
+    const rec = guard.ledger()[0]
+    expect(rec?.attempts).toBe(2)
+    expect(rec?.error).toBe('second')
+    expect(rec?.ts).toBe(NOW + 5000)
+    expect(guard.ledger()).toHaveLength(1)
+    expect(guard.markResubmitAttempt('ghost')).toBe(false)
+  })
+
+  it('reset 清空台账并快照空表; sink 落盘异常不拖垮发送路径(非致命)', () => {
+    const t = NOW
+    const guard = new ChannelSendGuard({ now: () => t })
+    const sink = makeSink()
+    guard.attachLedger(sink)
+    guard.recordFailure('im-qq', new Error('x'), { to: 'u', text: 't' })
+    guard.reset()
+    expect(guard.ledger()).toHaveLength(0)
+    expect(sink.saved[sink.saved.length - 1]).toHaveLength(0)
+    sink.saveThrows = true
+    expect(() => guard.recordFailure('im-qq', new Error('y'), { to: 'u', text: 't' })).not.toThrow()
+    expect(guard.ledger()).toHaveLength(1)
   })
 })

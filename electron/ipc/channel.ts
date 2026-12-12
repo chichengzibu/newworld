@@ -130,6 +130,29 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-239】发送失败台账(dead letter): 列表 + 重投(openclaw dead-letters 可见性纪律等价;
+    //  持久化/保留龄/重投状态机见 SendFailureLedger 与 ChannelSendGuard)
+    ipcMain.handle(channelChannels.sendFailureLedger, async () => {
+      try {
+        return { success: true, data: ChannelRouter.getInstance().sendGuard.ledger() };
+      } catch (error) {
+        return { success: false, error: String(error) };
+      }
+    });
+
+    ipcMain.handle(channelChannels.sendFailureResend, async (_event, req: unknown) => {
+      try {
+        const id = (req as { id?: unknown } | undefined)?.id;
+        if (typeof id !== 'string' || !id) return { success: false, error: 'id is required' };
+        const result = await ChannelRouter.getInstance().resendFailed(id);
+        return result.ok
+          ? { success: true, data: result }
+          : { success: false, error: result.error ?? result.kind, data: result };
+      } catch (error) {
+        return { success: false, error: String(error) };
+      }
+    });
+
   // ---------- IM 用户授权（permission:*，5 个）----------
   // 注意：这是 permission:*（单数），与 permissions:*（复数，权限集 CRUD）
   // 是完全不同的两套东西。此处管的是"某个 IM 用户能不能用 bot"，
