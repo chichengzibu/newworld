@@ -14,6 +14,7 @@ import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { ChannelRouter } from './ChannelRouter'
 import { SendFailureLedgerStore } from './SendFailureLedger'
+import { DeadLetterAutoRetry } from './DeadLetterAutoRetry'
 import { createChannelByKind, ALL_CHANNEL_KINDS } from './factory'
 import { TelegramChannel } from './TelegramChannel'
 import { TelegramPoller } from './TelegramPoller'
@@ -606,8 +607,18 @@ function attachSendFailureLedger(): void {
   }
 }
 
+/** inc-242: 死信有界自动重投调度器(全局单例; 合格性由持久台账派生, 重启自然恢复) */
+let deadLetterAutoRetry: DeadLetterAutoRetry | null = null
+
+function ensureDeadLetterAutoRetry(): void {
+  if (deadLetterAutoRetry !== null) return
+  deadLetterAutoRetry = new DeadLetterAutoRetry()
+  deadLetterAutoRetry.start(ChannelRouter.getInstance())
+}
+
 export function initChannels(): void {
   attachSendFailureLedger()
+  ensureDeadLetterAutoRetry()
   registerEnabledChannels()
   ensureBridge()
   startPoller()
@@ -670,6 +681,9 @@ export function shutdownChannels(): Promise<void> {
     await stopWechatMpCallback()
     await stopWhatsAppCallback()
     InboundBridge.getInstance().stop()
+    // inc-242: 停止自动重投扫描(避免后台定时器残留); 复位实例, 重启后可再由 initChannels 拉起
+    deadLetterAutoRetry?.stop()
+    deadLetterAutoRetry = null
   })
 }
 

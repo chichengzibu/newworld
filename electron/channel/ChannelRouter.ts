@@ -113,7 +113,7 @@ export class ChannelRouter {
   }
 
   /** 通过 channelId 发送消息 */
-  async send(channelId: string, message: ChannelMessage): Promise<{ ok: boolean; error?: string }> {
+  async send(channelId: string, message: ChannelMessage): Promise<{ ok: boolean; error?: string; rejectedByCooldown?: boolean }> {
     const channel = this.channels.get(channelId)
     if (!channel) return { ok: false, error: `channel ${channelId} not found` }
     // inc-236: 冷却窗 fail-fast —— 连续失败达阈值后, 冷却窗内直接拒绝(0 请求, 诚实错误),
@@ -128,7 +128,8 @@ export class ChannelRouter {
         cooldown: true,
         retryAfterMs: gate.retryAfterMs,
       })
-      return { ok: false, error: cooldownErr }
+      // inc-242: 冷却门拒绝标志 —— 非真实投递尝试, resendFailed 不消耗尝试计数
+      return { ok: false, error: cooldownErr, rejectedByCooldown: true }
     }
     // P3-04: 失败重试 (exponential backoff via RetryPolicy)
     // maxAttempts=3, baseDelay=1s, backoff 2x: 1s → 2s → 4s
@@ -178,7 +179,11 @@ export class ChannelRouter {
       this.sendGuard.removeLedgerEntry(id)
       return { ok: true, kind: 'resubmitted' }
     }
-    this.sendGuard.markResubmitAttempt(id, result.error)
+    // inc-242: 冷却门拒绝不构成真实投递尝试 —— 不消耗尝试计数(attempts 只在请求到达平台时递增,
+    // openclaw attempts 纪律); 拒绝已另行入记台账(recordCooldownRejection, 无载荷不可重投)。
+    if (!result.rejectedByCooldown) {
+      this.sendGuard.markResubmitAttempt(id, result.error)
+    }
     return { ok: false, kind: 'failed', error: result.error }
   }
 

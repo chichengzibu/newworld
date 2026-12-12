@@ -275,3 +275,62 @@ describe('inc-239: ChannelRouter 死信重投 resendFailed', () => {
     expect(res.kind).toBe('unrecoverable')
   })
 })
+describe('inc-242: resendFailed 冷却门拒绝不消耗尝试计数(有界自动重投纪律协同)', () => {
+  beforeEach(() => {
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  it('冷却门拒绝 → send 返回 rejectedByCooldown=true; 手动重投亦被拒且 attempts 不变', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      makeStubChannel('im-feishu', async () => {
+        throw new Error('HTTP 401: unauthorized')
+      }),
+      makeMeta('im-feishu', 'im-feishu'),
+    )
+    // 3 次失败臂冷却(阈值 3); HTTP 401 为不可重试错误, 无退避等待
+    for (let i = 0; i < 3; i += 1) {
+      const r = await router.send('im-feishu', { to: 'u1', text: 'boom ' + i })
+      expect(r.ok).toBe(false)
+      expect(r.rejectedByCooldown).toBeUndefined()
+    }
+    expect(router.sendGuard.getCooldownState('im-feishu').inCooldown).toBe(true)
+    // 第 4 次发送被冷却门 fail-fast 拒绝(0 请求) —— rejectedByCooldown 标志
+    const rejected = await router.send('im-feishu', { to: 'u1', text: 'during cooldown' })
+    expect(rejected.ok).toBe(false)
+    expect(rejected.rejectedByCooldown).toBe(true)
+    // 找真实失败条目(带载荷)手动重投 → 重投发送同样被冷却门拒绝
+    const entry = router.sendGuard.ledger().find((r) => r.payload !== undefined && !r.rejectedByCooldown)
+    expect(entry).toBeDefined()
+    expect(entry?.attempts).toBe(1)
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(false)
+    expect(res.kind).toBe('failed')
+    // 冷却拒绝不构成真实投递尝试 —— attempts 不消耗(openclaw attempts 纪律)
+    const after = router.sendGuard.ledger().find((r) => r.id === entry?.id)
+    expect(after?.attempts).toBe(1)
+  })
+
+  it('非冷却期重投 → 真实投递尝试失败, attempts +1(inc-239 留痕纪律不变)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      makeStubChannel('im-feishu-2', async () => {
+        throw new Error('HTTP 401: unauthorized')
+      }),
+      makeMeta('im-feishu-2', 'im-feishu'),
+    )
+    const first = await router.send('im-feishu-2', { to: 'u2', text: 'boom' })
+    expect(first.ok).toBe(false)
+    expect(first.rejectedByCooldown).toBeUndefined()
+    expect(router.sendGuard.getCooldownState('im-feishu-2').inCooldown).toBe(false)
+    const entry = router.sendGuard.ledger().find((r) => r.payload !== undefined && !r.rejectedByCooldown)
+    expect(entry).toBeDefined()
+    expect(entry?.attempts).toBe(1)
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(false)
+    expect(res.kind).toBe('failed')
+    const after = router.sendGuard.ledger().find((r) => r.id === entry?.id)
+    expect(after?.attempts).toBe(2)
+  })
+})
