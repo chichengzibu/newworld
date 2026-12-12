@@ -24,6 +24,7 @@ vi.mock('electron-log', () => ({
 
 import { TelegramChannel } from '../../electron/channel/TelegramChannel'
 import { DiscordChannel } from '../../electron/channel/DiscordChannel'
+import { SlackChannel } from '../../electron/channel/SlackChannel'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { ChannelRouter } from '../../electron/channel/ChannelRouter'
 import { InboundBridge } from '../../electron/channel/InboundBridge'
@@ -242,5 +243,75 @@ describe('inc-244: InboundBridge ack 反应生命周期集成', () => {
     expect(generator).toHaveBeenCalledOnce()
     expect(stub.sendSpy).toHaveBeenCalledOnce() // ack 失败不影响回复路径
     expect(stub.events).toEqual(['reaction-add:chat-777:1001', 'send']) // 附加未成功 → 不尝试移除
+  })
+})
+
+describe('inc-246: SlackChannel.reaction 原生原语', () => {
+  it('add → POST reactions.add(channel + timestamp + name shortcode 映射 👀→eyes, Bearer 鉴权)', async () => {
+    IMConfigStore.getInstance().set('im-slack', { enabled: true, botToken: 'xoxb-1' })
+    mockOkJson({ ok: true })
+    const ch = new SlackChannel('im-slack')
+    await ch.reaction('add', { chatRef: 'C123', messageRef: '1733999999.000200', emoji: '👀' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://slack.com/api/reactions.add')
+    expect(call[1].method).toBe('POST')
+    expect((call[1].headers as Record<string, string>).Authorization).toBe('Bearer xoxb-1')
+    expect(JSON.parse(String(call[1].body))).toEqual({ channel: 'C123', timestamp: '1733999999.000200', name: 'eyes' })
+  })
+
+  it('remove → reactions.remove 同形状', async () => {
+    IMConfigStore.getInstance().set('im-slack', { enabled: true, botToken: 'xoxb-1' })
+    mockOkJson({ ok: true })
+    const ch = new SlackChannel('im-slack')
+    await ch.reaction('remove', { chatRef: 'C123', messageRef: '1733999999.000200', emoji: '👀' })
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://slack.com/api/reactions.remove')
+    expect(JSON.parse(String(call[1].body)).name).toBe('eyes')
+  })
+
+  it('already_reacted (add) / no_reaction (remove) → 幂等无操作不抛(openclaw 纪律)', async () => {
+    IMConfigStore.getInstance().set('im-slack', { enabled: true, botToken: 'xoxb-1' })
+    mockOkJson({ ok: false, error: 'already_reacted' })
+    const ch = new SlackChannel('im-slack')
+    await expect(ch.reaction('add', { chatRef: 'C123', messageRef: 't1', emoji: '👀' })).resolves.toBeUndefined()
+    mockOkJson({ ok: false, error: 'no_reaction' })
+    await expect(ch.reaction('remove', { chatRef: 'C123', messageRef: 't1', emoji: '👀' })).resolves.toBeUndefined()
+  })
+
+  it('交叉 idempotency 码不视为无操作(add 不吞 no_reaction, remove 不吞 already_reacted)', async () => {
+    IMConfigStore.getInstance().set('im-slack', { enabled: true, botToken: 'xoxb-1' })
+    mockOkJson({ ok: false, error: 'no_reaction' })
+    const ch = new SlackChannel('im-slack')
+    await expect(ch.reaction('add', { chatRef: 'C123', messageRef: 't1', emoji: '👀' })).rejects.toThrow('no_reaction')
+    mockOkJson({ ok: false, error: 'already_reacted' })
+    await expect(ch.reaction('remove', { chatRef: 'C123', messageRef: 't1', emoji: '👀' })).rejects.toThrow('already_reacted')
+  })
+
+  it('其余 envelope ok:false → 如实抛错; 未配置 → 抛错不发请求', async () => {
+    IMConfigStore.getInstance().set('im-slack', { enabled: true, botToken: 'xoxb-1' })
+    mockOkJson({ ok: false, error: 'channel_not_found' })
+    const ch = new SlackChannel('im-slack')
+    await expect(ch.reaction('add', { chatRef: 'C123', messageRef: 't1', emoji: '👀' })).rejects.toThrow('channel_not_found')
+    IMConfigStore.getInstance().set('im-slack', { enabled: false, botToken: '' })
+    await expect(ch.reaction('add', { chatRef: 'C123', messageRef: 't1', emoji: '👀' })).rejects.toThrow()
+  })
+
+  it('shortcode 冒号形态剥离; 未知字形原样透传(openclaw normalizeSlackEmojiName 等价)', async () => {
+    IMConfigStore.getInstance().set('im-slack', { enabled: true, botToken: 'xoxb-1' })
+    mockOkJson({ ok: true })
+    const ch = new SlackChannel('im-slack')
+    await ch.reaction('add', { chatRef: 'C123', messageRef: 't1', emoji: ':eyes:' })
+    expect(JSON.parse(String((mockFetch.mock.calls[0] as [string, RequestInit])[1].body)).name).toBe('eyes')
+    await ch.reaction('add', { chatRef: 'C123', messageRef: 't1', emoji: '🀄' })
+    expect(JSON.parse(String((mockFetch.mock.calls[1] as [string, RequestInit])[1].body)).name).toBe('🀄')
+  })
+
+  it('空 emoji → 抛错不发请求', async () => {
+    IMConfigStore.getInstance().set('im-slack', { enabled: true, botToken: 'xoxb-1' })
+    mockOkJson({ ok: true })
+    const ch = new SlackChannel('im-slack')
+    await expect(ch.reaction('add', { chatRef: 'C123', messageRef: 't1', emoji: '  ' })).rejects.toThrow()
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 })

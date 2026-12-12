@@ -30,6 +30,7 @@
 import { LogManager } from '../core/LogManager'
 import type { ChannelMessage } from '../contracts/types'
 import { normalizeProviderTimestamp } from './InboundEnvelope'
+import { hasSlackBotMention } from './MentionDetection'
 import { WebSocketPoller, type WsConnection, type WsConnectionContext } from './WebSocketPoller'
 
 export interface SlackReceiverOptions {
@@ -93,6 +94,21 @@ export class SlackSocketReceiver {
     const data = (await res.json()) as { ok?: boolean; url?: string; error?: string }
     if (!data.ok || !data.url) {
       throw new Error(`apps.connections.open 返回失败: ${data.error ?? 'unknown'}`)
+    }
+
+    // 【inc-246】bot 身份(auth.test) —— mention 检测需要 botUserId(<@botUserId> 文本提及判定 + 自过滤);
+    // 失败非致命(告警, mention 检测关闭 canDetectMention false; 重连时会再试); token 不进日志。
+    if (!this.botUserId && this.opts.botToken) {
+      try {
+        const authRes = await fetch(base + '/api/auth.test', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${this.opts.botToken}`, },
+        })
+        const authData = (await authRes.json().catch(() => ({}))) as { ok?: boolean; user?: string }
+        if (authRes.ok && authData.ok && authData.user) this.botUserId = String(authData.user)
+      } catch {
+        this.log.warn('[SlackSocket] auth.test 失败(非致命, mention 检测关闭)')
+      }
     }
 
     const WS = (globalThis as { WebSocket?: typeof WebSocket }).WebSocket
@@ -159,8 +175,8 @@ export class SlackSocketReceiver {
     const event = payload?.payload?.event
     if (!event) return
 
-    // ② 只处理普通文本消息
-    if (event.type !== 'message') return
+    // ② 只处理普通文本消息 + app_mention(【inc-246】Slack 已把应用寻址给 bot 的显式事件, openclaw 等价接受)
+    if (event.type !== 'message' && event.type !== 'app_mention') return
     if (event.bot_id) return                      // bot 消息
     if (event.subtype) return                     // message_changed / bot_message 等
     if (this.botUserId && event.user === this.botUserId) return
@@ -175,7 +191,14 @@ export class SlackSocketReceiver {
       from: String(event.user ?? 'unknown'),
       text,
       subject: `slack-${event.ts ?? ''}`,
-      // 【inc-231】provider 原生时间: Slack event.ts(秒级 epoch 字符串); 非法 → undefined, 路由收口盖印
+      // 【inc-246】平台消息 id(reaction 参照 = event.ts, openclaw ackReactionMessageTs = message.ts 等价)
+      // + 会话类型(channel_type im→direct, channel/group→group; 缺位 → undefined 诚实不猜) + mention 事实
+      providerMessageId: event.ts != null ? String(event.ts) : undefined,
+      conversationType: event.channel_type === 'im' ? 'direct' : (event.channel_type ? 'group' : undefined),
+      // 【inc-246】mention 事实(openclaw slack prepare.ts 等价): app_mention 事件或文本 <@botUserId> 提及;
+      // <!channel>/<!everyone> 不计(Slack 无 everyone 计入路径, 与 Discord 平台不对称如实); 身份来自 auth.test
+      wasMentioned: hasSlackBotMention({ text, botUserId: this.botUserId, eventType: event.type }),
+      canDetectMention: Boolean(this.botUserId),      // 【inc-231】provider 原生时间: Slack event.ts(秒级 epoch 字符串); 非法 → undefined, 路由收口盖印
       receivedAt: normalizeProviderTimestamp(event.ts),
     })
   }

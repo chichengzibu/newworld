@@ -337,6 +337,54 @@ describe('③ Slack Socket Mode 入站', () => {
     expect(got.length).toBe(0)
     await r.stop()
   })
+
+  it('【inc-246】auth.test 身份 + <@bot> mention + app_mention + channel_type → 事实如实', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    globalThis.fetch = vi.fn(async (url: unknown) => {
+      if (String(url).includes('auth.test')) {
+        return { ok: true, json: async () => ({ ok: true, user: 'U_BOT' }) } as unknown as Response
+      }
+      return { ok: true, json: async () => ({ ok: true, url: 'wss://fake' }) } as unknown as Response
+    }) as unknown as typeof fetch
+
+    const { SlackSocketReceiver } = await import('../../electron/channel/SlackSocketReceiver')
+    const got: any[] = []
+    const r = new SlackSocketReceiver({ botToken: 'xoxb-1', appToken: 'xapp-1', onMessage: (m) => got.push(m) })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ type: 'hello' })
+    // ① 频道消息带 <@U_BOT> 提及
+    ws.push({
+      type: 'events_api', envelope_id: 'e1',
+      payload: { event: { type: 'message', channel: 'C1', channel_type: 'channel', user: 'U1', text: 'hey <@U_BOT> 看看', ts: '111.222' } },
+    })
+    // ② IM 私聊(channel_type im)
+    ws.push({
+      type: 'events_api', envelope_id: 'e2',
+      payload: { event: { type: 'message', channel: 'D1', channel_type: 'im', user: 'U2', text: '私聊', ts: '222.333' } },
+    })
+    // ③ app_mention 事件(Slack 已把应用寻址给 bot)
+    ws.push({
+      type: 'events_api', envelope_id: 'e3',
+      payload: { event: { type: 'app_mention', channel: 'C1', channel_type: 'channel', user: 'U3', text: '<@U_BOT> 帮我', ts: '333.444' } },
+    })
+    // ④ <!channel> 不计(Slack 无 everyone 路径, 平台不对称如实)
+    ws.push({
+      type: 'events_api', envelope_id: 'e4',
+      payload: { event: { type: 'message', channel: 'C1', channel_type: 'channel', user: 'U4', text: '<!channel> 大家看看', ts: '444.555' } },
+    })
+    await vi.waitFor(() => expect(got.length).toBe(4), { timeout: 3000 })
+    expect(got[0].providerMessageId).toBe('111.222') // reaction 参照 = ts
+    expect(got[0].conversationType).toBe('group')
+    expect(got[0].canDetectMention).toBe(true) // auth.test 捕获 U_BOT
+    expect(got[0].wasMentioned).toBe(true) // <@U_BOT> 文本提及
+    expect(got[1].conversationType).toBe('direct') // channel_type im
+    expect(got[1].wasMentioned).toBe(false)
+    expect(got[2].wasMentioned).toBe(true) // app_mention 事件
+    expect(got[3].wasMentioned).toBe(false) // <!channel> 不计
+    await r.stop()
+  })
 })
 
 describe('④ Rocket.Chat 轮询入站', () => {

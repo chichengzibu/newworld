@@ -13,6 +13,7 @@ import {
   isBotCommandAddressedToMention,
   hasTelegramBotMention,
   hasDiscordBotMention,
+  hasSlackBotMention,
 } from '../../electron/channel/MentionDetection'
 
 describe('inc-245: hasStandaloneTelegramMention 词界语义(openclaw 等价)', () => {
@@ -135,5 +136,38 @@ describe('inc-245: hasDiscordBotMention(openclaw resolveDiscordMentionState 等�
 
   it('数字 id 经 String 归一匹配', () => {
     expect(hasDiscordBotMention({ mentions: [{ id: 555001 }], botUserId: '555001' })).toBe(true)
+  })
+})
+
+describe('inc-246: hasSlackBotMention(openclaw prepare.ts 等价)', () => {
+  it('app_mention 事件类型 → true(Slack 已把应用寻址给 bot, 无需身份)', () => {
+    expect(hasSlackBotMention({ text: '随便说', eventType: 'app_mention' })).toBe(true)
+    expect(hasSlackBotMention({ text: '随便说', eventType: 'app_mention', botUserId: null })).toBe(true)
+  })
+
+  it('文本 <@botUserId> / <@botUserId|label> → true', () => {
+    expect(hasSlackBotMention({ text: 'hey <@U123> look', botUserId: 'U123' })).toBe(true)
+    expect(hasSlackBotMention({ text: 'hey <@U123|New World> look', botUserId: 'U123' })).toBe(true)
+    expect(hasSlackBotMention({ text: '<@U123>', botUserId: 'U123' })).toBe(true)
+  })
+
+  it('边界: 前缀相同的他人 id 不算(<@U1234 对 U123)', () => {
+    expect(hasSlackBotMention({ text: 'hey <@U1234> look', botUserId: 'U123' })).toBe(false)
+    expect(hasSlackBotMention({ text: 'hey <@U1234> look', botUserId: 'U1234' })).toBe(true)
+  })
+
+  it('无身份(botUserId 缺位)→ 显式检测不启用', () => {
+    expect(hasSlackBotMention({ text: 'hey <@U123> look' })).toBe(false)
+    expect(hasSlackBotMention({ text: 'hey <@U123> look', botUserId: null })).toBe(false)
+  })
+
+  it('<!channel>/<!everyone> 不计(Slack 无 everyone 路径, 与 Discord 平台不对称如实)', () => {
+    expect(hasSlackBotMention({ text: '<!channel> 大家看看', botUserId: 'U123' })).toBe(false)
+    expect(hasSlackBotMention({ text: '<!everyone>', botUserId: 'U123' })).toBe(false)
+  })
+
+  it('普通文本 → false', () => {
+    expect(hasSlackBotMention({ text: '随便聊聊', botUserId: 'U123' })).toBe(false)
+    expect(hasSlackBotMention({ text: '', botUserId: 'U123' })).toBe(false)
   })
 })

@@ -101,3 +101,29 @@ export function hasDiscordBotMention(params: {
   const everyone = params.mentionEveryone === true
   return mentionsUser || everyone
 }
+
+/**
+ * Slack 原生显式 mention 检测(openclaw prepare.ts 取证等价):
+ *  - app_mention 事件类型 —— Slack 已把应用寻址给 bot(显式, openclaw explicitlyMentioned 同含 source === app_mention);
+ *  - 文本 <@botUserId> / <@botUserId|label> 用户提及形态(边界: id 后必须 > 或 |,<@idX 不算);
+ *  - <!channel>/<!everyone> 不计 —— openclaw Slack 无 everyone 计入路径(matchesMentionWithExplicit = 显式 || mentionRegexes,
+ *    v1 无 mentionRegexes), 与 Discord mention_everyone 语义不对称, 忠实平台差异;
+ *  - subteam mention(<!subteam^...>)需 usergroups.list 查询 —— 留 backlog。
+ */
+export function hasSlackBotMention(params: {
+  text: string
+  botUserId?: string | null
+  eventType?: string
+}): boolean {
+  if (params.eventType === 'app_mention') return true
+  const botId = params.botUserId != null && params.botUserId !== '' ? String(params.botUserId) : ''
+  if (!botId) return false
+  const token = '<@' + botId
+  let idx = params.text.indexOf(token)
+  while (idx !== -1) {
+    const next = params.text[idx + token.length]
+    if (next === '>' || next === '|') return true
+    idx = params.text.indexOf(token, idx + 1)
+  }
+  return false
+}
