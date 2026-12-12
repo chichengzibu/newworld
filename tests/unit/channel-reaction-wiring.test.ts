@@ -26,6 +26,7 @@ import { TelegramChannel } from '../../electron/channel/TelegramChannel'
 import { DiscordChannel } from '../../electron/channel/DiscordChannel'
 import { SlackChannel } from '../../electron/channel/SlackChannel'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
+import type { IMConfig } from '../../electron/channel/IMConfigStore'
 import { ChannelRouter } from '../../electron/channel/ChannelRouter'
 import { InboundBridge } from '../../electron/channel/InboundBridge'
 import type { InboundEvent } from '../../electron/channel/InboundBridge'
@@ -264,6 +265,40 @@ describe('inc-244: InboundBridge ack 反应生命周期集成', () => {
     await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '谢谢', providerMessageId: '1006', conversationType: 'group', implicitMentionKinds: ['reply_to_bot'] } }))
     await new Promise((r) => setTimeout(r, 0))
     expect(stub.events).toEqual(['send'])
+  })
+
+  it('【inc-248】配置 replyToBot: false + 隐式事实 → 不 ack(策略层 allowlist 拦截)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { implicitMentions: { replyToBot: false } })
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => '回复内容' })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '谢谢帮忙', providerMessageId: '1007', conversationType: 'group', canDetectMention: true, implicitMentionKinds: ['reply_to_bot'] } }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stub.events).toEqual(['send'])
+  })
+
+  it('【inc-248】配置 replyToBot: true + 隐式事实 → ack(显式允许)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { implicitMentions: { replyToBot: true } })
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => '回复内容' })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '谢谢帮忙', providerMessageId: '1008', conversationType: 'group', canDetectMention: true, implicitMentionKinds: ['reply_to_bot'] } }))
+    expect(stub.events[0]).toBe('reaction-add:chat-777:1008')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stub.events.indexOf('reaction-remove:chat-777:1008')).toBeGreaterThan(stub.events.indexOf('send'))
+  })
+
+  it('【inc-248】配置形态非法(非布尔) → 按缺位处理仍允许(运行时归一层, zod 严格性等价)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { implicitMentions: { replyToBot: 'yes' } } as unknown as Partial<IMConfig>)
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => '回复内容' })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '谢谢帮忙', providerMessageId: '1009', conversationType: 'group', canDetectMention: true, implicitMentionKinds: ['reply_to_bot'] } }))
+    expect(stub.events[0]).toBe('reaction-add:chat-777:1009')
+    await new Promise((r) => setTimeout(r, 0))
   })
 })
 

@@ -480,6 +480,20 @@
           <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
         </template>
 
+        <!-- 【inc-248】群聊隐式提及(openclaw implicitMentions 等价) —— 仅在产出隐式提及证据的平台
+             (Telegram/Discord/Slack)展示; v1 仅产出 reply_to_bot 种类, 故只暴露此开关(openclaw 暴露
+             三开关是因其 bundled 通道产出更多种类, 偏离如实声明)。开 = 允许(缺位亦允许, !== false
+             语义), 关 = 禁用; 拨动才写显式布尔, 缺位不写 —— 与 openclaw「unset flags preserve defaults」一致。 -->
+        <template v-if="formData.kind === 'im-telegram' || formData.kind === 'im-discord' || formData.kind === 'im-slack'">
+          <el-form-item label="回复 bot 即确认">
+            <el-switch
+              :model-value="formData.implicitMentions?.replyToBot !== false"
+              @update:model-value="setImplicitMention('replyToBot', $event)"
+            />
+            <span class="muted">群聊中用户回复 bot 发送的消息时, 视为隐式提及并 ack 消息(openclaw replyToBot 等价)</span>
+          </el-form-item>
+        </template>
+
         <el-form-item label="启用">
           <el-switch v-model="formData.enabled" />
         </el-form-item>
@@ -1157,6 +1171,11 @@ function openEditDialog(ch: ChannelInfo): void {
   Object.keys(formData).forEach((k) => delete formData[k])
   Object.assign(formData, ch.config || {}, { kind: ch.kind, displayName: ch.displayName, enabled: ch.enabled })
   dialogVisible.value = true
+}
+
+/** 【inc-248】隐式提及开关写入 —— 拨动才写显式布尔(缺位 = 允许语义保留, 与 openclaw unset flags preserve defaults 一致) */
+function setImplicitMention(kind: 'replyToBot' | 'quotedBot' | 'threadParticipation', value: boolean): void {
+  formData.implicitMentions = { ...(formData.implicitMentions || {}), [kind]: value }
 }
 
 async function handleSave(): Promise<void> {

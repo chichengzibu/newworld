@@ -33,7 +33,8 @@ import {
   resolveAckScope,
 } from './AckReaction'
 import type { AckReactionHandle } from './AckReaction'
-import { resolveImplicitMentionDecision } from './MentionDetection'
+import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig } from './MentionDetection'
+import { IMConfigStore } from './IMConfigStore'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
 import type { ChannelMessage } from '../contracts/types'
@@ -173,11 +174,19 @@ export class InboundBridge {
     // 门控(shouldAckReaction, 【inc-245】scope 按会话类型解析): DM = direct, 群 = group-mentions;
     // 均需平台实现 reaction 原语 + 平台消息 id; 群消息另需平台 mention 事实(接收端接线, 缺位不 ack)。
     // 【inc-247】隐式提及决策(策略层纯函数, 一次计算 ack 门复用)
+    // 【inc-248】策略输入读通道 implicitMentions 开关(openclaw resolveChannelImplicitMentions
+    // account → channel → defaults → shipped 解析本项目无对应物 —— 单账号通道只读本通道配置;
+    // 配置缺位 → 归一为空对象 → allowlist 全允许, 等价 shipped defaults)。
+    // normalizeImplicitMentionsConfig 为运行时归一层(只收显式布尔, 未知键/非布尔值丢弃)。
+    const implicitMentionsConfig = normalizeImplicitMentionsConfig(
+      IMConfigStore.getInstance().get(ev.channelKind)?.implicitMentions,
+    )
     const mentionDecision = resolveImplicitMentionDecision({
       facts: {
         wasMentioned: ev.message.wasMentioned === true,
         implicitMentionKinds: ev.message.implicitMentionKinds,
       },
+      policy: { implicitMentions: implicitMentionsConfig },
     })
     const reactionFn = channel?.reaction ? channel.reaction.bind(channel) : undefined
     let ackHandle: AckReactionHandle | null = null

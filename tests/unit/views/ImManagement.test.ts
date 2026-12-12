@@ -1338,3 +1338,44 @@ describe('P2-04: ImManagement 权限导入导出(inc-176 激活 permission:expor
     ;(window as any).electronAPI.channel.permissionImport = saved
   })
 })
+
+describe('inc-248: 群聊隐式提及开关(ImManagement)', () => {
+  it('编辑 telegram 通道: 隐式提及节展示, 拨关后保存携带 implicitMentions.replyToBot = false', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-telegram', displayName: 'TG', enabled: true, config: { botToken: 't' } })
+    await nextTick()
+    expect(wrapper.text()).toContain('回复 bot 即确认')
+    vm.setImplicitMention('replyToBot', false)
+    await nextTick()
+    await vm.handleSave()
+    const save = (window as any).electronAPI.channelConfig.save
+    expect(save).toHaveBeenCalled()
+    const payload = save.mock.calls[0][0]
+    expect(payload.platform).toBe('im-telegram')
+    expect(payload.config.implicitMentions).toEqual({ replyToBot: false })
+  })
+
+  it('未拨动: 保存不携带 implicitMentions(缺位 = 允许, 与 openclaw unset flags preserve defaults 一致)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-discord', displayName: 'DC', enabled: true, config: { botToken: 't' } })
+    await nextTick()
+    await vm.handleSave()
+    const save = (window as any).electronAPI.channelConfig.save
+    const payload = save.mock.calls[0][0]
+    expect(payload.platform).toBe('im-discord')
+    expect(payload.config.implicitMentions).toBeUndefined()
+  })
+
+  it('其他平台(如飞书): 不展示隐式提及节(仅产出隐式证据的平台可见)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-feishu', displayName: 'FS', enabled: true, config: { appId: 'cli_x' } })
+    await nextTick()
+    expect(wrapper.text()).not.toContain('回复 bot 即确认')
+  })
+})
