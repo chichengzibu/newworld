@@ -184,6 +184,17 @@ export class SlackSocketReceiver {
     const text = String(event.text ?? '').trim()
     if (!text) return
 
+    // 【inc-247】mention + 隐式提及事实前置计算(隐式守卫需先有显式结果 —— 显式优先, 跳过隐式收集,
+    // openclaw prepare-thread-mentions 的 !wasMentioned 守卫等价)
+    const slackWasMentioned = hasSlackBotMention({ text, botUserId: this.botUserId, eventType: event.type })
+    const slackImplicitKinds =
+      event.channel_type != null && event.channel_type !== 'im' &&
+      event.thread_ts != null &&
+      !slackWasMentioned &&
+      Boolean(this.botUserId) && event.parent_user_id === this.botUserId
+        ? ['reply_to_bot']
+        : []
+
     ctx.onMessage(payload)
     this.opts.onMessage({
       // 回复目标 = 频道 id
@@ -197,8 +208,13 @@ export class SlackSocketReceiver {
       conversationType: event.channel_type === 'im' ? 'direct' : (event.channel_type ? 'group' : undefined),
       // 【inc-246】mention 事实(openclaw slack prepare.ts 等价): app_mention 事件或文本 <@botUserId> 提及;
       // <!channel>/<!everyone> 不计(Slack 无 everyone 计入路径, 与 Discord 平台不对称如实); 身份来自 auth.test
-      wasMentioned: hasSlackBotMention({ text, botUserId: this.botUserId, eventType: event.type }),
-      canDetectMention: Boolean(this.botUserId),      // 【inc-231】provider 原生时间: Slack event.ts(秒级 epoch 字符串); 非法 → undefined, 路由收口盖印
+      wasMentioned: slackWasMentioned,
+      // 【inc-247】隐式提及事实(openclaw prepare-thread-mentions 等价): 仅房间消息;
+      // 线程回复且父消息作者 = 本 bot → reply_to_bot。parent_user_id 线程回复事件自带(零 API 调用);
+      // thread_broadcast subtype 已在上方过滤; bot_thread_participant 需持久化线程参与缓存 —— 留 backlog。
+      implicitMentionKinds: slackImplicitKinds,
+      canDetectMention: Boolean(this.botUserId),
+      // 【inc-231】provider 原生时间: Slack event.ts(秒级 epoch 字符串); 非法 → undefined, 路由收口盖印
       receivedAt: normalizeProviderTimestamp(event.ts),
     })
   }

@@ -127,3 +127,72 @@ export function hasSlackBotMention(params: {
   }
   return false
 }
+
+/**
+ * 【inc-247】隐式 mention 策略层(openclaw mention-gating.ts 等价, v1 适配)。
+ * 两层纪律(openclaw mention-policy.md): 接收端负责证据收集(reply_to_bot 等平台原生事实),
+ * 策略层负责 allowlist 过滤与有效决策 —— 本段即共享策略层(纯函数无 IO)。
+ */
+export type ImplicitMentionKind = 'reply_to_bot' | 'quoted_bot' | 'bot_thread_participant' | 'native'
+
+export function implicitMentionKindWhen(kind: ImplicitMentionKind, enabled: boolean): ImplicitMentionKind[] {
+  return enabled ? [kind] : []
+}
+
+export interface ImplicitMentionsConfig {
+  replyToBot?: boolean
+  quotedBot?: boolean
+  threadParticipation?: boolean
+}
+
+/** openclaw allowedImplicitMentionKindsFromConfig 等价: !== false 语义(缺位 = 允许), native 恒允许 */
+export function allowedImplicitMentionKindsFromConfig(config: ImplicitMentionsConfig): ImplicitMentionKind[] {
+  return [
+    ...implicitMentionKindWhen('reply_to_bot', config.replyToBot !== false),
+    ...implicitMentionKindWhen('quoted_bot', config.quotedBot !== false),
+    ...implicitMentionKindWhen('bot_thread_participant', config.threadParticipation !== false),
+    'native',
+  ]
+}
+
+/**
+ * openclaw resolveInboundMentionDecision 等价(v1 适配, 偏离如实声明):
+ *  - matchedImplicitMentionKinds = 去重 + allowlist 过滤(无 policy → 不过滤, 等价 openclaw
+ *    shipped defaults replyToBot/quotedBot/threadParticipation 全 true 的行为);
+ *  - effectiveWasMentioned = wasMentioned || implicitMention;
+ *  - shouldBypassMention 不移植 —— 本项目 IM 入站无控制命令面(openclaw command bypass 无对应物);
+ *  - shouldSkip 不产出 —— 本项目 IM 入站无唤醒门(放行的消息一律回复), 决策唯一消费者是 ack 门。
+ */
+export function resolveImplicitMentionDecision(params: {
+  facts: { wasMentioned: boolean; implicitMentionKinds?: readonly string[] }
+  policy?: { implicitMentions?: ImplicitMentionsConfig }
+}): { implicitMention: boolean; matchedImplicitMentionKinds: string[]; effectiveWasMentioned: boolean } {
+  const allowed = params.policy?.implicitMentions
+    ? allowedImplicitMentionKindsFromConfig(params.policy.implicitMentions)
+    : undefined
+  const matched = [...new Set(params.facts.implicitMentionKinds ?? [])].filter(
+    (kind) => !allowed || (allowed as readonly string[]).includes(kind),
+  )
+  const implicitMention = matched.length > 0
+  return {
+    implicitMention,
+    matchedImplicitMentionKinds: matched,
+    effectiveWasMentioned: params.facts.wasMentioned || implicitMention,
+  }
+}
+
+/** openclaw isTelegramForumServiceMessage 等价: 论坛服务消息不得触发 reply_to_bot 隐式提及 */
+const TELEGRAM_FORUM_SERVICE_FIELDS = [
+  'forum_topic_created',
+  'forum_topic_edited',
+  'forum_topic_closed',
+  'forum_topic_reopened',
+  'general_forum_topic_hidden',
+  'general_forum_topic_unhidden',
+] as const
+
+export function isTelegramForumServiceMessage(msg: unknown): boolean {
+  if (!msg || typeof msg !== 'object') return false
+  const record = msg as Record<(typeof TELEGRAM_FORUM_SERVICE_FIELDS)[number], unknown>
+  return TELEGRAM_FORUM_SERVICE_FIELDS.some((field) => field in record && record[field] != null)
+}

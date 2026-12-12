@@ -14,6 +14,10 @@ import {
   hasTelegramBotMention,
   hasDiscordBotMention,
   hasSlackBotMention,
+  implicitMentionKindWhen,
+  allowedImplicitMentionKindsFromConfig,
+  resolveImplicitMentionDecision,
+  isTelegramForumServiceMessage,
 } from '../../electron/channel/MentionDetection'
 
 describe('inc-245: hasStandaloneTelegramMention 词界语义(openclaw 等价)', () => {
@@ -169,5 +173,62 @@ describe('inc-246: hasSlackBotMention(openclaw prepare.ts 等价)', () => {
   it('普通文本 → false', () => {
     expect(hasSlackBotMention({ text: '随便聊聊', botUserId: 'U123' })).toBe(false)
     expect(hasSlackBotMention({ text: '', botUserId: 'U123' })).toBe(false)
+  })
+})
+
+describe('inc-247: 隐式 mention 策略层(openclaw mention-gating 等价)', () => {
+  it('implicitMentionKindWhen: enabled → [kind], disabled → []', () => {
+    expect(implicitMentionKindWhen('reply_to_bot', true)).toEqual(['reply_to_bot'])
+    expect(implicitMentionKindWhen('reply_to_bot', false)).toEqual([])
+  })
+
+  it('allowedImplicitMentionKindsFromConfig: 缺位 = 允许(!== false 语义) + native 恒允许', () => {
+    expect(allowedImplicitMentionKindsFromConfig({})).toEqual(['reply_to_bot', 'quoted_bot', 'bot_thread_participant', 'native'])
+    expect(allowedImplicitMentionKindsFromConfig({ replyToBot: false })).toEqual(['quoted_bot', 'bot_thread_participant', 'native'])
+    expect(allowedImplicitMentionKindsFromConfig({ threadParticipation: false })).toEqual(['reply_to_bot', 'quoted_bot', 'native'])
+  })
+
+  it('resolveImplicitMentionDecision: 隐式种类 → implicitMention + effective true', () => {
+    const d = resolveImplicitMentionDecision({ facts: { wasMentioned: false, implicitMentionKinds: ['reply_to_bot'] } })
+    expect(d.implicitMention).toBe(true)
+    expect(d.matchedImplicitMentionKinds).toEqual(['reply_to_bot'])
+    expect(d.effectiveWasMentioned).toBe(true)
+  })
+
+  it('resolveImplicitMentionDecision: 去重 + 显式优先(显式 true 无隐式 → implicit false effective true)', () => {
+    const d = resolveImplicitMentionDecision({ facts: { wasMentioned: true, implicitMentionKinds: ['reply_to_bot', 'reply_to_bot'] } })
+    expect(d.matchedImplicitMentionKinds).toEqual(['reply_to_bot'])
+    expect(d.effectiveWasMentioned).toBe(true)
+    const e = resolveImplicitMentionDecision({ facts: { wasMentioned: true } })
+    expect(e.implicitMention).toBe(false)
+    expect(e.effectiveWasMentioned).toBe(true)
+  })
+
+  it('resolveImplicitMentionDecision: allowlist 过滤(policy 配置) —— 不在列的种类不计入', () => {
+    const d = resolveImplicitMentionDecision({
+      facts: { wasMentioned: false, implicitMentionKinds: ['reply_to_bot'] },
+      policy: { implicitMentions: { replyToBot: false } },
+    })
+    expect(d.implicitMention).toBe(false)
+    expect(d.matchedImplicitMentionKinds).toEqual([])
+    expect(d.effectiveWasMentioned).toBe(false)
+  })
+
+  it('resolveImplicitMentionDecision: 无事实/空列表 → 无隐式(保守如实)', () => {
+    expect(resolveImplicitMentionDecision({ facts: { wasMentioned: false } }).implicitMention).toBe(false)
+    expect(resolveImplicitMentionDecision({ facts: { wasMentioned: false, implicitMentionKinds: [] } }).effectiveWasMentioned).toBe(false)
+  })
+
+  it('isTelegramForumServiceMessage: 论坛服务字段存在且非 null → true', () => {
+    expect(isTelegramForumServiceMessage({ forum_topic_created: { name: 't' } })).toBe(true)
+    expect(isTelegramForumServiceMessage({ forum_topic_edited: {} })).toBe(true)
+    expect(isTelegramForumServiceMessage({ general_forum_topic_unhidden: 1 })).toBe(true)
+  })
+
+  it('isTelegramForumServiceMessage: 字段 null/缺位/非对象 → false', () => {
+    expect(isTelegramForumServiceMessage({ forum_topic_created: null })).toBe(false)
+    expect(isTelegramForumServiceMessage({ message_id: 1 })).toBe(false)
+    expect(isTelegramForumServiceMessage(null)).toBe(false)
+    expect(isTelegramForumServiceMessage('str')).toBe(false)
   })
 })

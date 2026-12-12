@@ -244,6 +244,27 @@ describe('inc-244: InboundBridge ack 反应生命周期集成', () => {
     expect(stub.sendSpy).toHaveBeenCalledOnce() // ack 失败不影响回复路径
     expect(stub.events).toEqual(['reaction-add:chat-777:1001', 'send']) // 附加未成功 → 不尝试移除
   })
+
+  it('【inc-247】群消息无显式提及但带隐式提及事实 → ack(回复 bot 消息 = 消息级确认)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => '回复内容' })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '谢谢帮忙', providerMessageId: '1005', conversationType: 'group', canDetectMention: true, implicitMentionKinds: ['reply_to_bot'] } }))
+    expect(stub.events[0]).toBe('reaction-add:chat-777:1005') // 隐式提及通过 group-mentions 门
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stub.events.indexOf('reaction-remove:chat-777:1005')).toBeGreaterThan(stub.events.indexOf('send'))
+  })
+
+  it('【inc-247】群消息隐式事实但无身份(canDetectMention false) → 不 ack(保守如实)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithReaction('im-telegram', async () => {})
+    router.register(stub.ch, meta('im-telegram', 'im-telegram'))
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => '回复内容' })
+    await bridge.handle(inboundEvent({ message: { to: 'chat-777', from: 'user-555', text: '谢谢', providerMessageId: '1006', conversationType: 'group', implicitMentionKinds: ['reply_to_bot'] } }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stub.events).toEqual(['send'])
+  })
 })
 
 describe('inc-246: SlackChannel.reaction 原生原语', () => {

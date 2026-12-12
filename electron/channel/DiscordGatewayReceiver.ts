@@ -268,6 +268,10 @@ export class DiscordGatewayReceiver {
       // (bot 消息过滤已保证作者非 bot, everyone 如实计入); canDetectMention 依赖 READY 捕获的 botUserId —— 缺位不猜
       wasMentioned: hasDiscordBotMention({ mentions: d?.mentions, mentionEveryone: d?.mention_everyone, botUserId: this.botUserId }),
       canDetectMention: Boolean(this.botUserId),
+      // 【inc-247】隐式提及事实(openclaw preflight-helpers 等价): 仅 guild 消息;
+      // referenced_message 作者 = 本 bot → reply_to_bot。gateway 可能不附 referenced_message(仅 message_reference) ——
+      // 缺位即无事实, 诚实不猜; DM 回复不计(DM → kinds [] 等价)。
+      implicitMentionKinds: d?.guild_id != null && Boolean(this.botUserId) && d?.referenced_message?.author?.id === this.botUserId ? ['reply_to_bot'] : [],
       // 【inc-231】provider 原生时间: Discord MESSAGE_CREATE timestamp(ISO 8601); 非法 → undefined
       // 【inc-233】snowflake 推导兜底: timestamp 缺位/非法时由消息 id 推导(高 41 位 = 距 Discord Epoch 毫秒数) ——
       // openclaw ingress 纪律: snowflake 是 MESSAGE_CREATE 必带字段, 比可选的 timestamp 更可靠; 仍 undefined → 路由收口盖印

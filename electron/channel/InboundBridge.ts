@@ -33,6 +33,7 @@ import {
   resolveAckScope,
 } from './AckReaction'
 import type { AckReactionHandle } from './AckReaction'
+import { resolveImplicitMentionDecision } from './MentionDetection'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
 import type { ChannelMessage } from '../contracts/types'
@@ -171,6 +172,13 @@ export class InboundBridge {
     // inc-244: ack 反应 —— 回复回合开始给入站消息加「已见」反应(openclaw ack-reactions 等价)。
     // 门控(shouldAckReaction, 【inc-245】scope 按会话类型解析): DM = direct, 群 = group-mentions;
     // 均需平台实现 reaction 原语 + 平台消息 id; 群消息另需平台 mention 事实(接收端接线, 缺位不 ack)。
+    // 【inc-247】隐式提及决策(策略层纯函数, 一次计算 ack 门复用)
+    const mentionDecision = resolveImplicitMentionDecision({
+      facts: {
+        wasMentioned: ev.message.wasMentioned === true,
+        implicitMentionKinds: ev.message.implicitMentionKinds,
+      },
+    })
     const reactionFn = channel?.reaction ? channel.reaction.bind(channel) : undefined
     let ackHandle: AckReactionHandle | null = null
     if (
@@ -188,7 +196,10 @@ export class InboundBridge {
         // 【inc-245】平台 mention 事实 —— 接收端已接线(Telegram getMe + entities / Discord READY + mentions);
         // 其余平台无事实 → false(保守如实)
         canDetectMention: ev.message.canDetectMention === true,
-        effectiveWasMentioned: ev.message.wasMentioned === true,
+        // 【inc-247】隐式提及策略层(openclaw resolveInboundMentionDecision 等价):
+        // effectiveWasMentioned = 显式提及 || 隐式提及(allowlist 过滤; v1 无策略配置 → 收集到的种类一律计入,
+        // 等价 openclaw shipped defaults replyToBot=true; config-driven implicitMentions 开关留 backlog)
+        effectiveWasMentioned: mentionDecision.effectiveWasMentioned,
       })
     ) {
       const chatRef = ev.message.to

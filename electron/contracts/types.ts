@@ -182,6 +182,8 @@ export interface ChannelMessage {
   wasMentioned?: boolean
   /** canDetectMention(inc-245) —— 平台侧具备 mention 检测所需身份(Telegram getMe / Discord READY botUserId); 缺位则群消息不 ack(保守如实) */
   canDetectMention?: boolean
+  /** implicitMentionKinds(inc-247; openclaw InboundMentionFacts.implicitMentionKinds 等价) —— 隐式提及证据种类(v1 仅产出 reply_to_bot: 群内回复 bot 消息); 策略层 allowlist 过滤后合入 effectiveWasMentioned; 出站消息不携带 */
+  implicitMentionKinds?: readonly string[]
   /** 标题/主题 —— 检索时权重更高(命中 +2) */
   subject?: string
   attachments?: unknown[]
