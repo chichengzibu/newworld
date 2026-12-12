@@ -37,6 +37,8 @@
 
 import { randomUUID } from 'node:crypto'
 import { isChunkSendError } from './MessageChunker'
+import { classifyDeliveryCertainty } from './DeliveryCertainty'
+import type { DeliveryCertainty } from './DeliveryCertainty'
 
 /** 死信重投载荷（inc-239）：重投 = 按原目标原文本重发一次 */
 export interface FailedMessagePayload {
@@ -81,6 +83,8 @@ export interface SendFailureRecord {
   attempts: number
   /** 待重投载荷（inc-239；失败消息的目标与文本 —— openclaw 死信保留载荷等价，无载荷不可重投） */
   payload?: FailedMessagePayload
+  /** 投递确定性（inc-241；传输层判定 —— 确定未投递可安全重投，可能已投递/不确定有重复风险；可选 = 旧版快照记录无判定） */
+  certainty?: DeliveryCertainty
 }
 
 export interface SendGateState {
@@ -173,6 +177,7 @@ export class ChannelSendGuard {
       cooldownArmed: armed,
       rejectedByCooldown: false,
       cooldownRemainingMs: armed ? this.cooldownMs : 0,
+      certainty: classifyDeliveryCertainty(error).certainty,
       ...(payload ? { payload } : {}),
     })
     return { cooldownArmed: armed, retryAfterMs: armed ? this.cooldownMs : 0 }
@@ -187,6 +192,8 @@ export class ChannelSendGuard {
       cooldownArmed: false,
       rejectedByCooldown: true,
       cooldownRemainingMs: retryAfterMs,
+      // inc-241: 冷却门 fail-fast 拒绝 —— 发送请求从未发出, 确定未投递
+      certainty: 'definitely-not-delivered',
     })
   }
 

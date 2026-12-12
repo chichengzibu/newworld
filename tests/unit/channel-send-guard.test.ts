@@ -969,3 +969,30 @@ describe('inc-240: snapshotAll 冷却状态快照(UI 可视化真源)', () => {
     expect(guard.snapshotAll().map((s) => s.channelId)).toEqual(['im-zoom'])
   })
 })
+
+describe('inc-241: 台账投递确定性接线', () => {
+  it('recordFailure HTTP 4xx → definitely-not-delivered; 5xx → possibly-delivered; 平台业务错误 → unknown', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-qq', new Error('HTTP 401: unauthorized'))
+    guard.recordFailure('im-qq', new Error('HTTP 500: server error'))
+    guard.recordFailure('im-qq', new Error('WeChatChannel: invalid credential'))
+    const l = guard.ledger()
+    expect(l[0]?.certainty).toBe('definitely-not-delivered')
+    expect(l[1]?.certainty).toBe('possibly-delivered')
+    expect(l[2]?.certainty).toBe('unknown')
+  })
+
+  it('recordCooldownRejection → definitely-not-delivered(冷却门拒绝, 请求从未发出)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordCooldownRejection('im-qq', 30000)
+    expect(guard.ledger()[0]?.certainty).toBe('definitely-not-delivered')
+  })
+
+  it('ChunkSendError 部分投递 → possibly-delivered; 0 块已发按底层错误分类', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-slack', new ChunkSendError('partial fail', 1, 2))
+    guard.recordFailure('im-slack', new ChunkSendError('HTTP 401: x', 0, 2))
+    expect(guard.ledger()[0]?.certainty).toBe('possibly-delivered')
+    expect(guard.ledger()[1]?.certainty).toBe('definitely-not-delivered')
+  })
+})

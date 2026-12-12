@@ -155,3 +155,26 @@ describe('inc-239: SendFailureLedgerStore 快照读写', () => {
     expect(store.load(NOW)).toEqual([])
   })
 })
+
+describe('inc-241: certainty 字段快照保真与非法值丢弃', () => {
+  it('save → load 往返 certainty 保真; 磁盘非法 certainty 值丢弃(字段缺位, 条目保留)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nwh-ledger241-'))
+    try {
+      const file = path.join(dir, 'ledger.json')
+      const store = new SendFailureLedgerStore(file)
+      store.save([
+        rec('a', NOW - 1000, { certainty: 'possibly-delivered' }),
+        rec('b', NOW, { certainty: 'definitely-not-delivered' }),
+      ])
+      const loaded = store.load(NOW)
+      expect(loaded.map((r) => r.certainty)).toEqual(['possibly-delivered', 'definitely-not-delivered'])
+      // 磁盘写非法 certainty → 载入丢弃该字段(条目保留 —— 磁盘是不可信输入纪律)
+      fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [{ ...rec('c', NOW), certainty: 'maybe' }] }), 'utf-8')
+      const reloaded = store.load(NOW)
+      expect(reloaded).toHaveLength(1)
+      expect(reloaded[0]?.certainty).toBeUndefined()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

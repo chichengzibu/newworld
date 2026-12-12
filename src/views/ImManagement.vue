@@ -159,6 +159,8 @@
               <p class="inbound-hint">
                 最终发送失败与冷却拒绝的记录，保留 24 小时（openclaw 死信保留纪律等价）。
                 带载荷的条目可按原目标原文本重投；无载荷（如冷却拒绝）不可重投。
+                投递确定性为传输层判定：4xx 拒绝/连接未建立 = 确定未投递（可安全重投）；
+                5xx/部分块已投递 = 可能已投递；平台业务错误 = 不确定（重投前会先请你确认，防重复）。
               </p>
             </div>
             <el-button size="small" :loading="deadletterLoading" @click="refreshDeadLetters">
@@ -183,6 +185,13 @@
               </template>
             </el-table-column>
             <el-table-column label="尝试" prop="attempts" width="60" />
+        <el-table-column label="投递确定性" width="110">
+          <template #default="{ row }">
+            <el-tag v-if="row.certainty === 'definitely-not-delivered'" type="success" size="small" disable-transitions>确定未投递</el-tag>
+            <el-tag v-else-if="row.certainty === 'possibly-delivered'" type="warning" size="small" disable-transitions>可能已投递</el-tag>
+            <el-tag v-else type="info" size="small" disable-transitions>不确定</el-tag>
+          </template>
+        </el-table-column>
             <el-table-column label="操作" width="90">
               <template #default="{ row }">
                 <el-button
@@ -191,7 +200,7 @@
                   type="warning"
                   plain
                   :loading="resendingId === row.id"
-                  @click="handleResend(row.id)"
+                  @click="handleResend(row.id, row.certainty)"
                 >
                   重投
                 </el-button>
@@ -961,7 +970,22 @@ async function refreshDeadLetters(): Promise<void> {
   }
 }
 
-async function handleResend(id: string): Promise<void> {
+async function handleResend(id: string, certainty?: string): Promise<void> {
+  // inc-241: 重投重复风险分级确认 —— 确定未投递直接重投; 可能已投递/不确定先确认(防重复消息)。
+  // 旧版快照记录无确定性判定(缺位)按不确定对待 —— 风险未知时保守。
+  if (certainty !== 'definitely-not-delivered') {
+    try {
+      await ElMessageBox.confirm(
+        certainty === 'possibly-delivered'
+          ? '上次失败可能已部分或全部投递，重投可能造成重复消息。确定继续重投？'
+          : '上次失败无法确定是否已投递（平台业务错误暂无码级证据），重投可能造成重复消息。确定继续重投？',
+        '重投确认',
+        { confirmButtonText: '继续重投', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch {
+      return
+    }
+  }
   resendingId.value = id
   try {
     const res = await window.electronAPI.channel.sendFailureResend(id)
