@@ -178,3 +178,49 @@ describe('P1-01: inc-234 长度限制分块发送', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })
+
+describe('P1-01: inc-255 引用参照 message_reference', () => {
+  it('replyToMessageId 合法 snowflake → message_reference + fail_if_not_exists=false', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ id: 'msg-2', channel_id: 'ch-1' }))
+    await channel.send({
+      id: 'm1', text: 'hello', channel: 'discord', from: 'nwWorld', to: 'ch-123456', ts: Date.now(),
+      replyToMessageId: '1234567890123456789',
+    } as any)
+    const [url, init] = mockFetch.mock.calls[0]
+    expect(url).toBe('https://discord.com/api/v10/channels/ch-123456/messages')
+    expect(JSON.parse(init.body)).toEqual({
+      content: 'hello',
+      message_reference: { message_id: '1234567890123456789', fail_if_not_exists: false },
+    })
+  })
+
+  it('replyToMessageId 非法(含非数字) → 诚实丢弃(正常发送不带参照)', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ id: 'msg-3', channel_id: 'ch-1' }))
+    await channel.send({
+      id: 'm1', text: 'hello', channel: 'discord', from: 'nwWorld', to: 'ch-123456', ts: Date.now(),
+      replyToMessageId: '12a',
+    } as any)
+    const [, init] = mockFetch.mock.calls[0]
+    expect(JSON.parse(init.body)).toEqual({ content: 'hello' })
+  })
+
+  it('多块文本 → 仅首块携带 message_reference(first-chunk-only)', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ id: 'msg-4', channel_id: 'ch-1' }))
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ id: 'msg-5', channel_id: 'ch-1' }))
+    await channel.send({
+      id: 'm1', text: 'x'.repeat(DISCORD_TEXT_CHUNK_LIMIT + 1), channel: 'discord', from: 'nwWorld', to: 'ch-1', ts: Date.now(),
+      replyToMessageId: '1234567890123456789',
+    } as any)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    const first = JSON.parse(mockFetch.mock.calls[0][1].body)
+    const second = JSON.parse(mockFetch.mock.calls[1][1].body)
+    expect(first.message_reference).toEqual({ message_id: '1234567890123456789', fail_if_not_exists: false })
+    expect(second.message_reference).toBeUndefined()
+  })
+})

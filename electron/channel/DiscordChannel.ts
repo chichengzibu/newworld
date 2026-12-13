@@ -16,6 +16,7 @@ import {
   DISCORD_TEXT_CHUNK_LIMIT,
   DISCORD_SOFT_MAX_LINES,
 } from './MessageChunker'
+import { normalizeDiscordReplyMessageId } from './ReplyReference'
 import type {
   Channel,
   ChannelMessage,
@@ -47,14 +48,24 @@ export class DiscordChannel implements Channel {
     const chunks = chunkForChannelLimit(msg.text ?? '', DISCORD_TEXT_CHUNK_LIMIT, {
       softMaxLines: DISCORD_SOFT_MAX_LINES,
     })
-    await sendChunksSequentially(chunks, async (chunk) => {
+    // 【inc-255】引用回复(openclaw reply-reference.ts + sendDiscordChunks 首块纪律等价):
+    // message_reference.message_id(snowflake 严格纯数字归一, number 形态 2^53 精度有损如实拒);
+    // fail_if_not_exists=false 显式锁定优雅语义(默认值未取证 —— 参照目标已删则正常发送不带参照,
+    // 等价 Telegram allow_sending_without_reply / 飞书撤回回落, 取证见 ReplyReference)。
+    const replyRefId = normalizeDiscordReplyMessageId(msg.replyToMessageId)
+    await sendChunksSequentially(chunks, async (chunk, index) => {
       const res = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bot ${config.botToken}`,
         },
-        body: JSON.stringify({ content: chunk }),
+        body: JSON.stringify({
+          content: chunk,
+          ...(index === 0 && replyRefId != null
+            ? { message_reference: { message_id: replyRefId, fail_if_not_exists: false } }
+            : {}),
+        }),
       })
       if (!res.ok) {
         const errText = await res.text()

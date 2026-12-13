@@ -11,6 +11,7 @@ import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { chunkForChannelLimit, sendChunksSequentially, SLACK_TEXT_CHUNK_LIMIT } from './MessageChunker'
+import { normalizeSlackThreadTs } from './ReplyReference'
 import type {
   Channel,
   ChannelMessage,
@@ -101,14 +102,23 @@ export class SlackChannel implements Channel {
     // 推荐值 4000 / openclaw SLACK_TEXT_LIMIT = 8000(extensions/slack/src/limits.ts);
     // inc-236: 顺序发送走 sendChunksSequentially —— 中途失败抛 ChunkSendError 携带已发块数/总块数。
     const chunks = chunkForChannelLimit(msg.text ?? '', SLACK_TEXT_CHUNK_LIMIT)
-    await sendChunksSequentially(chunks, async (chunk) => {
+    // 【inc-255】引用回复(openclaw thread-ts.ts 等价): thread_ts = 父消息 ts(Slack 消息 id 即 ts 本身,
+    // 接收端已接线 String(event.ts)); trim + /^\d+\.\d+$/ 归一, 非法值诚实丢弃 → 正常发送; 仅挂首块。
+    // 偏离如实声明: 父消息已删场景无回落(官方错误码未取证, 失败如实抛错, 留 backlog);
+    // replyToMode 'off'|'first'|'thread' 配置面未接(字段本身 opt-in, 取证见 ReplyReference)。
+    const threadTs = normalizeSlackThreadTs(msg.replyToMessageId)
+    await sendChunksSequentially(chunks, async (chunk, index) => {
       const res = await fetch('https://slack.com/api/chat.postMessage', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           Authorization: `Bearer ${config.botToken}`,
         },
-        body: JSON.stringify({ channel: msg.to, text: chunk }),
+        body: JSON.stringify({
+          channel: msg.to,
+          text: chunk,
+          ...(index === 0 && threadTs ? { thread_ts: threadTs } : {}),
+        }),
       })
       const data = (await res.json()) as { ok?: boolean; error?: string }
       if (!res.ok || !data.ok) {
