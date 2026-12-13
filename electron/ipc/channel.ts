@@ -316,8 +316,8 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
-    // 【inc-307】入站反应事件留痕读取(openclaw message_reaction 事件绑定消费面等价):
-    //  无事件流通道(现除 Telegram 外)诚实 supported=false; 台账为进程内存(重启即失, 如实声明)。
+    // 【inc-307 → inc-308】入站反应事件留痕读取(openclaw message_reaction / DiscordReactionListener 消费面等价):
+    //  无事件流通道(现仅 Telegram/Discord 有)诚实 supported=false; 台账为进程内存(重启即失, 如实声明)。
     ipcMain.handle(channelChannels.reactionEvents, async (_event, req: unknown) => {
       try {
         const r = req as { channelId?: unknown; limit?: unknown } | undefined

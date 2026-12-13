@@ -22,6 +22,7 @@ import { EventBus } from '../runtime/bridge/EventBus'
 import { chunkForChannelLimit, sendChunksSequentially, normalizeResumeAfterChunks, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import { extractTelegramAllowedReactionEmoji } from './TelegramReactionEmoji'
 import { TelegramAllowedReactionCache } from './TelegramAllowedReactionCache'
+import { InboundReactionLedger, INBOUND_REACTION_LEDGER_LIMIT } from './InboundReactionLedger'
 import { normalizeTelegramReplyToMessageId } from './ReplyReference'
 import { buildTelegramReplyParameters, withTelegramNativeQuoteFallback } from './TelegramNativeQuote'
 import type {
@@ -40,8 +41,8 @@ export const TELEGRAM_DEFAULT_API_BASE = 'https://api.telegram.org'
 export const TELEGRAM_REQUEST_TIMEOUT_MS = 15_000
 /** getUpdates 长轮询硬超时（必须大于 Telegram 侧 50s long polling） */
 export const TELEGRAM_POLL_TIMEOUT_MS = 65_000
-/** 【inc-307】入站反应事件留痕台账上限(进程内存, FIFO 逐出最旧) */
-export const TELEGRAM_REACTION_LEDGER_LIMIT = 200
+/** 【inc-307】入站反应事件留痕台账上限 —— 【inc-308】共享台账提取后为 INBOUND_REACTION_LEDGER_LIMIT 别名(语义不变) */
+export const TELEGRAM_REACTION_LEDGER_LIMIT = INBOUND_REACTION_LEDGER_LIMIT
 
 /** 解析 API 根地址：默认官方，允许 config.apiBaseUrl 覆盖。 */
 export function resolveTelegramApiBase(config?: IMConfig): string {
@@ -153,9 +154,8 @@ export class TelegramChannel implements Channel {
   private configStore = IMConfigStore.getInstance()
   private bus = EventBus.getInstance()
   private handlers: MessageHandler[] = []
-  /** 【inc-307】入站反应事件订阅链 + 有界留痕台账(FIFO 上限 TELEGRAM_REACTION_LEDGER_LIMIT) */
-  private reactionHandlers: Array<(ev: ChannelInboundReactionEvent) => void> = []
-  private reactionLedger: ChannelInboundReactionEvent[] = []
+  /** 【inc-307 → inc-308】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger, Discord 同语义) */
+  private reactionLedgerBox = new InboundReactionLedger()
 
   private allowedReactionCache: TelegramAllowedReactionCache
 
@@ -367,15 +367,9 @@ export class TelegramChannel implements Channel {
     for (const h of this.handlers) void h(msg)
   }
 
-  /** 【inc-307】入站反应事件订阅(openclaw message_reaction 绑定消费面等价) */
+  /** 【inc-307】入站反应事件订阅(openclaw message_reaction 绑定消费面等价; inc-308 委托共享台账) */
   onInboundReaction(handler: (ev: ChannelInboundReactionEvent) => void): Disposable {
-    this.reactionHandlers.push(handler)
-    return {
-      dispose: () => {
-        const i = this.reactionHandlers.indexOf(handler)
-        if (i >= 0) this.reactionHandlers.splice(i, 1)
-      },
-    }
+    return this.reactionLedgerBox.subscribe(handler)
   }
 
   /**
@@ -383,26 +377,12 @@ export class TelegramChannel implements Channel {
    * 订阅回调错误非致命(不阻断留痕与其他订阅者)。
    */
   __pushReactionEvent(ev: ChannelInboundReactionEvent): void {
-    this.reactionLedger.push(ev)
-    if (this.reactionLedger.length > TELEGRAM_REACTION_LEDGER_LIMIT) {
-      this.reactionLedger.splice(0, this.reactionLedger.length - TELEGRAM_REACTION_LEDGER_LIMIT)
-    }
-    for (const h of this.reactionHandlers) {
-      try {
-        h(ev)
-      } catch {
-        // 非致命: 单订阅者失败不影响留痕与其他订阅者
-      }
-    }
+    this.reactionLedgerBox.push(ev)
   }
 
   /** 【inc-307】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账, 重启即失(如实声明)。 */
   recentReactionEvents(limit?: number): readonly ChannelInboundReactionEvent[] {
-    const n =
-      typeof limit === 'number' && Number.isInteger(limit) && limit > 0
-        ? Math.min(limit, this.reactionLedger.length)
-        : this.reactionLedger.length
-    return this.reactionLedger.slice(-n)
+    return this.reactionLedgerBox.recent(limit)
   }
 
   async healthCheck(): Promise<ChannelHealth> {

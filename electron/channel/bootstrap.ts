@@ -59,7 +59,7 @@ import {
   type WhatsAppCallbackServerStatus,
 } from './vendor/WhatsAppCallbackServer'
 import type { ChannelKind } from './ChannelTypes'
-import type { ChannelMessage } from '../contracts/types'
+import type { ChannelMessage, ChannelInboundReactionEvent } from '../contracts/types'
 
 /** 通道里支持"免公网真入站"的接收器 */
 interface InboundReceiver {
@@ -204,6 +204,11 @@ function startInboundReceivers(): void {
         const r = new DiscordGatewayReceiver({
           botToken: cfg.botToken,
           onMessage: (m) => pushTo('im-discord', m),
+          // 【inc-308】入站反应事件 —— MESSAGE_REACTION_ADD/REMOVE 映射后入通道订阅链 + 有界留痕
+          onReactionEvent: (ev) => {
+            const ch = router.get('im-discord') as { __pushReactionEvent?: (e: ChannelInboundReactionEvent) => void } | undefined
+            if (ch && typeof ch.__pushReactionEvent === 'function') ch.__pushReactionEvent(ev)
+          },
           ...(cfg.apiBaseUrl ? { gatewayUrl: cfg.apiBaseUrl } : {}),
         })
         r.start()

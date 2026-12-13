@@ -17,6 +17,7 @@ vi.mock('electron-log', () => ({
 import { DiscordChannel } from '../../electron/channel/DiscordChannel'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { DISCORD_TEXT_CHUNK_LIMIT, DISCORD_SOFT_MAX_LINES, isChunkSendError } from '../../electron/channel/MessageChunker'
+import { mapDiscordReactionEvent } from '../../electron/channel/DiscordGatewayReceiver'
 
 let mockFetch: any
 
@@ -284,5 +285,85 @@ describe('inc-292: 逐块断点续投 resumeAfterChunks(Discord)', () => {
   it('supportsChunkResume 能力声明为 true(重投面消费依据)', () => {
     configDiscord()
     expect(new DiscordChannel().supportsChunkResume).toBe(true)
+  })
+})
+
+describe('inc-308: Discord 入站反应事件(MESSAGE_REACTION_ADD/REMOVE 融合等价)', () => {
+  it('ADD 派发 → added 单键(unicode emoji 原字面) + operatorId(user.id)', () => {
+    const ev = mapDiscordReactionEvent('MESSAGE_REACTION_ADD', {
+      user: { id: '777', bot: false },
+      channel_id: '555',
+      message_id: '9007199254740993',
+      emoji: { name: '\u{1F44D}' },
+    }, '999')
+    expect(ev).not.toBeNull()
+    expect(ev!.chatRef).toBe('555')
+    expect(ev!.messageRef).toBe('9007199254740993')
+    expect(ev!.operatorId).toBe('777')
+    expect(ev!.added).toEqual(['\u{1F44D}'])
+    expect(ev!.removed).toEqual([])
+    expect('atMs' in ev!).toBe(false) // Gateway 反应事件不携带时间戳 —— 缺位不编造
+  })
+
+  it('ADD 自定义 emoji → name:id 原生键(与 inc-299 反应读取面口径同构)', () => {
+    const ev = mapDiscordReactionEvent('MESSAGE_REACTION_ADD', {
+      user: { id: '777' },
+      channel_id: '555',
+      message_id: '42',
+      emoji: { name: 'pepega', id: '123456789' },
+    }, null)
+    expect(ev!.added).toEqual(['pepega:123456789'])
+  })
+
+  it('REMOVE 派发 → removed 单键(added 空)', () => {
+    const ev = mapDiscordReactionEvent('MESSAGE_REACTION_REMOVE', {
+      user: { id: '777' },
+      channel_id: '555',
+      message_id: '42',
+      emoji: { name: '\u{2764}' },
+    }, null)
+    expect(ev!.added).toEqual([])
+    expect(ev!.removed).toEqual(['\u{2764}'])
+  })
+
+  it('bot 反应跳过(user.bot / 本 bot 身份核对; openclaw listeners.reactions 等价)', () => {
+    const base = { channel_id: '555', message_id: '42', emoji: { name: '\u{1F44D}' } }
+    expect(mapDiscordReactionEvent('MESSAGE_REACTION_ADD', { ...base, user: { id: '9', bot: true } }, '999')).toBeNull()
+    expect(mapDiscordReactionEvent('MESSAGE_REACTION_ADD', { ...base, user: { id: '999' } }, '999')).toBeNull()
+  })
+
+  it('操作者身份 user.id 缺位回落 user_id; 双双缺位 → null(畸形形态诚实跳过)', () => {
+    const base = { channel_id: '555', message_id: '42', emoji: { name: '\u{1F44D}' } }
+    const ev = mapDiscordReactionEvent('MESSAGE_REACTION_ADD', { ...base, user_id: '888' }, null)
+    expect(ev!.operatorId).toBe('888')
+    expect(mapDiscordReactionEvent('MESSAGE_REACTION_ADD', base, null)).toBeNull()
+  })
+
+  it('参照/emoji 缺位 → null(不编造); 非对象载荷 → null', () => {
+    expect(mapDiscordReactionEvent('MESSAGE_REACTION_ADD', { user: { id: '1' }, channel_id: '555', emoji: { name: 'x' } }, null)).toBeNull()
+    expect(mapDiscordReactionEvent('MESSAGE_REACTION_ADD', { user: { id: '1' }, message_id: '42', emoji: { name: 'x' } }, null)).toBeNull()
+    expect(mapDiscordReactionEvent('MESSAGE_REACTION_ADD', { user: { id: '1' }, channel_id: '555', message_id: '42', emoji: {} }, null)).toBeNull()
+    expect(mapDiscordReactionEvent('MESSAGE_REACTION_ADD', null, null)).toBeNull()
+  })
+
+  it('DiscordChannel 订阅面 + 有界留痕(共享 InboundReactionLedger 语义)', () => {
+    const ch = new DiscordChannel('dc-rx')
+    const seen1: unknown[] = []
+    const seen2: unknown[] = []
+    const d1 = ch.onInboundReaction((ev) => { seen1.push(ev) })
+    ch.onInboundReaction((ev) => { seen2.push(ev) })
+    const ev = mapDiscordReactionEvent('MESSAGE_REACTION_ADD', {
+      user: { id: '777' }, channel_id: '555', message_id: '42', emoji: { name: '\u{1F44D}' },
+    }, null)!
+    ch.__pushReactionEvent(ev)
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(1)
+    d1.dispose()
+    ch.__pushReactionEvent({ chatRef: '555', messageRef: '43', added: [], removed: ['\u{1F44D}'] })
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(2)
+    expect(ch.recentReactionEvents()).toHaveLength(2)
+    expect(ch.recentReactionEvents(1)).toHaveLength(1)
+    expect(ch.recentReactionEvents(1)[0].messageRef).toBe('43')
   })
 })

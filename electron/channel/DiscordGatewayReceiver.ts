@@ -28,7 +28,7 @@
  */
 
 import { LogManager } from '../core/LogManager'
-import type { ChannelMessage } from '../contracts/types'
+import type { ChannelMessage, ChannelInboundReactionEvent } from '../contracts/types'
 import { normalizeProviderTimestamp, deriveSnowflakeTimestamp } from './InboundEnvelope'
 import { hasDiscordBotMention } from './MentionDetection'
 import { WebSocketPoller, type WsConnection, type WsConnectionContext } from './WebSocketPoller'
@@ -45,15 +45,69 @@ const OP = {
   HEARTBEAT_ACK: 11,
 } as const
 
-/** GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT */
-const INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)
+/** GUILDS | GUILD_MESSAGES | GUILD_MESSAGE_REACTIONS | DIRECT_MESSAGES | DIRECT_MESSAGE_REACTIONS | MESSAGE_CONTENT
+ *  【inc-308】reaction intents(1<<10 / 1<<13) —— MESSAGE_REACTION_ADD/REMOVE 派发的前提(未开启则收不到反应事件) */
+const INTENTS = (1 << 0) | (1 << 9) | (1 << 10) | (1 << 12) | (1 << 13) | (1 << 15)
 
 export interface DiscordReceiverOptions {
   botToken: string
   /** 收到消息回调 */
   onMessage: (msg: ChannelMessage) => void
+  /** 【inc-308】入站反应事件回调(MESSAGE_REACTION_ADD/REMOVE 映射后); 缺位 = 无事件路径; sink 错误非致命 */
+  onReactionEvent?: (ev: ChannelInboundReactionEvent) => void
   /** 测试可注入 mock gateway URL */
   gatewayUrl?: string
+}
+
+/**
+ * 【inc-308】Gateway 反应派发 → ChannelInboundReactionEvent 纯映射(测试接缝)。
+ * openclaw monitor/listeners.reactions.ts 融合等价: 跳过 bot 反应(user.bot / 本 bot 身份核对);
+ * emoji 键取 Discord 原生口径 name 或 name:id(与 inc-299 反应读取面同构);
+ * ADD → added / REMOVE → removed 单向差分(平台按事件粒度派发, 无快照差分);
+ * 事件不携带时间戳 —— atMs 缺位不编造; 操作者身份 user.id 缺位回落 user_id, 双双缺位 → null(畸形形态诚实跳过)。
+ * 返回 null 表示忽略。
+ */
+export function mapDiscordReactionEvent(
+  t: 'MESSAGE_REACTION_ADD' | 'MESSAGE_REACTION_REMOVE',
+  d: unknown,
+  botUserId: string | null,
+): ChannelInboundReactionEvent | null {
+  if (!d || typeof d !== 'object') return null
+  const p = d as {
+    user?: { id?: unknown; bot?: unknown }
+    user_id?: unknown
+    channel_id?: unknown
+    message_id?: unknown
+    emoji?: unknown
+  }
+  if (p.user?.bot) return null
+  const rawUserId = p.user?.id ?? p.user_id
+  if (rawUserId == null) return null
+  const userId = String(rawUserId)
+  if (!userId) return null
+  if (botUserId && userId === botUserId) return null
+  const channelId = p.channel_id != null ? String(p.channel_id) : ''
+  const messageId = p.message_id != null ? String(p.message_id) : ''
+  if (!channelId || !messageId) return null
+  const key = discordReactionEventKey(p.emoji)
+  if (!key) return null
+  const ev: ChannelInboundReactionEvent = {
+    chatRef: channelId,
+    messageRef: messageId,
+    added: t === 'MESSAGE_REACTION_ADD' ? [key] : [],
+    removed: t === 'MESSAGE_REACTION_REMOVE' ? [key] : [],
+  }
+  ev.operatorId = userId
+  return ev
+}
+
+/** 【inc-308】反应 emoji → Discord 原生键(name 或 name:id; 与 inc-299 反应读取面口径同构)。未知/缺名 → undefined 诚实缺位 */
+export function discordReactionEventKey(emoji: unknown): string | undefined {
+  if (!emoji || typeof emoji !== 'object') return undefined
+  const e = emoji as { name?: unknown; id?: unknown }
+  const name = typeof e.name === 'string' ? e.name.trim() : ''
+  if (!name) return undefined
+  return e.id != null && String(e.id) ? name + ':' + String(e.id) : name
 }
 
 export class DiscordGatewayReceiver {
@@ -232,6 +286,19 @@ export class DiscordGatewayReceiver {
       this.resumeUrl = d?.resume_gateway_url ? `${d.resume_gateway_url}/?v=10&encoding=json` : null
       this.botUserId = d?.user?.id ?? null
       this.log.info('[DiscordGateway] READY', { botId: this.botUserId })
+      return
+    }
+
+    // 【inc-308】入站反应事件 —— ADD/REMOVE 派发映射后交 sink(sink 错误非致命, 不阻断 Gateway 分发)
+    if (t === 'MESSAGE_REACTION_ADD' || t === 'MESSAGE_REACTION_REMOVE') {
+      if (this.opts.onReactionEvent) {
+        try {
+          const ev = mapDiscordReactionEvent(t, d, this.botUserId)
+          if (ev) this.opts.onReactionEvent(ev)
+        } catch {
+          // 非致命: 单条反应事件失败不影响后续分发
+        }
+      }
       return
     }
 

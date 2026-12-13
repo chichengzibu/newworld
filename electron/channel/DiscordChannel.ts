@@ -34,7 +34,9 @@ import type {
   ChannelReactionSummary,
   ChannelSendReceipt,
   ChannelPinnedMessage,
+  ChannelInboundReactionEvent,
 } from '../contracts/types'
+import { InboundReactionLedger } from './InboundReactionLedger'
 
 export class DiscordChannel implements Channel {
   /** 【inc-292】逐块断点续投 —— chunkForChannelLimit 确定性输出, 同文重分块块边界一致 */
@@ -44,6 +46,8 @@ export class DiscordChannel implements Channel {
   private configStore = IMConfigStore.getInstance()
   private bus = EventBus.getInstance()
   private handlers: MessageHandler[] = []
+  /** 【inc-308】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger, Telegram 同语义) */
+  private reactionLedgerBox = new InboundReactionLedger()
 
   constructor(id: string = 'discord-main') {
     this.id = id
@@ -352,6 +356,21 @@ export class DiscordChannel implements Channel {
 
   __pushIncoming(msg: ChannelMessage): void {
     for (const h of this.handlers) void h(msg)
+  }
+
+  /** 【inc-308】入站反应事件订阅(openclaw DiscordReactionListener 消费面等价; 共享台账) */
+  onInboundReaction(handler: (ev: ChannelInboundReactionEvent) => void): Disposable {
+    return this.reactionLedgerBox.subscribe(handler)
+  }
+
+  /** 【inc-308】入站注入点: DiscordGatewayReceiver 将 MESSAGE_REACTION_ADD/REMOVE 映射后走这里 → 订阅链 + 有界留痕。 */
+  __pushReactionEvent(ev: ChannelInboundReactionEvent): void {
+    this.reactionLedgerBox.push(ev)
+  }
+
+  /** 【inc-308】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账, 重启即失(如实声明)。 */
+  recentReactionEvents(limit?: number): readonly ChannelInboundReactionEvent[] {
+    return this.reactionLedgerBox.recent(limit)
   }
 
   async healthCheck(): Promise<ChannelHealth> {
