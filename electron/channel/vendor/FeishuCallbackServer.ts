@@ -33,7 +33,8 @@
  * 与企业微信回调端点同一注入点、同一安全管线。
  *
  * 边界(诚实声明):
- *   - v1 只映射 im.message.receive_v1 文本消息;其它消息类型与其它事件 200 应答不注入。
+ *   - v1 只映射 im.message.receive_v1 文本消息 + 【inc-310】im.message.reaction.created/deleted_v1 入站反应事件;
+ *     其它消息类型与其它事件 200 应答不注入。
  *   - 幂等去重为内存 10 分钟窗口(uuid / header.event_id);跨重启重复由下游
  *     IMInboundGuard 重放窗口兜底。无事件 id 的推送不去重(照常处理)。
  *   - 飞书没有加密被动回复:事件在 3 秒内应答 200,LLM 回复走异步主动出站路径。
@@ -53,7 +54,7 @@ import {
   BoundedHttpBodyError,
   readBoundedRawBody,
 } from '../../core/BoundedHttpBody'
-import type { ChannelMessage } from '../../contracts/types'
+import type { ChannelMessage, ChannelInboundReactionEvent } from '../../contracts/types'
 import { IMConfigStore, type IMConfig } from '../IMConfigStore'
 import { normalizeCallbackPort } from './CallbackPort'
 import { normalizeProviderTimestamp } from '../InboundEnvelope'
@@ -82,6 +83,8 @@ export interface FeishuCallbackServerOptions {
   getConfig?: () => FeishuCallbackConfig | undefined
   /** 入站注入点;一般为已注册 FeishuChannel 的 __pushIncoming */
   pushMessage?: (message: ChannelMessage) => void | Promise<void>
+  /** 【inc-310】入站反应事件注入点;一般为已注册 FeishuChannel 的 __pushReactionEvent;缺位 = 无事件路径(200 应答不注入) */
+  pushReactionEvent?: (ev: ChannelInboundReactionEvent) => void
   host?: string
   port?: number
   maxBodyBytes?: number
@@ -156,6 +159,7 @@ function extractToken(payload: FeishuPayload): string | undefined {
 
 type FeishuEventParseResult =
   | { kind: 'text'; message: ChannelMessage }
+  | { kind: 'reaction'; event: ChannelInboundReactionEvent }
   | { kind: 'ignored' }
   | { kind: 'malformed' }
 
@@ -171,7 +175,8 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   const event = asPlainRecord(payload.event)
   if (!event) return { kind: 'ignored' }
   const message = asPlainRecord(event.message)
-  if (!message) return { kind: 'ignored' }
+  // 【inc-310】无 message 体 → 尝试反应事件解析(非反应事件仍 ignored)
+  if (!message) return parseFeishuReactionEvent(payload, event)
   if (message.message_type !== 'text') return { kind: 'ignored' }
   const content = message.content
   if (typeof content !== 'string' || content.length === 0 || content.length > MAX_TEXT_LENGTH) {
@@ -235,6 +240,47 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   }
 }
 
+/**
+ * 【inc-310】反应事件(im.message.reaction.created_v1 / deleted_v1) → ChannelInboundReactionEvent。
+ * openclaw monitor.account.ts resolveReactionSyntheticEvent 融合等价(审计语义):
+ *   · 方向以 header.event_type 判定(created → added / deleted → removed);
+ *     schema v1 无 header → 方向不可判定 → ignored 不编造(如实声明, backlog 取证);
+ *   · 跳过 operator_type app(应用自反应)与 emoji_type Typing(飞书打字伪表情惯例, openclaw 同);
+ *   · emoji 键 = emoji_type 枚举名原样(与 inc-299 读取面飞书原生形态同构);
+ *   · operatorId = user_id.open_id || user_id.user_id(双缺位畸形跳过);
+ *   · chat_id/message_id 缺位跳过(参照缺位无法给出契约 chatRef);
+ *   · action_time 单位未取证 → 不消费, atMs 缺位不编造(如实声明)。
+ */
+function parseFeishuReactionEvent(payload: FeishuPayload, event: FeishuPayload): FeishuEventParseResult {
+  const header = asPlainRecord(payload.header)
+  const eventType = typeof header?.event_type === 'string' ? header.event_type : ''
+  const isCreated = eventType === 'im.message.reaction.created_v1'
+  const isDeleted = eventType === 'im.message.reaction.deleted_v1'
+  if (!isCreated && !isDeleted) return { kind: 'ignored' }
+  const messageId = typeof event.message_id === 'string' ? event.message_id.trim() : ''
+  const chatId = typeof event.chat_id === 'string' ? event.chat_id.trim() : ''
+  if (!messageId || !chatId) return { kind: 'ignored' }
+  if (event.operator_type === 'app') return { kind: 'ignored' }
+  const emojiType = asPlainRecord(event.reaction_type)?.emoji_type
+  if (typeof emojiType !== 'string' || emojiType.length === 0 || emojiType.length > MAX_TEXT_LENGTH) return { kind: 'ignored' }
+  if (emojiType === 'Typing') return { kind: 'ignored' }
+  const userIdRec = asPlainRecord(event.user_id)
+  const openId = typeof userIdRec?.open_id === 'string' ? userIdRec.open_id.trim() : ''
+  const plainUserId = typeof userIdRec?.user_id === 'string' ? userIdRec.user_id.trim() : ''
+  const operatorId = openId || plainUserId
+  if (!operatorId) return { kind: 'ignored' }
+  return {
+    kind: 'reaction',
+    event: {
+      chatRef: chatId,
+      messageRef: messageId,
+      operatorId,
+      added: isCreated ? [emojiType] : [],
+      removed: isDeleted ? [emojiType] : [],
+    },
+  }
+}
+
 function decryptFailureStatus(reason: FeishuDecryptFailureReason): number {
   // invalid-key = 服务端密钥配置异常(500);其余为请求体问题(400)。
   if (reason === 'invalid-key') return 500
@@ -243,6 +289,7 @@ function decryptFailureStatus(reason: FeishuDecryptFailureReason): number {
 export class FeishuCallbackServer {
   private readonly getConfig: NonNullable<FeishuCallbackServerOptions['getConfig']>
   private readonly pushMessage?: FeishuCallbackServerOptions['pushMessage']
+  private readonly pushReactionEvent?: FeishuCallbackServerOptions['pushReactionEvent']
   private readonly host: string
   private readonly port: number
   private readonly maxBodyBytes: number
@@ -258,6 +305,7 @@ export class FeishuCallbackServer {
   constructor(options: FeishuCallbackServerOptions = {}) {
     this.getConfig = options.getConfig ?? defaultGetConfig
     this.pushMessage = options.pushMessage
+    this.pushReactionEvent = options.pushReactionEvent
     this.host = options.host ?? '127.0.0.1'
     this.port = normalizeCallbackPort(options.port)
     this.maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES
@@ -489,6 +537,28 @@ export class FeishuCallbackServer {
     }
     if (parsed.kind === 'ignored') {
       // 其它事件 / 非文本消息:200 应答止住飞书重试,但不注入(v1 只映射文本)。
+      this.accept()
+      this.sendJson(res, 200, {})
+      return
+    }
+    if (parsed.kind === 'reaction') {
+      // 【inc-310】反应事件 —— 审计留痕非致命:sink 缺位/抛错仅告警并 200 应答
+      // (不适用消息路径 503/500 重试语义 —— 反应事件是补充观测面, 非业务投递)。
+      const eventId = extractEventId(payload)
+      if (this.isDuplicateEvent(eventId)) {
+        this.accept()
+        this.sendJson(res, 200, {})
+        return
+      }
+      if (this.pushReactionEvent) {
+        try {
+          this.pushReactionEvent(parsed.event)
+        } catch (error) {
+          this.log.warn('[FeishuCallbackServer] reaction push failed', error)
+        }
+      }
+      // 与消息路径同纪律: 处理后才记 id(缺 sink 也算处理完成, 不留重试尾巴)。
+      this.rememberEventId(eventId)
       this.accept()
       this.sendJson(res, 200, {})
       return

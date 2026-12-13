@@ -24,7 +24,9 @@ import type {
   ChannelReactionSummary,
   ChannelSendReceipt,
   ChannelPinnedMessage,
+  ChannelInboundReactionEvent,
 } from '../contracts/types'
+import { InboundReactionLedger } from './InboundReactionLedger'
 import { FeishuFamilySend } from './FeishuFamilySend'
 import { FeishuFamilyLiveness } from './FeishuFamilyLiveness'
 
@@ -36,6 +38,8 @@ export class LarkChannel implements Channel {
   private accessToken: string | null = null
   private accessTokenExpiresAt = 0
   private handlers: MessageHandler[] = []
+  /** 【inc-310】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger, 四平台同语义) */
+  private reactionLedgerBox = new InboundReactionLedger()
   /** inc-252: 飞书/Lark 族活性原语共享状态机(openclaw 单实现双域等价) —— Lark 域 = baseUrl()(apiBaseUrl 或 open.larksuite.com)。 */
   private readonly liveness = new FeishuFamilyLiveness({
     channelLabel: 'LarkChannel',
@@ -133,6 +137,21 @@ export class LarkChannel implements Channel {
 
   __pushIncoming(msg: ChannelMessage): void {
     for (const h of this.handlers) void h(msg)
+  }
+
+  /** 【inc-310】入站反应事件订阅(飞书/Lark 族回调端点同构; 共享台账) */
+  onInboundReaction(handler: (ev: ChannelInboundReactionEvent) => void): Disposable {
+    return this.reactionLedgerBox.subscribe(handler)
+  }
+
+  /** 【inc-310】入站注入点: Lark 回调端点将 reaction.created/deleted_v1 映射后走这里 → 订阅链 + 有界留痕。 */
+  __pushReactionEvent(ev: ChannelInboundReactionEvent): void {
+    this.reactionLedgerBox.push(ev)
+  }
+
+  /** 【inc-310】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账, 重启即失(如实声明)。 */
+  recentReactionEvents(limit?: number): readonly ChannelInboundReactionEvent[] {
+    return this.reactionLedgerBox.recent(limit)
   }
 
   async healthCheck(): Promise<ChannelHealth> {

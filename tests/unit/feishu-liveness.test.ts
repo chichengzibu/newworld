@@ -539,3 +539,32 @@ describe('inc-306: 飞书族置顶存量盘点(openclaw listPinsFeishu 融合等
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })
+
+describe('inc-310: 飞书族入站反应事件订阅面 + 有界留痕(共享 InboundReactionLedger)', () => {
+  it('FeishuChannel onInboundReaction 订阅 → __pushReactionEvent 派发 + 留痕; dispose 退订', () => {
+    const ch = new FeishuChannel('fs-rx')
+    const seen1: unknown[] = []
+    const seen2: unknown[] = []
+    const d1 = ch.onInboundReaction((ev) => { seen1.push(ev) })
+    ch.onInboundReaction((ev) => { seen2.push(ev) })
+    ch.__pushReactionEvent({ chatRef: 'oc_1', messageRef: 'om_1', operatorId: 'ou_1', added: ['THUMBSUP'], removed: [] })
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(1)
+    d1.dispose()
+    ch.__pushReactionEvent({ chatRef: 'oc_1', messageRef: 'om_2', added: [], removed: ['THUMBSUP'] })
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(2)
+    expect(ch.recentReactionEvents()).toHaveLength(2)
+    expect(ch.recentReactionEvents(1)[0].messageRef).toBe('om_2')
+  })
+
+  it('LarkChannel 委托同口径(域注入点差异唯一, inc-252 纪律)', () => {
+    const ch = new LarkChannel('lark-rx')
+    const seen: unknown[] = []
+    ch.onInboundReaction((ev) => { seen.push(ev) })
+    ch.__pushReactionEvent({ chatRef: 'oc_1', messageRef: 'om_1', added: ['THUMBSUP'], removed: [] })
+    expect(seen).toHaveLength(1)
+    expect(ch.recentReactionEvents()).toHaveLength(1)
+    expect('operatorId' in (seen[0] as object)).toBe(false)
+  })
+})

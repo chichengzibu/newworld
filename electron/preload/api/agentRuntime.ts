@@ -79,7 +79,7 @@ export const channel = {
     pinnedMessages: (req: { channelId: string; chatRef: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; pinned?: Array<{ messageRef: string; pinnedBy?: string; pinnedAtMs?: number }>; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_PINNED_MESSAGES, req),
 
-    // 【inc-307 → inc-309】入站反应事件留痕 —— 无事件流通道诚实 supported=false(现仅 Telegram/Discord/Slack 有)
+    // 【inc-307 → inc-310】入站反应事件留痕 —— 无事件流通道诚实 supported=false(企微/QQ 未取证)
     reactionEvents: (req: { channelId: string; limit?: number }): Promise<IpcResponse<{ ok: boolean; supported: boolean; events?: Array<{ chatRef: string; messageRef: string; operatorId?: string; added: string[]; removed: string[]; atMs?: number }>; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_REACTION_EVENTS, req),
 

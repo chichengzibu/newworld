@@ -439,6 +439,11 @@ async function startFeishuCallback(): Promise<void> {
       channel.__pushIncoming(message)
       feishuInboundCount += 1
     },
+    // 【inc-310】入站反应事件 —— reaction.created/deleted_v1 映射后入通道订阅链 + 有界留痕
+    pushReactionEvent: (ev) => {
+      const ch = router.get('im-feishu') as { __pushReactionEvent?: (e: ChannelInboundReactionEvent) => void } | undefined
+      if (ch && typeof ch.__pushReactionEvent === 'function') ch.__pushReactionEvent(ev)
+    },
     port: listenPort,
   })
   feishuCallbackServer = server
@@ -495,6 +500,11 @@ async function startLarkCallback(): Promise<void> {
       }
       channel.__pushIncoming(message)
       larkInboundCount += 1
+    },
+    // 【inc-310】入站反应事件(Lark 域同构) —— reaction.created/deleted_v1 映射后入通道订阅链 + 有界留痕
+    pushReactionEvent: (ev) => {
+      const ch = router.get('im-lark') as { __pushReactionEvent?: (e: ChannelInboundReactionEvent) => void } | undefined
+      if (ch && typeof ch.__pushReactionEvent === 'function') ch.__pushReactionEvent(ev)
     },
     port: listenPort,
   })

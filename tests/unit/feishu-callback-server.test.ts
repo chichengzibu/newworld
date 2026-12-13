@@ -1099,3 +1099,121 @@ describe('inc-257: 话题根锚点独立捕获(rootMessageId)', () => {
     expect(harness.pushed[0].rootMessageId).toBeUndefined()
   })
 })
+
+describe('inc-310: FeishuCallbackServer 入站反应事件(reaction.created/deleted_v1 融合等价)', () => {
+  function rxPayload(opts: {
+    eventType?: string | null
+    messageId?: string | null
+    chatId?: string | null
+    operatorType?: string
+    openId?: string | null
+    userId?: string | null
+    emojiType?: string | null
+    eventId?: string
+  } = {}): Record<string, unknown> {
+    const header: Record<string, unknown> = {
+      event_id: opts.eventId ?? 'evt-rx-1',
+      token: VERIFICATION_TOKEN,
+      create_time: '1700000000000',
+      tenant_key: 'tenant-1',
+      app_id: 'cli_1',
+    }
+    if (opts.eventType !== null) header.event_type = opts.eventType ?? 'im.message.reaction.created_v1'
+    const event: Record<string, unknown> = {}
+    if (opts.messageId !== null) event.message_id = opts.messageId ?? 'om_rx_1'
+    if (opts.chatId !== null) event.chat_id = opts.chatId ?? 'oc_rx_1'
+    if (opts.operatorType !== undefined) event.operator_type = opts.operatorType
+    const uid: Record<string, unknown> = {}
+    if (opts.openId !== null) uid.open_id = opts.openId ?? 'ou_actor_1'
+    if (opts.userId !== null) uid.user_id = opts.userId ?? 'uid_actor_1'
+    event.user_id = uid
+    if (opts.emojiType !== null) event.reaction_type = { emoji_type: opts.emojiType ?? 'THUMBSUP' }
+    return { schema: '2.0', header, event }
+  }
+
+  async function startRxHarness(opts: { noSink?: boolean; sinkThrows?: boolean } = {}): Promise<{ pushed: unknown[] }> {
+    const pushed: unknown[] = []
+    const server = new FeishuCallbackServer({
+      getConfig: () => ({ verificationToken: VERIFICATION_TOKEN }),
+      ...(opts.noSink ? {} : { pushReactionEvent: (ev: unknown) => { if (opts.sinkThrows) throw new Error('rx boom'); pushed.push(ev) } }),
+      host: '127.0.0.1',
+      port: 0,
+    })
+    const result = await server.start()
+    if (!result.ok) throw new Error('harness start failed')
+    activeServer = server
+    activePort = server.getStatus().port
+    return { pushed }
+  }
+
+  async function postRx(payload: unknown): Promise<number> {
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(payload),
+      headers: { 'content-type': 'application/json' },
+    })
+    return res.status
+  }
+
+  it('created → sink 收到映射事件(emoji_type 原样键 + operatorId open_id 优先; 无 atMs 不编造)', async () => {
+    const { pushed } = await startRxHarness()
+    const status = await postRx(rxPayload())
+    expect(status).toBe(200)
+    expect(pushed).toEqual([
+      { chatRef: 'oc_rx_1', messageRef: 'om_rx_1', operatorId: 'ou_actor_1', added: ['THUMBSUP'], removed: [] },
+    ])
+    expect('atMs' in (pushed[0] as object)).toBe(false)
+  })
+
+  it('deleted → removed 方向(added 空)', async () => {
+    const { pushed } = await startRxHarness()
+    const status = await postRx(rxPayload({ eventType: 'im.message.reaction.deleted_v1' }))
+    expect(status).toBe(200)
+    expect((pushed[0] as { added: string[]; removed: string[] }).added).toEqual([])
+    expect((pushed[0] as { removed: string[] }).removed).toEqual(['THUMBSUP'])
+  })
+
+  it('open_id 缺位 → 回落 user_id', async () => {
+    const { pushed } = await startRxHarness()
+    await postRx(rxPayload({ openId: null }))
+    expect((pushed[0] as { operatorId: string }).operatorId).toBe('uid_actor_1')
+  })
+
+  it('operator_type app 跳过 + Typing 伪表情跳过(openclaw 守卫等价); 200 应答不注入', async () => {
+    const { pushed } = await startRxHarness()
+    expect(await postRx(rxPayload({ operatorType: 'app' }))).toBe(200)
+    expect(await postRx(rxPayload({ emojiType: 'Typing' }))).toBe(200)
+    expect(pushed).toHaveLength(0)
+  })
+
+  it('v1 无 header.event_type → 方向不可判定 ignored(不编造)', async () => {
+    const { pushed } = await startRxHarness()
+    expect(await postRx(rxPayload({ eventType: null }))).toBe(200)
+    expect(pushed).toHaveLength(0)
+  })
+
+  it('参照/操作者缺位 → ignored(message_id/chat_id/operator 三态)', async () => {
+    const { pushed } = await startRxHarness()
+    expect(await postRx(rxPayload({ messageId: null }))).toBe(200)
+    expect(await postRx(rxPayload({ chatId: null }))).toBe(200)
+    expect(await postRx(rxPayload({ openId: null, userId: null }))).toBe(200)
+    expect(pushed).toHaveLength(0)
+  })
+
+  it('同 event_id 重复投递 → 去重只注入一次(与消息路径同窗口)', async () => {
+    const { pushed } = await startRxHarness()
+    expect(await postRx(rxPayload({ eventId: 'evt-rx-dup' }))).toBe(200)
+    expect(await postRx(rxPayload({ eventId: 'evt-rx-dup' }))).toBe(200)
+    expect(pushed).toHaveLength(1)
+  })
+
+  it('sink 抛错非致命 → 仍 200 应答(审计留痕不适用重试语义); 无 sink 亦 200', async () => {
+    const { pushed } = await startRxHarness({ sinkThrows: true })
+    expect(await postRx(rxPayload())).toBe(200)
+    expect(pushed).toHaveLength(0)
+    await activeServer!.stop()
+    await startRxHarness({ noSink: true })
+    expect(await postRx(rxPayload())).toBe(200)
+  })
+})
