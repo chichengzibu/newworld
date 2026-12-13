@@ -399,3 +399,53 @@ describe('IB-7: 话题根锚点接线(inc-257)', () => {
     expect(fsSend.mock.calls[0][0].rootMessageId).toBeUndefined()
   })
 })
+
+
+describe('IB-9: replyToMode 治理(inc-258)', () => {
+  it('replyToMode=off → 出站剥离回复元数据(顶层发送), 入站三字段全在也不携带', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-feishu', sendSpy), meta('im-feishu', 'im-feishu'))
+    IMConfigStore.getInstance().set('im-feishu', { enabled: true, replyToMode: 'off' })
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(
+      inbound({
+        channelId: 'im-feishu',
+        channelKind: 'im-feishu',
+        message: { to: 'oc_1', from: 'ou_1', text: 'hi', providerMessageId: 'om_9', threadId: 'omt_1', rootMessageId: 'om_root_9' },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].replyToMessageId).toBeUndefined()
+    expect(sendSpy.mock.calls[0][0].threadId).toBeUndefined()
+    expect(sendSpy.mock.calls[0][0].rootMessageId).toBeUndefined()
+  })
+
+  it('replyToModeByChatType.group=off + 群会话 → 剥离', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-feishu', sendSpy), meta('im-feishu', 'im-feishu'))
+    IMConfigStore.getInstance().set('im-feishu', { enabled: true, replyToModeByChatType: { group: 'off' } })
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(
+      inbound({
+        channelId: 'im-feishu',
+        channelKind: 'im-feishu',
+        message: { to: 'oc_1', from: 'ou_1', text: 'hi', providerMessageId: 'om_9', conversationType: 'group' },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].replyToMessageId).toBeUndefined()
+  })
+
+  it('replyToModeByChatType.group=off + 非群会话 → 照常携带(覆盖不越界)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-feishu', sendSpy), meta('im-feishu', 'im-feishu'))
+    IMConfigStore.getInstance().set('im-feishu', { enabled: true, replyToModeByChatType: { group: 'off' } })
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(
+      inbound({
+        channelId: 'im-feishu',
+        channelKind: 'im-feishu',
+        message: { to: 'ou_1', from: 'ou_1', text: 'hi', providerMessageId: 'om_9' },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].replyToMessageId).toBe('om_9')
+  })
+})

@@ -36,6 +36,7 @@ import type { AckReactionHandle } from './AckReaction'
 import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig } from './MentionDetection'
 import { IMConfigStore } from './IMConfigStore'
 import { normalizeGroupRequireMention, resolveGroupReplyDecision } from './GroupReplyPolicy'
+import { resolveReplyToMode } from './ReplyToMode'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
 import type { ChannelMessage } from '../contracts/types'
@@ -283,15 +284,20 @@ export class InboundBridge {
     // (reply_in_thread 钉住 + 线程回复不回落顶层); 同样仅同通道, 其余平台不消费。
     // 【inc-257】话题根锚点携带: 入站 rootMessageId(飞书话题事件 root_id) → 出站直发话题钉住
     // (create root_id) + 线程回复撤回话题锚定回落(openclaw reply-dispatcher.ts rootId 等价)。
+    // 【inc-258】replyToMode 治理(openclaw reply-threading.ts createReplyToModeFilterForChannel off 分支等价):
+    // 'off' → 剥离回复元数据(顶层发送); ack/typing 不受影响(反应级独立参照)。
+    // 非法值诚实回落 'all'(resolveReplyToMode 归一); 配置缺位 → 'all' 保持既有行为。
     if (target.channelId === ev.channelId) {
-      if (ev.message.providerMessageId) {
-        outbound.replyToMessageId = ev.message.providerMessageId
-      }
-      if (ev.message.threadId) {
-        outbound.threadId = ev.message.threadId
-      }
-      if (ev.message.rootMessageId) {
-        outbound.rootMessageId = ev.message.rootMessageId
+      if (resolveReplyToMode(channelConfig, ev.message.conversationType) !== 'off') {
+        if (ev.message.providerMessageId) {
+          outbound.replyToMessageId = ev.message.providerMessageId
+        }
+        if (ev.message.threadId) {
+          outbound.threadId = ev.message.threadId
+        }
+        if (ev.message.rootMessageId) {
+          outbound.rootMessageId = ev.message.rootMessageId
+        }
       }
     }
     const result = await this.router.send(target.channelId, outbound)

@@ -111,6 +111,20 @@ export interface IMConfig {
    * 本项目单账号通道 + 准入面独立, v1 仅通道级布尔; 每群覆盖留 backlog。
    */
   requireMention?: boolean
+  /**
+   * 【inc-258】回复线程治理开关(openclaw channels.<channel>.replyToMode 等价)。
+   * 'off' = 剥离回复元数据(replyToMessageId/threadId/rootMessageId 不携带, 顶层发送;
+   * ack/typing 不受影响 —— 反应级独立参照); 'all' = 正常携带(缺省, 保持既有行为)。
+   * openclaw 全集 off/first/all/batched —— first(单次)/batched 未接线(本项目每事件单回复,
+   * turn 级单次语义无可观测差异, 如实挂账); 未知值诚实回落 'all'(resolveReplyToMode 归一)。
+   * 消费方: InboundBridge 同通道回复路径(取证见 reply-threading.ts, 调研文档 inc-258)。
+   */
+  replyToMode?: 'off' | 'all'
+  /**
+   * 【inc-258】每会话类型覆盖(openclaw replyToModeByChatType 等价) —— 优先序:
+   * replyToModeByChatType[chatType] ?? replyToMode ?? 'all'(每 chat-type 覆盖通道缺省)。
+   */
+  replyToModeByChatType?: { direct?: 'off' | 'all'; group?: 'off' | 'all' }
   /** 元信息 */
   enabled: boolean
   updatedAt: number
