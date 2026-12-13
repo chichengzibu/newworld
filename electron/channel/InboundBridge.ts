@@ -40,6 +40,7 @@ import { resolvePromptHistoryLimit, recordGroupHistoryEntry, buildGroupHistoryCo
 import { isBotThreadOwned } from './BotThreadOwnership'
 import { resolveReplyToMode } from './ReplyToMode'
 import { buildTelegramNativeQuoteCandidate } from './TelegramNativeQuote'
+import { parseReplyDirectives } from './ReplyDirectives'
 import {
   FailureNoticeGuard,
   makeFailureNoticeScopeKey,
@@ -356,11 +357,23 @@ export class InboundBridge {
     typing?.onCleanup()
     if (!reply) return
 
+    // 【inc-286】手动回复标签消费面(openclaw reply directive tag 融合等价):
+    // 模型可携带 [[reply_to_current]] / [[reply_to:<id>]] 投递指令标签,
+    // 投递前剥离(卫生: 标签永不抵达 IM 用户; replyToMode off 显式参照同剥离)。
+    const directives = parseReplyDirectives(reply)
+    if (!directives.text) {
+      // 回复仅为指令标签 → 无可投递正文, 不发空消息(诚实)
+      this.log.info(
+        'InboundBridge: reply contains only directive tags, skipping empty send (channel=' + ev.channelId + ')',
+      )
+      return
+    }
+
     const target = this.resolveTarget(ev)
     const outbound: ChannelMessage = {
       to: target.to,
       from: 'new-world',
-      text: reply.slice(0, this.maxReplyLength),
+      text: directives.text.slice(0, this.maxReplyLength),
     }
     // 【inc-253】引用回复接线(openclaw defaultReplyTargetMessageId 等价):
     // 回原通道时携带入站消息 id —— 飞书/Lark 族发送编排经 reply 端点引用回复,
@@ -375,7 +388,12 @@ export class InboundBridge {
     // 非法值诚实回落 'all'(resolveReplyToMode 归一); 配置缺位 → 'all' 保持既有行为。
     if (target.channelId === ev.channelId) {
       if (resolveReplyToMode(channelConfig, ev.message.conversationType) !== 'off') {
-        if (ev.message.providerMessageId) {
+        if (directives.replyToExplicitId) {
+          // 【inc-286】显式回复指令参照(openclaw replyToId lastExplicitId 优先等价):
+          // 模型明确指定消息 id → 作为出站参照。诚实缺位: 显式参照不携带原生引用文本 ——
+          // 引用 tied 于入站原文, 平台不提供任意 id 的内容拉取(backlog)。
+          outbound.replyToMessageId = directives.replyToExplicitId
+        } else if (ev.message.providerMessageId) {
           outbound.replyToMessageId = ev.message.providerMessageId
           // 【inc-279】原生引用(openclaw native-quote.ts buildTelegramNativeQuoteCandidate 等价):
           // 入站原文前缀截断 1024 UTF-16 码元 + position 0(前缀引用纪律); 仅 Telegram 消费
