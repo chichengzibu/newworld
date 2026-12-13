@@ -382,6 +382,58 @@ describe('inc-244: DiscordChannel.reaction 原生原语', () => {
     expect(String(call[0])).toContain('/channels/ch-42/pins?limit=50')
   })
 
+  it('inc-315 Discord listPinnedMessages 游标分页: has_more → before=前页末条 pinned_at; pinnedAtMs 消费', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        json: async () => ({
+          items: [
+            { message: { id: '1' }, pinned_at: '2026-01-01T00:00:00.000Z' },
+            { message: { id: '2' }, pinned_at: '2026-01-02T00:00:00.000Z' },
+          ],
+          has_more: true,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        json: async () => ({ items: [{ message: { id: '3' }, pinned_at: '2026-01-03T00:00:00.000Z' }], has_more: false }),
+      })
+    const ch = new DiscordChannel('im-discord')
+    const rows = await ch.listPinnedMessages({ chatRef: 'ch-42' })
+    expect(rows).toEqual([
+      { messageRef: '1', pinnedAtMs: Date.parse('2026-01-01T00:00:00.000Z') },
+      { messageRef: '2', pinnedAtMs: Date.parse('2026-01-02T00:00:00.000Z') },
+      { messageRef: '3', pinnedAtMs: Date.parse('2026-01-03T00:00:00.000Z') },
+    ])
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    const second = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(second[0])).toContain('/channels/ch-42/pins?limit=50&before=' + encodeURIComponent('2026-01-02T00:00:00.000Z'))
+  })
+
+  it('inc-315 Discord listPinnedMessages has_more 而游标缺位 → 抛错(环守卫, openclaw did not advance 等价)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ items: [{ message: { id: '1' } }], has_more: true }) })
+    const ch = new DiscordChannel('im-discord')
+    await expect(ch.listPinnedMessages({ chatRef: 'ch-42' })).rejects.toThrow('游标未推进')
+  })
+
+  it('inc-315 Discord listPinnedMessages 游标停滞(次页末条同前页) → 抛错(环守卫)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        json: async () => ({ items: [{ message: { id: '1' }, pinned_at: '2026-01-01T00:00:00.000Z' }], has_more: true }),
+      })
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        json: async () => ({ items: [{ message: { id: '2' }, pinned_at: '2026-01-01T00:00:00.000Z' }], has_more: true }),
+      })
+    const ch = new DiscordChannel('im-discord')
+    await expect(ch.listPinnedMessages({ chatRef: 'ch-42' })).rejects.toThrow('游标未推进')
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
   it('inc-306 Discord listPinnedMessages items 非数组 → [](诚实空集); 未配置 → 抛错', async () => {
     IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
     mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })

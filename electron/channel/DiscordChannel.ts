@@ -325,32 +325,50 @@ export class DiscordChannel implements Channel {
     }
   }
   /**
-   * 置顶存量盘点(inc-306, openclaw listPinsDiscord 融合等价, send.messages.ts 取证):
-   * GET /channels/{ch}/pins → items[].message.id(v1 单页 limit 50; openclaw before 游标分页未融合 —— 偏离声明, backlog)。
-   * pinnedBy/pinnedAtMs 平台未回报(Discord pins 响应无置顶者/时间字段) → 如实缺位不编造。
+   * 置顶存量盘点(inc-306 openclaw listPinsDiscord 融合等价; 【inc-315】before 游标分页融合):
+   * GET /channels/{ch}/pins → items[].message.id;【inc-315】openclaw listPinsDiscord 分页等价 ——
+   * has_more true → 次页以前页末条 pinned_at 为 before 游标(discord-api-types v10 APIMessagePin 取证:
+   * pinned_at 置顶时刻 + message; RESTGetAPIChannelMessagesPinsQuery.before = 置顶时刻游标),
+   * 游标缺位或停滞 → 抛错(环守卫, openclaw 'pin pagination did not advance' 等价)。
+   * 【inc-315】pinnedAtMs 消费: pinned_at(ISO8601) → Date.parse 有限 → 毫秒
+   * (修正 inc-306 '平台未回报时间' 结论 —— 取证 pinned_at 实存);
+   * pinnedBy 仍缺位(APIMessagePin 类型无置顶者字段, 不编造)。
    * items 非数组 → [](诚实空集); 无 id 条目跳过; 未配置 / HTTP 非 2xx 抛错透传。
    */
   async listPinnedMessages(params: { chatRef: string }): Promise<readonly ChannelPinnedMessage[]> {
     const config = this.configStore.get('im-discord')
     if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
-    const res = await fetch('https://discord.com/api/v10/channels/' + params.chatRef + '/pins?limit=50', {
-      headers: { Authorization: 'Bot ' + config.botToken },
-    })
-    if (!res.ok) {
-      const errText = await res.text()
-      throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
-    }
-    const data = (await res.json().catch(() => ({}))) as { items?: unknown }
-    if (!Array.isArray(data.items)) return []
     const out: ChannelPinnedMessage[] = []
-    for (const item of data.items) {
-      if (item === null || typeof item !== 'object') continue
-      const it = item as { message?: unknown }
-      const message = (typeof it.message === 'object' && it.message !== null ? it.message : {}) as { id?: unknown }
-      const messageRef = typeof message.id === 'string' ? message.id : ''
-      if (!messageRef) continue
-      out.push({ messageRef })
+    let before: string | undefined
+    for (;;) {
+      const url = 'https://discord.com/api/v10/channels/' + params.chatRef + '/pins?limit=50' + (before ? '&before=' + encodeURIComponent(before) : '')
+      const res = await fetch(url, {
+        headers: { Authorization: 'Bot ' + config.botToken },
+      })
+      if (!res.ok) {
+        const errText = await res.text()
+        throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
+      }
+      const data = (await res.json().catch(() => ({}))) as { items?: unknown; has_more?: unknown }
+      if (!Array.isArray(data.items)) return out
+      for (const item of data.items) {
+        if (item === null || typeof item !== 'object') continue
+        const it = item as { message?: unknown; pinned_at?: unknown }
+        const message = (typeof it.message === 'object' && it.message !== null ? it.message : {}) as { id?: unknown }
+        const messageRef = typeof message.id === 'string' ? message.id : ''
+        if (!messageRef) continue
+        const pinnedAtMs = typeof it.pinned_at === 'string' ? Date.parse(it.pinned_at) : Number.NaN
+        out.push(Number.isFinite(pinnedAtMs) ? { messageRef, pinnedAtMs } : { messageRef })
+      }
+      if (data.has_more !== true) break
+      // 【inc-315】游标 = 前页末条 pinned_at(openclaw items.at(-1)?.pinned_at 等价, 原始末条含无 id 条目)
+      const lastItem = data.items[data.items.length - 1] as { pinned_at?: unknown } | undefined
+      const nextBefore = lastItem && typeof lastItem.pinned_at === 'string' ? lastItem.pinned_at.trim() : ''
+      if (!nextBefore || nextBefore === before) {
+        throw new Error('DiscordChannel: pin 分页游标未推进(has_more true 而游标缺位或停滞)')
+      }
+      before = nextBefore
     }
     return out
   }
