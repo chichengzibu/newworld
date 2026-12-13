@@ -10,12 +10,14 @@
  *    locale 载荷解析(i18n: parsed.post → 嵌套值逐一探测); 解析失败/无段落 → 回落字面量。
  *
  * 【与 openclaw 的偏离(如实声明)】
- *  - attachments 面不移植: img/media 仅渲染占位符(Openclaw renderMediaPlaceholders 缺省 true 等价),
- *    image_key/file_key 不收集 —— 本项目 v1 无媒体管道, 收集键是死数据;
+ *  - attachments 面 inc-321 起收集(img/media → image_key/file_key + 顶层 files, 经 normalizeFeishuExternalKey
+ *    守卫; 消费面 = FeishuMedia 下载侧; 此前 v1 无媒体管道不收集, 键是死数据);
  *  - mentionedOpenIds 不收集(消费面 = 出站 at 渲染, 挂账 backlog);
  *  - CommandSource at 区间保护不移植(与 inc-318 同偏离声明);
  *  - 回落字面量取 openclaw 原文 '[Rich text message]'(对标可比性优先)。
  */
+
+import { normalizeFeishuExternalKey } from './FeishuExternalKey'
 
 /** 解析失败/空段落回落字面量(openclaw FALLBACK_POST_TEXT 等价) */
 export const FEISHU_POST_FALLBACK_TEXT = '[Rich text message]'
@@ -89,8 +91,8 @@ function renderCodeBlockElement(element: Record<string, unknown>): string {
   return fence + language + '\n' + code + trailingNewline + fence
 }
 
-/** 单元素渲染(openclaw renderElement 等价; img/media → 占位符, attachments 不收集) */
-function renderPostElement(element: unknown): string {
+/** 单元素渲染(openclaw renderElement 等价; img/media → 占位符 + 附件收集(inc-321)) */
+function renderPostElement(element: unknown, attachments: FeishuPostAttachment[]): string {
   if (!isPlainObject(element)) return escapeMarkdownText(toStringOrEmpty(element))
   const tag = normalizeTag(element.tag)
   switch (tag) {
@@ -100,10 +102,19 @@ function renderPostElement(element: unknown): string {
       return applyInlineStyles(renderLinkElement(element), element.style)
     case 'at':
       return applyInlineStyles(renderMentionElement(element), element.style)
-    case 'img':
+    case 'img': {
+      const imageKey = normalizeFeishuExternalKey(element.image_key)
+      if (imageKey) attachments.push({ kind: 'image', key: imageKey })
       return '![image]'
-    case 'media':
+    }
+    case 'media': {
+      const fileKey = normalizeFeishuExternalKey(element.file_key)
+      if (fileKey) {
+        const fileName = toStringOrEmpty(element.file_name).trim()
+        attachments.push({ kind: 'file', key: fileKey, ...(fileName ? { fileName } : {}) })
+      }
       return '[media]'
+    }
     case 'emotion':
       return escapeMarkdownText(toStringOrEmpty(element.emoji) || toStringOrEmpty(element.text) || toStringOrEmpty(element.emoji_type))
     case 'md':
@@ -128,11 +139,16 @@ function renderPostElement(element: unknown): string {
 interface FeishuPostPayload {
   title: string
   content: unknown[]
+  files?: unknown
 }
 
 function toPostPayload(candidate: unknown): FeishuPostPayload | null {
   if (!isPlainObject(candidate) || !Array.isArray(candidate.content)) return null
-  return { title: toStringOrEmpty(candidate.title), content: candidate.content }
+  return {
+    title: toStringOrEmpty(candidate.title),
+    content: candidate.content,
+    ...(Array.isArray(candidate.files) ? { files: candidate.files } : {}),
+  }
 }
 
 /** locale 载荷解析(openclaw resolveLocalePayload 等价: 直接形态 → post 字段 → 嵌套值逐一探测) */
@@ -147,9 +163,23 @@ function resolveLocalePayload(candidate: unknown): FeishuPostPayload | null {
   return null
 }
 
+/** post 附件事实(openclaw PostParseResult.attachments 元素等价; 消费面 = FeishuMedia 下载侧) */
+export interface FeishuPostAttachment {
+  /** image = img 元素; file = media 元素或顶层文件条目 */
+  kind: 'image' | 'file'
+  /** 资源键(经 normalizeFeishuExternalKey 守卫) */
+  key: string
+  /** 文件名(media 元素 file_name / 顶层条目 file_name; trim 非空) */
+  fileName?: string
+  /** 来源: top-level = payload.files/parsed.files 顶层附件(openclaw origin 等价) */
+  origin?: 'top-level'
+}
+
 export interface FeishuPostParseResult {
   /** 渲染文本(title + 段落; 解析失败/空 → 回落字面量) */
   text: string
+  /** 附件事实(inc-321 收集; img/media 占位符的真实化数据源 —— 无附件 → 空数组) */
+  attachments: FeishuPostAttachment[]
 }
 
 /**
@@ -157,30 +187,49 @@ export interface FeishuPostParseResult {
  * JSON 解析失败/无有效载荷/空渲染 → FEISHU_POST_FALLBACK_TEXT(不编造, openclaw 同);
  * 内部渲染异常同样回落字面量(openclaw renderPostContent 外层 try/catch 等价 —— 永不抛)。
  * title 与正文以空行相接, 段落以换行相接(openclaw join 纪律等价)。
+ * 附件事实(inc-321): img/media/顶层 files → attachments(openclaw PostParseResult.attachments 等价)。
  */
+/** openclaw appendTopLevelPostFiles 等价: 顶层文件附件(is_folder 跳过; 同键对已有 file 附件去重) */
+function appendTopLevelPostFiles(attachments: FeishuPostAttachment[], files: unknown): void {
+  if (!Array.isArray(files)) return
+  const seenFileKeys = new Set(attachments.filter((a) => a.kind === 'file').map((a) => a.key))
+  for (const entry of files) {
+    if (!isPlainObject(entry) || entry.is_folder === true) continue
+    const fileKey = normalizeFeishuExternalKey(entry.file_key)
+    if (!fileKey || seenFileKeys.has(fileKey)) continue
+    seenFileKeys.add(fileKey)
+    const fileName = toStringOrEmpty(entry.file_name).trim()
+    attachments.push({ kind: 'file', key: fileKey, origin: 'top-level', ...(fileName ? { fileName } : {}) })
+  }
+}
+
 export function parseFeishuPostContent(content: string): FeishuPostParseResult {
   let parsed: unknown
   try {
     parsed = JSON.parse(content)
   } catch {
-    return { text: FEISHU_POST_FALLBACK_TEXT }
+    return { text: FEISHU_POST_FALLBACK_TEXT, attachments: [] }
   }
   // openclaw renderPostContent 外层 try/catch 等价: 任何内部异常 → 回落字面量(永不抛)
   try {
     const payload =
       toPostPayload(parsed) ??
       (isPlainObject(parsed) ? (resolveLocalePayload(parsed.post) ?? resolveLocalePayload(parsed)) : null)
-    if (!payload) return { text: FEISHU_POST_FALLBACK_TEXT }
+    if (!payload) return { text: FEISHU_POST_FALLBACK_TEXT, attachments: [] }
+    const attachments: FeishuPostAttachment[] = []
     const paragraphs: string[] = []
     for (const paragraph of payload.content) {
       if (!Array.isArray(paragraph)) continue
-      paragraphs.push(paragraph.map((el) => renderPostElement(el)).join(''))
+      paragraphs.push(paragraph.map((el) => renderPostElement(el, attachments)).join(''))
     }
+    // openclaw appendTopLevelPostFiles 等价: 顶层文件附件(payload.files + parsed.files 双源)
+    appendTopLevelPostFiles(attachments, payload.files)
+    if (isPlainObject(parsed)) appendTopLevelPostFiles(attachments, parsed.files)
     const title = escapeMarkdownText(payload.title.trim())
     const body = paragraphs.join('\n').trim()
     const merged = [title, body].filter((x) => x.length > 0).join('\n\n')
-    return { text: merged || FEISHU_POST_FALLBACK_TEXT }
+    return { text: merged || FEISHU_POST_FALLBACK_TEXT, attachments }
   } catch {
-    return { text: FEISHU_POST_FALLBACK_TEXT }
+    return { text: FEISHU_POST_FALLBACK_TEXT, attachments: [] }
   }
 }

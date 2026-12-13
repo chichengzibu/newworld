@@ -309,6 +309,19 @@ export interface EvolutionReport {
 export interface SkillInput { [k: string]: unknown }
 export interface SkillContext { userId?: string; permissionToken?: string }
 export interface SkillOutput { ok: boolean; data?: unknown; error?: string }
+/** 入站媒体事实(inc-321; openclaw FeishuMediaInfo 融合等价 + 资源键扩展)—— 入站产出, 出站不携带 */
+export interface InboundMediaInfo {
+  /** 媒体种类(openclaw resolveFeishuMediaKind 等价: image/document/audio/video) */
+  kind: 'image' | 'document' | 'audio' | 'video'
+  /** Provider 资源键(下载侧参照; 不可解析时诚实缺位 —— openclaw 无键降级等价) */
+  key?: string
+  /** 原始文件名(事件载荷 file_name; 缺位诚实缺位) */
+  fileName?: string
+  /** 下载持久化后的本地路径(未下载/下载失败诚实缺位 —— 下载侧待持久化目录接线, inc-322) */
+  path?: string
+  /** 资源 Content-Type(下载后存在) */
+  contentType?: string
+}
 /**
  * 通道消息。
  *
@@ -365,6 +378,11 @@ export interface ChannelMessage {
   implicitMentionKinds?: readonly string[]
   /** 标题/主题 —— 检索时权重更高(命中 +2) */
   subject?: string
+  /** 入站媒体事实(inc-321; openclaw FeishuMediaInfo 融合等价)—— 入站产出
+   * (飞书 image/file/audio/video/media 直连消息与 post 内嵌附件), 出站不携带;
+   * 纯媒体消息 text 诚实缺位(消息台账仍记录 —— 消息查看器可见;
+   * InboundBridge 文本消费面待理解 runner 接线, inc-322 挂账) */
+  media?: InboundMediaInfo[]
   attachments?: unknown[]
 }
 export type MessageHandler = (msg: ChannelMessage) => void | Promise<void>

@@ -546,14 +546,14 @@ describe('事件接收 —— 映射、幂等与注入', () => {
     expect(delivered).toHaveLength(1)
   })
 
-  it('非文本消息(image)200 应答不注入', async () => {
+  it('非文本非媒体消息(system)200 应答不注入 —— inc-321 后 image 等直连媒体类型走媒体事实入站(见 inc-321 describe)', async () => {
     const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
     const res = await request({
       method: 'POST',
       path: FEISHU_CALLBACK_PATH,
       body: JSON.stringify(v2TextEvent({
-        messageType: 'image',
-        content: JSON.stringify({ image_key: 'img_1' }),
+        messageType: 'system',
+        content: JSON.stringify({ text: 'sys_1' }),
       })),
       headers: { 'content-type': 'application/json' },
     })
@@ -1436,15 +1436,128 @@ describe('inc-320: post 富文本入站(parseFeishuPostContent 融合等价)', (
     expect(harness.pushed[0].text).toBe(FEISHU_POST_FALLBACK_TEXT)
   })
 
-  it('image 类型仍 ignored(inc-320 不扩面 —— 无媒体管道, 诚实缺位)', async () => {
+  it('sticker 类型仍 ignored(inc-321 不扩面 —— 媒体白名单外, 诚实缺位)', async () => {
     const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
     const res = await request({
       method: 'POST',
       path: FEISHU_CALLBACK_PATH,
-      body: JSON.stringify(v2TextEvent({ messageType: 'image', content: JSON.stringify({ image_key: 'img_1' }) })),
+      body: JSON.stringify(v2TextEvent({ messageType: 'sticker', content: JSON.stringify({ file_key: 'stk_1' }) })),
       headers: { 'content-type': 'application/json' },
     })
     expect(res.status).toBe(200)
     expect(harness.pushed).toHaveLength(0)
+  })
+})
+
+describe('inc-321: 直连媒体类型媒体事实入站(resolveFeishuMediaKeyFacts 融合等价)', () => {
+  it('image 消息 → 媒体事实入站(text 诚实缺位; 群回复目标 = chat_id)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        chatType: 'group',
+        messageType: 'image',
+        content: JSON.stringify({ image_key: 'img_1' }),
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(1)
+    expect(harness.pushed[0].text).toBeUndefined()
+    expect(harness.pushed[0].media).toEqual([{ kind: 'image', key: 'img_1' }])
+    expect(harness.pushed[0].to).toBe('oc_1')
+    expect(harness.pushed[0].from).toBe('ou_sender_1')
+  })
+
+  it('file 消息 → document 事实(file_name 捕获)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        messageType: 'file',
+        content: JSON.stringify({ file_key: 'file_1', file_name: 'a.pdf' }),
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].media).toEqual([{ kind: 'document', key: 'file_1', fileName: 'a.pdf' }])
+  })
+
+  it('audio/video/media 类型映射(audio→audio; video/media→file_key||image_key→video)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const r1 = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ messageType: 'audio', content: JSON.stringify({ file_key: 'au_1' }) })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(r1.status).toBe(200)
+    expect(harness.pushed[0].media).toEqual([{ kind: 'audio', key: 'au_1' }])
+    const r2 = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ messageType: 'video', content: JSON.stringify({ image_key: 'v_img' }), eventId: 'evt-v' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(r2.status).toBe(200)
+    expect(harness.pushed[1].media).toEqual([{ kind: 'video', key: 'v_img' }])
+    const r3 = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ messageType: 'media', content: JSON.stringify({ file_key: 'md_1' }), eventId: 'evt-m' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(r3.status).toBe(200)
+    expect(harness.pushed[2].media).toEqual([{ kind: 'video', key: 'md_1' }])
+  })
+
+  it('image 坏 content → [{kind}] 诚实降级(无键, 仍入站)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ messageType: 'image', content: '{broken', eventId: 'evt-b' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].media).toEqual([{ kind: 'image' }])
+  })
+
+  it('post 含内嵌 img → text + 媒体事实双产出', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const post = { title: 'T', content: [[{ tag: 'img', image_key: 'img_1' }]] }
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        messageType: 'post',
+        content: JSON.stringify(post),
+        eventId: 'evt-post-img',
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].text).toBe('T\n\n![image]')
+    expect(harness.pushed[0].media).toEqual([{ kind: 'image', key: 'img_1' }])
+  })
+
+  it('post 无附件 → 无 media 字段(诚实缺位)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const post = { title: 'T', content: [[{ tag: 'text', text: 'x' }]] }
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        messageType: 'post',
+        content: JSON.stringify(post),
+        eventId: 'evt-post-tex',
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].text).toBe('T\n\nx')
+    expect('media' in harness.pushed[0]).toBe(false)
   })
 })

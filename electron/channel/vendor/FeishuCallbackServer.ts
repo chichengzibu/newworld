@@ -61,6 +61,7 @@ import { normalizeProviderTimestamp } from '../InboundEnvelope'
 import { resolveFeishuConversationType } from '../FeishuLiveness'
 import { isFeishuBroadcastMention, normalizeFeishuMentionText } from '../FeishuMention'
 import { parseFeishuPostContent } from '../FeishuPostContent'
+import { resolveFeishuMediaKeyFacts } from '../FeishuMedia'
 import {
   decryptFeishuEvent,
   verifyFeishuSignature,
@@ -71,6 +72,8 @@ export const FEISHU_CALLBACK_PATH = '/feishu/callback'
 
 const DEFAULT_MAX_BODY_BYTES = 256 * 1024
 const MAX_TEXT_LENGTH = 64 * 1024
+/** 【inc-321】直连媒体消息类型(openclaw resolveFeishuMediaList mediaTypes 除 post 等价)—— 媒体事实映射, 无 text */
+const DIRECT_MEDIA_MESSAGE_TYPES: ReadonlySet<string> = new Set(['image', 'file', 'audio', 'video', 'media'])
 const EVENT_DEDUP_TTL_MS = 10 * 60 * 1000
 
 export interface FeishuCallbackConfig {
@@ -186,13 +189,15 @@ function resolveFeishuWasMentioned(mentions: unknown, botOpenId: string | undefi
 
 type FeishuEventParseResult =
   | { kind: 'text'; message: ChannelMessage }
+  | { kind: 'media'; message: ChannelMessage }
   | { kind: 'reaction'; event: ChannelInboundReactionEvent }
   | { kind: 'ignored' }
   | { kind: 'malformed' }
 
 /**
- * 事件 payload → ChannelMessage(【inc-320】text + post 富文本映射; image/file/audio/media 等
- * 其余类型诚实不覆盖 —— 无媒体管道, 挂账如实声明)。
+ * 事件 payload → ChannelMessage(【inc-320】text + post 富文本映射; 【inc-321】直连媒体类型
+ * image/file/audio/video/media 媒体事实映射 —— openclaw resolveFeishuMediaList 等价, 无 text 诚实缺位;
+ * 其余类型诚实不覆盖)。
  * to = 回复目标(【inc-250】): 群会话 = chat_id(oc_, 回复落群 —— openclaw bot.ts
  * feishuTo = isGroup ? chat:chatId : user:openId 等价); 单聊 = 发送者 open_id(既有约定不变;
  * 飞书发送接口按目标前缀推断 receive_id_type, 两者必须一致 —— FeishuLiveness.resolveFeishuReceiveIdType)。
@@ -206,8 +211,10 @@ function parseFeishuEventPayload(payload: FeishuPayload, botOpenId?: string): Fe
   // 【inc-310】无 message 体 → 尝试反应事件解析(非反应事件仍 ignored)
   if (!message) return parseFeishuReactionEvent(payload, event)
   const messageType = message.message_type
-  // 【inc-320】text + post 双类型映射(openclaw parsePostContent 融合等价); 其余类型诚实不覆盖
-  if (messageType !== 'text' && messageType !== 'post') return { kind: 'ignored' }
+  // 【inc-320】text + post 双类型映射(openclaw parsePostContent 融合等价);
+  // 【inc-321】直连媒体类型(image/file/audio/video/media)媒体事实映射; 其余类型诚实不覆盖
+  const isDirectMedia = typeof messageType === 'string' && DIRECT_MEDIA_MESSAGE_TYPES.has(messageType)
+  if (messageType !== 'text' && messageType !== 'post' && !isDirectMedia) return { kind: 'ignored' }
   const content = message.content
   if (typeof content !== 'string' || content.length === 0 || content.length > MAX_TEXT_LENGTH) {
     return { kind: 'malformed' }
@@ -219,11 +226,12 @@ function parseFeishuEventPayload(payload: FeishuPayload, botOpenId?: string): Fe
     } catch {
       return { kind: 'malformed' }
     }
-  } else {
+  } else if (messageType === 'post') {
     // 【inc-320】post 富文本渲染(title + 段落 + 行内元素); 解析失败/空 → 回落字面量(openclaw 等价)
     text = parseFeishuPostContent(content).text
   }
-  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT_LENGTH) {
+  // 【inc-321】直连媒体类型无 text —— 媒体事实即本体(text 诚实缺位, 不编造)
+  if (!isDirectMedia && (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT_LENGTH)) {
     return { kind: 'malformed' }
   }
   const senderId = asPlainRecord(asPlainRecord(event.sender)?.sender_id)
@@ -256,8 +264,15 @@ function parseFeishuEventPayload(payload: FeishuPayload, botOpenId?: string): Fe
   const rootIdRaw = typeof message.root_id === 'string' ? message.root_id.trim() : ''
   const threadIdRaw = typeof message.thread_id === 'string' ? message.thread_id.trim() : ''
   const threadAnchor = rootIdRaw || threadIdRaw || undefined
+  // 【inc-321】媒体事实(openclaw resolveFeishuMediaList 等价, 键接线面; 下载侧
+  // resolveFeishuMediaFacts 待媒体持久化目录 + 理解 runner —— inc-322 挂账)。
+  // post → 内嵌附件(img/media/顶层 files); 直连媒体类型 → 消息级资源键。
+  const mediaFacts =
+    isDirectMedia || messageType === 'post'
+      ? resolveFeishuMediaKeyFacts(messageType as string, content)
+      : []
   return {
-    kind: 'text',
+    kind: isDirectMedia ? 'media' : 'text',
     message: {
       // 【inc-250】群会话回复目标 = chat_id(回复落群, 非 DM 式发给发送者);
       // 单聊 → 发送者 open_id(既有约定不变); 群但 chat_id 缺失 → 回落 openId(防御,
@@ -267,7 +282,9 @@ function parseFeishuEventPayload(payload: FeishuPayload, botOpenId?: string): Fe
       // 【inc-318】提及渲染归一(openclaw normalizeFeishuMentionSource 融合等价):
       // 入站文本 @_user_N 占位键 → <at user_id="open_id">name</at>(id 缺位回落 @name),
       // 模型侧获得可读提及文本; mentions 缺位/无键命中 → 原样返回(inc-318 纪律)。
-      text: normalizeFeishuMentionText(text, mentions),
+      // 【inc-321】直连媒体类型无 text —— 字段诚实缺位(不编造)。
+      ...(typeof text === 'string' ? { text: normalizeFeishuMentionText(text, mentions) } : {}),
+      ...(mediaFacts.length > 0 ? { media: mediaFacts } : {}),
       receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts),
       ...(messageId ? { providerMessageId: messageId } : {}),
       ...(threadAnchor ? { threadId: threadAnchor } : {}),
@@ -592,7 +609,7 @@ export class FeishuCallbackServer {
       return
     }
     if (parsed.kind === 'ignored') {
-      // 其它事件 / 非文本消息:200 应答止住飞书重试,但不注入(v1 只映射文本)。
+      // 其它事件 / 未映射消息类型:200 应答止住飞书重试,但不注入(inc-321 映射 text/post/直连媒体类型)。
       this.accept()
       this.sendJson(res, 200, {})
       return

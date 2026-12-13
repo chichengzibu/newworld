@@ -10,7 +10,7 @@
  *  ⑥ code/code_block 围栏自适应 + 语言白名单 + CRLF 归一;
  *  ⑦ locale 载荷解析(post 字段 → 嵌套值逐一探测);
  *  ⑧ 解析失败/无载荷/空渲染/内部异常 → 回落字面量(永不抛);
- *  ⑨ 结果仅含 text 键(attachments/mentionedOpenIds 不收集 —— 偏离如实声明)。
+ *  ⑨ 结果 text + 附件事实(inc-321: img/media/顶层 files → attachments; mentionedOpenIds 仍不收集)。
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -143,12 +143,40 @@ describe('FeishuPostContent —— post 富文本入站映射(openclaw post.ts �
     expect(postText({ title: '', content: [] })).toBe(FEISHU_POST_FALLBACK_TEXT)
   })
 
-  it('结果仅含 text 键(attachments/mentionedOpenIds 不收集 —— 偏离如实声明)', () => {
+  it('结果 text + 附件事实(inc-321: img/media → attachments; mentionedOpenIds 仍不收集 —— 偏离如实声明)', () => {
     const result = parseFeishuPostContent(JSON.stringify({
       title: 'T',
       content: [[{ tag: 'img', image_key: 'img_x' }, { tag: 'at', open_id: 'ou_1' }]],
     }))
-    expect(Object.keys(result)).toEqual(['text'])
+    expect(Object.keys(result)).toEqual(['text', 'attachments'])
     expect(result.text).toBe('T\n\n![image]@ou\\_1')
+    expect(result.attachments).toEqual([{ kind: 'image', key: 'img_x' }])
+  })
+
+  it('附件收集: media file_key + file_name; 顶层 files(is_folder 跳过 / 同键去重)', () => {
+    const result = parseFeishuPostContent(JSON.stringify({
+      title: '',
+      content: [[{ tag: 'media', file_key: 'file_1', file_name: 'v.mp4' }]],
+      files: [
+        { file_key: 'file_top', file_name: 'top.pdf' },
+        { file_key: 'file_1' },
+        { file_key: 'folder_1', is_folder: true },
+      ],
+    }))
+    expect(result.attachments).toEqual([
+      { kind: 'file', key: 'file_1', fileName: 'v.mp4' },
+      { kind: 'file', key: 'file_top', origin: 'top-level', fileName: 'top.pdf' },
+    ])
+  })
+
+  it('附件收集: 键守卫拒绝(.. / 斜杠) → 不收集; 坏 JSON/空 → 空 attachments', () => {
+    const result = parseFeishuPostContent(JSON.stringify({
+      title: '',
+      content: [[{ tag: 'img', image_key: '../evil' }, { tag: 'media', file_key: 'a/b' }]],
+    }))
+    expect(result.attachments).toEqual([])
+    expect(result.text).toBe('![image][media]')
+    expect(parseFeishuPostContent('{broken').attachments).toEqual([])
+    expect(parseFeishuPostContent(JSON.stringify({ title: 'T', content: [] })).attachments).toEqual([])
   })
 })
