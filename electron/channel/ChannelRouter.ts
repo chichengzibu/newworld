@@ -25,6 +25,7 @@ import { ChannelSendGuard, normalizeSendGovernance } from './ChannelSendGuard'
 import { IMConfigStore } from './IMConfigStore'
 import { isChunkSendError } from './MessageChunker'
 import { PlatformMessageNotDispatchedError } from './DispatchAccounting'
+import { recordBotThreadOwnership } from './BotThreadOwnership'
 import type {
   Channel,
   ChannelMessage,
@@ -153,6 +154,9 @@ export class ChannelRouter {
     try {
       await retry.execute(() => channel.send(message), `channel-send:${channelId}`)
       this.sendGuard.recordSuccess(channelId)
+      // 【inc-274】bot 线程所有权 —— 本机发送成功的线程消息记录(本地出站跟踪等价 openclaw
+      // resolveBotThreadMentionPolicy 所有权事实面; 入站匹配以 (channelId, 会话, threadId) 为键)。
+      if (message.threadId) recordBotThreadOwnership(channelId, message.to, message.threadId)
       // 出站消息入台账：IM 回复 / UI 快速回复都能在消息查看器里看到
       this.messageStore.record(channelId, 'out', message)
       void this.bus.publish('im:channel:send:ok', { channelId })

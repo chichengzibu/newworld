@@ -182,6 +182,34 @@ export function resolveImplicitMentionDecision(params: {
   }
 }
 
+/**
+ * 【inc-274】bot 线程提及策略覆盖(openclaw src/channels/mention-gating.ts resolveBotThreadMentionPolicy 原语义等价,
+ * 活体实取 .tmp-build-logs/inc274-openclaw-mention-gating.ts):
+ *  - 非 bot 所有权线程 或 requireMentionInBotThreads 未配置(undefined) → 原样透传;
+ *  - 所有权线程 + true → requireMention = true 且隐式提及过滤为仅 native(隐式提及在 bot 线程失效);
+ *  - 所有权线程 + false → requireMention = false(bot 线程免提及), 隐式提及种类不变。
+ * 所有权事实面 = 本地出站跟踪(BotThreadOwnership, openclaw 根作者判定的参与近似, 偏离如实声明)。
+ */
+export function resolveBotThreadMentionPolicy(params: {
+  isBotOwnedThread: boolean
+  requireMentionInBotThreads?: boolean
+  requireMention: boolean
+  implicitMentionKinds?: readonly string[]
+}): { requireMention: boolean; implicitMentionKinds: readonly string[] | undefined } {
+  if (!params.isBotOwnedThread || params.requireMentionInBotThreads === undefined) {
+    return {
+      requireMention: params.requireMention,
+      implicitMentionKinds: params.implicitMentionKinds,
+    }
+  }
+  return {
+    requireMention: params.requireMentionInBotThreads,
+    implicitMentionKinds: params.requireMentionInBotThreads
+      ? params.implicitMentionKinds?.filter((kind) => kind === 'native')
+      : params.implicitMentionKinds,
+  }
+}
+
 /** openclaw isTelegramForumServiceMessage 等价: 论坛服务消息不得触发 reply_to_bot 隐式提及 */
 const TELEGRAM_FORUM_SERVICE_FIELDS = [
   'forum_topic_created',

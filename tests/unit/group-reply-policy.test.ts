@@ -12,6 +12,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   normalizeGroupRequireMention,
+  normalizeRequireMentionInBotThreads,
   resolveGroupReplyDecision,
 } from '../../electron/channel/GroupReplyPolicy'
 
@@ -91,5 +92,24 @@ describe('GRP-2: resolveGroupReplyDecision(决策表)', () => {
     })
     expect(d.dispatch).toBe(false)
     expect(d.suppressReason).toBe('mention-required')
+  })
+})
+
+describe('GRP-3: normalizeRequireMentionInBotThreads(inc-274 三态归一)', () => {
+  it('显式 true/false 原样保留(三态)', () => {
+    expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: true })).toBe(true)
+    expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: false })).toBe(false)
+  })
+
+  it('缺位/undefined → undefined(不覆盖, 跟随通道级)', () => {
+    expect(normalizeRequireMentionInBotThreads(undefined)).toBeUndefined()
+    expect(normalizeRequireMentionInBotThreads({})).toBeUndefined()
+    expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: undefined })).toBeUndefined()
+  })
+
+  it('非布尔一律 undefined(只收显式布尔, 与 normalizeGroupRequireMention 同纪律)', () => {
+    expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: 'yes' })).toBeUndefined()
+    expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: 1 })).toBeUndefined()
+    expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: null })).toBeUndefined()
   })
 })

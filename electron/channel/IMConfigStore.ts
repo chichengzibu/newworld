@@ -114,6 +114,13 @@ export interface IMConfig {
    */
   requireMention?: boolean
   /**
+   * 【inc-274】bot 线程提及覆盖三态(openclaw requireMentionInBotThreads 契约等价):
+   * true = bot 所有权线程仅显式提及有效(隐式提及失效); false = bot 所有权线程免提及;
+   * 缺位 = 不覆盖(跟随通道级 requireMention)。所有权事实面 = 本地出站跟踪(BotThreadOwnership,
+   * openclaw 根作者判定的参与近似, 偏离如实声明); 消费方 InboundBridge 经 resolveBotThreadMentionPolicy。
+   */
+  requireMentionInBotThreads?: boolean
+  /**
    * 【inc-258】回复线程治理开关(openclaw channels.<channel>.replyToMode 等价)。
    * 'off' = 剥离回复元数据(replyToMessageId/threadId/rootMessageId 不携带, 顶层发送;
    * ack/typing 不受影响 —— 反应级独立参照); 'all' = 正常携带(缺省, 保持既有行为)。

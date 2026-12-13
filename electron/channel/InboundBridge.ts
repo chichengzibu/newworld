@@ -33,9 +33,10 @@ import {
   resolveAckScope,
 } from './AckReaction'
 import type { AckReactionHandle } from './AckReaction'
-import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig } from './MentionDetection'
+import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig, resolveBotThreadMentionPolicy } from './MentionDetection'
 import { IMConfigStore } from './IMConfigStore'
-import { normalizeGroupRequireMention, resolveGroupReplyDecision } from './GroupReplyPolicy'
+import { normalizeGroupRequireMention, normalizeRequireMentionInBotThreads, resolveGroupReplyDecision } from './GroupReplyPolicy'
+import { isBotThreadOwned } from './BotThreadOwnership'
 import { resolveReplyToMode } from './ReplyToMode'
 import {
   FailureNoticeGuard,
@@ -169,10 +170,23 @@ export class InboundBridge {
     // normalizeImplicitMentionsConfig 为运行时归一层(只收显式布尔, 未知键/非布尔值丢弃)。
     const channelConfig = IMConfigStore.getInstance().get(ev.channelKind)
     const implicitMentionsConfig = normalizeImplicitMentionsConfig(channelConfig?.implicitMentions)
+    // 【inc-274】bot 线程提及策略(openclaw resolveBotThreadMentionPolicy 等价):
+    // 所有权事实 = 本地出站跟踪(本机在该线程发送过携带 threadId 的消息 —— openclaw 根作者判定的
+    // 参与近似, 通道无消息读取 API, 偏离如实声明); 三态覆盖: true = 仅显式提及有效(隐式提及过滤为
+    // 仅 native); false = 免提及; undefined = 跟随通道级门控。
+    const isBotOwnedThread = ev.message.threadId
+      ? isBotThreadOwned(ev.channelId, ev.message.to ?? '', ev.message.threadId)
+      : false
+    const botThreadPolicy = resolveBotThreadMentionPolicy({
+      isBotOwnedThread,
+      requireMentionInBotThreads: normalizeRequireMentionInBotThreads(channelConfig),
+      requireMention: normalizeGroupRequireMention(channelConfig),
+      implicitMentionKinds: ev.message.implicitMentionKinds,
+    })
     const mentionDecision = resolveImplicitMentionDecision({
       facts: {
         wasMentioned: ev.message.wasMentioned === true,
-        implicitMentionKinds: ev.message.implicitMentionKinds,
+        implicitMentionKinds: botThreadPolicy.implicitMentionKinds,
       },
       policy: { implicitMentions: implicitMentionsConfig },
     })
@@ -182,7 +196,7 @@ export class InboundBridge {
     // 缺省 false = 保持既有逐条回复行为(显式 opt-in)。取证见 GroupReplyPolicy。
     const groupReplyDecision = resolveGroupReplyDecision({
       conversationType: ev.message.conversationType,
-      requireMention: normalizeGroupRequireMention(channelConfig),
+      requireMention: botThreadPolicy.requireMention, // 【inc-274】bot 线程策略覆盖后值(未命中覆盖 = 通道级原值)
       canDetectMention: ev.message.canDetectMention === true,
       effectiveWasMentioned: mentionDecision.effectiveWasMentioned,
     })
