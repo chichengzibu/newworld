@@ -272,3 +272,72 @@ describe('GRP-5: 每群 bot 线程提及继承(inc-276)', () => {
     expect(resolveGroupMentionOverride(out, 'chat-3')).toBeUndefined()
   })
 })
+
+/**
+ * inc-281: 大小写不敏感群键级联 —— pickGroupScopedBoolean 三层级联解析(openclaw
+ * resolveFeishuExplicitGroupConfigKey + resolveScopeKeyCaseInsensitive 等价):
+ * 精确会话键 > 大小写不敏感会话键(两侧 trim + toLowerCase, 插入序首键命中, '*' 除外) > '*' 通配.
+ */
+describe('GRP-6: 大小写不敏感群键级联(inc-281)', () => {
+  it('大小写变体命中: 双向命中同一条目', () => {
+    const groups = { 'Chat-1': { requireMention: true } }
+    expect(resolveGroupMentionOverride(groups, 'Chat-1')).toBe(true)
+    expect(resolveGroupMentionOverride(groups, 'chat-1')).toBe(true)
+    expect(resolveGroupMentionOverride(groups, 'CHAT-1')).toBe(true)
+  })
+
+  it('精确键优先于大小写不敏感', () => {
+    const groups = { 'Chat-1': { requireMention: true }, 'chat-1': { requireMention: false } }
+    expect(resolveGroupMentionOverride(groups, 'chat-1')).toBe(false)
+    expect(resolveGroupMentionOverride(groups, 'CHAT-1')).toBe(true)
+  })
+
+  it('大小写不敏感优先于通配', () => {
+    const groups = { '*': { requireMention: false }, 'Chat-x': { requireMention: true } }
+    expect(resolveGroupMentionOverride(groups, 'chat-x')).toBe(true)
+    expect(resolveGroupMentionOverride(groups, 'Chat-y')).toBe(false)
+  })
+
+  it('多大小写变体 → 插入序首键命中', () => {
+    const groups = { 'CHAT-1': { requireMention: true }, 'chat-1': { requireMention: false } }
+    expect(resolveGroupMentionOverride(groups, 'Chat-1')).toBe(true)
+  })
+
+  it('字段级级联跨变体: 候选条目无该字段续下一候选', () => {
+    const groups = {
+      'CHAT-1': { requireMentionInBotThreads: true },
+      'chat-1': { requireMention: true },
+    }
+    expect(resolveGroupMentionOverride(groups, 'Chat-1')).toBe(true)
+    expect(resolveGroupBotThreadMentionOverride(groups, 'Chat-1')).toBe(true)
+  })
+
+  it('无大小写误命中: 前缀/后缀变体不命中', () => {
+    const groups = { 'Chat-1': { requireMention: true } }
+    expect(resolveGroupMentionOverride(groups, 'chat')).toBeUndefined()
+    expect(resolveGroupMentionOverride(groups, 'chat-1x')).toBeUndefined()
+  })
+
+  it('trim + 大小写复合: 空白变体仍命中', () => {
+    const groups = { 'Chat-1': { requireMention: false } }
+    expect(resolveGroupMentionOverride(groups, '  chat-1  ')).toBe(false)
+  })
+
+  it('bot 线程维度继承同级联', () => {
+    const groups = { 'Chat-9': { requireMentionInBotThreads: false } }
+    expect(resolveGroupBotThreadMentionOverride(groups, 'CHAT-9')).toBe(false)
+    expect(resolveGroupBotThreadMentionOverride(groups, 'chat-9')).toBe(false)
+  })
+
+  it('无字段 → 级联通配 → 缺位(跟随通道级)', () => {
+    const groups = { 'Chat-x': { requireMention: true }, '*': { requireMentionInBotThreads: false } }
+    expect(resolveGroupBotThreadMentionOverride(groups, 'CHAT-X')).toBe(false)
+    const noWild = { 'Chat-x': { requireMention: true } }
+    expect(resolveGroupBotThreadMentionOverride(noWild, 'CHAT-X')).toBeUndefined()
+  })
+
+  it('chatId "*" 语义不变: 命中通配条目', () => {
+    const groups = { '*': { requireMention: true }, 'Chat-1': { requireMention: false } }
+    expect(resolveGroupMentionOverride(groups, '*')).toBe(true)
+  })
+})

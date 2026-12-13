@@ -573,7 +573,7 @@
             </div>
             <div class="override-actions">
               <el-button size="small" :icon="Plus" @click="addGroupMentionRow">添加覆盖</el-button>
-              <span class="muted">每群覆盖优先于通道级门控; '*' = 通配; 要求提及 = 通道门控关闭时该群仍启用门控; bot 线程维度 = 每群三态覆盖(openclaw groups 每群覆盖等价)</span>
+              <span class="muted">每群覆盖优先于通道级门控; '*' = 通配; 群键匹配大小写不敏感(精确 > 大小写不敏感 > 通配); 要求提及 = 通道门控关闭时该群仍启用门控; bot 线程维度 = 每群三态覆盖(openclaw groups 每群覆盖等价)</span>
             </div>
           </div>
         </el-form-item>

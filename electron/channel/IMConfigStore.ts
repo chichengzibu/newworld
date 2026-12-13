@@ -127,7 +127,7 @@ export interface IMConfig {
    * 【inc-276】条目携双字段 requireMention / requireMentionInBotThreads(openclaw 群条目继承同字段契约等价),
    * 逐项只收显式布尔, 至少一个显式布尔才写条目(无显式字段的条目不写 —— 空条目无解析面);
    * 级联(字段间不串扰) = 每群覆盖 > 通道级(normalizeGroupMentions 有界归一 + pickGroupScopedBoolean 字段级解析:
-   * 精确会话键 > '*' 通配 > 缺位, 取证见 GroupReplyPolicy)。消费方: InboundBridge 群回复门控 + bot 线程策略
+   * 精确会话键 > 大小写不敏感会话键 [inc-281] > '*' 通配 > 缺位, 取证见 GroupReplyPolicy)。消费方: InboundBridge 群回复门控 + bot 线程策略
    * (requireMention 基值 + requireMentionInBotThreads 每群 ?? 通道级继承, openclaw feishu group ?? account 等价)。
    * 偏离如实声明: openclaw account 层覆盖本项目无对应物(单账号通道); openclaw 未配置群缺省要求提及,
    * 本项目通道级缺省 false(inc-254 纪律) —— 每群 requireMention=true 可在通道门控关闭时为单群启用门控(超集面)。
