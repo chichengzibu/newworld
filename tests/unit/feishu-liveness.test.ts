@@ -398,3 +398,50 @@ describe('inc-299: FeishuChannel.listMessageReactions 反应读取原语', () =>
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })
+
+describe('inc-303: 飞书族 setPinned 置顶原语(openclaw pins.ts 融合等价)', () => {
+  it('pin → POST im/v1/pins {message_id}(Bearer 鉴权)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { pin: { message_id: 'om_1' } } }), text: async () => '' })
+    await ch.setPinned({ chatRef: 'oc_1', messageRef: 'om_1', pinned: true })
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    const call = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://open.feishu.cn/open-apis/im/v1/pins')
+    expect(call[1].method).toBe('POST')
+    expect((call[1].headers as Record<string, string>).Authorization).toBe('Bearer t-abc')
+    expect(JSON.parse(String(call[1].body))).toEqual({ message_id: 'om_1' })
+  })
+
+  it('unpin → DELETE im/v1/pins/{message_id}(无 body)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: {} }), text: async () => '' })
+    await ch.setPinned({ chatRef: 'oc_1', messageRef: 'om_1', pinned: false })
+    const call = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://open.feishu.cn/open-apis/im/v1/pins/om_1')
+    expect(call[1].method).toBe('DELETE')
+    expect(call[1].body).toBeUndefined()
+  })
+
+  it('Lark 域委托同口径(域注入点差异唯一)', async () => {
+    IMConfigStore.getInstance().set('im-lark', { enabled: true, appId: 'cli_1', appSecret: 'secret_1' })
+    const ch = new LarkChannel('im-lark')
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { pin: { message_id: 'om_1' } } }), text: async () => '' })
+    await ch.setPinned({ chatRef: 'oc_1', messageRef: 'om_1', pinned: true })
+    const call = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(call[0])).toContain('/open-apis/im/v1/pins')
+    expect(call[1].method).toBe('POST')
+  })
+
+  it('平台 code !== 0 → 抛错透传; 未配置 → 抛错不发请求', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 234001, msg: 'pin failed', data: {} }), text: async () => '' })
+    await expect(ch.setPinned({ chatRef: 'oc_1', messageRef: 'om_1', pinned: true })).rejects.toThrow(/pin failed/)
+    IMConfigStore.getInstance().set('im-feishu', { enabled: false, appId: '', appSecret: '' })
+    const ch2 = new FeishuChannel('im-feishu')
+    await expect(ch2.setPinned({ chatRef: 'oc_1', messageRef: 'om_1', pinned: true })).rejects.toThrow()
+  })
+})

@@ -85,6 +85,15 @@ export class LarkChannel implements Channel {
     return this.liveness.listMessageReactions(params.messageRef)
   }
 
+  /**
+   * 消息置顶/取消置顶(inc-303, openclaw pins.ts 融合等价; inc-252 双域共享)。
+   * 实现迁移至 FeishuFamilyLiveness —— 置顶锚定消息 id, 会话参照不使用(与 typing 同纪律)。
+   */
+  async setPinned(params: { chatRef: string; messageRef: string; pinned: boolean }): Promise<void> {
+    void params.chatRef // 飞书族置顶锚定消息 id, 会话参照本原语不使用(与 typing 同纪律)
+    return this.liveness.setPinned(params.messageRef, params.pinned)
+  }
+
   /** typing 指示器原语(inc-252, 与 FeishuChannel 共享 FeishuFamilyLiveness —— "Typing" 反应与 backoff 跳闸纪律同构)。 */
   async typing(action: 'start' | 'stop', ref: string, msgRef?: string): Promise<void> {
     return this.liveness.typing(action, ref, msgRef)

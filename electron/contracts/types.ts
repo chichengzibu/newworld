@@ -160,7 +160,7 @@ export interface Channel {
    *  editMessage: 修改平台侧已发消息文本(Discord PATCH content / Telegram editMessageText);
    *  deleteMessage: 删除消息(不可逆, 消费面确认门禁);
    *  setPinned: 置顶/取消置顶(Discord PUT/DELETE pins / Telegram pinChatMessage/unpinChatMessage)。
-   *  一期仅 Discord + Telegram 实现(活体取证在案); Slack/飞书族不实现(原语取证未做, 不编造)。
+   *  Discord + Telegram + 飞书族实现(活体取证在案); Slack 不实现(原语取证未做, 不编造); edit/delete 飞书族未实现(原语取证未做)。
    *  抛错 = 平台事实(调用方诚实透传)。 */
   editMessage?(params: { chatRef: string; messageRef: string; text: string }): Promise<void>
   deleteMessage?(params: { chatRef: string; messageRef: string }): Promise<void>

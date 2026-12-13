@@ -294,6 +294,29 @@ export class FeishuFamilyLiveness {
   }
 
   /** 飞书 open API 调用 —— HTTP 非 2xx 抛错; envelope code!==0 抛错(openclaw assertFeishuApiSuccess 等价); 返回 data。 */
+  /**
+   * 消息置顶/取消置顶(inc-303, openclaw extensions/feishu/src/pins.ts 融合等价; inc-252 双域共享):
+   * pin → POST im/v1/pins {message_id}(openclaw im.pin.create 等价);
+   * unpin → DELETE im/v1/pins/{message_id}(openclaw im.pin.delete 等价)。
+   * 未配置 / 无 token 抛错(与 reaction/listMessageReactions 同纪律); 平台错误 code !== 0 抛错透传。
+   * 偏离声明: openclaw listPinsFeishu 分页枚举面未融合(backlog 挂账, 置顶存量盘点非本轮范围)。
+   */
+  async setPinned(messageRef: string, pinned: boolean): Promise<void> {
+    const config = this.deps.getConfig()
+    if (!config?.enabled) {
+      throw new Error(this.deps.channelLabel + ': 通道未启用或未配置')
+    }
+    const token = await this.deps.getAccessToken()
+    if (!token) {
+      throw new Error(this.deps.channelLabel + ': accessToken 获取失败')
+    }
+    if (pinned) {
+      await this.feishuApi(token, 'POST', '/open-apis/im/v1/pins', { message_id: messageRef })
+      return
+    }
+    await this.feishuApi(token, 'DELETE', '/open-apis/im/v1/pins/' + encodeURIComponent(messageRef))
+  }
+
   private async feishuApi(
     token: string,
     // inc-299: GET 扩展 —— 反应读取原语分页枚举(查询串由调用方拼 path, 无 body 无 Content-Type)
