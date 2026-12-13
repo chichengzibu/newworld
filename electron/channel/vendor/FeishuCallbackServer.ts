@@ -59,6 +59,7 @@ import { IMConfigStore, type IMConfig } from '../IMConfigStore'
 import { normalizeCallbackPort } from './CallbackPort'
 import { normalizeProviderTimestamp } from '../InboundEnvelope'
 import { resolveFeishuConversationType } from '../FeishuLiveness'
+import { isFeishuBroadcastMention, normalizeFeishuMentionText } from '../FeishuMention'
 import {
   decryptFeishuEvent,
   verifyFeishuSignature,
@@ -163,18 +164,7 @@ function extractToken(payload: FeishuPayload): string | undefined {
   return undefined
 }
 
-/**
- * 【inc-314】openclaw mention.ts isFeishuBroadcastMention 等价: key @all/@_all 或 id 三元任意为 all ——
- * 广播提及(ack 语义包含机器人)。
- */
-function isFeishuBroadcastMention(mention: FeishuPayload): boolean {
-  const key = typeof mention.key === 'string' ? mention.key.trim().toLowerCase() : ''
-  if (key === '@all' || key === '@_all') return true
-  const id = asPlainRecord(mention.id)
-  return [id?.open_id, id?.user_id, id?.union_id].some(
-    (v) => typeof v === 'string' && v.trim().toLowerCase() === 'all',
-  )
-}
+// 【inc-318】isFeishuBroadcastMention 移入共享模块 FeishuMention(openclaw mention.ts 融合等价, 单一来源)。
 
 /**
  * 【inc-314】wasMentioned 判定(openclaw mention.ts bot open_id 校验等价):
@@ -265,7 +255,10 @@ function parseFeishuEventPayload(payload: FeishuPayload, botOpenId?: string): Fe
       // 飞书事件恒携带 chat_id)。
       to: conversationType === 'group' && chatId ? chatId : openId,
       from: openId,
-      text,
+      // 【inc-318】提及渲染归一(openclaw normalizeFeishuMentionSource 融合等价):
+      // 入站文本 @_user_N 占位键 → <at user_id="open_id">name</at>(id 缺位回落 @name),
+      // 模型侧获得可读提及文本; mentions 缺位/无键命中 → 原样返回(inc-318 纪律)。
+      text: normalizeFeishuMentionText(text, mentions),
       receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts),
       ...(messageId ? { providerMessageId: messageId } : {}),
       ...(threadAnchor ? { threadId: threadAnchor } : {}),

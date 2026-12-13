@@ -1346,3 +1346,41 @@ describe('inc-310: FeishuCallbackServer 入站反应事件(reaction.created/dele
     expect(await postRx(rxPayload())).toBe(200)
   })
 })
+
+describe('inc-318: 入站提及渲染归一(normalizeFeishuMentionSource 融合等价)', () => {
+  it('文本含占位键 + mentions → at 渲染文本入站', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group', text: '@_user_1 请审查', mentions: [{ key: '@_user_1', id: { open_id: 'ou_reviewer' }, name: '审查员' }] })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].text).toBe('<at user_id="ou_reviewer">审查员</at> 请审查')
+  })
+
+  it('文本无占位键 → 原样(归一不改写无键文本)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group', text: '大家好', mentions: [{ key: '@_user_1', id: { open_id: 'ou_x' }, name: 'A' }] })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].text).toBe('大家好')
+  })
+
+  it('无 mentions → 原样(占位键不猜不编造)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group', text: '@_user_1 在吗' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].text).toBe('@_user_1 在吗')
+  })
+})
