@@ -155,6 +155,8 @@ type FeishuEventParseResult =
  * 事件 payload → ChannelMessage(v1 只映射文本消息)。
  * to = 发送者 open_id:飞书发送接口用 receive_id_type=open_id,
  * InboundBridge 按 message.to 回复,两者必须一致(与企微端点同一约定)。
+ * 【inc-249】另输出活性事实: providerMessageId / conversationType / canDetectMention / wasMentioned
+ * (v1 schema 无 chat_type → 收口 direct + canDetectMention false, 如实声明)。
  */
 function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult {
   const event = asPlainRecord(payload.event)
@@ -181,7 +183,30 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   // 【inc-231】provider 原生时间: v2 header.create_time(毫秒字符串) / v1 顶层 ts(秒级字符串);
   // 非法 → undefined, 路由收口盖印到达时刻
   const header = asPlainRecord(payload.header)
-  return { kind: 'text', message: { to: openId, from: openId, text, receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts) } }
+  // 【inc-249】活性事实(openclaw extensions/feishu bot.ts / monitor.message-handler.ts mention 纪律等价):
+  // providerMessageId = reaction/typing 消息级参照(缺位 → ack 不具备资格, 如实);
+  // conversationType/canDetectMention = chat_type(openclaw canDetectMention = isGroup 原样;
+  // v1 schema 无 chat_type → direct + false);
+  // wasMentioned = mentions 数组非空的存在性启发 —— openclaw 按 bot open_id 校验后声明
+  // (open_id 按应用隔离), 本项目无 bot open_id 来源, 以存在性语义替代;
+  // 飞书群消息默认仅在 @ 机器人时推送, 存在性 ≈ 机器人被提及; @all 计入
+  // (openclaw 将 @all 排除出渲染校验提及, 但 ack 语义上 @all 包含机器人)。
+  const messageId = typeof message.message_id === 'string' && message.message_id.length > 0 ? message.message_id : undefined
+  const chatType = message.chat_type
+  const mentionCount = Array.isArray(message.mentions) ? message.mentions.length : 0
+  return {
+    kind: 'text',
+    message: {
+      to: openId,
+      from: openId,
+      text,
+      receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts),
+      ...(messageId ? { providerMessageId: messageId } : {}),
+      conversationType: chatType === 'group' ? 'group' : 'direct',
+      canDetectMention: chatType === 'group',
+      wasMentioned: mentionCount > 0,
+    },
+  }
 }
 
 function decryptFailureStatus(reason: FeishuDecryptFailureReason): number {

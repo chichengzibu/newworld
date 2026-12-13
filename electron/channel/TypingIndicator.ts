@@ -35,6 +35,10 @@ export const TYPING_KEEPALIVE_INTERVAL_MS = 3_000
 export const TYPING_MAX_CONSECUTIVE_FAILURES = 2
 /** 安全 TTL —— openclaw 默认 60s; 本项目对齐 IM 回复生成窗口 90s(LlmReplyGenerator.REPLY_TIMEOUT_MS), 指示器不得活过回复窗口 */
 export const TYPING_MAX_DURATION_MS = 90_000
+/** 陈旧重放新鲜度上限 —— openclaw extensions/feishu reply-dispatcher.ts TYPING_INDICATOR_MAX_AGE_MS = 2min 等价:
+ *  压缩后/投递积压的重放不得泛洪过期通知(飞书 reaction typing 持久 + 每次附加推送);
+ *  本项目泛化到全部通道(openclaw 仅飞书适用), 无 receivedAt 的消息不受影响 */
+export const TYPING_INDICATOR_MAX_AGE_MS = 120_000
 
 export interface TypingControllerOptions {
   /** 平台 start 原语(Telegram sendChatAction typing / Discord POST typing); 失败抛错 */

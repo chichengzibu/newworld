@@ -197,3 +197,78 @@ describe('inc-243: InboundBridge typing 生命周期集成', () => {
     expect(stub.events).toHaveLength(0)
   })
 })
+
+describe('inc-249: InboundBridge typing msgRef 透传与新鲜度门', () => {
+  function stubWithTypingCapture(id: string) {
+    const events: string[] = []
+    const sendSpy = vi.fn(async () => { events.push('send') })
+    const ch: Channel = {
+      id,
+      send: sendSpy,
+      typing: async (action, ref, msgRef) => {
+        events.push('typing-' + action + ':' + ref + ':' + String(msgRef))
+      },
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async (): Promise<ChannelHealth> => ({ healthy: true }),
+    }
+    return { ch, sendSpy, events }
+  }
+
+  it('typing start/stop 透传 providerMessageId(飞书 Typing 反应需消息级参照)', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithTypingCapture('im-feishu')
+    router.register(stub.ch, meta('im-feishu', 'im-feishu'))
+    const generator = vi.fn(async () => '回复内容')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inboundEvent({
+      channelId: 'im-feishu',
+      channelKind: 'im-feishu',
+      message: { to: 'ou_sender', from: 'ou_sender', text: 'hello', providerMessageId: 'om_9' },
+    }))
+    expect(stub.events[0]).toBe('typing-start:ou_sender:om_9')
+    expect(stub.events).toContain('typing-stop:ou_sender:om_9')
+    expect(stub.sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('陈旧重放(receivedAt 超 2min) → 不启用 typing(新鲜度门), 回复照常', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithTypingCapture('im-feishu')
+    router.register(stub.ch, meta('im-feishu', 'im-feishu'))
+    const generator = vi.fn(async () => '回复内容')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inboundEvent({
+      channelId: 'im-feishu',
+      channelKind: 'im-feishu',
+      message: {
+        to: 'ou_sender',
+        from: 'ou_sender',
+        text: 'old replay',
+        providerMessageId: 'om_old',
+        receivedAt: Date.now() - 5 * 60_000,
+      },
+    }))
+    expect(stub.events.filter((e) => e.startsWith('typing-'))).toHaveLength(0)
+    expect(stub.sendSpy).toHaveBeenCalledOnce() // 新鲜度门只作用于活性信号, 回复路径不受影响
+  })
+
+  it('receivedAt 新鲜(2min 内) → typing 照常启用', async () => {
+    const router = ChannelRouter.getInstance()
+    const stub = stubWithTypingCapture('im-feishu')
+    router.register(stub.ch, meta('im-feishu', 'im-feishu'))
+    const generator = vi.fn(async () => '回复内容')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inboundEvent({
+      channelId: 'im-feishu',
+      channelKind: 'im-feishu',
+      message: {
+        to: 'ou_sender',
+        from: 'ou_sender',
+        text: 'fresh',
+        providerMessageId: 'om_fresh',
+        receivedAt: Date.now() - 1_000,
+      },
+    }))
+    expect(stub.events[0]).toBe('typing-start:ou_sender:om_fresh')
+    expect(stub.sendSpy).toHaveBeenCalledOnce()
+  })
+})

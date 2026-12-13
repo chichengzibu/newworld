@@ -94,8 +94,10 @@ export interface Channel {
   /** 输入状态指示器(inc-243, openclaw typing-lifecycle 等价) —— 可选能力: 无原生原语的平台不实现。
    *  'start' 触发平台 typing 指示器(Telegram sendChatAction typing / Discord POST /channels/{id}/typing);
    *  'stop' 在无停止原语的平台为 no-op(指示器自然过期, 只停刷新)。ref = 会话参照(同 msg.to)。
+   *  【inc-249】msgRef = 入站平台消息 id —— 飞书 typing = 给入站消息加 "Typing" 反应, 需消息级参照
+   *  (openclaw typingTargetMessageId 等价); 不需消息参照的平台忽略之。
    *  生命周期纪律(失败跳闸 + TTL + in-flight 门)由 TypingIndicator 统一治理, 失败非致命。 */
-  typing?(action: 'start' | 'stop', ref: string): Promise<void>
+  typing?(action: 'start' | 'stop', ref: string, msgRef?: string): Promise<void>
   /** 消息反应(inc-244, openclaw ack-reactions 原语等价) —— 可选能力: 无原生原语的平台不实现。
    *  'add' 给消息附加 emoji(Telegram setMessageReaction / Discord PUT reactions/@me);
    *  'remove' 移除(Telegram 无逐 emoji 移除原语 → 空列表整体清除, 语义差异如实; Discord DELETE 该 emoji 自己的反应)。
