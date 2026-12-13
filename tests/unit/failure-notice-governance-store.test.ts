@@ -153,6 +153,17 @@ describe('FNG-S2: FailureNoticeGuard × 持久层挂接(inc-264 集成)', () => 
     expect(guard2.shouldNotify('s1', 'boom', gov())).toEqual({ notify: false, reason: 'same-fingerprint' })
   })
 
+  it('长提醒窗跨重启保留(24h 静默窗水合: 重启 10h 后仍抑制, 24h 后通知 —— inc-266)', () => {
+    const store = new FailureNoticeGovernanceStore(path.join(tmpDir, 'reminder.json'))
+    const guard1 = new FailureNoticeGuard({ store, now: () => 1_000 })
+    guard1.noteFailure('s1')
+    guard1.record('s1', 'boom', gov({ cooldownMs: 5_000 }))
+    const guard2 = new FailureNoticeGuard({ store, now: () => 37_000_000 })
+    expect(guard2.shouldNotify('s1', 'boom', gov({ cooldownMs: 5_000 }))).toEqual({ notify: false, reason: 'same-fingerprint' })
+    const guard3 = new FailureNoticeGuard({ store, now: () => 86_401_000 })
+    expect(guard3.shouldNotify('s1', 'boom', gov({ cooldownMs: 5_000 }))).toEqual({ notify: true })
+  })
+
   it('连续失败计数跨重启保留(afterFailures 阈值水合)', () => {
     const store = new FailureNoticeGovernanceStore(path.join(tmpDir, 'count.json'))
     const guard1 = new FailureNoticeGuard({ store, now: () => 1_000 })

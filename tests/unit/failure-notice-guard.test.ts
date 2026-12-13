@@ -2,9 +2,9 @@
  * FailureNoticeGuard 单元测试(inc-263)
  *
  * 覆盖: 指纹归一 / scope 键 / 配置归一与解析 / always·once·silent 三模式决策 /
- * 冷却到期 / afterFailures 阈值 / reset 恢复 / 空指纹不写状态 / scope 有界逐出。
+ * 长提醒窗(inc-266) / afterFailures 阈值 / reset 恢复 / 空指纹不写状态 / scope 有界逐出。
  * 取证: openclaw sent-thread-cache.ts failure-notice 族 + telegram-error-policy.ts +
- * cron/service/failure-alerts.ts(三族融合, 见 docs/release 调研文档 inc-263)。
+ * cron/service/failure-alerts.ts(三族融合, 见 docs/release 调研文档 inc-263; inc-266 长提醒窗 = SAME_FAILURE_REMINDER_MS 字面公式)。
  */
 import { describe, it, expect } from 'vitest'
 import {
@@ -101,15 +101,18 @@ describe('FN-3: 决策与记录', () => {
     expect(g.shouldNotify('s1', '  rate  limit\n exceeded ', gov())).toEqual({ notify: false, reason: 'same-fingerprint' })
   })
 
-  it('always: 冷却到期后再通知(注入时钟)', () => {
+  it('always: 同因静默窗 = max(24h, cooldown) —— 长提醒窗到期再通知(注入时钟, inc-266)', () => {
     let t = 1_000
     const g = new FailureNoticeGuard({ now: () => t })
     g.noteFailure('s1')
     g.record('s1', 'boom', gov({ cooldownMs: 5_000 }))
-    t = 4_000
+    t = 7_000
     g.noteFailure('s1')
     expect(g.shouldNotify('s1', 'boom', gov({ cooldownMs: 5_000 }))).toEqual({ notify: false, reason: 'same-fingerprint' })
-    t = 7_000
+    t = 86_400_999
+    g.noteFailure('s1')
+    expect(g.shouldNotify('s1', 'boom', gov({ cooldownMs: 5_000 }))).toEqual({ notify: false, reason: 'same-fingerprint' })
+    t = 86_401_000
     expect(g.shouldNotify('s1', 'boom', gov({ cooldownMs: 5_000 }))).toEqual({ notify: true })
   })
 
@@ -160,5 +163,69 @@ describe('FN-3: 决策与记录', () => {
     for (let i = 0; i < 1_001; i++) g.noteFailure('scope-' + i)
     expect(g.scopeCount()).toBe(1_000)
     expect(g.noteFailure('scope-0')).toBe(1)
+  })
+})
+
+describe('FN-4: 同失败长提醒窗(inc-266, openclaw SAME_FAILURE_REMINDER_MS 等价)', () => {
+  it('cooldownMs = 0: 同因仍静默 24h(防噪地板主导)', () => {
+    let t = 1_000
+    const g = new FailureNoticeGuard({ now: () => t })
+    const g0 = gov({ cooldownMs: 0 })
+    g.noteFailure('s1')
+    g.record('s1', 'boom', g0)
+    t = 2_000
+    g.noteFailure('s1')
+    expect(g.shouldNotify('s1', 'boom', g0)).toEqual({ notify: false, reason: 'same-fingerprint' })
+  })
+
+  it('cooldownMs > 24h 主导静默窗(48h 配置: 24h+1ms 仍抑制, 48h+1ms 通知)', () => {
+    let t = 1_000
+    const g = new FailureNoticeGuard({ now: () => t })
+    const g48 = gov({ cooldownMs: 172_800_000 })
+    g.noteFailure('s1')
+    g.record('s1', 'boom', g48)
+    t = 86_401_001
+    g.noteFailure('s1')
+    expect(g.shouldNotify('s1', 'boom', g48)).toEqual({ notify: false, reason: 'same-fingerprint' })
+    t = 172_801_001
+    expect(g.shouldNotify('s1', 'boom', g48)).toEqual({ notify: true })
+  })
+
+  it('提醒再通知续窗(24h 处再 record, 窗内仍抑制)', () => {
+    let t = 1_000
+    const g = new FailureNoticeGuard({ now: () => t })
+    g.noteFailure('s1')
+    g.record('s1', 'boom', gov())
+    t = 86_401_000
+    g.noteFailure('s1')
+    expect(g.shouldNotify('s1', 'boom', gov())).toEqual({ notify: true })
+    g.record('s1', 'boom', gov())
+    t = 172_800_000
+    g.noteFailure('s1')
+    expect(g.shouldNotify('s1', 'boom', gov())).toEqual({ notify: false, reason: 'same-fingerprint' })
+  })
+
+  it('不同签名互不受彼此 24h 窗影响(每签名独立)', () => {
+    const g = new FailureNoticeGuard()
+    g.noteFailure('s1')
+    g.record('s1', 'boom', gov())
+    g.noteFailure('s1')
+    expect(g.shouldNotify('s1', 'different cause', gov())).toEqual({ notify: true })
+  })
+
+  it('once 模式: 窗长同取 max(24h, cooldown)', () => {
+    let t = 1_000
+    const g = new FailureNoticeGuard({ now: () => t })
+    const once = gov({ mode: 'once', cooldownMs: 5_000 })
+    g.noteFailure('s1')
+    g.record('s1', 'boom', once)
+    t = 6_000
+    g.noteFailure('s1')
+    expect(g.shouldNotify('s1', 'other failure', once)).toEqual({ notify: false, reason: 'once-window' })
+  })
+
+  it('边界: cooldownMs 提至 0..604800000(7 天) —— 604800000 合法, 604800001 丢弃', () => {
+    expect(normalizeFailureNoticeGovernance({ cooldownMs: 604_800_000 })).toEqual({ cooldownMs: 604_800_000 })
+    expect(normalizeFailureNoticeGovernance({ cooldownMs: 604_800_001 })).toBeUndefined()
   })
 })

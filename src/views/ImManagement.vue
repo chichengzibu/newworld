@@ -599,12 +599,12 @@
           <el-input-number
             :model-value="formData.failureNoticeGovernance?.cooldownMs !== undefined ? formData.failureNoticeGovernance.cooldownMs / 1000 : undefined"
             :min="0"
-            :max="86400"
+            :max="604800"
             :controls="false"
             placeholder="默认 3600"
             @update:model-value="setFailureNoticeGovernance('cooldownSeconds', $event)"
           />
-          <span class="muted">同一失败两次通知的最小间隔(0 = 不冷却; 缺省 3600 秒, 上限 86400)</span>
+          <span class="muted">同一失败静默窗 = max(24 小时, 本值) —— 至多每 24 小时提醒一次(openclaw 等价, 0 = 仅地板); 缺省 3600 秒, 上限 604800</span>
         </el-form-item>
         <el-form-item label="失败阈值">
           <el-input-number
