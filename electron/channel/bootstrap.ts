@@ -14,6 +14,8 @@ import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { ChannelRouter } from './ChannelRouter'
 import { SendFailureLedgerStore } from './SendFailureLedger'
+import { attachSlackThreadParticipationStore } from './SlackThreadParticipation'
+import { SlackThreadParticipationStore } from './SlackThreadParticipationStore'
 import { DeadLetterAutoRetry } from './DeadLetterAutoRetry'
 import { createChannelByKind, ALL_CHANNEL_KINDS } from './factory'
 import { TelegramChannel } from './TelegramChannel'
@@ -667,6 +669,18 @@ function attachSendFailureLedger(): void {
   }
 }
 
+/**
+ * inc-262: Slack 线程参与持久化挂接(openclaw sent-thread-cache persistent keyed store 等价;
+ * 重启保留参与记录 —— bot 线程 stay engaged 跨重启; 存储故障非致命, 发送路径不受影响)。
+ */
+function attachSlackThreadParticipation(): void {
+  try {
+    attachSlackThreadParticipationStore(new SlackThreadParticipationStore(SlackThreadParticipationStore.defaultPath()))
+  } catch (e) {
+    LogManager.getInstance().warn('[bootstrap] 线程参与持久化挂接失败(非致命)', e)
+  }
+}
+
 /** inc-242: 死信有界自动重投调度器(全局单例; 合格性由持久台账派生, 重启自然恢复) */
 let deadLetterAutoRetry: DeadLetterAutoRetry | null = null
 
@@ -678,6 +692,7 @@ function ensureDeadLetterAutoRetry(): void {
 
 export function initChannels(): void {
   attachSendFailureLedger()
+  attachSlackThreadParticipation()
   ensureDeadLetterAutoRetry()
   registerEnabledChannels()
   ensureBridge()
