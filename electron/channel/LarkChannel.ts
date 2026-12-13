@@ -94,6 +94,24 @@ export class LarkChannel implements Channel {
     return this.liveness.setPinned(params.messageRef, params.pinned)
   }
 
+  /**
+   * 消息编辑(inc-305, openclaw send.ts im.message.update 融合等价; inc-252 双域共享)。
+   * 编辑锚定消息 id, 会话参照不使用(与 typing 同纪律)。
+   */
+  async editMessage(params: { chatRef: string; messageRef: string; text: string }): Promise<void> {
+    void params.chatRef // 飞书族编辑锚定消息 id, 会话参照本原语不使用(与 typing 同纪律)
+    return this.liveness.editMessage(params.messageRef, params.text)
+  }
+
+  /**
+   * 消息删除(inc-305, openclaw streaming-card.ts im.message.delete 融合等价; inc-252 双域共享)。
+   * 删除锚定消息 id, 会话参照不使用(与 typing 同纪律)。
+   */
+  async deleteMessage(params: { chatRef: string; messageRef: string }): Promise<void> {
+    void params.chatRef // 飞书族删除锚定消息 id, 会话参照本原语不使用(与 typing 同纪律)
+    return this.liveness.deleteMessage(params.messageRef)
+  }
+
   /** typing 指示器原语(inc-252, 与 FeishuChannel 共享 FeishuFamilyLiveness —— "Typing" 反应与 backoff 跳闸纪律同构)。 */
   async typing(action: 'start' | 'stop', ref: string, msgRef?: string): Promise<void> {
     return this.liveness.typing(action, ref, msgRef)

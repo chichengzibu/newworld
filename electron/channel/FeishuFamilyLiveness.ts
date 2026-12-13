@@ -317,10 +317,54 @@ export class FeishuFamilyLiveness {
     await this.feishuApi(token, 'DELETE', '/open-apis/im/v1/pins/' + encodeURIComponent(messageRef))
   }
 
+  /**
+   * 消息编辑(inc-305, openclaw extensions/feishu/src/send.ts im.message.update 融合等价; inc-252 双域共享):
+   * PATCH /open-apis/im/v1/messages/{message_id} body {msg_type:'text', content:JSON.stringify({text})}。
+   * openclaw 卡片走 im.message.patch(content 卡 JSON), 文本走 im.message.update(msg_type post + content) ——
+   * 我们编辑面为纯文本契约, 以 msg_type text 口径落地(端点同 PATCH, 偏离声明)。
+   * 空/全空白 text 抛; 未配置 / 无 token 抛错(与 setPinned 同纪律); 平台 code !== 0 抛错透传。
+   */
+  async editMessage(messageRef: string, text: string): Promise<void> {
+    if (!text || !text.trim()) {
+      throw new Error(this.deps.channelLabel + ': editMessage 需要非空 text')
+    }
+    const config = this.deps.getConfig()
+    if (!config?.enabled) {
+      throw new Error(this.deps.channelLabel + ': 通道未启用或未配置')
+    }
+    const token = await this.deps.getAccessToken()
+    if (!token) {
+      throw new Error(this.deps.channelLabel + ': accessToken 获取失败')
+    }
+    await this.feishuApi(
+      token,
+      'PATCH',
+      '/open-apis/im/v1/messages/' + encodeURIComponent(messageRef),
+      { msg_type: 'text', content: JSON.stringify({ text }) },
+    )
+  }
+
+  /**
+   * 消息删除(inc-305, openclaw extensions/feishu/src/streaming-card.ts im.message.delete 融合等价; inc-252 双域共享):
+   * DELETE /open-apis/im/v1/messages/{message_id}。不可逆(消费面确认门禁);
+   * 未配置 / 无 token 抛错(与 setPinned 同纪律); 平台 code !== 0 抛错透传。
+   */
+  async deleteMessage(messageRef: string): Promise<void> {
+    const config = this.deps.getConfig()
+    if (!config?.enabled) {
+      throw new Error(this.deps.channelLabel + ': 通道未启用或未配置')
+    }
+    const token = await this.deps.getAccessToken()
+    if (!token) {
+      throw new Error(this.deps.channelLabel + ': accessToken 获取失败')
+    }
+    await this.feishuApi(token, 'DELETE', '/open-apis/im/v1/messages/' + encodeURIComponent(messageRef))
+  }
+
   private async feishuApi(
     token: string,
     // inc-299: GET 扩展 —— 反应读取原语分页枚举(查询串由调用方拼 path, 无 body 无 Content-Type)
-    method: 'POST' | 'DELETE' | 'GET',
+    method: 'POST' | 'DELETE' | 'GET' | 'PATCH',
     path: string,
     body?: unknown,
   ): Promise<Record<string, unknown>> {

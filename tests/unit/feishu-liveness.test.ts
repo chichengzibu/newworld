@@ -445,3 +445,58 @@ describe('inc-303: 飞书族 setPinned 置顶原语(openclaw pins.ts 融合等�
     await expect(ch2.setPinned({ chatRef: 'oc_1', messageRef: 'om_1', pinned: true })).rejects.toThrow()
   })
 })
+
+describe('inc-305: 飞书族消息编辑/删除原语(openclaw send.ts/streaming-card.ts 融合等价)', () => {
+  it('editMessage → PATCH im/v1/messages/{id} {msg_type:text, content:{text}}(Bearer 鉴权)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: {} }), text: async () => '' })
+    await ch.editMessage({ chatRef: 'oc_1', messageRef: 'om_1', text: '新内容' })
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    const call = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://open.feishu.cn/open-apis/im/v1/messages/om_1')
+    expect(call[1].method).toBe('PATCH')
+    expect((call[1].headers as Record<string, string>).Authorization).toBe('Bearer t-abc')
+    expect(JSON.parse(String(call[1].body))).toEqual({ msg_type: 'text', content: JSON.stringify({ text: '新内容' }) })
+  })
+
+  it('editMessage 空/全空白 text → 抛错不发请求', async () => {
+    const ch = enabledFeishu()
+    await expect(ch.editMessage({ chatRef: 'oc_1', messageRef: 'om_1', text: '   ' })).rejects.toThrow(/非空 text/)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('deleteMessage → DELETE im/v1/messages/{id}(无 body)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: {} }), text: async () => '' })
+    await ch.deleteMessage({ chatRef: 'oc_1', messageRef: 'om_1' })
+    const call = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://open.feishu.cn/open-apis/im/v1/messages/om_1')
+    expect(call[1].method).toBe('DELETE')
+    expect(call[1].body).toBeUndefined()
+  })
+
+  it('Lark 域委托同口径(域注入点差异唯一)', async () => {
+    IMConfigStore.getInstance().set('im-lark', { enabled: true, appId: 'cli_1', appSecret: 'secret_1' })
+    const ch = new LarkChannel('im-lark')
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: {} }), text: async () => '' })
+    await ch.deleteMessage({ chatRef: 'oc_1', messageRef: 'om_1' })
+    const call = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(call[0])).toContain('/open-apis/im/v1/messages/om_1')
+    expect(call[1].method).toBe('DELETE')
+  })
+
+  it('平台 code !== 0 → 抛错透传; 未配置 → 抛错不发请求', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 234005, msg: 'message not found', data: {} }), text: async () => '' })
+    await expect(ch.deleteMessage({ chatRef: 'oc_1', messageRef: 'om_x' })).rejects.toThrow(/message not found/)
+    expect(mockFetch).toHaveBeenCalledTimes(2) // token + 消息删除
+    IMConfigStore.getInstance().set('im-feishu', { enabled: false, appId: '', appSecret: '' })
+    const ch2 = new FeishuChannel('im-feishu')
+    await expect(ch2.editMessage({ chatRef: 'oc_1', messageRef: 'om_1', text: 'x' })).rejects.toThrow()
+    expect(mockFetch).toHaveBeenCalledTimes(2) // 未配置通道零请求
+  })
+})
