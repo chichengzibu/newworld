@@ -14,8 +14,10 @@
  *
  * 偏离(如实声明):
  *   - openclaw cron 冷却持久化跨重启; 本模块经 FailureNoticeGovernanceStore(inc-264)快照持久化 —— 存储引擎偏离如实声明(persistedJson 版本化原子写 vs 原生状态库, inc-262/inc-239 同族); 失败禁用纪律为 openclaw disablePersistentStore 等价;
- *   - openclaw 同失败长提醒窗固定 24h(SAME_FAILURE_REMINDER_MS); 本模块统一 cooldownMs
- *     (缺省 1h = failure-alerts DEFAULT_FAILURE_ALERT_COOLDOWN_MS, 可配至 24h), 不另设 24h 长窗;
+ *   - inc-266 同失败长提醒窗已关闭: openclaw failure-alerts 同因静默窗 = max(SAME_FAILURE_REMINDER_MS 24h,
+ *     cooldownMs)(同失败至多每日提醒一次, a fix that did not work is noticed without hourly noise);
+ *     本模块 record() 实现同一公式, cooldownMs 上限自 24h 提至 7 天(openclaw clampNonNegativeInt 无上界)
+ *     使配置在 24h 地板之上仍有意义;
  *   - scope 键 = channelId + 会话(to) + 线程(threadId 可选); openclaw accountId/teamId 层
  *     本项目无对应物(单账号通道)。
  *
@@ -31,7 +33,7 @@ export type FailureNoticePolicyMode = 'always' | 'once' | 'silent'
 
 export interface FailureNoticeGovernancePolicy {
   policy?: FailureNoticePolicyMode
-  /** 同 scope + 同指纹两次通知的最小间隔 ms(缺省 3_600_000 = 1h) */
+  /** 同 scope + 同指纹静默窗下限 ms(实际窗 = max(24h, 本值), inc-266; 缺省 3_600_000 = 1h) */
   cooldownMs?: number
   /** 连续失败达此次数才通知(缺省 1 = 即通知, openclaw after 等价) */
   afterFailures?: number
@@ -43,12 +45,18 @@ export interface ResolvedFailureNoticeGovernance {
   afterFailures: number
 }
 
-/** 配置边界(openclaw telegram cooldown 4h / failure-alerts 1h 之间取可配域 0..24h; 阈值 1..100 与
- * inc-261 failureThreshold 同界): 有界纪律, 非法值归一时逐项丢弃。 */
+/** 配置边界(openclaw telegram cooldown 4h / failure-alerts 1h 之间取可配域 0..7d; 阈值 1..100 与
+ * inc-261 failureThreshold 同界): 有界纪律, 非法值归一时逐项丢弃。
+ * inc-266: cooldownMs 上限自 24h 提至 7 天 —— 同因静默窗 = max(SAME_FAILURE_REMINDER_MS, cooldownMs),
+ * openclaw clampNonNegativeInt 无上界; 提上限使该配置在 24h 地板之上仍有意义。 */
 export const FAILURE_NOTICE_BOUNDS = {
-  cooldownMs: { min: 0, max: 86_400_000 },
+  cooldownMs: { min: 0, max: 604_800_000 },
   afterFailures: { min: 1, max: 100 },
 } as const
+
+/** inc-266: openclaw SAME_FAILURE_REMINDER_MS 等价 —— 同一未解决失败至多每 24h 提醒一次;
+ * 同因静默窗取本值与 cooldownMs 的较大者, 防未修复失败每小时噪音(openclaw 注释原文口径)。 */
+export const SAME_FAILURE_REMINDER_MS = 24 * 60 * 60_000
 
 const DEFAULT_MODE: FailureNoticePolicyMode = 'always'
 const DEFAULT_COOLDOWN_MS = 3_600_000
@@ -170,14 +178,15 @@ export class FailureNoticeGuard {
     return { notify: true }
   }
 
-  /** 记录一次已送达通知: 臂冷却窗(openclaw recordSlackThreadFailureNotice / telegram set expiry 等价; inc-265 签名分类后入窗)。 */
+  /** 记录一次已送达通知: 臂静默窗(openclaw recordSlackThreadFailureNotice / telegram set expiry 等价; inc-265 签名分类后入窗)。
+   * inc-266: 窗长 = max(SAME_FAILURE_REMINDER_MS, cooldownMs) —— 同失败至多每 24h 提醒一次(openclaw 字面公式)。 */
   record(scopeKey: string, fingerprintRaw: string, gov: ResolvedFailureNoticeGovernance): void {
     const signature = failureNoticeSignature(fingerprintRaw)
     if (!signature) return
     const st = this.scopes.get(scopeKey) ?? { fingerprints: new Map(), consecutiveFailures: 0 }
     this.scopes.set(scopeKey, st)
     this.pruneExpired(st)
-    st.fingerprints.set(signature, this.now() + gov.cooldownMs)
+    st.fingerprints.set(signature, this.now() + Math.max(SAME_FAILURE_REMINDER_MS, gov.cooldownMs))
     this.evictOverflow()
     this.persist()
   }
