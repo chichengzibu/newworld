@@ -69,6 +69,8 @@ function v2TextEvent(overrides: {
   mentions?: unknown[]
   /** null = 消息体不含 message_id 键(inc-249 事实测试) */
   messageId?: string | null
+  /** null = 消息体不含 chat_id 键(inc-250 防御测试) */
+  chatId?: string | null
 } = {}): Record<string, unknown> {
   return {
     schema: '2.0',
@@ -84,7 +86,7 @@ function v2TextEvent(overrides: {
       sender: { sender_id: { open_id: overrides.openId ?? 'ou_sender_1', union_id: 'on_1' }, sender_type: 'user' },
       message: {
         message_id: overrides.messageId === null ? undefined : (overrides.messageId ?? 'om_1'),
-        chat_id: 'oc_1',
+        chat_id: overrides.chatId === null ? undefined : (overrides.chatId ?? 'oc_1'),
         chat_type: overrides.chatType ?? 'p2p',
         message_type: overrides.messageType ?? 'text',
         content: overrides.content ?? JSON.stringify({ text: overrides.text ?? 'hello feishu' }),
@@ -880,5 +882,52 @@ describe('inc-249: 飞书活性事实映射', () => {
     })
     expect(res.status).toBe(200)
     expect(harness.pushed[0].providerMessageId).toBeUndefined()
+  })
+})
+
+describe('inc-250: 飞书群会话回复目标', () => {
+  it('v2 群事件: to = chat_id(回复落群, 非 DM 式发给发送者 open_id)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      to: 'oc_1',
+      conversationType: 'group',
+    })
+  })
+
+  it('v2 p2p 事件: to = 发送者 open_id(单聊语义不变)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      to: 'ou_sender_1',
+      conversationType: 'direct',
+    })
+  })
+
+  it('v2 群事件但 chat_id 缺失: 防御回落 to = 发送者 open_id', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group', chatId: null })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      to: 'ou_sender_1',
+      conversationType: 'group',
+    })
   })
 })

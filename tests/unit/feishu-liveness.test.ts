@@ -8,7 +8,8 @@
  *     未知键如实抛错(add 须先于 remove, openclaw removeReactionFeishu 等价);
  *  ④ typing start → 给入站消息加 "Typing" 反应; reactionId 状态抑制重复附加(keepalive no-op,
  *     同一 emoji 重复附加每次触发新推送 —— openclaw reply-dispatcher 纪律); stop → 移除该反应;
- *  ⑤ typing backoff → 抛错(TypingController 跳闸纪律); 瞬态失败 → resolve(吞没记录, keepalive 重试)。
+ *  ⑤ typing backoff → 抛错(TypingController 跳闸纪律); 瞬态失败 → resolve(吞没记录, keepalive 重试);
+ *  ⑥ 【inc-250】发送目标纪律: receive_id_type 自目标推断 —— oc_ → chat_id(群回复落群), ou_/未识别 → open_id(既有约定)。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
@@ -23,6 +24,7 @@ vi.mock('electron-log', () => ({
 }))
 
 import { FeishuChannel } from '../../electron/channel/FeishuChannel'
+import { LarkChannel } from '../../electron/channel/LarkChannel'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import {
   FEISHU_EMOJI_TYPE_BY_GLYPH,
@@ -30,6 +32,7 @@ import {
   FEISHU_BACKOFF_CODES,
   FeishuBackoffError,
   resolveFeishuEmojiType,
+  resolveFeishuReceiveIdType,
   getBackoffCodeFromResponse,
   isFeishuBackoffError,
 } from '../../electron/channel/FeishuLiveness'
@@ -274,5 +277,48 @@ describe('inc-249: FeishuChannel.typing "Typing" 反应原语', () => {
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 1, msg: 'app invalid' }), text: async () => '' })
     await expect(ch.typing('start', 'ou_sender', 'om_1')).resolves.toBeUndefined()
     expect(mockFetch).toHaveBeenCalledTimes(1) // 仅 token 请求
+  })
+})
+
+describe('inc-250: 飞书/Lark 发送目标纪律', () => {
+  it('resolveFeishuReceiveIdType: oc_ → chat_id; ou_ 与未识别 → open_id; trim', () => {
+    expect(resolveFeishuReceiveIdType('oc_chat_1')).toBe('chat_id')
+    expect(resolveFeishuReceiveIdType('ou_user_1')).toBe('open_id')
+    // 未识别 → open_id 回落(既有约定; 非法目标平台侧如实拒绝, 不猜)
+    expect(resolveFeishuReceiveIdType(' chat-777 ')).toBe('open_id')
+    expect(resolveFeishuReceiveIdType('')).toBe('open_id')
+  })
+
+  it('FeishuChannel.send 群目标 → receive_id_type=chat_id, receive_id=oc_ 目标(回复落群)', async () => {
+    IMConfigStore.getInstance().set('im-feishu', { enabled: true, appId: 'cli_1', appSecret: 'secret_1' })
+    const ch = new FeishuChannel('im-feishu')
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_group_1', from: 'user-1', text: '回复在群里' })
+    expect(mockFetch).toHaveBeenCalledTimes(2) // token + send
+    const sendCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(sendCall[0])).toContain('/im/v1/messages?receive_id_type=chat_id')
+    expect(JSON.parse(String(sendCall[1].body)).receive_id).toBe('oc_group_1')
+  })
+
+  it('FeishuChannel.send 单聊目标 → receive_id_type=open_id(既有约定不变)', async () => {
+    IMConfigStore.getInstance().set('im-feishu', { enabled: true, appId: 'cli_1', appSecret: 'secret_1' })
+    const ch = new FeishuChannel('im-feishu')
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'ou_user_1', from: 'user-1', text: 'hi' })
+    const sendCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(sendCall[0])).toContain('/im/v1/messages?receive_id_type=open_id')
+    expect(JSON.parse(String(sendCall[1].body)).receive_id).toBe('ou_user_1')
+  })
+
+  it('LarkChannel.send 族纪律: oc_ → larksuite receive_id_type=chat_id', async () => {
+    IMConfigStore.getInstance().set('im-lark', { enabled: true, appId: 'cli_1', appSecret: 'secret_1' })
+    const ch = new LarkChannel('im-lark')
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_group_1', from: 'user-1', text: 'hi' })
+    const sendCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(sendCall[0])).toContain('https://open.larksuite.com/open-apis/im/v1/messages?receive_id_type=chat_id')
   })
 })
