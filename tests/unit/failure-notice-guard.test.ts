@@ -2,7 +2,8 @@
  * FailureNoticeGuard 单元测试(inc-263)
  *
  * 覆盖: 指纹归一 / scope 键 / 配置归一与解析 / always·once·silent 三模式决策 /
- * 长提醒窗(inc-266) / afterFailures 阈值 / reset 恢复 / 空指纹不写状态 / scope 有界逐出 / 未送达回执追踪(inc-267)。
+ * 长提醒窗(inc-266) / afterFailures 阈值 / reset 恢复 / 空指纹不写状态 / scope 有界逐出 / 未送达回执追踪(inc-267) /
+ * 每会话覆盖(inc-268, openclaw errorPolicy 层叠等价)。
  * 取证: openclaw sent-thread-cache.ts failure-notice 族 + telegram-error-policy.ts +
  * cron/service/failure-alerts.ts(三族融合, 见 docs/release 调研文档 inc-263; inc-266 长提醒窗 = SAME_FAILURE_REMINDER_MS 字面公式)。
  */
@@ -13,6 +14,8 @@ import {
   makeFailureNoticeScopeKey,
   normalizeFailureNoticeGovernance,
   resolveFailureNoticeGovernance,
+  resolveFailureNoticeGovernanceFor,
+  FAILURE_NOTICE_BOUNDS,
 } from '../../electron/channel/FailureNoticeGuard'
 import type { ResolvedFailureNoticeGovernance } from '../../electron/channel/FailureNoticeGuard'
 
@@ -261,5 +264,69 @@ describe('FN-5: 未送达回执追踪(inc-267, openclaw delivery trace 等价)',
     g.markReceiptUndelivered('s1', 'network down')
     g.reset('s1')
     expect(g.receiptTraces()).toHaveLength(0)
+  })
+})
+
+describe('FN-6: 每会话覆盖(inc-268, openclaw errorPolicy 层叠等价)', () => {
+  it('overrides 归一: 有效条目保留; 空键/超长键/非对象值/全非法字段条目逐项丢弃', () => {
+    const out = normalizeFailureNoticeGovernance({
+      policy: 'always',
+      overrides: {
+        'chat-1': { policy: 'silent' },
+        '   ': { policy: 'once' },
+        ['x'.repeat(201)]: { policy: 'once' },
+        'chat-2': 'nope',
+        'chat-3': { policy: 'bogus', cooldownMs: 99_999_999_999 },
+      },
+    })
+    expect(out?.overrides).toEqual({ 'chat-1': { policy: 'silent' } })
+    expect(out?.policy).toBe('always')
+  })
+
+  it('overrides 有界: 条目截断 maxEntries; 键长边界 200 合法', () => {
+    const many: Record<string, unknown> = {}
+    for (let i = 0; i < 105; i++) many['chat-' + i] = { policy: 'silent' }
+    const out = normalizeFailureNoticeGovernance({ overrides: many })
+    expect(Object.keys(out?.overrides ?? {})).toHaveLength(FAILURE_NOTICE_BOUNDS.overrides.maxEntries)
+    expect(out?.overrides?.['chat-99']).toEqual({ policy: 'silent' })
+    expect(out?.overrides?.['chat-100']).toBeUndefined()
+    const out2 = normalizeFailureNoticeGovernance({ overrides: { ['x'.repeat(200)]: { policy: 'once' } } })
+    expect(out2?.overrides?.['x'.repeat(200)]).toEqual({ policy: 'once' })
+  })
+
+  it('原型链键拒收: __proto__/constructor/prototype 丢弃且无污染', () => {
+    const raw = JSON.parse('{"__proto__": {"policy": "silent"}, "constructor": {"policy": "once"}, "prototype": {"policy": "once"}, "chat-ok": {"policy": "once"}}')
+    const out = normalizeFailureNoticeGovernance({ overrides: raw })
+    expect(out?.overrides).toEqual({ 'chat-ok': { policy: 'once' } })
+    expect(Object.getPrototypeOf(out?.overrides ?? {})).toBe(Object.prototype)
+  })
+
+  it('resolveFor: 精确键优先于 * 与通道级', () => {
+    const raw = { policy: 'always', cooldownMs: 7200_000, overrides: { 'chat-1': { policy: 'silent' }, '*': { policy: 'once' } } }
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1')).toEqual({ mode: 'silent', cooldownMs: 7200_000, afterFailures: 1 })
+  })
+
+  it('resolveFor: 无精确命中回落 *; 字段级联未设字段回落通道级', () => {
+    const raw = { policy: 'always', cooldownMs: 7200_000, overrides: { 'chat-1': { policy: 'silent' }, '*': { policy: 'once' } } }
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-2')).toEqual({ mode: 'once', cooldownMs: 7200_000, afterFailures: 1 })
+    const raw2 = { cooldownMs: 7200_000, afterFailures: 3, overrides: { 'chat-1': { afterFailures: 5 } } }
+    expect(resolveFailureNoticeGovernanceFor(raw2, 'chat-1')).toEqual({ mode: 'always', cooldownMs: 7200_000, afterFailures: 5 })
+  })
+
+  it('resolveFor: cooldownMs 0 nullish 安全不穿底', () => {
+    const raw = { cooldownMs: 7200_000, overrides: { 'chat-1': { cooldownMs: 0 } } }
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1').cooldownMs).toBe(0)
+  })
+
+  it('resolveFor: 无命中无 * → 通道级等价旧解析; 无 overrides 行为不变', () => {
+    const raw = { policy: 'once', overrides: { 'chat-1': { policy: 'silent' } } }
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-9')).toEqual(resolveFailureNoticeGovernance(raw))
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-9')).toEqual({ mode: 'once', cooldownMs: 3_600_000, afterFailures: 1 })
+    expect(resolveFailureNoticeGovernanceFor({ policy: 'silent' }, 'any')).toEqual({ mode: 'silent', cooldownMs: 3_600_000, afterFailures: 1 })
+  })
+
+  it('resolveFor: 仅 overrides 无通道级字段 → 覆盖字段 + 缺省', () => {
+    expect(resolveFailureNoticeGovernanceFor({ overrides: { 'chat-1': { policy: 'silent', afterFailures: 2 } } }, 'chat-1'))
+      .toEqual({ mode: 'silent', cooldownMs: 3_600_000, afterFailures: 2 })
   })
 })
