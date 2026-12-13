@@ -254,3 +254,60 @@ describe('SI: inc-280 未知发送对账(投递元数据标记 + 历史扫描 + 
     ).rejects.toThrow(/HTTP 500/)
   })
 })
+
+describe('SI-7/SI-8: inc-282 跨尝试身份对账（deliveryIdentity 附挂 + reconcileUnknownSend 钩子）', () => {
+  it('SI-7a 歧义失败(HTTP 500) → 抛错错误对象携带本次尝试 deliveryIdentity(台账携带身份跨尝试)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({}, 500))
+      .mockResolvedValueOnce(mockJsonResponse({ ok: true, has_more: false, messages: [] }))
+    const err = await channel
+      .send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any)
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as { deliveryIdentity?: string }).deliveryIdentity).toBe(SI_IDENTITY)
+  })
+
+  it('SI-7b 确定失败(HTTP 404) → 不对账但错误仍携带 deliveryIdentity(身份与对账为独立事实)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({}, 404))
+    const err = await channel
+      .send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any)
+      .catch((e: unknown) => e)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect((err as { deliveryIdentity?: string }).deliveryIdentity).toBe(SI_IDENTITY)
+  })
+
+  it('SI-8a reconcileUnknownSend: 历史证明已发 → { status sent, messageId }(conversations.history)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({
+      ok: true,
+      has_more: false,
+      messages: [{ ts: '111.222', metadata: { event_payload: siMarker('C1', undefined, 0, 1) } }],
+    }))
+    const verdict = await channel.reconcileUnknownSend({ deliveryIdentity: SI_IDENTITY, channelId: 'C1', sentAt: Date.now() })
+    expect(mockFetch.mock.calls[0][0]).toBe('https://slack.com/api/conversations.history')
+    expect(verdict).toEqual({ status: 'sent', messageId: '111.222' })
+  })
+
+  it('SI-8b reconcileUnknownSend: 历史无标记 → { status unresolved, error }', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, has_more: false, messages: [] }))
+    const verdict = await channel.reconcileUnknownSend({ deliveryIdentity: SI_IDENTITY, channelId: 'C1', sentAt: Date.now() })
+    expect(verdict.status).toBe('unresolved')
+    expect(typeof (verdict as { error?: string }).error).toBe('string')
+  })
+
+  it('SI-8c reconcileUnknownSend: threadTs 携带 → 查询 conversations.replies(线程扫描)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, has_more: false, messages: [] }))
+    const verdict = await channel.reconcileUnknownSend({ deliveryIdentity: SI_IDENTITY, channelId: 'C1', threadTs: '100.1', sentAt: Date.now() })
+    expect(mockFetch.mock.calls[0][0]).toBe('https://slack.com/api/conversations.replies')
+    expect(verdict.status).toBe('unresolved')
+  })
+})

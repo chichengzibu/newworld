@@ -1784,10 +1784,10 @@ export type SendFailureRecordView = {
   payload?: { to: string; from?: string; text: string }
 }
 
-/** inc-239: 死信重投结果(openclaw resubmit kind 语义 + failed 尝试态) */
+/** inc-239: 死信重投结果(openclaw resubmit kind 语义 + failed 尝试态); inc-282: reconciled = 跨尝试对账证明原消息已投递 */
 export type SendFailureResendView = {
   ok: boolean
-  kind: 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'
+  kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'
   error?: string
 }
 

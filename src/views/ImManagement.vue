@@ -1266,7 +1266,12 @@ async function handleResend(id: string, certainty?: string): Promise<void> {
     const res = await window.electronAPI.channel.sendFailureResend(id)
     const data = res?.data as { kind?: string } | undefined
     if (res?.success) {
-      ElMessage.success('已按原目标原文本重投')
+      // inc-282: 跨尝试对账证明原消息已投递 → 条目已终结移除, 与实际重投区分提示
+      if (data?.kind === 'reconciled') {
+        ElMessage.success('对账证明原消息已投递，已从台账移除，无需重投')
+      } else {
+        ElMessage.success('已按原目标原文本重投')
+      }
     } else if (data?.kind === 'not-found') {
       ElMessage.warning('条目已不存在（可能已被保留龄裁剪），已刷新台账')
     } else if (data?.kind === 'unrecoverable') {

@@ -1024,7 +1024,7 @@ export interface NWElectronAPI {
       payload?: { to: string; from?: string; text: string }
     }>>>
     /** inc-239: 死信重投 —— 按原目标原文本重发一次 */
-    sendFailureResend: (id: string) => Promise<IpcResponse<{ ok: boolean; kind: 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string }>>
+    sendFailureResend: (id: string) => Promise<IpcResponse<{ ok: boolean; kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string }>>
     /** inc-240: 失败冷却态 —— 每通道冷却截止/连续失败数 */
     sendGuardState: () => Promise<IpcResponse<Array<{
       channelId: string

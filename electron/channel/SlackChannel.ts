@@ -184,6 +184,10 @@ export class SlackChannel implements Channel {
         }
       })
     } catch (err) {
+      // 【inc-282】台账携带投递身份: 本次尝试身份随错误对象抛出(openclaw queueId 跨重试稳定等价 ——
+      // 单进程模型无队列层, 身份经台账失败记录携带跨尝试, 供重投前对账门查询)。Error 与 ChunkSendError 均适用。
+      const errObj = err as { deliveryIdentity?: string }
+      if (!errObj.deliveryIdentity) errObj.deliveryIdentity = identity
       // 【inc-280】未知发送对账(openclaw delivery-queue-reconciliation.ts + send.ts 对账融合等价):
       // 歧义失败(投递确定性 != definitely-not-delivered, inc-241 分类器单一真源)→
       // 扫描会话历史对账持久投递标记; 证明已发 → 视为成功(事实已在平台, 不制造假失败,
@@ -216,6 +220,31 @@ export class SlackChannel implements Channel {
     if (threadTs) recordSlackThreadParticipation(msg.to, threadTs)
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'SlackChannel')
     this.log.info(`SlackChannel: 消息已发送到 ${msg.to}`)
+  }
+
+  /**
+   * 未知发送对账（inc-282, openclaw delivery-queue-recovery 重投前对账门等价）: 以台账持久化的投递身份
+   * 对账上一次尝试的发送是否已实际到达平台。inc-280 通道内联对账覆盖同尝试; 本钩子覆盖跨尝试人工重投 ——
+   * 单进程模型无队列层（身份为 send 内事实, 尝试结束即不再保留), 台账失败记录把身份携带回来,
+   * 此为台账携带身份的融合形态。配置调用时读取(token 变更即生效); 对账异常抛错, 调用方非致命治理。
+   */
+  async reconcileUnknownSend(params: {
+    deliveryIdentity: string
+    channelId: string
+    threadTs?: string
+    sentAt: number
+  }): Promise<{ status: 'sent'; messageId: string } | { status: 'unresolved'; error: string }> {
+    const config = this.configStore.get('im-slack')
+    if (!config?.botToken) {
+      return { status: 'unresolved', error: 'SlackChannel: 缺少 botToken, 无法对账' }
+    }
+    return reconcileUnknownSlackSend({
+      lookup: (query) => performSlackReconcileLookup(query, config.botToken ?? ''),
+      identity: params.deliveryIdentity,
+      channelId: params.channelId,
+      ...(params.threadTs ? { threadTs: params.threadTs } : {}),
+      sentAt: params.sentAt,
+    })
   }
 
   /**

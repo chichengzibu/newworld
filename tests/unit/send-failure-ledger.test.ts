@@ -222,3 +222,43 @@ describe('inc-270: dispatch 终端核算持久化', () => {
     expect(reloaded[0]?.id).toBe('old')
   })
 })
+
+describe('inc-282: deliveryIdentity 与 payload.threadId 快照保真', () => {
+  let dir: string
+  let file: string
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nwh-ledger282-'))
+    file = path.join(dir, 'send-failure-ledger.json')
+  })
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('deliveryIdentity 与 payload.threadId 随快照往返保真(save → load 保真)', () => {
+    const store = new SendFailureLedgerStore(file)
+    const records = [rec('x1', NOW, { deliveryIdentity: 'inc282-identity-1', payload: { to: 'C1', text: 'hi', threadId: '100.1' } })]
+    store.save(records)
+    const loaded = store.load(NOW)
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0]?.deliveryIdentity).toBe('inc282-identity-1')
+    expect(loaded[0]?.payload).toEqual({ to: 'C1', text: 'hi', threadId: '100.1' })
+  })
+
+  it('磁盘投毒 deliveryIdentity(非字符串) → 载入丢弃该字段(条目保留 —— 磁盘是不可信输入纪律)', () => {
+    const store = new SendFailureLedgerStore(file)
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [{ ...rec('p', NOW), deliveryIdentity: 42 }] }), 'utf-8')
+    const reloaded = store.load(NOW)
+    expect(reloaded).toHaveLength(1)
+    expect(reloaded[0]?.deliveryIdentity).toBeUndefined()
+  })
+
+  it('磁盘投毒 payload.threadId(非字符串) → 载入丢弃该字段(payload 其余保留)', () => {
+    const store = new SendFailureLedgerStore(file)
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [{ ...rec('q', NOW), payload: { to: 'C1', text: 'hi', threadId: { bad: true } } }] }), 'utf-8')
+    const reloaded = store.load(NOW)
+    expect(reloaded).toHaveLength(1)
+    expect(reloaded[0]?.payload).toEqual({ to: 'C1', text: 'hi' })
+  })
+})
