@@ -108,6 +108,18 @@ describe('inc-244: TelegramChannel.reaction 原生原语', () => {
     expect(JSON.parse(String(call[1].body)).reaction).toEqual([])
   })
 
+  it('add 纯数字 emoji → custom_emoji payload(inc-296, openclaw 数字判别纪律等价)', async () => {
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, botToken: '123:abc' })
+    mockOkJson({ ok: true, result: true })
+    const ch = new TelegramChannel('im-telegram')
+    await ch.reaction('add', { chatRef: 'chat-777', messageRef: 'msg-42', emoji: ' 5368324173794760822 ' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(String(call[1].body)).reaction).toEqual([
+      { type: 'custom_emoji', custom_emoji_id: '5368324173794760822' },
+    ])
+  })
+
   it('未配置 → 如实抛错, 不发请求(调用方句柄失败纪律)', async () => {
     IMConfigStore.getInstance().set('im-telegram', { enabled: false, botToken: '' })
     const ch = new TelegramChannel('im-telegram')

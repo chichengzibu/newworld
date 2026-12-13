@@ -238,14 +238,18 @@ export class TelegramChannel implements Channel {
     })
   }
   /**
-   * 消息反应(inc-244): setMessageReaction —— 跨实现取证(openclaw reactMessageTelegram, send-actions.ts 实取)。
-   * add → reaction: [{type:emoji, emoji}]; remove → reaction: [] —— Telegram 无逐 emoji 移除原语,
+   * 消息反应(inc-244 → inc-296): setMessageReaction —— 跨实现取证(openclaw reactMessageTelegram, send-actions.ts 实取)。
+   * add → reaction: [{type:emoji, emoji}]; 纯数字 emoji → [{type:custom_emoji, custom_emoji_id}]
+   * (inc-296, openclaw /^\d+$/ 数字判别纪律等价); remove → reaction: [] —— Telegram 无逐 emoji 移除原语,
    * 空列表整体清除(语义差异如实声明)。未配置抛错(调用方句柄失败纪律如实)。
    */
   async reaction(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void> {
     const { apiBase, botToken } = this.requireConfig()
-    const reaction = action === 'add' && ref.emoji.trim()
-      ? [{ type: 'emoji', emoji: ref.emoji.trim() }]
+    const trimmed = ref.emoji.trim()
+    const reaction = action === 'add' && trimmed
+      ? /^\d+$/.test(trimmed)
+        ? [{ type: 'custom_emoji', custom_emoji_id: trimmed }]
+        : [{ type: 'emoji', emoji: trimmed }]
       : []
     await callTelegramApi(apiBase, botToken, 'setMessageReaction', {
       body: { chat_id: ref.chatRef, message_id: ref.messageRef, reaction },

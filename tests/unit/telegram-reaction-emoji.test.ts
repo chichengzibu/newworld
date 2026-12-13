@@ -4,11 +4,12 @@
  * Telegram 会话允许反应解析单测(openclaw status-reaction-variants.ts 融合等价)。
  * 覆盖: 支持表规模 / 变体选择符剥离归一 / 表外 emoji 诚实 undefined / 非字符串输入 /
  * available_reactions 缺位 undefined(未知不编造) / 非数组空集 / 表外逐项丢弃 / 去重保序 /
- * custom_emoji v1 不消费 / 非对象输入 undefined。
+ * custom_emoji 以 custom:<id> 标记消费(inc-296) / 非对象输入 undefined。
  */
 import { describe, it, expect } from 'vitest'
 import {
   TELEGRAM_SUPPORTED_REACTION_EMOJIS,
+  TELEGRAM_CUSTOM_REACTION_PREFIX,
   normalizeTelegramReactionEmoji,
   extractTelegramAllowedReactionEmoji,
 } from '../../electron/channel/TelegramReactionEmoji'
@@ -54,16 +55,20 @@ describe('inc-295: TelegramReactionEmoji 会话允许反应解析', () => {
     expect(extractTelegramAllowedReactionEmoji(chat)).toEqual(['👍', '🎉'])
   })
 
-  it('custom_emoji v1 不消费(如实声明); 非对象项跳过', () => {
+  it('custom_emoji 以 custom:<id> 标记消费(inc-296); id 缺位/非字符串跳过; 非对象项跳过', () => {
     const chat = {
       available_reactions: [
         { type: 'custom_emoji', custom_emoji_id: '5368324173794760822' },
+        { type: 'custom_emoji', custom_emoji_id: '5368324173794760822' },
+        { type: 'custom_emoji' },
+        { type: 'custom_emoji', custom_emoji_id: 42 },
         null,
         'junk',
         { type: 'emoji', emoji: '👀' },
       ],
     }
-    expect(extractTelegramAllowedReactionEmoji(chat)).toEqual(['👀'])
+    expect(extractTelegramAllowedReactionEmoji(chat)).toEqual(['custom:5368324173794760822', '👀'])
+    expect(TELEGRAM_CUSTOM_REACTION_PREFIX).toBe('custom:')
   })
 
   it('非对象 chat → undefined', () => {

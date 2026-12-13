@@ -394,10 +394,25 @@
 {{ e }}
 </el-button>
           </div>
+          <!-- 【inc-296】会话允许的自定义表情(custom:<id> 标记, 契约 Channel.allowedReactions 注释同源) ——
+               点击按原始 id 提交(Telegram reaction 纯数字判别为 custom_emoji_id) -->
+          <div class="reaction-custom-allowed" v-if="allowedCustomReactions.length">
+            <span class="reaction-custom-label">本会话自定义表情</span>
+            <el-button
+              v-for="item in allowedCustomReactions"
+              :key="item"
+              size="small"
+              :loading="reactingKey === 'add:' + item"
+              :title="'custom_emoji_id ' + item"
+              @click="applyReaction(item, 'add')"
+            >
+              {{ item }}
+            </el-button>
+          </div>
           <div class="reaction-custom">
             <el-input
               v-model="customReactionEmoji"
-              placeholder="自定义 emoji"
+              placeholder="自定义 emoji 或 custom_emoji_id"
               size="small"
               style="width: 180px"
             />
@@ -409,6 +424,7 @@
           </div>
           <p class="reaction-note">
             移除语义随平台原语: Discord 移除该 emoji 本 bot 的反应; Telegram 原语为整体清除本 bot 反应(平台差异如实)。
+            纯数字输入按自定义表情 id 提交(Telegram 判别为 custom_emoji_id, inc-296)。
           </p>
         </div>
 
@@ -1082,6 +1098,19 @@ function isReactionDisallowed(emoji: string): boolean {
 
 /** 移除下拉只列本会话允许的预设(不允许的移除无意义) */
 const removeReactionOptions = computed(() => REACTION_PRESET_EMOJIS.filter((e) => !isReactionDisallowed(e)))
+
+/**
+ * 【inc-296】会话允许的自定义表情 —— 允许集内 custom:<id> 标记项(与契约 Channel.allowedReactions
+ * 注释及 TELEGRAM_CUSTOM_REACTION_PREFIX 同源); 点击按原始 id 提交(Telegram reaction 纯数字
+ * 判别为 custom_emoji_id, 通道侧落 custom payload)。
+ */
+const CUSTOM_REACTION_PREFIX = 'custom:'
+const allowedCustomReactions = computed(() =>
+  (allowedReactionEmoji.value ?? [])
+    .filter((e) => e.startsWith(CUSTOM_REACTION_PREFIX))
+    .map((e) => e.slice(CUSTOM_REACTION_PREFIX.length))
+    .filter(Boolean),
+)
 
 async function prefetchAllowedReactions(row: any): Promise<void> {
   allowedReactionEmoji.value = null
@@ -2655,6 +2684,19 @@ onMounted(async () => {
     gap: 8px;
     flex-wrap: wrap;
     margin-bottom: 8px;
+  }
+
+  .reaction-custom-allowed {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+
+  .reaction-custom-label {
+    font-size: 12px;
+    color: var(--el-text-color-secondary, #909399);
   }
 
   .reaction-custom {

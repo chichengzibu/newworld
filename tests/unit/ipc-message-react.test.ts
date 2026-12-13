@@ -9,7 +9,8 @@
  *   C 必填参照缺位 → 诚实拒绝(不制造假成功);
  *   D emoji 有界(空/超 64 码点拒绝);
  *   E 通道缺位 / 无反应原语 → 诚实拒绝;
- *   F 原语抛错 → 错误透传(平台事实如实)。
+ *   F 原语抛错 → 错误透传(平台事实如实);
+ *   H 纯数字 emoji(custom_emoji_id)原样透传(通道侧判别 custom payload, inc-296)。
  * electron 模块走全局 mock(tests/unit/electron-setup.ts);ChannelRouter/bootstrap 模块级 mock。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -114,5 +115,11 @@ describe('inc-294 message-react handler', () => {
   it('G 参照两端空白 trim 后传原语(归一纪律)', async () => {
     await invokeMessageReact({ channelId: ' tg-main ', chatRef: ' chat-1 ', messageRef: ' 42 ', emoji: ' 👍 ' })
     expect(reactionSpy.mock.calls[0][1]).toEqual({ chatRef: 'chat-1', messageRef: '42', emoji: '👍' })
+  })
+
+  it('H 纯数字 emoji(custom_emoji_id)原样透传(inc-296, 通道侧判别 custom payload)', async () => {
+    const res = await invokeMessageReact({ ...VALID, emoji: '5368324173794760822' }) as { success: boolean }
+    expect(res.success).toBe(true)
+    expect(reactionSpy.mock.calls[0][1]).toEqual({ chatRef: 'chat-1', messageRef: '42', emoji: '5368324173794760822' })
   })
 })

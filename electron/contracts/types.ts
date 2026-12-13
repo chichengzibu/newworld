@@ -112,8 +112,9 @@ export interface Channel {
    *  (openclaw typingTargetMessageId 等价); 不需消息参照的平台忽略之。
    *  生命周期纪律(失败跳闸 + TTL + in-flight 门)由 TypingIndicator 统一治理, 失败非致命。 */
   typing?(action: 'start' | 'stop', ref: string, msgRef?: string): Promise<void>
-  /** 消息反应(inc-244, openclaw ack-reactions 原语等价) —— 可选能力: 无原生原语的平台不实现。
+  /** 消息反应(inc-244 → inc-296, openclaw ack-reactions 原语等价) —— 可选能力: 无原生原语的平台不实现。
    *  'add' 给消息附加 emoji(Telegram setMessageReaction / Discord PUT reactions/@me);
+   *  纯数字 emoji 由 Telegram 判别为 custom_emoji_id(inc-296, openclaw 数字判别纪律等价);
    *  'remove' 移除(Telegram 无逐 emoji 移除原语 → 空列表整体清除, 语义差异如实; Discord DELETE 该 emoji 自己的反应)。
    *  失败经调用方治理(ack 句柄 Promise<boolean> + 非致命纪律), 本原语失败抛错。 */
   reaction?(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void>
@@ -134,7 +135,8 @@ export interface Channel {
   /** 会话允许反应预取（inc-295, openclaw resolveTelegramAllowedReactions 融合等价）—— 可选能力: 无预取原语的平台不实现。
    *  返回该会话当前允许的反应 emoji 全集(归一后字符串, 去重保序); undefined = 平台未回报(未知, 不编造);
    *  抛错 = 平台事实(调用方诚实透传)。消费面: 反应操作前过滤不可用 emoji(点击前已知, 而非点了才被拒)。
-   *  v1 仅 Telegram 实现(getChat available_reactions); custom_emoji 不消费(留 backlog)。 */
+   *  仅 Telegram 实现(getChat available_reactions); custom_emoji 以 custom:<id> 标记回传(inc-296,
+   *  消费面剥离前缀按原始 id 提交, Telegram reaction 纯数字判别为 custom_emoji_id)。 */
   allowedReactions?(chatRef: string): Promise<readonly string[] | undefined>
   /** 【inc-292】逐块断点续投能力 —— 可选声明: 出站文本经确定性分块(MessageChunker)的通道声明 true。
    *  重投面以台账部分失败证据(sentChunks 计数)携带 ChannelMessage.resumeAfterChunks 跳过已投递前缀块,

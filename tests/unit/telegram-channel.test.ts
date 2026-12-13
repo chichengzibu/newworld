@@ -392,6 +392,17 @@ describe('inc-295: allowedReactions 会话允许反应预取(Telegram getChat �
     expect(allowed).toEqual(['👍', '🎉'])
   })
 
+  it('getChat 回报 custom_emoji → custom:<id> 标记(inc-296 消费面, 去重保序)', async () => {
+    responder = (path) => {
+      if (path.includes('/getChat')) {
+        return { payload: { ok: true, result: { id: 777, type: 'private', available_reactions: [{ type: 'custom_emoji', custom_emoji_id: '5368324173794760822' }, { type: 'custom_emoji', custom_emoji_id: '5368324173794760822' }, { type: 'emoji', emoji: '👍' }] } } }
+      }
+      return defaultResponder(path)
+    }
+    const allowed = await new TelegramChannel('tg-test').allowedReactions('777')
+    expect(allowed).toEqual(['custom:5368324173794760822', '👍'])
+  })
+
   it('平台未回报 available_reactions → undefined(未知不编造)', async () => {
     responder = (path) => {
       if (path.includes('/getChat')) return { payload: { ok: true, result: { id: 777, type: 'private' } } }
