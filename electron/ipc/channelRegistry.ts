@@ -1732,6 +1732,7 @@ export const channelChannels = {
   allowedReactions: 'channel:allowed-reactions',
   messageReactions: 'channel:message-reactions',
   reactionRemoveOwn: 'channel:reaction-remove-own',
+  messageAction: 'channel:message-action',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1857,6 +1858,23 @@ export type ReactionRemoveOwnView = {
   error?: string
 }
 
+/** 【inc-302】消息动作请求(openclaw editChannelMessage/deleteChannelMessage/pinChannelMessage 消费面, PROVIDER_WRITE 治理) */
+export type MessageActionRequest = {
+  channelId: string
+  chatRef: string
+  messageRef: string
+  action: 'edit' | 'delete' | 'pin' | 'unpin'
+  /** edit 专用: 新文本内容(非空校验在 handler; 内容不 trim 透传) */
+  text?: string
+}
+
+/** 【inc-302】消息动作结果视图 —— supported=false = 通道无对应原语(诚实缺位) */
+export type MessageActionView = {
+  ok: boolean
+  supported: boolean
+  error?: string
+}
+
 /** 【inc-299】消息反应读取结果 —— supported=false = 通道无读取原语(诚实缺位);
  *  reactions = 平台原生形态摘要数组(空数组 = 平台明确回报无反应, 诚实空集) */
 export type MessageReactionsView = {
@@ -1969,6 +1987,10 @@ export interface ChannelChannelSchemas {
   reactionRemoveOwn: {
     request: ReactionRemoveOwnRequest
     response: ReactionRemoveOwnView
+  }
+  messageAction: {
+    request: MessageActionRequest
+    response: MessageActionView
   }
 }
 

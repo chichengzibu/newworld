@@ -316,6 +316,62 @@ describe('inc-244: DiscordChannel.reaction 原生原语', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2)
   })
 
+  it('inc-302 Discord editMessage → PATCH content + 十进制 id 校验 + 空 text 抛错', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ id: '9007199254740993' }) })
+    const ch = new DiscordChannel('im-discord')
+    await ch.editMessage({ chatRef: 'ch-42', messageRef: '9007199254740993', text: '新内容' })
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toContain('/channels/ch-42/messages/9007199254740993')
+    expect(call[1].method).toBe('PATCH')
+    expect(JSON.parse(String(call[1].body))).toEqual({ content: '新内容' })
+    await expect(ch.editMessage({ chatRef: 'ch-42', messageRef: 'abc', text: 'x' })).rejects.toThrow('十进制')
+    await expect(ch.editMessage({ chatRef: 'ch-42', messageRef: '123', text: '' })).rejects.toThrow()
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('inc-302 Discord deleteMessage → DELETE 消息; setPinned → PUT/DELETE pins', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    const ch = new DiscordChannel('im-discord')
+    await ch.deleteMessage({ chatRef: 'ch-42', messageRef: '9007199254740993' })
+    const del = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(del[0])).toContain('/channels/ch-42/messages/9007199254740993')
+    expect(del[1].method).toBe('DELETE')
+    await ch.setPinned({ chatRef: 'ch-42', messageRef: '9007199254740993', pinned: true })
+    const pin = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(pin[0])).toContain('/channels/ch-42/pins/9007199254740993')
+    expect(pin[1].method).toBe('PUT')
+    await ch.setPinned({ chatRef: 'ch-42', messageRef: '9007199254740993', pinned: false })
+    const unpin = mockFetch.mock.calls[2] as [string, RequestInit]
+    expect(unpin[1].method).toBe('DELETE')
+    expect(String(unpin[0])).toContain('/channels/ch-42/pins/9007199254740993')
+  })
+
+  it('inc-302 Telegram editMessage/deleteMessage/setPinned → Bot API 原语 + 数字 id 校验', async () => {
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, botToken: '123:abc' })
+    mockOkJson({ ok: true, result: true })
+    const ch = new TelegramChannel('im-telegram')
+    await ch.editMessage({ chatRef: 'chat-777', messageRef: '42', text: '新内容' })
+    let call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toContain('/editMessageText')
+    expect(JSON.parse(String(call[1].body))).toEqual({ chat_id: 'chat-777', message_id: 42, text: '新内容' })
+    await ch.deleteMessage({ chatRef: 'chat-777', messageRef: '42' })
+    call = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(call[0])).toContain('/deleteMessage')
+    expect(JSON.parse(String(call[1].body))).toEqual({ chat_id: 'chat-777', message_id: 42 })
+    await ch.setPinned({ chatRef: 'chat-777', messageRef: '42', pinned: true })
+    call = mockFetch.mock.calls[2] as [string, RequestInit]
+    expect(String(call[0])).toContain('/pinChatMessage')
+    expect(JSON.parse(String(call[1].body))).toEqual({ chat_id: 'chat-777', message_id: 42, disable_notification: true })
+    await ch.setPinned({ chatRef: 'chat-777', messageRef: '42', pinned: false })
+    call = mockFetch.mock.calls[3] as [string, RequestInit]
+    expect(String(call[0])).toContain('/unpinChatMessage')
+    expect(JSON.parse(String(call[1].body))).toEqual({ chat_id: 'chat-777', message_id: 42 })
+    await expect(ch.editMessage({ chatRef: 'chat-777', messageRef: 'abc', text: 'x' })).rejects.toThrow('数字')
+    expect(mockFetch).toHaveBeenCalledTimes(4)
+  })
+
   it('HTTP 非 2xx → 抛错; 未配置 → 抛错', async () => {
     IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
     mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => 'Forbidden' })

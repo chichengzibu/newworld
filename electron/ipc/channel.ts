@@ -262,6 +262,37 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-302】消息动作面(PROVIDER_WRITE 治理, openclaw editChannelMessage/deleteChannelMessage/pinChannelMessage 融合等价):
+    //  无对应原语通道诚实 supported=false(一期 Discord/Telegram; Slack/飞书族取证未做); 平台错误如实透传; edit 空 text 诚实拒绝。
+    ipcMain.handle(channelChannels.messageAction, async (_event, req: unknown) => {
+      try {
+        const r = req as { channelId?: unknown; chatRef?: unknown; messageRef?: unknown; action?: unknown; text?: unknown } | undefined
+        const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
+        const chatRef = typeof r?.chatRef === 'string' ? r.chatRef.trim() : ''
+        const messageRef = typeof r?.messageRef === 'string' ? r.messageRef.trim() : ''
+        const action = r?.action
+        if (!channelId || !chatRef || !messageRef) return { success: false, error: 'channelId/chatRef/messageRef required' }
+        if (action !== 'edit' && action !== 'delete' && action !== 'pin' && action !== 'unpin') return { success: false, error: 'action must be edit/delete/pin/unpin' }
+        const text = typeof r?.text === 'string' ? r.text : undefined
+        if (action === 'edit' && (!text || !text.trim())) return { success: false, error: 'edit requires non-empty text' }
+        const channel = ChannelRouter.getInstance().get(channelId)
+        if (!channel) return { success: true, data: { ok: true, supported: false } }
+        if (action === 'edit') {
+          if (typeof channel.editMessage !== 'function') return { success: true, data: { ok: true, supported: false } }
+          await channel.editMessage({ chatRef, messageRef, text: text as string })
+        } else if (action === 'delete') {
+          if (typeof channel.deleteMessage !== 'function') return { success: true, data: { ok: true, supported: false } }
+          await channel.deleteMessage({ chatRef, messageRef })
+        } else {
+          if (typeof channel.setPinned !== 'function') return { success: true, data: { ok: true, supported: false } }
+          await channel.setPinned({ chatRef, messageRef, pinned: action === 'pin' })
+        }
+        return { success: true, data: { ok: true, supported: true } }
+      } catch (error) {
+        return { success: false, error: String(error) }
+      }
+    });
+
     // 【inc-240】失败冷却态可见(openclaw channels-status-issues 退化可见纪律等价:
     //  冷却/连续失败数直接暴露, 不藏在「状态可能过期」后面; handler 合并登记表 displayName)
     ipcMain.handle(channelChannels.sendGuardState, async () => {

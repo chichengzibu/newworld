@@ -257,6 +257,63 @@ export class DiscordChannel implements Channel {
     }
     return removed
   }
+  /**
+   * 消息编辑(inc-302, openclaw editChannelMessage 融合等价, api.messages.ts 取证):
+   * PATCH /channels/{ch}/messages/{msg} body {content}。messageRef 十进制校验
+   * (normalizeDiscordMessageId 等价, 非法即抛); 空 text 抛; HTTP 非 2xx 抛错透传。
+   */
+  async editMessage(params: { chatRef: string; messageRef: string; text: string }): Promise<void> {
+    const config = this.configStore.get('im-discord')
+    if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
+    if (!/^\d+$/.test(params.messageRef)) throw new Error('DiscordChannel: messageRef 需为十进制数字消息 id')
+    if (!params.text) throw new Error('DiscordChannel: editMessage 需要非空 text')
+    const res = await fetch('https://discord.com/api/v10/channels/' + params.chatRef + '/messages/' + params.messageRef, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bot ' + config.botToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: params.text }),
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
+    }
+  }
+  /**
+   * 消息删除(inc-302, openclaw deleteChannelMessage 融合等价): DELETE /channels/{ch}/messages/{msg}。
+   * 不可逆(消费面确认门禁); messageRef 十进制校验; HTTP 非 2xx 抛错透传。
+   */
+  async deleteMessage(params: { chatRef: string; messageRef: string }): Promise<void> {
+    const config = this.configStore.get('im-discord')
+    if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
+    if (!/^\d+$/.test(params.messageRef)) throw new Error('DiscordChannel: messageRef 需为十进制数字消息 id')
+    const res = await fetch('https://discord.com/api/v10/channels/' + params.chatRef + '/messages/' + params.messageRef, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bot ' + config.botToken },
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
+    }
+  }
+  /**
+   * 置顶/取消置顶(inc-302, openclaw pinChannelMessage/unpinChannelMessage 融合等价):
+   * PUT/DELETE /channels/{ch}/pins/{msg}(messageMutation 等价)。messageRef 十进制校验; HTTP 非 2xx 抛错透传。
+   */
+  async setPinned(params: { chatRef: string; messageRef: string; pinned: boolean }): Promise<void> {
+    const config = this.configStore.get('im-discord')
+    if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
+    if (!/^\d+$/.test(params.messageRef)) throw new Error('DiscordChannel: messageRef 需为十进制数字消息 id')
+    const res = await fetch('https://discord.com/api/v10/channels/' + params.chatRef + '/pins/' + params.messageRef, {
+      method: params.pinned ? 'PUT' : 'DELETE',
+      headers: { Authorization: 'Bot ' + config.botToken },
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
+    }
+  }
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)
     return { dispose: () => { const i = this.handlers.indexOf(handler); if (i >= 0) this.handlers.splice(i, 1) } }

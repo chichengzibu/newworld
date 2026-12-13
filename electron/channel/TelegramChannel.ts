@@ -273,6 +273,46 @@ export class TelegramChannel implements Channel {
     })
   }
   /**
+   * 消息编辑(inc-302, openclaw send-edit.ts editMessageTelegram 族原语融合等价): editMessageText。
+   * messageRef 数字校验(Telegram 消息 id 为数字, 非法即抛); 空 text 抛; 平台错误如实透传(callTelegramApi envelope 纪律)。
+   */
+  async editMessage(params: { chatRef: string; messageRef: string; text: string }): Promise<void> {
+    const { apiBase, botToken } = this.requireConfig()
+    if (!/^\d+$/.test(params.messageRef)) throw new Error('TelegramChannel: messageRef 需为数字消息 id')
+    if (!params.text) throw new Error('TelegramChannel: editMessage 需要非空 text')
+    await callTelegramApi(apiBase, botToken, 'editMessageText', {
+      body: { chat_id: params.chatRef, message_id: Number(params.messageRef), text: params.text },
+    })
+  }
+  /**
+   * 消息删除(inc-302): deleteMessage —— 不可逆(消费面确认门禁); messageRef 数字校验; 平台错误如实透传。
+   */
+  async deleteMessage(params: { chatRef: string; messageRef: string }): Promise<void> {
+    const { apiBase, botToken } = this.requireConfig()
+    if (!/^\d+$/.test(params.messageRef)) throw new Error('TelegramChannel: messageRef 需为数字消息 id')
+    await callTelegramApi(apiBase, botToken, 'deleteMessage', {
+      body: { chat_id: params.chatRef, message_id: Number(params.messageRef) },
+    })
+  }
+  /**
+   * 置顶/取消置顶(inc-302, openclaw delivery.pin.ts pinChatMessage 融合等价):
+   * pinChatMessage 携 disable_notification(静默置顶, openclaw notify 缺省关等价); unpinChatMessage 无该参数(如实)。
+   */
+  async setPinned(params: { chatRef: string; messageRef: string; pinned: boolean }): Promise<void> {
+    const { apiBase, botToken } = this.requireConfig()
+    if (!/^\d+$/.test(params.messageRef)) throw new Error('TelegramChannel: messageRef 需为数字消息 id')
+    const messageId = Number(params.messageRef)
+    if (params.pinned) {
+      await callTelegramApi(apiBase, botToken, 'pinChatMessage', {
+        body: { chat_id: params.chatRef, message_id: messageId, disable_notification: true },
+      })
+    } else {
+      await callTelegramApi(apiBase, botToken, 'unpinChatMessage', {
+        body: { chat_id: params.chatRef, message_id: messageId },
+      })
+    }
+  }
+  /**
    * 会话允许反应预取(inc-295 → inc-297, openclaw resolveTelegramAllowedReactions 融合等价:
    * 消息上下文快照优先(见 seedAllowedReactionsFromChat) + getChat 回落 + 跨消息有界 TTL 缓存):
    * 先查本进程缓存(命中即免平台往返); 未命中 getChat(chat_id) → available_reactions 逐项归一

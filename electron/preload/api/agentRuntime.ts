@@ -71,6 +71,10 @@ export const channel = {
     reactionRemoveOwn: (req: { channelId: string; chatRef: string; messageRef: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; removed?: string[]; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_REACTION_REMOVE_OWN, req),
 
+    // 【inc-302】消息动作面(edit/delete/pin/unpin, PROVIDER_WRITE 治理) —— 无对应原语通道诚实 supported=false
+    messageAction: (req: { channelId: string; chatRef: string; messageRef: string; action: 'edit' | 'delete' | 'pin' | 'unpin'; text?: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_ACTION, req),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),

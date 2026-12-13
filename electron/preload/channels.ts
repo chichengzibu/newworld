@@ -339,6 +339,7 @@ export const IpcChannels = {
   CHANNEL_ALLOWED_REACTIONS: 'channel:allowed-reactions',
   CHANNEL_MESSAGE_REACTIONS: 'channel:message-reactions',
   CHANNEL_REACTION_REMOVE_OWN: 'channel:reaction-remove-own',
+  CHANNEL_MESSAGE_ACTION: 'channel:message-action',
 
   // 路由规则
   ROUTING_LIST: 'routing:list',

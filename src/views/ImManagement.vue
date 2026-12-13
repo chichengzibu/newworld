@@ -439,6 +439,19 @@
           </div>
         </div>
 
+        <!-- 【inc-302】消息动作面(PROVIDER_WRITE 治理, openclaw edit/delete/pin 原语融合消费面) ——
+             编辑 prompt 门禁 / 删除确认门禁(不可逆) / 置顶可逆直发 -->
+        <div class="reaction-panel" v-if="selectedMessage && canMessageAction(selectedMessage)">
+          <h3>消息动作</h3>
+          <div class="reaction-presets">
+            <el-button size="small" :loading="messageActionLoading === 'edit'" @click="editSelectedMessage">编辑内容</el-button>
+            <el-button size="small" :loading="messageActionLoading === 'pin'" @click="togglePinnedMessage(true)">置顶</el-button>
+            <el-button size="small" :loading="messageActionLoading === 'unpin'" @click="togglePinnedMessage(false)">取消置顶</el-button>
+            <el-button size="small" type="danger" :loading="messageActionLoading === 'delete'" @click="deleteSelectedMessage">删除消息</el-button>
+          </div>
+          <p class="reaction-note">动作作用于平台侧已发消息; 删除不可逆需确认, 编辑经输入确认, 置顶可逆。</p>
+        </div>
+
         <!-- 快速回复面板 (P2-01) -->
         <div class="quick-reply-panel" v-if="selectedMessage">
           <h3>快速回复</h3>
@@ -1151,6 +1164,8 @@ const reactionAuditLoading = ref(false)
 const reactionAuditIncludeOperators = ref(false)
 // 【inc-301】移除本 bot 全部反应(组合原语, openclaw removeOwnReactionsDiscord 融合等价) —— 破坏性动作, 确认对话框门禁
 const reactionRemoveOwnLoading = ref(false)
+// 【inc-302】消息动作面(edit/delete/pin/unpin, PROVIDER_WRITE 治理) —— 动作 loading 单值态
+const messageActionLoading = ref('')
 const reactionAuditNote = ref('')
 const reactionAuditRows = ref<ReactionAuditRow[]>([])
 
@@ -1198,6 +1213,75 @@ async function loadMessageReactions(): Promise<void> {
   } finally {
     reactionAuditLoading.value = false
   }
+}
+
+// 【inc-302】消息动作面 —— 门控(有平台消息 id 即可动作) + 统一动作管线 + 各动作门禁(编辑 prompt/删除确认/置顶直发)
+function canMessageAction(row: any): boolean {
+  const platformId = row?.message?.providerMessageId
+  return typeof platformId === 'string' && !!platformId
+}
+
+async function runMessageAction(action: 'edit' | 'delete' | 'pin' | 'unpin', text?: string): Promise<void> {
+  const row = selectedMessage.value
+  if (!row) return
+  const platformId = row.message?.providerMessageId
+  if (typeof platformId !== 'string' || !platformId) {
+    ElMessage.warning('该消息无平台 id, 无法执行动作')
+    return
+  }
+  messageActionLoading.value = action
+  try {
+    const res = await window.electronAPI.channel.messageAction({
+      channelId: row.channelId,
+      // 会话参照与反应/审计同源纪律(to = 原会话 chat_id, 非发送者)
+      chatRef: String(row.message?.to || row.to || row.sender || ''),
+      messageRef: platformId,
+      action,
+      ...(text !== undefined ? { text } : {}),
+    })
+    if (res?.success && res.data?.supported) {
+      ElMessage.success(action === 'delete' ? '消息已删除' : action === 'edit' ? '内容已编辑' : action === 'pin' ? '已置顶' : '已取消置顶')
+      if (action === 'delete') clearMessageSelection()
+    } else if (res?.success) {
+      ElMessage.info('该通道无此消息动作原语')
+    } else {
+      ElMessage.error('动作失败: ' + (res?.error ?? '未知错误'))
+    }
+  } catch (err) {
+    ElMessage.error('动作失败: ' + String(err))
+  } finally {
+    messageActionLoading.value = ''
+  }
+}
+
+async function editSelectedMessage(): Promise<void> {
+  const row = selectedMessage.value
+  if (!row) return
+  let text = ''
+  try {
+    const r = await ElMessageBox.prompt('输入替换内容(平台侧编辑消息文本)', '编辑消息', {
+      inputType: 'textarea',
+      inputValue: String(row.message?.text ?? row.content ?? ''),
+      inputValidator: (v: string) => (v && v.trim() ? true : '内容不能为空'),
+    })
+    text = r.value
+  } catch {
+    return
+  }
+  await runMessageAction('edit', text)
+}
+
+async function deleteSelectedMessage(): Promise<void> {
+  try {
+    await ElMessageBox.confirm('删除该平台侧消息? 此操作不可撤销。', '确认', { type: 'warning' })
+  } catch {
+    return
+  }
+  await runMessageAction('delete')
+}
+
+async function togglePinnedMessage(pinned: boolean): Promise<void> {
+  await runMessageAction(pinned ? 'pin' : 'unpin')
 }
 
 // 【inc-301】清除本 bot 在该消息上的全部反应 —— 确认门禁 + 无原语诚实提示(破坏性动作, 显式触发)
