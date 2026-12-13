@@ -494,6 +494,57 @@
           </el-form-item>
         </template>
 
+        <!-- 【inc-259】群聊提及门控(openclaw channels.<channel>.requireMention 等价) —— 全平台展示:
+             群消息提及本 bot 才分派回复(GroupReplyPolicy 等价); 直聊永不门控; 平台无法检测提及
+             时不静默(事实缺位 → 保持可响应)。缺位 = false(逐条回复既有行为)。 -->
+        <el-form-item label="群聊提及门控">
+          <el-switch
+            :model-value="formData.requireMention === true"
+            @update:model-value="setRequireMention($event)"
+          />
+          <span class="muted">开启后群消息仅在本 bot 被提及时才回复(直聊不受影响); 平台无法检测提及时保持逐条回复(inc-254 GroupReplyPolicy 等价)</span>
+        </el-form-item>
+
+        <!-- 【inc-259】回复引用治理(openclaw replyToMode / replyToModeByChatType 等价) —— 仅消费
+             回复元数据的平台展示(飞书/Lark 族 reply 端点 + 线程/话题纪律, Telegram/Slack/Discord
+             inc-255 first-chunk 参照接线); 其余平台不消费回复元数据 —— 诚实不展示。
+             off = 剥离回复元数据顶层发送(ack/typing 不受影响); 缺位 = all(既有行为);
+             每会话类型覆盖优先于通道级(openclaw replyToModeByChatType 等价)。 -->
+        <template v-if="REPLY_METADATA_KINDS.includes(formData.kind)">
+          <el-form-item label="回复引用">
+            <el-select
+              :model-value="formData.replyToMode ?? 'all'"
+              @update:model-value="setReplyToMode($event)"
+            >
+              <el-option label="正常携带(回复参照/线程)" value="all" />
+              <el-option label="顶层发送(剥离回复参照)" value="off" />
+            </el-select>
+            <span class="muted">回复是否携带平台原生参照/线程(openclaw replyToMode 等价; off 不影响 ack/typing)</span>
+          </el-form-item>
+          <el-form-item label="私聊引用覆盖">
+            <el-select
+              :model-value="formData.replyToModeByChatType?.direct ?? ''"
+              @update:model-value="setReplyToModeByChatType('direct', $event)"
+            >
+              <el-option label="跟随通道级(缺位)" value="" />
+              <el-option label="正常携带" value="all" />
+              <el-option label="顶层发送" value="off" />
+            </el-select>
+            <span class="muted">覆盖优先于通道级(openclaw replyToModeByChatType 等价; 跟随 = 缺位不写)</span>
+          </el-form-item>
+          <el-form-item label="群聊引用覆盖">
+            <el-select
+              :model-value="formData.replyToModeByChatType?.group ?? ''"
+              @update:model-value="setReplyToModeByChatType('group', $event)"
+            >
+              <el-option label="跟随通道级(缺位)" value="" />
+              <el-option label="正常携带" value="all" />
+              <el-option label="顶层发送" value="off" />
+            </el-select>
+            <span class="muted">群聊回复引用策略独立覆盖(如: 群聊顶层发送, 私聊正常携带)</span>
+          </el-form-item>
+        </template>
+
         <el-form-item label="启用">
           <el-switch v-model="formData.enabled" />
         </el-form-item>
@@ -1193,6 +1244,28 @@ function openEditDialog(ch: ChannelInfo): void {
 /** 【inc-248】隐式提及开关写入 —— 拨动才写显式布尔(缺位 = 允许语义保留, 与 openclaw unset flags preserve defaults 一致) */
 function setImplicitMention(kind: 'replyToBot' | 'quotedBot' | 'threadParticipation', value: boolean): void {
   formData.implicitMentions = { ...(formData.implicitMentions || {}), [kind]: value }
+}
+
+/** 【inc-259】消费回复元数据的平台(replyToMode 治理面): 飞书/Lark 族(reply 端点 + 线程/话题纪律) +
+ * Telegram/Slack/Discord(inc-255 first-chunk 参照接线)。其余平台不消费回复元数据 —— UI 诚实不展示。 */
+const REPLY_METADATA_KINDS = ['im-feishu', 'im-lark', 'im-telegram', 'im-slack', 'im-discord']
+
+/** 【inc-259】群聊提及门控开关 —— 写显式布尔(缺位 = false, 逐条回复既有行为保留) */
+function setRequireMention(value: boolean): void {
+  formData.requireMention = value
+}
+
+/** 【inc-259】回复引用治理(通道级) —— 归一收显式 off/all(非法值诚实回落 all, resolveReplyToMode 同构) */
+function setReplyToMode(value: string): void {
+  formData.replyToMode = value === 'off' ? 'off' : 'all'
+}
+
+/** 【inc-259】每会话类型覆盖 —— 跟随(空值) = 删除键(缺位保留通道级语义, 与 openclaw unset 语义一致) */
+function setReplyToModeByChatType(kind: 'direct' | 'group', value: string): void {
+  const next = { ...(formData.replyToModeByChatType || {}) }
+  if (value === 'off' || value === 'all') next[kind] = value
+  else delete next[kind]
+  formData.replyToModeByChatType = next
 }
 
 async function handleSave(): Promise<void> {
