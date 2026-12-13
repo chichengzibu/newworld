@@ -23,6 +23,7 @@ import { IMMessageStore } from '../channel/IMMessageStore'
 import { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import { IMPermissionManager } from '../channel/IMPermissionManager'
 import { resolveReplyToMode } from '../channel/ReplyToMode'
+import { listBotThreadOwnership, botThreadOwnershipSize, BOT_THREAD_OWNERSHIP_LIST_LIMIT } from '../channel/BotThreadOwnership'
 import { channelChannels, imPermissionChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
@@ -203,6 +204,18 @@ export function registerChannelIpc(ctx: IpcContext): void {
           };
         });
         return { success: true, data: rows };
+      } catch (error) {
+        return { success: false, error: String(error) };
+      }
+    });
+
+    // 【inc-287】bot 线程所有权展示面(openclaw thread participation 可见性纪律等价:
+    //  所有权态是 bot 线程提及策略的事实依据, 可见可解释; 只读面 —— clear 为测试隔离语义不暴露;
+    //  entries 封顶最近 BOT_THREAD_OWNERSHIP_LIST_LIMIT 条, total 回报全量)
+    ipcMain.handle(channelChannels.threadOwnershipList, async () => {
+      try {
+        const entries = listBotThreadOwnership(BOT_THREAD_OWNERSHIP_LIST_LIMIT);
+        return { success: true, data: { total: botThreadOwnershipSize(), entries } };
       } catch (error) {
         return { success: false, error: String(error) };
       }

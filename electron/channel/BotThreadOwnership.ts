@@ -24,6 +24,9 @@ import type { BotThreadOwnershipEntry, BotThreadOwnershipStore } from './BotThre
 /** 所有权记录上限(SlackThreadParticipation 同界; 单进程取 2000 防内存泄漏) */
 export const BOT_THREAD_OWNERSHIP_MAX_ENTRIES = 2000
 
+/** 【inc-287】IPC 展示面条目上限(展示面有界; total 仍回报全量) */
+export const BOT_THREAD_OWNERSHIP_LIST_LIMIT = 200
+
 /** key(channelId|conversationId|threadId) → ownedAt(epoch ms); Map 插入序即 LRU 序 */
 const ownership = new Map<string, number>()
 
@@ -87,17 +90,37 @@ export function detachBotThreadOwnershipStore(): void {
   ownershipStore = undefined
 }
 
-/** 【inc-277】整表快照落盘(挂接持久层时; key 按前两个竖线解析回三维 —— channelId 与 conversationId 不含竖线,
- * threadId 为第二个竖线后余部可含竖线, openclaw register 值形状等价) */
+/** 【inc-287】key 解析(persistSnapshot 与 listBotThreadOwnership 共用): channelId 与 conversationId 不含竖线,
+ * threadId 为第二个竖线后余部可含竖线(openclaw register 值形状等价); 非法 key 返回 undefined */
+function parseOwnershipKey(key: string): { channelId: string; conversationId: string; threadId: string } | undefined {
+  const first = key.indexOf('|')
+  const rest = first < 0 ? '' : key.slice(first + 1)
+  const second = rest.indexOf('|')
+  if (first < 0 || second < 0) return undefined
+  return { channelId: key.slice(0, first), conversationId: rest.slice(0, second), threadId: rest.slice(second + 1) }
+}
+
+/** 【inc-287】所有权记录读面(openclaw thread participation 可见性纪律等价): 返回 ownedAt 降序条目;
+ * limit 封顶条数(缺省全量 —— 内存已由 LRU 上界约束); 稳定排序, 同时刻条目保持插入序 */
+export function listBotThreadOwnership(limit?: number): Array<BotThreadOwnershipEntry> {
+  const entries: BotThreadOwnershipEntry[] = []
+  for (const [key, ownedAt] of ownership) {
+    const parsed = parseOwnershipKey(key)
+    if (!parsed) continue
+    entries.push({ ...parsed, ownedAt })
+  }
+  entries.sort((a, b) => b.ownedAt - a.ownedAt)
+  return typeof limit === 'number' && limit >= 0 ? entries.slice(0, limit) : entries
+}
+
+/** 【inc-277】整表快照落盘(挂接持久层时; key 经 parseOwnershipKey 解析回三维, openclaw register 值形状等价) */
 function persistSnapshot(): void {
   if (!ownershipStore) return
   const entries: BotThreadOwnershipEntry[] = []
   for (const [key, ownedAt] of ownership) {
-    const first = key.indexOf('|')
-    const rest = first < 0 ? '' : key.slice(first + 1)
-    const second = rest.indexOf('|')
-    if (first < 0 || second < 0) continue
-    entries.push({ channelId: key.slice(0, first), conversationId: rest.slice(0, second), threadId: rest.slice(second + 1), ownedAt })
+    const parsed = parseOwnershipKey(key)
+    if (!parsed) continue
+    entries.push({ ...parsed, ownedAt })
   }
   ownershipStore.save(entries)
 }

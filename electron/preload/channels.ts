@@ -334,6 +334,7 @@ export const IpcChannels = {
   CHANNEL_SEND_FAILURE_LEDGER: 'channel:send-failure-ledger',
   CHANNEL_SEND_FAILURE_RESEND: 'channel:send-failure-resend',
   CHANNEL_SEND_GUARD_STATE: 'channel:send-guard-state',
+  CHANNEL_THREAD_OWNERSHIP_LIST: 'channel:thread-ownership-list',
 
   // 路由规则
   ROUTING_LIST: 'routing:list',
