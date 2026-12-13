@@ -416,6 +416,69 @@ describe('P0-02/03 状态 + 消息', () => {
   })
 })
 
+describe('inc-290: ImManagement 出站回执展示面', () => {
+  it('reloadMessages: 出站行带回执 → receipt 描述符(归一全集 + 主 id + 多块)', async () => {
+    ;(window as any).electronAPI.channel.messageHistory = vi.fn().mockResolvedValue({
+      success: true,
+      data: [
+        { ts: Date.now(), channelId: 'im-telegram', direction: 'out', message: { text: 'hi', providerMessageId: 'tg_1', providerMessageIds: ['tg_1', 'tg_2'] } },
+      ],
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.allMessages.length).toBe(1)
+    expect(vm.allMessages[0].receipt).toEqual({ primaryId: 'tg_1', chunkIds: ['tg_1', 'tg_2'], chunkCount: 2, multiPart: true })
+  })
+
+  it('reloadMessages: 入站行不计算回执(providerMessageId 为消息自身身份非回执)', async () => {
+    ;(window as any).electronAPI.channel.messageHistory = vi.fn().mockResolvedValue({
+      success: true,
+      data: [
+        { ts: Date.now(), channelId: 'im-feishu', direction: 'in', message: { text: 'hello', providerMessageId: 'om_in_1' } },
+      ],
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.allMessages.length).toBe(1)
+    expect(vm.allMessages[0].receipt).toBeUndefined()
+  })
+
+  it('reloadMessages: 出站行无回执 → receipt undefined(诚实不渲染)', async () => {
+    ;(window as any).electronAPI.channel.messageHistory = vi.fn().mockResolvedValue({
+      success: true,
+      data: [
+        { ts: Date.now(), channelId: 'im-feishu', direction: 'out', message: { text: 'sent' } },
+      ],
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.allMessages[0].receipt).toBeUndefined()
+  })
+
+  it('shortReceiptId: 超 14 字符截断加 ellipsis, 不超原样', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.shortReceiptId('abc')).toBe('abc')
+    expect(vm.shortReceiptId('12345678901234')).toBe('12345678901234')
+    expect(vm.shortReceiptId('123456789012345')).toBe('12345678901234…')
+  })
+
+  it('copyReceiptId: 写入剪贴板 + 成功提示', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText }, configurable: true, writable: true })
+    await vm.copyReceiptId('tg_abc')
+    expect(writeText).toHaveBeenCalledWith('tg_abc')
+    expect(ElMessageMock.success).toHaveBeenCalledWith('已复制平台消息 id')
+  })
+})
+
 describe('P2-01: ImManagement 快速回复', () => {
   it('QUICK_REPLY_TEMPLATES 至少 5 个模板', async () => {
     const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
