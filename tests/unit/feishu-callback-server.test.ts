@@ -1110,6 +1110,8 @@ describe('inc-310: FeishuCallbackServer 入站反应事件(reaction.created/dele
     userId?: string | null
     emojiType?: string | null
     eventId?: string
+    /** 【inc-312】action_time 原样注入(毫秒字符串取证用例) */
+    actionTime?: string
   } = {}): Record<string, unknown> {
     const header: Record<string, unknown> = {
       event_id: opts.eventId ?? 'evt-rx-1',
@@ -1128,7 +1130,29 @@ describe('inc-310: FeishuCallbackServer 入站反应事件(reaction.created/dele
     if (opts.userId !== null) uid.user_id = opts.userId ?? 'uid_actor_1'
     event.user_id = uid
     if (opts.emojiType !== null) event.reaction_type = { emoji_type: opts.emojiType ?? 'THUMBSUP' }
+    if (opts.actionTime !== undefined) event.action_time = opts.actionTime
     return { schema: '2.0', header, event }
+  }
+
+  /** 【inc-312】1.0 event_callback 形态反应事件(顶层 type/token/uuid/ts + event.type; corsair eventTypeOf 取证等价) */
+  function rxV1Payload(opts: {
+    eventType?: string | null
+    topType?: string
+  } = {}): Record<string, unknown> {
+    const event: Record<string, unknown> = {
+      message_id: 'om_rx_1',
+      chat_id: 'oc_rx_1',
+      reaction_type: { emoji_type: 'THUMBSUP' },
+      user_id: { open_id: 'ou_actor_1', user_id: 'uid_actor_1' },
+    }
+    if (opts.eventType !== null) event.type = opts.eventType ?? 'im.message.reaction.created_v1'
+    return {
+      type: opts.topType ?? 'event_callback',
+      uuid: 'uuid-rx-v1',
+      ts: '1700000000.000001',
+      token: VERIFICATION_TOKEN,
+      event,
+    }
   }
 
   async function startRxHarness(opts: { noSink?: boolean; sinkThrows?: boolean } = {}): Promise<{ pushed: unknown[] }> {
@@ -1187,10 +1211,44 @@ describe('inc-310: FeishuCallbackServer 入站反应事件(reaction.created/dele
     expect(pushed).toHaveLength(0)
   })
 
-  it('v1 无 header.event_type → 方向不可判定 ignored(不编造)', async () => {
+  it('无任何方向信息(无 header.event_type 且非 event_callback 形态) → ignored(不编造)', async () => {
     const { pushed } = await startRxHarness()
     expect(await postRx(rxPayload({ eventType: null }))).toBe(200)
     expect(pushed).toHaveLength(0)
+  })
+
+  it('【inc-312】1.0 event_callback created → event.type 方向判定(added)', async () => {
+    const { pushed } = await startRxHarness()
+    expect(await postRx(rxV1Payload())).toBe(200)
+    expect(pushed).toEqual([
+      { chatRef: 'oc_rx_1', messageRef: 'om_rx_1', operatorId: 'ou_actor_1', added: ['THUMBSUP'], removed: [] },
+    ])
+  })
+
+  it('【inc-312】1.0 event_callback deleted → removed 方向', async () => {
+    const { pushed } = await startRxHarness()
+    expect(await postRx(rxV1Payload({ eventType: 'im.message.reaction.deleted_v1' }))).toBe(200)
+    expect((pushed[0] as { added: string[]; removed: string[] }).added).toEqual([])
+    expect((pushed[0] as { removed: string[] }).removed).toEqual(['THUMBSUP'])
+  })
+
+  it('【inc-312】1.0 顶层 type 非 event_callback → event.type 不消费 ignored(形态守卫)', async () => {
+    const { pushed } = await startRxHarness()
+    expect(await postRx(rxV1Payload({ topType: 'other' }))).toBe(200)
+    expect(pushed).toHaveLength(0)
+  })
+
+  it('【inc-312】action_time 毫秒字符串 → atMs 消费; 非法值缺位不编造', async () => {
+    const { pushed } = await startRxHarness()
+    expect(await postRx(rxPayload({ actionTime: '1700000000123', eventId: 'evt-at-1' }))).toBe(200)
+    expect((pushed[0] as { atMs?: number }).atMs).toBe(1700000000123)
+    expect(await postRx(rxPayload({ actionTime: 'abc', eventId: 'evt-at-2' }))).toBe(200)
+    expect('atMs' in (pushed[1] as object)).toBe(false)
+    expect(await postRx(rxPayload({ actionTime: '1.5', eventId: 'evt-at-3' }))).toBe(200)
+    expect('atMs' in (pushed[2] as object)).toBe(false)
+    expect(await postRx(rxPayload({ actionTime: '', eventId: 'evt-at-4' }))).toBe(200)
+    expect('atMs' in (pushed[3] as object)).toBe(false)
+    expect(pushed).toHaveLength(4)
   })
 
   it('参照/操作者缺位 → ignored(message_id/chat_id/operator 三态)', async () => {

@@ -243,17 +243,28 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
 /**
  * 【inc-310】反应事件(im.message.reaction.created_v1 / deleted_v1) → ChannelInboundReactionEvent。
  * openclaw monitor.account.ts resolveReactionSyntheticEvent 融合等价(审计语义):
- *   · 方向以 header.event_type 判定(created → added / deleted → removed);
- *     schema v1 无 header → 方向不可判定 → ignored 不编造(如实声明, backlog 取证);
+ *   · 方向双形态判定(【inc-312】取证补全): 2.0 形态 header.event_type /
+ *     1.0 形态顶层 type 'event_callback' + event.type(corsair lark/webhooks
+ *     eventTypeOf —— larksuite/node-sdk 语义等价); 双缺位 → 方向不可判定 → ignored 不编造;
  *   · 跳过 operator_type app(应用自反应)与 emoji_type Typing(飞书打字伪表情惯例, openclaw 同);
  *   · emoji 键 = emoji_type 枚举名原样(与 inc-299 读取面飞书原生形态同构);
  *   · operatorId = user_id.open_id || user_id.user_id(双缺位畸形跳过);
- *   · chat_id/message_id 缺位跳过(参照缺位无法给出契约 chatRef);
- *   · action_time 单位未取证 → 不消费, atMs 缺位不编造(如实声明)。
+ *   · chat_id/message_id 缺位跳过(参照缺位无法给出契约 chatRef)。
+ *     【inc-312】取证: 官方反应事件 schema 不含 chat_id/chat_type(corsair zod schema +
+ *     larksuite/openclaw-lark 显式注释 + openclaw chat_id 可选类型三源一致) ——
+ *     openclaw 以 getMessageFeishu 拉消息回落 chatId; 我们审计语义不做额外 API 调用(挂账),
+ *     事件携带 chat_id 时照常消费;
+ *   · action_time【inc-312】单位取证达成: 官方 schema 'Timestamp ... in ms' 毫秒字符串 ——
+ *     纯数字串消费为 atMs, 其余缺位不编造。
  */
 function parseFeishuReactionEvent(payload: FeishuPayload, event: FeishuPayload): FeishuEventParseResult {
   const header = asPlainRecord(payload.header)
-  const eventType = typeof header?.event_type === 'string' ? header.event_type : ''
+  // 【inc-312】方向判定双形态: 2.0 = header.event_type; 1.0 = 顶层 type 'event_callback' + event.type;
+  // 双缺位 → 方向不可判定 → ignored 不编造。
+  const headerType = typeof header?.event_type === 'string' ? header.event_type : ''
+  const callbackType =
+    payload.type === 'event_callback' && typeof event.type === 'string' ? event.type : ''
+  const eventType = headerType || callbackType
   const isCreated = eventType === 'im.message.reaction.created_v1'
   const isDeleted = eventType === 'im.message.reaction.deleted_v1'
   if (!isCreated && !isDeleted) return { kind: 'ignored' }
@@ -269,6 +280,9 @@ function parseFeishuReactionEvent(payload: FeishuPayload, event: FeishuPayload):
   const plainUserId = typeof userIdRec?.user_id === 'string' ? userIdRec.user_id.trim() : ''
   const operatorId = openId || plainUserId
   if (!operatorId) return { kind: 'ignored' }
+  // 【inc-312】action_time 毫秒字符串(官方 schema 'in ms' 取证): 纯数字串 → atMs, 其余缺位不编造
+  const rawAtMs = typeof event.action_time === 'string' ? event.action_time.trim() : ''
+  const atMs = /^\d+$/.test(rawAtMs) ? Number(rawAtMs) : Number.NaN
   return {
     kind: 'reaction',
     event: {
@@ -277,6 +291,7 @@ function parseFeishuReactionEvent(payload: FeishuPayload, event: FeishuPayload):
       operatorId,
       added: isCreated ? [emojiType] : [],
       removed: isDeleted ? [emojiType] : [],
+      ...(Number.isFinite(atMs) ? { atMs } : {}),
     },
   }
 }
