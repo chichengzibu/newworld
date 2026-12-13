@@ -28,7 +28,7 @@
  */
 
 import { LogManager } from '../core/LogManager'
-import type { ChannelMessage } from '../contracts/types'
+import type { ChannelMessage, ChannelInboundReactionEvent } from '../contracts/types'
 import { normalizeProviderTimestamp } from './InboundEnvelope'
 import { hasSlackBotMention } from './MentionDetection'
 import { normalizeSlackThreadTs } from './ReplyReference'
@@ -41,8 +41,52 @@ export interface SlackReceiverOptions {
   /** xapp- app-level token（Socket Mode 握手必需） */
   appToken: string
   onMessage: (msg: ChannelMessage) => void
+  /** 【inc-309】入站反应事件回调(reaction_added/reaction_removed 映射后); 缺位 = 无事件路径; sink 错误非致命 */
+  onReactionEvent?: (ev: ChannelInboundReactionEvent) => void
   /** 测试可注入 */
   apiBaseUrl?: string
+}
+
+/**
+ * 【inc-309】Slack reaction_added/reaction_removed 事件 → ChannelInboundReactionEvent 纯映射(测试接缝)。
+ * openclaw monitor/events.ts 融合等价: item.type 必须 message(非消息对象的反应不入审计面);
+ * emoji 键为平台原生 shortcode 名(与出站 inc-246 shortcode 口径同源, 不做字形映射 —— 平台回报即事实);
+ * 本 bot 身份核对跳过(auth.test botUserId, 零额外 API 成本);
+ * 事件不携带 is_bot 标记 —— 除本 bot 外无法零成本判别操作者是否 bot(不编造, 如实声明);
+ * event_ts(秒级浮点字符串) → 毫秒(取整为表出选择, 如实声明); 缺位/非法 → atMs 缺位不编造。
+ * 返回 null 表示忽略。
+ */
+export function mapSlackReactionEvent(
+  t: 'reaction_added' | 'reaction_removed',
+  event: unknown,
+  botUserId: string | null,
+): ChannelInboundReactionEvent | null {
+  if (!event || typeof event !== 'object') return null
+  const e = event as {
+    user?: unknown
+    reaction?: unknown
+    event_ts?: unknown
+    item?: { type?: unknown; channel?: unknown; ts?: unknown }
+  }
+  if (!e.item || e.item.type !== 'message') return null
+  const userId = e.user != null ? String(e.user) : ''
+  if (!userId) return null
+  if (botUserId && userId === botUserId) return null
+  const channelId = e.item.channel != null ? String(e.item.channel) : ''
+  const messageRef = e.item.ts != null ? String(e.item.ts) : ''
+  if (!channelId || !messageRef) return null
+  const name = typeof e.reaction === 'string' ? e.reaction.trim() : ''
+  if (!name) return null
+  const ev: ChannelInboundReactionEvent = {
+    chatRef: channelId,
+    messageRef,
+    added: t === 'reaction_added' ? [name] : [],
+    removed: t === 'reaction_removed' ? [name] : [],
+  }
+  ev.operatorId = userId
+  const tsSec = typeof e.event_ts === 'string' || typeof e.event_ts === 'number' ? Number(e.event_ts) : NaN
+  if (Number.isFinite(tsSec) && tsSec > 0) ev.atMs = Math.round(tsSec * 1000)
+  return ev
 }
 
 export class SlackSocketReceiver {
@@ -176,6 +220,20 @@ export class SlackSocketReceiver {
 
     const event = payload?.payload?.event
     if (!event) return
+
+    // 【inc-309】入站反应事件 —— reaction_added/reaction_removed 映射后交 sink(sink 错误非致命, 不阻断入站分发;
+    // ack 已在上方无条件回投, 反应事件不重投)
+    if (event.type === 'reaction_added' || event.type === 'reaction_removed') {
+      if (this.opts.onReactionEvent) {
+        try {
+          const ev = mapSlackReactionEvent(event.type, event, this.botUserId)
+          if (ev) this.opts.onReactionEvent(ev)
+        } catch {
+          // 非致命: 单条反应事件失败不影响后续分发
+        }
+      }
+      return
+    }
 
     // ② 只处理普通文本消息 + app_mention(【inc-246】Slack 已把应用寻址给 bot 的显式事件, openclaw 等价接受)
     if (event.type !== 'message' && event.type !== 'app_mention') return

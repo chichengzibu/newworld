@@ -22,6 +22,7 @@ vi.mock('node:crypto', async (importOriginal) => {
 })
 
 import { SlackChannel } from '../../electron/channel/SlackChannel'
+import { mapSlackReactionEvent } from '../../electron/channel/SlackSocketReceiver'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { SLACK_TEXT_CHUNK_LIMIT, isChunkSendError } from '../../electron/channel/MessageChunker'
 import { hasSlackThreadParticipation, clearSlackThreadParticipationCache, slackThreadParticipationSize } from '../../electron/channel/SlackThreadParticipation'
@@ -500,5 +501,78 @@ describe('inc-306: SlackChannel 置顶存量盘点(openclaw listSlackPins 融合
     expect(await channel.listPinnedMessages({ chatRef: 'C123' })).toEqual([])
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error: 'channel_not_found' }))
     await expect(channel.listPinnedMessages({ chatRef: 'C123' })).rejects.toThrow('channel_not_found')
+  })
+})
+
+describe('inc-309: Slack 入站反应事件(reaction_added/removed 融合等价)', () => {
+  it('reaction_added → added 单键(shortcode 原样) + operatorId + event_ts 毫秒', () => {
+    const ev = mapSlackReactionEvent('reaction_added', {
+      user: 'U777',
+      reaction: 'thumbsup',
+      event_ts: '1733999999.000200',
+      item: { type: 'message', channel: 'C555', ts: '1733999998.000100' },
+    }, 'UBOT')
+    expect(ev).not.toBeNull()
+    expect(ev!.chatRef).toBe('C555')
+    expect(ev!.messageRef).toBe('1733999998.000100')
+    expect(ev!.operatorId).toBe('U777')
+    expect(ev!.added).toEqual(['thumbsup'])
+    expect(ev!.removed).toEqual([])
+    expect(ev!.atMs).toBe(1733999999000)
+  })
+
+  it('reaction_removed → removed 单键(added 空)', () => {
+    const ev = mapSlackReactionEvent('reaction_removed', {
+      user: 'U777',
+      reaction: 'heart',
+      event_ts: '1733999999.000200',
+      item: { type: 'message', channel: 'C555', ts: '1733999998.000100' },
+    }, null)
+    expect(ev!.added).toEqual([])
+    expect(ev!.removed).toEqual(['heart'])
+  })
+
+  it('item 非 message / item 缺位 → null(非消息对象反应不入审计面, openclaw item.type 守卫等价)', () => {
+    expect(mapSlackReactionEvent('reaction_added', {
+      user: 'U777', reaction: 'x', item: { type: 'file', channel: 'C555', ts: '1.000000' },
+    }, null)).toBeNull()
+    expect(mapSlackReactionEvent('reaction_added', { user: 'U777', reaction: 'x' }, null)).toBeNull()
+    expect(mapSlackReactionEvent('reaction_added', null, null)).toBeNull()
+  })
+
+  it('本 bot 身份核对跳过 + user/参照/reaction 缺位 → null(畸形形态诚实跳过)', () => {
+    const base = { user: 'UBOT', reaction: 'x', item: { type: 'message', channel: 'C555', ts: '1.000000' } }
+    expect(mapSlackReactionEvent('reaction_added', base, 'UBOT')).toBeNull()
+    expect(mapSlackReactionEvent('reaction_added', { ...base, user: '' }, 'UBOT')).toBeNull()
+    expect(mapSlackReactionEvent('reaction_added', { ...base, user: 'U777', reaction: ' ' }, 'UBOT')).toBeNull()
+    expect(mapSlackReactionEvent('reaction_added', { ...base, user: 'U777', item: { type: 'message', channel: 'C555' } }, 'UBOT')).toBeNull()
+  })
+
+  it('event_ts 缺位/非法 → atMs 缺位不造键', () => {
+    const base = { user: 'U777', reaction: 'x', item: { type: 'message', channel: 'C555', ts: '1.000000' } }
+    const ev1 = mapSlackReactionEvent('reaction_added', base, null)
+    expect('atMs' in ev1!).toBe(false)
+    const ev2 = mapSlackReactionEvent('reaction_added', { ...base, event_ts: 'not-a-number' }, null)
+    expect('atMs' in ev2!).toBe(false)
+  })
+
+  it('SlackChannel 订阅面 + 有界留痕(共享 InboundReactionLedger 语义)', () => {
+    const ch = new SlackChannel('sl-rx')
+    const seen1: unknown[] = []
+    const seen2: unknown[] = []
+    const d1 = ch.onInboundReaction((ev) => { seen1.push(ev) })
+    ch.onInboundReaction((ev) => { seen2.push(ev) })
+    const ev = mapSlackReactionEvent('reaction_added', {
+      user: 'U777', reaction: 'thumbsup', item: { type: 'message', channel: 'C555', ts: '1.000000' },
+    }, null)!
+    ch.__pushReactionEvent(ev)
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(1)
+    d1.dispose()
+    ch.__pushReactionEvent({ chatRef: 'C555', messageRef: '2.000000', added: [], removed: ['heart'] })
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(2)
+    expect(ch.recentReactionEvents()).toHaveLength(2)
+    expect(ch.recentReactionEvents(1)[0].messageRef).toBe('2.000000')
   })
 })

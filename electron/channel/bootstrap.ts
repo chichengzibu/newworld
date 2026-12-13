@@ -232,6 +232,11 @@ function startInboundReceivers(): void {
           botToken: cfg.botToken,
           appToken,
           onMessage: (m) => pushTo('im-slack', m),
+          // 【inc-309】入站反应事件 —— reaction_added/removed 映射后入通道订阅链 + 有界留痕
+          onReactionEvent: (ev) => {
+            const ch = router.get('im-slack') as { __pushReactionEvent?: (e: ChannelInboundReactionEvent) => void } | undefined
+            if (ch && typeof ch.__pushReactionEvent === 'function') ch.__pushReactionEvent(ev)
+          },
           ...(cfg.apiBaseUrl ? { apiBaseUrl: cfg.apiBaseUrl } : {}),
         })
         r.start()

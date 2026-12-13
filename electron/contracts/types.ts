@@ -169,9 +169,10 @@ export interface Channel {
    *  Telegram Bot API 无置顶枚举方法(pin/unpin 有, list 无) → 不实现, IPC 诚实 supported=false。
    *  返回数组(空数组 = 平台明确回报无置顶, 诚实空集); 抛错 = 平台事实(调用方诚实透传)。 */
   listPinnedMessages?(params: { chatRef: string }): Promise<readonly ChannelPinnedMessage[]>
-  /** 【inc-307 → inc-308】入站反应事件订阅(openclaw message_reaction / DiscordReactionListener 事件绑定融合等价) —— 可选能力: 不接收反应事件的平台不实现(现 Telegram / Discord)。
+  /** 【inc-307 → inc-309】入站反应事件订阅(openclaw message_reaction / DiscordReactionListener / Slack reaction 事件绑定融合等价) —— 可选能力: 不接收反应事件的平台不实现(现 Telegram / Discord / Slack)。
    *  平台事实: Telegram 仅对 bot 自己发送的消息投递 message_reaction(Bot API 约束); Discord 需 GUILD/DIRECT_MESSAGE_REACTIONS intent(inc-308 已扩);
-   *  Slack/飞书族未融合(取证挂账, 诚实缺位)。 */
+   *  Slack 需 App 订阅 reaction_added/reaction_removed 事件(inc-309);
+   *  飞书族未融合(取证挂账, 诚实缺位)。 */
   onInboundReaction?(handler: (ev: ChannelInboundReactionEvent) => void): Disposable
   /** 【inc-307】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账(重启即失, 如实声明);
    *  limit 正整数取最近 N 条(缺省全量 ≤ 台账上限 200)。 */

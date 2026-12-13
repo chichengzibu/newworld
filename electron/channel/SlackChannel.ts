@@ -32,7 +32,9 @@ import type {
   ChannelReactionRef,
   ChannelSendReceipt,
   ChannelPinnedMessage,
+  ChannelInboundReactionEvent,
 } from '../contracts/types'
+import { InboundReactionLedger } from './InboundReactionLedger'
 
 /**
  * 【inc-246】Slack emoji shortcode 映射(openclaw extensions/slack/src/actions.ts SLACK_EMOJI_SHORTNAME_BY_GLYPH 等价)。
@@ -134,6 +136,8 @@ export class SlackChannel implements Channel {
   private configStore = IMConfigStore.getInstance()
   private bus = EventBus.getInstance()
   private handlers: MessageHandler[] = []
+  /** 【inc-309】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger, Telegram/Discord 同语义) */
+  private reactionLedgerBox = new InboundReactionLedger()
 
   constructor(id: string = 'slack-main') {
     this.id = id
@@ -383,6 +387,21 @@ export class SlackChannel implements Channel {
 
   __pushIncoming(msg: ChannelMessage): void {
     for (const h of this.handlers) void h(msg)
+  }
+
+  /** 【inc-309】入站反应事件订阅(openclaw reaction_added/removed 消费面等价; 共享台账) */
+  onInboundReaction(handler: (ev: ChannelInboundReactionEvent) => void): Disposable {
+    return this.reactionLedgerBox.subscribe(handler)
+  }
+
+  /** 【inc-309】入站注入点: SlackSocketReceiver 将 reaction_added/removed 映射后走这里 → 订阅链 + 有界留痕。 */
+  __pushReactionEvent(ev: ChannelInboundReactionEvent): void {
+    this.reactionLedgerBox.push(ev)
+  }
+
+  /** 【inc-309】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账, 重启即失(如实声明)。 */
+  recentReactionEvents(limit?: number): readonly ChannelInboundReactionEvent[] {
+    return this.reactionLedgerBox.recent(limit)
   }
 
   async healthCheck(): Promise<ChannelHealth> {
