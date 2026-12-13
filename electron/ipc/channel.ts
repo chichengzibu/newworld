@@ -222,7 +222,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
     //  无读取原语通道(Telegram/Slack 平台事实)诚实 supported=false; 平台错误如实透传; 回报逐条拷贝(与 inc-295 同纪律)。
     ipcMain.handle(channelChannels.messageReactions, async (_event, req: unknown) => {
       try {
-        const r = req as { channelId?: unknown; chatRef?: unknown; messageRef?: unknown } | undefined
+        const r = req as { channelId?: unknown; chatRef?: unknown; messageRef?: unknown; includeOperators?: unknown } | undefined
         const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
         const chatRef = typeof r?.chatRef === 'string' ? r.chatRef.trim() : ''
         const messageRef = typeof r?.messageRef === 'string' ? r.messageRef.trim() : ''
@@ -230,11 +230,12 @@ export function registerChannelIpc(ctx: IpcContext): void {
         const channel = ChannelRouter.getInstance().get(channelId)
         if (!channel) return { success: true, data: { ok: true, supported: false } }
         if (typeof channel.listMessageReactions !== 'function') return { success: true, data: { ok: true, supported: false } }
-        const reactions = await channel.listMessageReactions({ chatRef, messageRef })
+        const includeOperators = r?.includeOperators === true
+        const reactions = await channel.listMessageReactions({ chatRef, messageRef, ...(includeOperators ? { includeOperators: true } : {}) })
         const view = reactions.map((x) => ({
           emoji: x.emoji,
           count: x.count,
-          ...(x.operators ? { operators: x.operators.map((o) => ({ id: o.id, kind: o.kind })) } : {}),
+          ...(x.operators ? { operators: x.operators.map((o) => ({ id: o.id, kind: o.kind, ...(o.name !== undefined ? { name: o.name } : {}) })) } : {}),
         }))
         return { success: true, data: { ok: true, supported: true, reactions: view } }
       } catch (error) {

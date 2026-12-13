@@ -19,6 +19,11 @@ import {
 } from './MessageChunker'
 import { normalizeDiscordReplyMessageId } from './ReplyReference'
 import { normalizeDiscordReactionEmoji } from './DiscordReactionEmoji'
+
+/** 【inc-300】操作者明细拉取封顶(openclaw fetchReactionsDiscord 无封顶 N+1 的收束纪律 —— 成本可控如实声明):
+ *  每 emoji 用户列表 limit 100(Discord API 上限同 openclaw), emoji 类型数封顶 8; 超出者 operators 缺位(诚实, 不截断谎称完整)。 */
+const REACTION_OPERATOR_USER_LIMIT = 100
+const REACTION_OPERATOR_MAX_EMOJIS = 8
 import type {
   Channel,
   ChannelMessage,
@@ -144,12 +149,14 @@ export class DiscordChannel implements Channel {
     }
   }
   /**
-   * 消息反应读取原语(inc-299, openclaw fetchReactionsDiscord 融合等价, send.reactions.ts 取证):
+   * 消息反应读取原语(inc-299 → inc-300, openclaw fetchReactionsDiscord 融合等价, send.reactions.ts 取证):
    * GET /channels/{ch}/messages/{msg} → reactions[] → buildReactionIdentifier 等价标识符(自定义 → name:id, 标准 → name) + count。
-   * 用户列表(listMessageReactionUsers N+1 调用)v1 不拉 —— 审计面 v1 = 反应存量盘点, operators 缺位(偏离声明, backlog)。
-   * 非数组 → [](诚实空集, 与 inc-295 纪律一致); 未配置 / HTTP 非 2xx 抛错(平台事实如实透传)。
+   * inc-300: includeOperators opt-in → 逐 emoji GET reactions/{emoji}?limit=100(openclaw listMessageReactionUsers 等价),
+   * operators = 用户明细(kind=user, name = username 或 username#discriminator, discriminator '0'/缺位只留 username —— openclaw tag 等价加新用户名口径)。
+   * 封顶纪律(超越 openclaw 无封顶 N+1): emoji 类型数封顶 REACTION_OPERATOR_MAX_EMOJIS, 超出者 operators 缺位(诚实声明)。
+   * 非数组 → [](诚实空集, 与 inc-295 纪律一致); 未配置 / HTTP 非 2xx / 用户列表非数组抛错(平台事实如实透传)。
    */
-  async listMessageReactions(params: { chatRef: string; messageRef: string }): Promise<readonly ChannelReactionSummary[]> {
+  async listMessageReactions(params: { chatRef: string; messageRef: string; includeOperators?: boolean }): Promise<readonly ChannelReactionSummary[]> {
     const config = this.configStore.get('im-discord')
     if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
@@ -173,6 +180,33 @@ export class DiscordChannel implements Channel {
       if (!identifier) continue
       const count = typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 0
       out.push({ emoji: identifier, count })
+    }
+    if (!params.includeOperators) return out
+    // 【inc-300】操作者明细 opt-in(openclaw listMessageReactionUsers 融合等价, N+1 封顶消费)
+    const detailCount = Math.min(out.length, REACTION_OPERATOR_MAX_EMOJIS)
+    for (let i = 0; i < detailCount; i++) {
+      const summary = out[i] as ChannelReactionSummary
+      const res = await fetch(
+        'https://discord.com/api/v10/channels/' + params.chatRef + '/messages/' + params.messageRef + '/reactions/' + encodeURIComponent(summary.emoji) + '?limit=' + REACTION_OPERATOR_USER_LIMIT,
+        { headers: { Authorization: 'Bot ' + config.botToken } },
+      )
+      if (!res.ok) {
+        const errText = await res.text()
+        throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
+      }
+      const users = await res.json().catch(() => null)
+      if (!Array.isArray(users)) throw new Error('DiscordChannel: reaction users 响应非数组')
+      const operators: Array<{ id: string; kind: 'user'; name?: string }> = []
+      for (const u of users) {
+        if (u === null || typeof u !== 'object') continue
+        const uu = u as { id?: unknown; username?: unknown; discriminator?: unknown }
+        const id = typeof uu.id === 'string' ? uu.id : ''
+        const username = typeof uu.username === 'string' ? uu.username : ''
+        const discriminator = typeof uu.discriminator === 'string' ? uu.discriminator : ''
+        const name = username ? (discriminator && discriminator !== '0' ? username + '#' + discriminator : username) : undefined
+        operators.push(name === undefined ? { id, kind: 'user' } : { id, kind: 'user', name })
+      }
+      out[i] = { emoji: summary.emoji, count: summary.count, operators }
     }
     return out
   }

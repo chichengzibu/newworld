@@ -1828,13 +1828,16 @@ export type MessageReactionsRequest = {
   channelId: string
   chatRef: string
   messageRef: string
+  /** 【inc-300】opt-in 操作者明细(Discord 用户列表 N+1 封顶消费); 缺省/false = 仅存量盘点 */
+  includeOperators?: boolean
 }
 
 /** 【inc-299】消息反应读取摘要视图 —— 与契约 ChannelReactionSummary 同构(registry 纯视图层, 结构拷贝不引契约运行时) */
 export type MessageReactionSummaryView = {
   emoji: string
   count: number
-  operators?: Array<{ id: string; kind: 'app' | 'user' | 'unknown' }>
+  /** inc-300: name = 操作者显示名(平台可回报者, 缺位不编造) */
+  operators?: Array<{ id: string; kind: 'app' | 'user' | 'unknown'; name?: string }>
 }
 
 /** 【inc-299】消息反应读取结果 —— supported=false = 通道无读取原语(诚实缺位);

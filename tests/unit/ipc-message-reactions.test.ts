@@ -112,4 +112,30 @@ describe('inc-299 message-reactions handler', () => {
     expect(res.success).toBe(false)
     expect(res.error).toContain('HTTP 403')
   })
+
+  it('F inc-300 includeOperators true → 透传原语(opt-in 明细)', async () => {
+    listSpy.mockResolvedValue([])
+    await invokeMessageReactions({ ...VALID, includeOperators: true })
+    expect(listSpy).toHaveBeenCalledWith({ chatRef: 'oc_1', messageRef: 'om_1', includeOperators: true })
+  })
+
+  it('F2 inc-300 includeOperators 非严格 true → 不透传(缺省存量盘点口径不变)', async () => {
+    listSpy.mockResolvedValue([])
+    await invokeMessageReactions({ ...VALID, includeOperators: 'yes' })
+    expect(listSpy).toHaveBeenCalledWith({ chatRef: 'oc_1', messageRef: 'om_1' })
+  })
+
+  it('G inc-300 operators name 拷贝纪律(有则透传, 无则不造 key)', async () => {
+    listSpy.mockResolvedValue([
+      { emoji: '👀', count: 1, operators: [{ id: 'u1', kind: 'user', name: 'alice' }] },
+      { emoji: '🎉', count: 1, operators: [{ id: 'ou_2', kind: 'app' }] },
+    ])
+    const res = await invokeMessageReactions(VALID) as { data?: { reactions?: unknown[] } }
+    expect(res.data?.reactions).toEqual([
+      { emoji: '👀', count: 1, operators: [{ id: 'u1', kind: 'user', name: 'alice' }] },
+      { emoji: '🎉', count: 1, operators: [{ id: 'ou_2', kind: 'app' }] },
+    ])
+    const rows = res.data?.reactions as Array<{ operators: Array<Record<string, unknown>> }>
+    expect('name' in rows[1].operators[0]).toBe(false)
+  })
 })

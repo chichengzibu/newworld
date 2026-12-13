@@ -430,6 +430,7 @@
                显式按钮触发(审计读取低频, 不自动打平台); 无读取原语通道诚实 supported=false -->
           <div class="reaction-audit">
             <el-button size="small" :loading="reactionAuditLoading" @click="loadMessageReactions">读取反应</el-button>
+            <el-checkbox v-model="reactionAuditIncludeOperators" size="small">含操作者明细</el-checkbox>
             <span v-if="reactionAuditNote" class="reaction-audit-note">{{ reactionAuditNote }}</span>
             <span v-for="(row, idx) in reactionAuditRows" :key="idx" class="reaction-audit-item" :title="reactionAuditTitle(row)">
               {{ row.emoji }} ×{{ row.count }}
@@ -1143,15 +1144,17 @@ async function prefetchAllowedReactions(row: any): Promise<void> {
 
 // 【inc-299】反应审计留痕面 —— 显式读取(openclaw 读取原语消费面);
 // 无读取原语通道诚实 supported=false(Telegram/Slack 平台事实); 选中切换清态(防残留读数错位)。
-type ReactionAuditRow = { emoji: string; count: number; operators?: Array<{ id: string; kind: string }> }
+type ReactionAuditRow = { emoji: string; count: number; operators?: Array<{ id: string; kind: string; name?: string }> }
 const reactionAuditLoading = ref(false)
+// 【inc-300】操作者明细 opt-in(openclaw listMessageReactionUsers 融合等价, Discord 用户列表 N+1 封顶消费)
+const reactionAuditIncludeOperators = ref(false)
 const reactionAuditNote = ref('')
 const reactionAuditRows = ref<ReactionAuditRow[]>([])
 
 /** 审计项 title: 操作者可回报时展示明细(飞书 operator), 否则反馈存量概述 */
 function reactionAuditTitle(row: ReactionAuditRow): string {
   if (!row.operators || row.operators.length === 0) return row.emoji + ' ×' + String(row.count)
-  return row.operators.map((o) => o.kind + ':' + (o.id || '未知')).join(', ')
+  return row.operators.map((o) => o.kind + ':' + (o.name || o.id || '未知')).join(', ')
 }
 
 function clearReactionAudit(): void {
@@ -1177,6 +1180,7 @@ async function loadMessageReactions(): Promise<void> {
       // 会话参照与快速回复/反应操作同源纪律(to = 原会话 chat_id, 非发送者)
       chatRef: String(row.message?.to || row.to || row.sender || ''),
       messageRef: platformId,
+      includeOperators: reactionAuditIncludeOperators.value,
     })
     if (res?.success && res.data?.supported) {
       reactionAuditRows.value = res.data.reactions ?? []

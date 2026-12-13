@@ -79,8 +79,9 @@ export class LarkChannel implements Channel {
    * 消息反应读取原语(inc-299, openclaw listReactionsFeishu 融合等价; inc-252 双域共享)。
    * 实现迁移至 FeishuFamilyLiveness —— 分页纪律/环守卫/聚合口径见该文件。
    */
-  listMessageReactions(params: { chatRef: string; messageRef: string }): Promise<readonly ChannelReactionSummary[]> {
+  listMessageReactions(params: { chatRef: string; messageRef: string; includeOperators?: boolean }): Promise<readonly ChannelReactionSummary[]> {
     void params.chatRef // 飞书族反应锚定消息 id, 会话参照本原语不使用(与 typing 同纪律)
+    void params.includeOperators // inc-300: 飞书族操作者逐实例自带(无 N+1 成本), 该参数无额外语义(如实忽略)
     return this.liveness.listMessageReactions(params.messageRef)
   }
 

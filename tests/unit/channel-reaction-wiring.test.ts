@@ -203,6 +203,62 @@ describe('inc-244: DiscordChannel.reaction 原生原语', () => {
     await expect(ch.listMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })).rejects.toThrow()
   })
 
+  it('inc-300 includeOperators → 逐 emoji 拉用户列表(limit 100) → operators 明细 + name 口径', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'msg-7', reactions: [{ count: 3, emoji: { id: null, name: '👀' } }] }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => [
+        { id: 'u1', username: 'alice', discriminator: '0' },
+        { id: 'u2', username: 'bob', discriminator: '1234' },
+        { id: 'u3' },
+      ] })
+    const ch = new DiscordChannel('im-discord')
+    const rows = await ch.listMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7', includeOperators: true })
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(String(mockFetch.mock.calls[1][0])).toContain('/channels/ch-42/messages/msg-7/reactions/')
+    expect(String(mockFetch.mock.calls[1][0])).toContain('?limit=100')
+    expect(rows).toEqual([
+      { emoji: '👀', count: 3, operators: [
+        { id: 'u1', kind: 'user', name: 'alice' },
+        { id: 'u2', kind: 'user', name: 'bob#1234' },
+        { id: 'u3', kind: 'user' },
+      ] },
+    ])
+  })
+
+  it('inc-300 封顶纪律: emoji 类型超封顶只拉前 8 个明细, 其余 operators 诚实缺位', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    const reactions = Array.from({ length: 10 }, (_, i) => ({ count: 1, emoji: { id: null, name: 'e' + String(i) } }))
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'msg-7', reactions }) })
+      .mockResolvedValue({ ok: true, status: 200, json: async () => [] })
+    const ch = new DiscordChannel('im-discord')
+    const rows = await ch.listMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7', includeOperators: true })
+    expect(mockFetch).toHaveBeenCalledTimes(9)
+    expect(rows.length).toBe(10)
+    for (let i = 0; i < 8; i++) expect(rows[i].operators).toEqual([])
+    expect(rows[8].operators).toBeUndefined()
+    expect(rows[9].operators).toBeUndefined()
+  })
+
+  it('inc-300 用户列表非数组 → 抛错(平台事实如实透传)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'msg-7', reactions: [{ count: 1, emoji: { id: null, name: '👀' } }] }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ message: 'err' }) })
+    const ch = new DiscordChannel('im-discord')
+    await expect(ch.listMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7', includeOperators: true })).rejects.toThrow('reaction users 响应非数组')
+  })
+
+  it('inc-300 includeOperators 缺省 → 不拉用户列表(存量盘点口径, N+1 不自动触发)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ id: 'msg-7', reactions: [{ count: 2, emoji: { id: null, name: '👀' } }] }) })
+    const ch = new DiscordChannel('im-discord')
+    const rows = await ch.listMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(rows[0].operators).toBeUndefined()
+  })
+
   it('HTTP 非 2xx → 抛错; 未配置 → 抛错', async () => {
     IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
     mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => 'Forbidden' })
