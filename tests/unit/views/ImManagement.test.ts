@@ -1715,3 +1715,95 @@ describe('inc-273: 话题级覆盖 UI 行编辑', () => {
     wrapper.unmount()
   })
 })
+
+/**
+ * inc-275: 每群提及策略 UI 行编辑(openclaw groups.<chatId>.requireMention 等价的编辑面)。
+ * 行写回结构与 normalizeGroupMentions 归一口径一致: require → { requireMention: true }, off → { requireMention: false },
+ * 跟随/空会话 ID 行不写; 同键后行覆盖前行(Map 语义)。
+ */
+describe('inc-275: 每群提及策略 UI 行编辑', () => {
+  it('水合: 显式布尔条目展开为行; 无显式字段条目不展开', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.groupMentions = {
+      'chat-1': { requireMention: true },
+      'chat-2': { requireMention: false },
+      'chat-3': {},
+      '*': { requireMention: true },
+    }
+    vm.initGroupMentionRows()
+    const rows = vm.groupMentionRows
+    expect(rows).toHaveLength(3)
+    expect(rows.find((r: any) => r.to === 'chat-1').policy).toBe('require')
+    expect(rows.find((r: any) => r.to === 'chat-2').policy).toBe('off')
+    expect(rows.find((r: any) => r.to === '*').policy).toBe('require')
+    expect(rows.some((r: any) => r.to === 'chat-3')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('写回: require/off 行写显式布尔; 跟随行与空会话 ID 行不写', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.groupMentions = undefined
+    vm.groupMentionRows = [
+      { id: 801, to: 'chat-1', policy: 'require' },
+      { id: 802, to: 'chat-2', policy: 'off' },
+      { id: 803, to: 'chat-3', policy: '' },
+      { id: 804, to: '', policy: 'require' },
+    ]
+    vm.syncGroupMentionRows()
+    expect(vm.formData.groupMentions).toEqual({
+      'chat-1': { requireMention: true },
+      'chat-2': { requireMention: false },
+    })
+    wrapper.unmount()
+  })
+
+  it('全跟随/全空 → 删除整个 groupMentions(与 unset 语义一致)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.groupMentions = { 'chat-9': { requireMention: true } }
+    vm.groupMentionRows = [{ id: 805, to: 'chat-9', policy: '' }]
+    vm.syncGroupMentionRows()
+    expect(vm.formData.groupMentions).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('同键后行覆盖前行(Map 语义, inc-273 同纪律)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.groupMentions = undefined
+    vm.groupMentionRows = [
+      { id: 806, to: ' chat-5 ', policy: 'require' },
+      { id: 807, to: 'chat-5', policy: 'off' },
+    ]
+    vm.syncGroupMentionRows()
+    expect(vm.formData.groupMentions).toEqual({
+      'chat-5': { requireMention: false },
+    })
+    wrapper.unmount()
+  })
+
+  it('openEditDialog 水合 + handleSave 携带 groupMentions 入 payload(往返保真)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-telegram', displayName: 'TG', enabled: true, config: { groupMentions: { 'chat-6': { requireMention: true }, '*': { requireMention: false } } } })
+    await nextTick()
+    expect(vm.groupMentionRows).toHaveLength(2)
+    const save = (window as any).electronAPI.channelConfig.save
+    save.mockClear()
+    await vm.handleSave()
+    expect(save).toHaveBeenCalledOnce()
+    const payload = save.mock.calls[0][0]
+    expect(payload.config.groupMentions).toEqual({
+      'chat-6': { requireMention: true },
+      '*': { requireMention: false },
+    })
+    wrapper.unmount()
+  })
+})

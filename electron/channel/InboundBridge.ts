@@ -35,7 +35,7 @@ import {
 import type { AckReactionHandle } from './AckReaction'
 import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig, resolveBotThreadMentionPolicy } from './MentionDetection'
 import { IMConfigStore } from './IMConfigStore'
-import { normalizeGroupRequireMention, normalizeRequireMentionInBotThreads, resolveGroupReplyDecision } from './GroupReplyPolicy'
+import { normalizeGroupRequireMention, normalizeRequireMentionInBotThreads, resolveGroupReplyDecision, normalizeGroupMentions, resolveGroupMentionOverride } from './GroupReplyPolicy'
 import { isBotThreadOwned } from './BotThreadOwnership'
 import { resolveReplyToMode } from './ReplyToMode'
 import {
@@ -177,10 +177,16 @@ export class InboundBridge {
     const isBotOwnedThread = ev.message.threadId
       ? isBotThreadOwned(ev.channelId, ev.message.to ?? '', ev.message.threadId)
       : false
+    // 【inc-275】每群提及策略覆盖(openclaw groups.<chatId>.requireMention 等价):
+    // 级联 = 每群显式布尔 > 通道级 requireMention; 有效值作为 bot 线程三态覆盖的基值
+    // (openclaw 层叠纪律: 群级 requireMention 解析后 bot 线程覆盖再叠加)。
+    const groupMentions = normalizeGroupMentions(channelConfig?.groupMentions)
+    const effectiveGroupRequireMention =
+      resolveGroupMentionOverride(groupMentions, ev.message.to) ?? normalizeGroupRequireMention(channelConfig)
     const botThreadPolicy = resolveBotThreadMentionPolicy({
       isBotOwnedThread,
       requireMentionInBotThreads: normalizeRequireMentionInBotThreads(channelConfig),
-      requireMention: normalizeGroupRequireMention(channelConfig),
+      requireMention: effectiveGroupRequireMention, // 【inc-275】每群覆盖基值(未命中 = 通道级原值)
       implicitMentionKinds: ev.message.implicitMentionKinds,
     })
     const mentionDecision = resolveImplicitMentionDecision({

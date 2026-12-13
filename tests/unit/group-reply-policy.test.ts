@@ -13,6 +13,8 @@ import { describe, it, expect } from 'vitest'
 import {
   normalizeGroupRequireMention,
   normalizeRequireMentionInBotThreads,
+  normalizeGroupMentions,
+  resolveGroupMentionOverride,
   resolveGroupReplyDecision,
 } from '../../electron/channel/GroupReplyPolicy'
 
@@ -111,5 +113,95 @@ describe('GRP-3: normalizeRequireMentionInBotThreads(inc-274 三态归一)', () 
     expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: 'yes' })).toBeUndefined()
     expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: 1 })).toBeUndefined()
     expect(normalizeRequireMentionInBotThreads({ requireMentionInBotThreads: null })).toBeUndefined()
+  })
+})
+
+/**
+ * inc-275: 每群提及策略覆盖 —— normalizeGroupMentions 有界归一 + resolveGroupMentionOverride 字段级级联.
+ * openclaw 取证(活体实取 .tmp-build-logs/inc275-*): group-policy.ts resolveChannelGroupRequireMention
+ * (buildSelectedGroupScope 只收显式布尔) + group-scope-tree.ts resolveFromScopes(精确键 > '*' 通配 > 缺位)
+ * + types.telegram.ts groups.<chatId> 每群配置表契约.
+ */
+describe('GRP-4: normalizeGroupMentions(每群覆盖有界归一)', () => {
+  it('非对象输入 → undefined(null/string/array/number)', () => {
+    expect(normalizeGroupMentions(undefined)).toBeUndefined()
+    expect(normalizeGroupMentions(null)).toBeUndefined()
+    expect(normalizeGroupMentions('chat-1')).toBeUndefined()
+    expect(normalizeGroupMentions([{ requireMention: true }])).toBeUndefined()
+    expect(normalizeGroupMentions(42)).toBeUndefined()
+  })
+
+  it('显式布尔保留; 无显式字段的条目不写(非布尔/缺位条目无解析面)', () => {
+    expect(normalizeGroupMentions({ 'chat-1': { requireMention: true }, 'chat-2': { requireMention: false } }))
+      .toEqual({ 'chat-1': { requireMention: true }, 'chat-2': { requireMention: false } })
+    expect(normalizeGroupMentions({ 'chat-1': { requireMention: 'yes' } })).toBeUndefined()
+    expect(normalizeGroupMentions({ 'chat-1': {} })).toBeUndefined()
+  })
+
+  it('原型链键拒收无污染; 非对象条目跳过', () => {
+    const input = JSON.parse('{"__proto__": {"requireMention": true}, "constructor": {"requireMention": true}, "prototype": {"requireMention": true}, "chat-1": {"requireMention": true}, "chat-2": "not-object"}')
+    const out = normalizeGroupMentions(input)
+    expect(out).toEqual({ 'chat-1': { requireMention: true } })
+    expect(Object.prototype.hasOwnProperty.call(out ?? {}, '__proto__')).toBe(false)
+  })
+
+  it('空/超长键丢弃; trim 归一; '*' 通配键保留', () => {
+    const longKey = 'x'.repeat(201)
+    expect(normalizeGroupMentions({ '': { requireMention: true }, '   ': { requireMention: true }, [longKey]: { requireMention: true } })).toBeUndefined()
+    expect(normalizeGroupMentions({ ' chat-1 ': { requireMention: true } })).toEqual({ 'chat-1': { requireMention: true } })
+    expect(normalizeGroupMentions({ '*': { requireMention: true } })).toEqual({ '*': { requireMention: true } })
+  })
+
+  it('有界 100 条目截断(超出部分不写)', () => {
+    const input: Record<string, { requireMention: boolean }> = {}
+    for (let i = 0; i < 105; i++) input['chat-' + i] = { requireMention: true }
+    const out = normalizeGroupMentions(input)
+    expect(Object.keys(out ?? {})).toHaveLength(100)
+  })
+})
+
+describe('GRP-4: resolveGroupMentionOverride(字段级级联解析)', () => {
+  const groups = {
+    'chat-1': { requireMention: true },
+    'chat-2': { requireMention: false },
+    '*': { requireMention: true },
+  }
+
+  it('精确键命中返回显式布尔(true/false 各一)', () => {
+    expect(resolveGroupMentionOverride(groups, 'chat-1')).toBe(true)
+    expect(resolveGroupMentionOverride(groups, 'chat-2')).toBe(false)
+  })
+
+  it('精确键优先于通配(exact false 屏蔽 wildcard true)', () => {
+    expect(resolveGroupMentionOverride(groups, 'chat-2')).toBe(false)
+  })
+
+  it('无精确键 → 通配回落; 无命中 → undefined; groups 缺位 → undefined', () => {
+    expect(resolveGroupMentionOverride(groups, 'chat-unknown')).toBe(true)
+    expect(resolveGroupMentionOverride({ 'chat-1': { requireMention: true } }, 'chat-x')).toBeUndefined()
+    expect(resolveGroupMentionOverride(undefined, 'chat-1')).toBeUndefined()
+  })
+
+  it('空/缺位 chatId → undefined; trim 归一', () => {
+    expect(resolveGroupMentionOverride(groups, undefined)).toBeUndefined()
+    expect(resolveGroupMentionOverride(groups, null)).toBeUndefined()
+    expect(resolveGroupMentionOverride(groups, '')).toBeUndefined()
+    expect(resolveGroupMentionOverride(groups, ' chat-1 ')).toBe(true)
+  })
+
+  it('原型链键不作为精确键命中(hasOwn 严格查找); 通配存在时仍正常回落', () => {
+    const noWild = { 'chat-1': { requireMention: true } }
+    expect(resolveGroupMentionOverride(noWild, '__proto__')).toBeUndefined()
+    expect(resolveGroupMentionOverride(noWild, 'toString')).toBeUndefined()
+    expect(resolveGroupMentionOverride(groups, '__proto__')).toBe(true)
+  })
+
+  it('集成: 非法字段混杂 → 合法子集生效(normalize → resolve)', () => {
+    const raw = JSON.parse('{"chat-1": {"requireMention": true}, "chat-2": {"requireMention": "yes"}, "__proto__": {"requireMention": true}, "*": {"requireMention": false}}')
+    const out = normalizeGroupMentions(raw)
+    expect(resolveGroupMentionOverride(out, 'chat-1')).toBe(true)
+    expect(resolveGroupMentionOverride(out, 'chat-2')).toBe(false)
+    expect(resolveGroupMentionOverride(out, 'chat-x')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(out ?? {}, '__proto__')).toBe(false)
   })
 })

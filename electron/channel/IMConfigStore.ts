@@ -110,7 +110,7 @@ export interface IMConfig {
    * 缺位/false = 保持逐条回复行为(缺省)。
    * 消费方: InboundBridge 经 resolveGroupReplyDecision(纯函数决策, 取证见 GroupReplyPolicy)。
    * 偏离如实声明: openclaw 另有 account/groups.<chatId> 两层覆盖与缺省随 groupPolicy 准入策略,
-   * 本项目单账号通道 + 准入面独立, v1 仅通道级布尔; 每群覆盖留 backlog。
+   * 本项目单账号通道 + 准入面独立, v1 仅通道级布尔; 每群覆盖已于 inc-275 闭合(groupMentions 字段); account 层覆盖仍无对应物。
    */
   requireMention?: boolean
   /**
@@ -120,6 +120,16 @@ export interface IMConfig {
    * openclaw 根作者判定的参与近似, 偏离如实声明); 消费方 InboundBridge 经 resolveBotThreadMentionPolicy。
    */
   requireMentionInBotThreads?: boolean
+  /**
+   * 【inc-275】每群提及策略覆盖(openclaw channels.<channel>.groups.<chatId> requireMention 等价):
+   * 键 = 会话 ID(trim 非空且 ≤ 200, 原型链键拒收), '*' = 会话通配, 有界 100 条目;
+   * 条目仅 requireMention 显式布尔字段(非布尔逐项丢弃, 无显式字段的条目不写 —— 空条目无解析面);
+   * 级联 = 每群覆盖 > 通道级 requireMention(normalizeGroupMentions 有界归一 + resolveGroupMentionOverride 解析,
+   * 取证见 GroupReplyPolicy)。消费方: InboundBridge 群回复门控 + bot 线程策略基值。
+   * 偏离如实声明: openclaw account 层覆盖本项目无对应物(单账号通道); openclaw 未配置群缺省要求提及,
+   * 本项目通道级缺省 false(inc-254 纪律) —— 每群 requireMention=true 可在通道门控关闭时为单群启用门控(超集面)。
+   */
+  groupMentions?: Record<string, { requireMention?: boolean }>
   /**
    * 【inc-258】回复线程治理开关(openclaw channels.<channel>.replyToMode 等价)。
    * 'off' = 剥离回复元数据(replyToMessageId/threadId/rootMessageId 不携带, 顶层发送;

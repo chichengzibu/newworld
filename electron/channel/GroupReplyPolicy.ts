@@ -14,7 +14,8 @@
  *
  * 本项目映射(单账号通道, 偏离如实声明):
  *  - 无 account/groups.<chatId> 两层配置面 → v1 仅通道级 requireMention 布尔(IMConfig.requireMention);
- *    每群覆盖与 bot 线程策略(openclaw requireMentionInBotThreads / resolveBotThreadMentionPolicy)留 backlog;
+ *    bot 线程策略已于 inc-274 闭合(requireMentionInBotThreads 三态覆盖); 每群覆盖已于 inc-275 闭合
+ *    (groupMentions 字段, openclaw groups.<chatId>.requireMention 等价); account 层覆盖仍无对应物(单账号通道);
  *  - 无 groupPolicy 准入概念(本项目准入面独立: IMInboundGuard / 权限管理器) →
  *    缺省 false 保持既有逐条回复行为, 显式 opt-in; openclaw 缺省随准入策略 —— 偏离如实声明;
  *  - canDetectMention=false(平台缺检测所需身份)时不静默: 无法评估提及 → 保持可响应。
@@ -75,4 +76,65 @@ export function resolveGroupReplyDecision(input: GroupReplyDecisionInput): Group
   if (!input.canDetectMention) return { dispatch: true }
   if (input.effectiveWasMentioned) return { dispatch: true }
   return { dispatch: false, suppressReason: 'mention-required' }
+}
+/**
+ * 【inc-275】每群提及策略条目(openclaw groups.<chatId> 契约等价)。
+ * 取证(活体实取 .tmp-build-logs/inc275-*):
+ *  - src/config/types.telegram.ts(inc273 归档) TelegramAccountConfig.groups?: Record<string, TelegramGroupConfig>
+ *    —— 每群配置表是一等契约字段;
+ *  - src/config/group-policy.ts resolveChannelGroupRequireMention: 精确群组条目 + '*' 缺省 →
+ *    buildSelectedGroupScope 投影(只收 typeof === 'boolean' 显式布尔) → resolveScopeRequireMention;
+ *  - src/config/group-scope-tree.ts resolveFromScopes: 字段级级联 —— 选中节点字段缺位 → '*' 缺省节点 → 缺位;
+ *  - extensions/feishu/src/policy.ts(inc-254 取证): groups.<chatId>.requireMention ?? channels.<ch>.requireMention ?? 缺省.
+ * v1 仅 requireMention 单字段(显式布尔); 每群 requireMentionInBotThreads 继承(openclaw 群条目继承同字段)记 backlog.
+ */
+export interface GroupMentionPolicy {
+  requireMention?: boolean
+}
+
+/** 每群覆盖条目上限与键长界(inc-268 failureNoticeGovernance overrides 同界; openclaw 无显式界, 本项目有界纪律) */
+export const GROUP_MENTION_MAX_ENTRIES = 100
+export const GROUP_MENTION_KEY_MAX_LENGTH = 200
+
+/**
+ * normalizeGroupMentions —— 每群提及覆盖归一(openclaw buildSelectedGroupScope 投影纪律等价:
+ * 只收显式布尔; + 本项目 inc-268 有界纪律: 键 trim 非空 ≤ 200, 原型链键拒收, 条目有界 100,
+ * 无显式布尔字段的条目不写(空条目无解析面))。非对象输入 → undefined; 归一后无条目 → undefined.
+ */
+export function normalizeGroupMentions(groups: unknown): Record<string, GroupMentionPolicy> | undefined {
+  if (groups === null || typeof groups !== 'object' || Array.isArray(groups)) return undefined
+  const out: Record<string, GroupMentionPolicy> = {}
+  let count = 0
+  for (const [rawKey, entry] of Object.entries(groups as Record<string, unknown>)) {
+    if (count >= GROUP_MENTION_MAX_ENTRIES) break
+    if (rawKey === '__proto__' || rawKey === 'constructor' || rawKey === 'prototype') continue
+    const key = rawKey.trim()
+    if (!key || key.length > GROUP_MENTION_KEY_MAX_LENGTH) continue
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const v = (entry as { requireMention?: unknown }).requireMention
+    if (v !== true && v !== false) continue
+    out[key] = { requireMention: v }
+    count++
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
+ * resolveGroupMentionOverride —— 每群提及覆盖解析(openclaw resolveFromScopes 字段级级联等价:
+ * 精确会话键 > '*' 通配 > 缺位 = 跟随通道级)。hasOwn 严格键查找(原型链不命中)。
+ * chatId 空/缺位 → undefined(无解析面, 与 inc-268 空会话 ID 不写同精神)。
+ */
+export function resolveGroupMentionOverride(
+  groups: Record<string, GroupMentionPolicy> | undefined,
+  chatId: string | null | undefined,
+): boolean | undefined {
+  if (!groups) return undefined
+  const id = chatId?.trim()
+  if (!id) return undefined
+  for (const key of [id, '*']) {
+    if (!Object.prototype.hasOwnProperty.call(groups, key)) continue
+    const v = groups[key]?.requireMention
+    if (v === true || v === false) return v
+  }
+  return undefined
 }
