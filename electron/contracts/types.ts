@@ -165,6 +165,10 @@ export interface Channel {
   editMessage?(params: { chatRef: string; messageRef: string; text: string }): Promise<void>
   deleteMessage?(params: { chatRef: string; messageRef: string }): Promise<void>
   setPinned?(params: { chatRef: string; messageRef: string; pinned: boolean }): Promise<void>
+  /** 【inc-306】置顶存量盘点(openclaw listPinsDiscord/listPinsFeishu/listSlackPins 融合等价) —— 可选能力: 无枚举原语的平台不实现。
+   *  Telegram Bot API 无置顶枚举方法(pin/unpin 有, list 无) → 不实现, IPC 诚实 supported=false。
+   *  返回数组(空数组 = 平台明确回报无置顶, 诚实空集); 抛错 = 平台事实(调用方诚实透传)。 */
+  listPinnedMessages?(params: { chatRef: string }): Promise<readonly ChannelPinnedMessage[]>
 }
 
 /** 消息反应参照(inc-244) */
@@ -199,6 +203,16 @@ export interface ChannelReactionSummary {
   count: number
   /** 操作者明细(平台可回报者; 缺位 = 未回报, 不编造) */
   operators?: readonly ChannelReactionOperator[]
+}
+
+/** 【inc-306】置顶消息条目(置顶存量盘点面) —— 平台侧置顶事实; 平台不回报者不编造(缺位字段如实缺位) */
+export interface ChannelPinnedMessage {
+  /** 平台消息 id(平台原生形态: Discord message id / Slack ts / 飞书 message_id) */
+  messageRef: string
+  /** 置顶操作者(平台侧 id; 缺位 = 平台未回报, 不编造) */
+  pinnedBy?: string
+  /** 置顶时间(毫秒时间戳; 缺位 = 平台未回报, 不编造) */
+  pinnedAtMs?: number
 }
 
 /**

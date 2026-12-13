@@ -473,3 +473,32 @@ describe('inc-304: SlackChannel 消息动作面(edit/delete/pin)', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('inc-306: SlackChannel 置顶存量盘点(openclaw listSlackPins 融合等价)', () => {
+  it('listPinnedMessages → pins.list items 映射(ts 回落 thread_ts / pinned_by / pinned_ts 秒×1000, 缺位不造键)', async () => {
+    configSlack()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, items: [
+      { message: { ts: '1733999999.000200' }, pinned_by: 'U123', pinned_ts: '1733999999' },
+      { message: { thread_ts: '111.222' } },
+      { message: {} },
+    ] }))
+    const channel = new SlackChannel()
+    const rows = await channel.listPinnedMessages({ chatRef: 'C123' })
+    expect(rows).toEqual([
+      { messageRef: '1733999999.000200', pinnedBy: 'U123', pinnedAtMs: 1733999999000 },
+      { messageRef: '111.222' },
+    ])
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://slack.com/api/pins.list')
+    expect(JSON.parse(String(call[1].body))).toEqual({ channel: 'C123' })
+  })
+
+  it('items 非数组 → [](诚实空集); envelope ok:false → 抛错透传', async () => {
+    configSlack()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true }))
+    const channel = new SlackChannel()
+    expect(await channel.listPinnedMessages({ chatRef: 'C123' })).toEqual([])
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error: 'channel_not_found' }))
+    await expect(channel.listPinnedMessages({ chatRef: 'C123' })).rejects.toThrow('channel_not_found')
+  })
+})

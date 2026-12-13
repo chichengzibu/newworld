@@ -31,6 +31,7 @@ import type {
   ChannelHealth,
   ChannelReactionRef,
   ChannelSendReceipt,
+  ChannelPinnedMessage,
 } from '../contracts/types'
 
 /**
@@ -307,7 +308,7 @@ export class SlackChannel implements Channel {
    * Slack Web API 公共调用面(inc-304): POST https://slack.com/api/{method} + Bearer 鉴权 + JSON body。
    * 非 2xx 抛错; envelope ok:false 抛错(与 reaction 同纪律 —— 消息动作面无幂等无操作码, 平台事实如实透传)。
    */
-  private async slackApiCall(method: string, body: Record<string, unknown>): Promise<void> {
+  private async slackApiCall(method: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const config = this.configStore.get('im-slack')
     if (!config?.enabled) throw new Error('SlackChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('SlackChannel: 缺少 botToken')
@@ -319,9 +320,10 @@ export class SlackChannel implements Channel {
       },
       body: JSON.stringify(body),
     })
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string }
+    const payload = (await res.json().catch(() => ({}))) as Record<string, unknown> & { ok?: boolean; error?: string }
     if (!res.ok) throw new Error('SlackChannel: HTTP ' + res.status)
-    if (!data.ok) throw new Error('SlackChannel: ' + (data.error ?? 'unknown error'))
+    if (!payload.ok) throw new Error('SlackChannel: ' + (payload.error ?? 'unknown error'))
+    return payload
   }
 
   /**
@@ -347,6 +349,31 @@ export class SlackChannel implements Channel {
    */
   async setPinned(params: { chatRef: string; messageRef: string; pinned: boolean }): Promise<void> {
     await this.slackApiCall(params.pinned ? 'pins.add' : 'pins.remove', { channel: params.chatRef, ts: params.messageRef })
+  }
+
+  /**
+   * 置顶存量盘点(inc-306, openclaw listSlackPins 融合等价, actions.ts 取证):
+   * pins.list {channel} → items[] 映射: messageRef = message.ts(回落 thread_ts), pinnedBy = pinned_by,
+   * pinnedAtMs = pinned_ts 秒 × 1000(缺位如实不编造)。items 非数组 → [](诚实空集); 无 ts 条目跳过;
+   * 未配置 / envelope ok:false 抛错透传(slackApiCall 同纪律)。
+   */
+  async listPinnedMessages(params: { chatRef: string }): Promise<readonly ChannelPinnedMessage[]> {
+    const payload = await this.slackApiCall('pins.list', { channel: params.chatRef })
+    const items = Array.isArray(payload.items) ? payload.items : []
+    const out: ChannelPinnedMessage[] = []
+    for (const item of items) {
+      if (item === null || typeof item !== 'object') continue
+      const it = item as { message?: unknown; pinned_by?: unknown; pinned_ts?: unknown }
+      const message = (typeof it.message === 'object' && it.message !== null ? it.message : {}) as { ts?: unknown; thread_ts?: unknown }
+      const messageRef = typeof message.ts === 'string' && message.ts ? message.ts : typeof message.thread_ts === 'string' ? message.thread_ts : ''
+      if (!messageRef) continue
+      const entry: ChannelPinnedMessage = { messageRef }
+      if (typeof it.pinned_by === 'string' && it.pinned_by) entry.pinnedBy = it.pinned_by
+      const pinnedTs = typeof it.pinned_ts === 'number' ? it.pinned_ts : typeof it.pinned_ts === 'string' && /^\d+(\.\d+)?$/.test(it.pinned_ts) ? Number(it.pinned_ts) : Number.NaN
+      if (Number.isFinite(pinnedTs)) entry.pinnedAtMs = Math.round(pinnedTs * 1000)
+      out.push(entry)
+    }
+    return out
   }
 
   onMessage(handler: MessageHandler): Disposable {

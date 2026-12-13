@@ -500,3 +500,42 @@ describe('inc-305: 飞书族消息编辑/删除原语(openclaw send.ts/streaming
     expect(mockFetch).toHaveBeenCalledTimes(2) // 未配置通道零请求
   })
 })
+
+describe('inc-306: 飞书族置顶存量盘点(openclaw listPinsFeishu 融合等价)', () => {
+  it('单页映射: message_id/operator_id/create_time(缺位不造键; 无 message_id 跳过)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { items: [
+      { message_id: 'om_1', operator_id: 'ou_1', create_time: '1733999999' },
+      { message_id: 'om_2' },
+      { operator_id: 'ou_9' },
+    ], has_more: false } }), text: async () => '' })
+    const rows = await ch.listPinnedMessages({ chatRef: 'oc_1' })
+    expect(rows).toEqual([
+      { messageRef: 'om_1', pinnedBy: 'ou_1', pinnedAtMs: 1733999999000 },
+      { messageRef: 'om_2' },
+    ])
+    const call = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(call[0])).toContain('/open-apis/im/v1/pins?chat_id=oc_1&page_size=100')
+    expect(call[1].method).toBe('GET')
+  })
+
+  it('分页环守卫: 重复 page_token 抛错; has_more 缺 token 抛错(openclaw 分页纪律)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { items: [{ message_id: 'om_1' }], has_more: true, page_token: 'pt_1' } }), text: async () => '' })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { items: [], has_more: true, page_token: 'pt_1' } }), text: async () => '' })
+    await expect(ch.listPinnedMessages({ chatRef: 'oc_1' })).rejects.toThrow(/重复 page token/)
+    expect(mockFetch).toHaveBeenCalledTimes(3) // token + 两页
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { items: [], has_more: true } }), text: async () => '' })
+    await expect(ch.listPinnedMessages({ chatRef: 'oc_1' })).rejects.toThrow(/缺 next page token/)
+  })
+
+  it('未配置 → 抛错不发请求', async () => {
+    IMConfigStore.getInstance().set('im-feishu', { enabled: false, appId: '', appSecret: '' })
+    const ch = new FeishuChannel('im-feishu')
+    await expect(ch.listPinnedMessages({ chatRef: 'oc_1' })).rejects.toThrow()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+})

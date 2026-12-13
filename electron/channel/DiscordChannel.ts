@@ -33,6 +33,7 @@ import type {
   ChannelReactionRef,
   ChannelReactionSummary,
   ChannelSendReceipt,
+  ChannelPinnedMessage,
 } from '../contracts/types'
 
 export class DiscordChannel implements Channel {
@@ -313,6 +314,36 @@ export class DiscordChannel implements Channel {
       const errText = await res.text()
       throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
     }
+  }
+  /**
+   * 置顶存量盘点(inc-306, openclaw listPinsDiscord 融合等价, send.messages.ts 取证):
+   * GET /channels/{ch}/pins → items[].message.id(v1 单页 limit 50; openclaw before 游标分页未融合 —— 偏离声明, backlog)。
+   * pinnedBy/pinnedAtMs 平台未回报(Discord pins 响应无置顶者/时间字段) → 如实缺位不编造。
+   * items 非数组 → [](诚实空集); 无 id 条目跳过; 未配置 / HTTP 非 2xx 抛错透传。
+   */
+  async listPinnedMessages(params: { chatRef: string }): Promise<readonly ChannelPinnedMessage[]> {
+    const config = this.configStore.get('im-discord')
+    if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
+    const res = await fetch('https://discord.com/api/v10/channels/' + params.chatRef + '/pins?limit=50', {
+      headers: { Authorization: 'Bot ' + config.botToken },
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
+    }
+    const data = (await res.json().catch(() => ({}))) as { items?: unknown }
+    if (!Array.isArray(data.items)) return []
+    const out: ChannelPinnedMessage[] = []
+    for (const item of data.items) {
+      if (item === null || typeof item !== 'object') continue
+      const it = item as { message?: unknown }
+      const message = (typeof it.message === 'object' && it.message !== null ? it.message : {}) as { id?: unknown }
+      const messageRef = typeof message.id === 'string' ? message.id : ''
+      if (!messageRef) continue
+      out.push({ messageRef })
+    }
+    return out
   }
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)

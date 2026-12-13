@@ -293,6 +293,29 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-306】置顶存量盘点面(openclaw listPinsDiscord/listPinsFeishu/listSlackPins 消费面等价):
+    //  无枚举原语通道(Telegram 平台事实)诚实 supported=false; 平台错误如实透传。
+    ipcMain.handle(channelChannels.pinnedMessages, async (_event, req: unknown) => {
+      try {
+        const r = req as { channelId?: unknown; chatRef?: unknown } | undefined
+        const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
+        const chatRef = typeof r?.chatRef === 'string' ? r.chatRef.trim() : ''
+        if (!channelId || !chatRef) return { success: false, error: 'channelId/chatRef required' }
+        const channel = ChannelRouter.getInstance().get(channelId)
+        if (!channel) return { success: true, data: { ok: true, supported: false } }
+        if (typeof channel.listPinnedMessages !== 'function') return { success: true, data: { ok: true, supported: false } }
+        const pinned = await channel.listPinnedMessages({ chatRef })
+        const view = pinned.map((x) => ({
+          messageRef: x.messageRef,
+          ...(x.pinnedBy !== undefined ? { pinnedBy: x.pinnedBy } : {}),
+          ...(x.pinnedAtMs !== undefined ? { pinnedAtMs: x.pinnedAtMs } : {}),
+        }))
+        return { success: true, data: { ok: true, supported: true, pinned: view } }
+      } catch (error) {
+        return { success: false, error: String(error) }
+      }
+    });
+
     // 【inc-240】失败冷却态可见(openclaw channels-status-issues 退化可见纪律等价:
     //  冷却/连续失败数直接暴露, 不藏在「状态可能过期」后面; handler 合并登记表 displayName)
     ipcMain.handle(channelChannels.sendGuardState, async () => {

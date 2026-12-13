@@ -24,7 +24,7 @@
  *  - 错误标签: channelLabel 前缀(FeishuChannel / LarkChannel) —— 错误消息子串
  *    ("bot not in chat"、"HTTP 500" 等)原样保留, 既有断言不受影响。
  */
-import type { ChannelReactionRef, ChannelReactionSummary } from '../contracts/types'
+import type { ChannelReactionRef, ChannelReactionSummary, ChannelPinnedMessage } from '../contracts/types'
 import type { IMConfig } from './IMConfigStore'
 import {
   resolveFeishuEmojiType,
@@ -315,6 +315,54 @@ export class FeishuFamilyLiveness {
       return
     }
     await this.feishuApi(token, 'DELETE', '/open-apis/im/v1/pins/' + encodeURIComponent(messageRef))
+  }
+
+  /**
+   * 置顶存量盘点(inc-306, openclaw listPinsFeishu 融合等价, pins.ts 取证; inc-252 双域共享):
+   * GET /open-apis/im/v1/pins?chat_id&page_size=100 分页枚举(分页纪律与 reactions 同构: 缺 token 抛错 / 重复 token 抛错环守卫)。
+   * 映射: messageRef = message_id, pinnedBy = operator_id, pinnedAtMs = create_time 秒 × 1000(缺位如实不编造)。
+   * items 非数组跳过行; 无 message_id 条目跳过; 未配置 / 无 token 抛错(setPinned 同纪律); 平台 code !== 0 抛错透传。
+   */
+  async listPinnedMessages(chatRef: string): Promise<readonly ChannelPinnedMessage[]> {
+    const config = this.deps.getConfig()
+    if (!config?.enabled) {
+      throw new Error(this.deps.channelLabel + ': 通道未启用或未配置')
+    }
+    const token = await this.deps.getAccessToken()
+    if (!token) {
+      throw new Error(this.deps.channelLabel + ': accessToken 获取失败')
+    }
+    const out: ChannelPinnedMessage[] = []
+    const seenPageTokens = new Set<string>()
+    let pageToken: string | undefined
+    for (;;) {
+      const query = '?chat_id=' + encodeURIComponent(chatRef) + '&page_size=100' + (pageToken ? '&page_token=' + encodeURIComponent(pageToken) : '')
+      const data = await this.feishuApi(token, 'GET', '/open-apis/im/v1/pins' + query)
+      if (Array.isArray(data.items)) {
+        for (const item of data.items) {
+          if (item === null || typeof item !== 'object') continue
+          const it = item as { message_id?: unknown; operator_id?: unknown; create_time?: unknown }
+          const messageRef = typeof it.message_id === 'string' ? it.message_id : ''
+          if (!messageRef) continue
+          const entry: ChannelPinnedMessage = { messageRef }
+          if (typeof it.operator_id === 'string' && it.operator_id) entry.pinnedBy = it.operator_id
+          const createTime = typeof it.create_time === 'string' && /^\d+$/.test(it.create_time) ? Number(it.create_time) : Number.NaN
+          if (Number.isFinite(createTime)) entry.pinnedAtMs = createTime * 1000
+          out.push(entry)
+        }
+      }
+      if (data.has_more !== true) break
+      const next = typeof data.page_token === 'string' ? data.page_token.trim() : ''
+      if (!next) {
+        throw new Error(this.deps.channelLabel + ': pin 分页缺 next page token')
+      }
+      if (seenPageTokens.has(next)) {
+        throw new Error(this.deps.channelLabel + ': pin 分页返回重复 page token')
+      }
+      seenPageTokens.add(next)
+      pageToken = next
+    }
+    return out
   }
 
   /**

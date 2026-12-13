@@ -114,3 +114,77 @@ describe('inc-302 message-action handler', () => {
     expect(editSpy).toHaveBeenCalledWith({ chatRef: 'ch-42', messageRef: '1', text: 'x' })
   })
 })
+
+describe('inc-306 pinned-messages handler', () => {
+  const pinnedSpy = vi.fn()
+  function invokePinned(req: unknown): Promise<unknown> {
+    const call = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === channelChannels.pinnedMessages)
+    if (!call) throw new Error('missing IPC handler: channel:pinned-messages')
+    return (call[1] as (event: unknown, req: unknown) => Promise<unknown>)({}, req)
+  }
+
+  beforeEach(() => {
+    fakeChannel = {
+      id: 'dc-main',
+      listPinnedMessages: pinnedSpy,
+      send: vi.fn(),
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async () => ({ healthy: true }),
+    }
+    registerChannelIpc({ log } as never)
+  })
+
+  it('A 有原语 → pinned 拷贝透传(缺位不造键)', async () => {
+    pinnedSpy.mockResolvedValue([
+      { messageRef: 'om_1', pinnedBy: 'ou_1', pinnedAtMs: 1733999999000 },
+      { messageRef: 'om_2' },
+    ])
+    const res = await invokePinned({ channelId: 'dc-main', chatRef: 'oc_1' }) as { success: boolean; data?: { supported: boolean; pinned?: unknown[] } }
+    expect(res.success).toBe(true)
+    expect(res.data?.supported).toBe(true)
+    expect(res.data?.pinned).toEqual([
+      { messageRef: 'om_1', pinnedBy: 'ou_1', pinnedAtMs: 1733999999000 },
+      { messageRef: 'om_2' },
+    ])
+    const rows = res.data?.pinned as Array<Record<string, unknown>>
+    expect('pinnedBy' in rows[1]).toBe(false)
+    expect(pinnedSpy).toHaveBeenCalledWith({ chatRef: 'oc_1' })
+  })
+
+  it('B 空数组 → supported=true + pinned=[](诚实空集)', async () => {
+    pinnedSpy.mockResolvedValue([])
+    const res = await invokePinned({ channelId: 'dc-main', chatRef: 'oc_1' }) as { data?: { supported: boolean; pinned?: unknown[] } }
+    expect(res.data?.supported).toBe(true)
+    expect(res.data?.pinned).toEqual([])
+  })
+
+  it('C 通道无原语 → supported=false(诚实缺位); 通道缺位同', async () => {
+    delete fakeChannel!.listPinnedMessages
+    const res1 = await invokePinned({ channelId: 'dc-main', chatRef: 'oc_1' }) as { success: boolean; data?: { supported: boolean } }
+    expect(res1.success).toBe(true)
+    expect(res1.data?.supported).toBe(false)
+    fakeChannel = undefined
+    const res2 = await invokePinned({ channelId: 'dc-main', chatRef: 'oc_1' }) as { success: boolean; data?: { supported: boolean } }
+    expect(res2.success).toBe(true)
+    expect(res2.data?.supported).toBe(false)
+  })
+
+  it('D 参照缺位 → 诚实拒绝(不制造假成功)', async () => {
+    const res = await invokePinned({ channelId: 'dc-main', chatRef: ' ' }) as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('required')
+  })
+
+  it('E 原语抛错 → 平台事实错误透传', async () => {
+    pinnedSpy.mockRejectedValue(new Error('HTTP 500'))
+    const res = await invokePinned({ channelId: 'dc-main', chatRef: 'oc_1' }) as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('HTTP 500')
+  })
+
+  it('F trim 归一纪律', async () => {
+    pinnedSpy.mockResolvedValue([])
+    await invokePinned({ channelId: ' dc-main ', chatRef: ' oc_1 ' })
+    expect(pinnedSpy).toHaveBeenCalledWith({ chatRef: 'oc_1' })
+  })
+})

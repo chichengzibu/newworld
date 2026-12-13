@@ -75,6 +75,10 @@ export const channel = {
     messageAction: (req: { channelId: string; chatRef: string; messageRef: string; action: 'edit' | 'delete' | 'pin' | 'unpin'; text?: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_ACTION, req),
 
+    // 【inc-306】置顶存量盘点 —— 无枚举原语通道诚实 supported=false(Telegram 平台事实)
+    pinnedMessages: (req: { channelId: string; chatRef: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; pinned?: Array<{ messageRef: string; pinnedBy?: string; pinnedAtMs?: number }>; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_PINNED_MESSAGES, req),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),

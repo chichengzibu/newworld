@@ -1050,6 +1050,7 @@ export interface NWElectronAPI {
     messageReactions: (req: { channelId: string; chatRef: string; messageRef: string; includeOperators?: boolean }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; reactions?: Array<{ emoji: string; count: number; operators?: Array<{ id: string; kind: 'app' | 'user' | 'unknown'; name?: string }> }>; error?: string }>>
     reactionRemoveOwn: (req: { channelId: string; chatRef: string; messageRef: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; removed?: string[]; error?: string }>>
     messageAction: (req: { channelId: string; chatRef: string; messageRef: string; action: 'edit' | 'delete' | 'pin' | 'unpin'; text?: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; error?: string }>>
+    pinnedMessages: (req: { channelId: string; chatRef: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; pinned?: Array<{ messageRef: string; pinnedBy?: string; pinnedAtMs?: number }>; error?: string }>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{
       id: string

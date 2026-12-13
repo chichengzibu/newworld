@@ -450,6 +450,14 @@
             <el-button size="small" type="danger" :loading="messageActionLoading === 'delete'" @click="deleteSelectedMessage">删除消息</el-button>
           </div>
           <p class="reaction-note">动作作用于平台侧已发消息; 删除不可逆需确认, 编辑经输入确认, 置顶可逆。</p>
+          <!-- 【inc-306】置顶存量盘点面(openclaw listPins* 融合消费面) —— 显式按钮触发(盘点低频, 不自动打平台) -->
+          <div class="reaction-audit">
+            <el-button size="small" :loading="pinnedListLoading" @click="loadPinnedMessages">读取置顶清单</el-button>
+            <span v-if="pinnedListNote" class="reaction-audit-note">{{ pinnedListNote }}</span>
+            <span v-for="(row, idx) in pinnedListRows" :key="idx" class="reaction-audit-item" :title="pinnedListTitle(row)">
+              {{ shortReceiptId(row.messageRef) }}
+            </span>
+          </div>
         </div>
 
         <!-- 快速回复面板 (P2-01) -->
@@ -1166,6 +1174,51 @@ const reactionAuditIncludeOperators = ref(false)
 const reactionRemoveOwnLoading = ref(false)
 // 【inc-302】消息动作面(edit/delete/pin/unpin, PROVIDER_WRITE 治理) —— 动作 loading 单值态
 const messageActionLoading = ref('')
+// 【inc-306】置顶存量盘点 —— 显式触发低频(与反应审计同纪律)
+type PinnedListRow = { messageRef: string; pinnedBy?: string; pinnedAtMs?: number }
+const pinnedListLoading = ref(false)
+const pinnedListNote = ref('')
+const pinnedListRows = ref<PinnedListRow[]>([])
+
+function pinnedListTitle(row: PinnedListRow): string {
+  const parts = [row.messageRef]
+  if (row.pinnedBy) parts.push('置顶者 ' + row.pinnedBy)
+  if (row.pinnedAtMs !== undefined) parts.push(new Date(row.pinnedAtMs).toLocaleString())
+  return parts.join(' | ')
+}
+
+function clearPinnedList(): void {
+  pinnedListLoading.value = false
+  pinnedListNote.value = ''
+  pinnedListRows.value = []
+}
+
+async function loadPinnedMessages(): Promise<void> {
+  const row = selectedMessage.value
+  if (!row) return
+  pinnedListLoading.value = true
+  pinnedListNote.value = ''
+  pinnedListRows.value = []
+  try {
+    const res = await window.electronAPI.channel.pinnedMessages({
+      channelId: row.channelId,
+      // 会话参照与反应/审计同源纪律(to = 原会话 chat_id, 非发送者)
+      chatRef: String(row.message?.to || row.to || row.sender || ''),
+    })
+    if (res?.success && res.data?.supported) {
+      pinnedListRows.value = res.data.pinned ?? []
+      pinnedListNote.value = pinnedListRows.value.length ? '' : '平台侧无置顶(诚实空集)'
+    } else if (res?.success) {
+      pinnedListNote.value = '该通道无置顶枚举原语'
+    } else {
+      pinnedListNote.value = '读取失败: ' + (res?.error ?? '未知错误')
+    }
+  } catch (err) {
+    pinnedListNote.value = '读取失败: ' + String(err)
+  } finally {
+    pinnedListLoading.value = false
+  }
+}
 const reactionAuditNote = ref('')
 const reactionAuditRows = ref<ReactionAuditRow[]>([])
 
@@ -1179,6 +1232,7 @@ function clearReactionAudit(): void {
   reactionAuditLoading.value = false
   reactionAuditNote.value = ''
   reactionAuditRows.value = []
+  clearPinnedList() // inc-306: 选中切换/清除时置顶盘点态同清(防残留读数错位)
 }
 
 async function loadMessageReactions(): Promise<void> {

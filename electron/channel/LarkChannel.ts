@@ -23,6 +23,7 @@ import type {
   ChannelReactionRef,
   ChannelReactionSummary,
   ChannelSendReceipt,
+  ChannelPinnedMessage,
 } from '../contracts/types'
 import { FeishuFamilySend } from './FeishuFamilySend'
 import { FeishuFamilyLiveness } from './FeishuFamilyLiveness'
@@ -92,6 +93,14 @@ export class LarkChannel implements Channel {
   async setPinned(params: { chatRef: string; messageRef: string; pinned: boolean }): Promise<void> {
     void params.chatRef // 飞书族置顶锚定消息 id, 会话参照本原语不使用(与 typing 同纪律)
     return this.liveness.setPinned(params.messageRef, params.pinned)
+  }
+
+  /**
+   * 置顶存量盘点(inc-306, openclaw listPinsFeishu 融合等价; inc-252 双域共享)。
+   * 置顶枚举锚定会话 chat_id(与反应/消息动作的消息锚定不同 —— 平台端点形态事实)。
+   */
+  listPinnedMessages(params: { chatRef: string }): Promise<readonly ChannelPinnedMessage[]> {
+    return this.liveness.listPinnedMessages(params.chatRef)
   }
 
   /**

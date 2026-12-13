@@ -372,6 +372,25 @@ describe('inc-244: DiscordChannel.reaction 原生原语', () => {
     expect(mockFetch).toHaveBeenCalledTimes(4)
   })
 
+  it('inc-306 Discord listPinnedMessages → GET pins items[].message.id 映射(无 id 跳过)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ items: [{ message: { id: '9007199254740993' } }, { message: {} }, null, { message: { id: '2' } }] }) })
+    const ch = new DiscordChannel('im-discord')
+    const rows = await ch.listPinnedMessages({ chatRef: 'ch-42' })
+    expect(rows).toEqual([{ messageRef: '9007199254740993' }, { messageRef: '2' }])
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toContain('/channels/ch-42/pins?limit=50')
+  })
+
+  it('inc-306 Discord listPinnedMessages items 非数组 → [](诚实空集); 未配置 → 抛错', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    const ch = new DiscordChannel('im-discord')
+    expect(await ch.listPinnedMessages({ chatRef: 'ch-42' })).toEqual([])
+    IMConfigStore.getInstance().set('im-discord', { enabled: false, botToken: '' })
+    await expect(ch.listPinnedMessages({ chatRef: 'ch-42' })).rejects.toThrow()
+  })
+
   it('HTTP 非 2xx → 抛错; 未配置 → 抛错', async () => {
     IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
     mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => 'Forbidden' })

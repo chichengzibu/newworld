@@ -1733,6 +1733,7 @@ export const channelChannels = {
   messageReactions: 'channel:message-reactions',
   reactionRemoveOwn: 'channel:reaction-remove-own',
   messageAction: 'channel:message-action',
+  pinnedMessages: 'channel:pinned-messages',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1868,6 +1869,28 @@ export type MessageActionRequest = {
   text?: string
 }
 
+/** 【inc-306】置顶存量盘点请求(openclaw listPinsDiscord/listPinsFeishu/listSlackPins 消费面) */
+export type PinnedMessagesRequest = {
+  channelId: string
+  chatRef: string
+}
+
+/** 【inc-306】置顶条目视图 —— 与契约 ChannelPinnedMessage 同构(registry 纯视图层) */
+export type PinnedMessageView = {
+  messageRef: string
+  pinnedBy?: string
+  pinnedAtMs?: number
+}
+
+/** 【inc-306】置顶存量盘点结果 —— supported=false = 通道无枚举原语(诚实缺位, Telegram 平台事实);
+ *  pinned = 置顶条目数组(空数组 = 平台明确回报无置顶, 诚实空集) */
+export type PinnedMessagesView = {
+  ok: boolean
+  supported: boolean
+  pinned?: PinnedMessageView[]
+  error?: string
+}
+
 /** 【inc-302】消息动作结果视图 —— supported=false = 通道无对应原语(诚实缺位) */
 export type MessageActionView = {
   ok: boolean
@@ -1991,6 +2014,10 @@ export interface ChannelChannelSchemas {
   messageAction: {
     request: MessageActionRequest
     response: MessageActionView
+  }
+  pinnedMessages: {
+    request: PinnedMessagesRequest
+    response: PinnedMessagesView
   }
 }
 
