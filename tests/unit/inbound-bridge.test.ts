@@ -544,3 +544,80 @@ describe('IB-10: bot 线程提及策略(inc-274, openclaw resolveBotThreadMentio
     expect(sendSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('IB-11: 每群提及策略覆盖(inc-275, openclaw groups.<chatId> 等价)', () => {
+  it('每群要求提及 + 通道门控关 + 群无提及 → 静默(通道关闭时单群启用门控, 超集面)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: false, groupMentions: { 'chat-gm1': { requireMention: true } } })
+    await InboundBridge.getInstance({ replyGenerator: async () => '回复' }).handle(
+      inbound({
+        message: { to: 'chat-gm1', from: 'user-1', text: '随便聊聊', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('每群免提及 + 通道门控开 + 群无提及 → 正常回复(每群豁免覆盖通道门控)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, groupMentions: { 'chat-gm2': { requireMention: false } } })
+    await InboundBridge.getInstance({ replyGenerator: async () => '回复' }).handle(
+      inbound({
+        message: { to: 'chat-gm2', from: 'user-1', text: '继续聊', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('每群覆盖不影响直聊(直聊永不门控)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, groupMentions: { 'chat-gm3': { requireMention: true } } })
+    await InboundBridge.getInstance({ replyGenerator: async () => '回复' }).handle(
+      inbound({
+        message: { to: 'chat-gm3', from: 'user-1', text: '私聊', conversationType: 'direct', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('通配 '*' 作用于未单配的群(无精确键 → 通配生效)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: false, groupMentions: { '*': { requireMention: true } } })
+    await InboundBridge.getInstance({ replyGenerator: async () => '回复' }).handle(
+      inbound({
+        message: { to: 'chat-gm4', from: 'user-1', text: '新群消息', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('无每群配置 → 通道级原值(回归钉住: 通道门控开 + 无提及 → 静默)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '回复' }).handle(
+      inbound({
+        message: { to: 'chat-gm5', from: 'user-1', text: '群消息', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('每群覆盖进入 bot 线程策略基值: 免提及 + 通道门控开 + 所有权线程 + bot 线程缺位 → 分派', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    // 预发送记录线程所有权(IB-10 纪律: 真实 router.send 后 mockClear 再断言)
+    await ChannelRouter.getInstance().send('im-telegram', { to: 'chat-gm6', from: 'new-world', text: 'bot 先前回复', threadId: 't-gm6' })
+    sendSpy.mockClear()
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, groupMentions: { 'chat-gm6': { requireMention: false } } })
+    await InboundBridge.getInstance({ replyGenerator: async () => '线程内回复' }).handle(
+      inbound({
+        message: { to: 'chat-gm6', from: 'user-1', text: '线程里继续', conversationType: 'group', canDetectMention: true, wasMentioned: false, threadId: 't-gm6' },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+  })
+})

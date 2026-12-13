@@ -545,6 +545,31 @@
           </el-select>
           <span class="muted">本机发送过消息的线程: 要求提及 = 仅显式提及时回复; 免提及 = 无需提及即回复; 跟随 = 通道级提及门控(openclaw requireMentionInBotThreads 等价)</span>
         </el-form-item>
+        <!-- 【inc-275】每群提及策略覆盖(openclaw groups.<chatId>.requireMention 等价) ——
+             级联 = 每群覆盖 > 通道级门控; '*' = 通配作用于未单配的群。 -->
+        <el-form-item label="每群提及策略">
+          <div class="override-list">
+            <div v-for="(row, idx) in groupMentionRows" :key="row.id" class="override-row">
+              <el-input
+                v-model="row.to"
+                class="override-to"
+                placeholder="会话 ID, * = 全部群"
+                maxlength="200"
+                @update:model-value="syncGroupMentionRows"
+              />
+              <el-select v-model="row.policy" class="override-policy" @update:model-value="syncGroupMentionRows">
+                <el-option label="跟随通道门控" value="" />
+                <el-option label="要求提及" value="require" />
+                <el-option label="免提及" value="off" />
+              </el-select>
+              <el-button class="override-del" :icon="Delete" circle size="small" title="删除此覆盖" @click="removeGroupMentionRow(idx)" />
+            </div>
+            <div class="override-actions">
+              <el-button size="small" :icon="Plus" @click="addGroupMentionRow">添加覆盖</el-button>
+              <span class="muted">每群覆盖优先于通道级门控; '*' = 通配; 要求提及 = 通道门控关闭时该群仍启用门控(openclaw groups 每群覆盖等价)</span>
+            </div>
+          </div>
+        </el-form-item>
 
         <!-- 【inc-259】回复引用治理(openclaw replyToMode / replyToModeByChatType 等价) —— 仅消费
              回复元数据的平台展示(飞书/Lark 族 reply 端点 + 线程/话题纪律, Telegram/Slack/Discord
@@ -1401,6 +1426,7 @@ function openAddDialog(): void {
   editingChannel.value = null
   Object.keys(formData).forEach((k) => delete formData[k])
   initOverrideRows()
+  initGroupMentionRows()
   dialogVisible.value = true
 }
 
@@ -1409,6 +1435,7 @@ function openEditDialog(ch: ChannelInfo): void {
   Object.keys(formData).forEach((k) => delete formData[k])
   Object.assign(formData, ch.config || {}, { kind: ch.kind, displayName: ch.displayName, enabled: ch.enabled })
   initOverrideRows()
+  initGroupMentionRows()
   dialogVisible.value = true
 }
 
@@ -1575,6 +1602,50 @@ function addOverrideRow(): void {
 function removeOverrideRow(idx: number): void {
   overrideRows.value.splice(idx, 1)
   syncOverrideRows()
+}
+/** 【inc-275】每群提及策略行(openclaw groups.<chatId> 等价) —— UI 行 → groupMentions 记录写回;
+ * 空会话 ID / 跟随行不写(跟随通道级, 与 unset 语义一致); 同键后行覆盖前行(Map 语义, inc-273 同纪律)。 */
+interface GroupMentionRow {
+  id: number
+  to: string
+  /** '' = 跟随通道门控 / 'require' = 要求提及 / 'off' = 免提及 */
+  policy: string
+}
+
+const groupMentionRows = ref<GroupMentionRow[]>([])
+let groupMentionRowSeq = 1
+
+function initGroupMentionRows(): void {
+  const mentions = (formData.groupMentions ?? {}) as Record<string, any>
+  const rows: GroupMentionRow[] = []
+  for (const [to, entry] of Object.entries(mentions)) {
+    if (entry?.requireMention === true || entry?.requireMention === false) {
+      rows.push({ id: groupMentionRowSeq++, to, policy: entry.requireMention ? 'require' : 'off' })
+    }
+  }
+  groupMentionRows.value = rows
+}
+
+function syncGroupMentionRows(): void {
+  const mentions: Record<string, { requireMention: boolean }> = {}
+  for (const row of groupMentionRows.value) {
+    const key = row.to.trim()
+    if (!key) continue
+    if (row.policy === 'require') mentions[key] = { requireMention: true }
+    else if (row.policy === 'off') mentions[key] = { requireMention: false }
+  }
+  if (Object.keys(mentions).length === 0) delete formData.groupMentions
+  else formData.groupMentions = mentions
+}
+
+function addGroupMentionRow(): void {
+  groupMentionRows.value.push({ id: groupMentionRowSeq++, to: '', policy: '' })
+  syncGroupMentionRows()
+}
+
+function removeGroupMentionRow(idx: number): void {
+  groupMentionRows.value.splice(idx, 1)
+  syncGroupMentionRows()
 }
 
 async function handleSave(): Promise<void> {
