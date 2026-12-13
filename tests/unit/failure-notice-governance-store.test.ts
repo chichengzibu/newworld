@@ -1,5 +1,5 @@
 /**
- * inc-264: 失败通知治理状态持久化 —— FailureNoticeGovernanceStore 版本化 JSON 快照读写 +
+ * inc-264: 失败通知治理状态持久化(inc-267 扩展: 条目可选 receiptTrace 未送达回执追踪, 兼容扩展不升版本)。
  * 失败禁用纪律(openclaw disablePersistentStore 等价) + FailureNoticeGuard × 持久层挂接集成
  * (openclaw cron job state 持久化冷却等价 —— 重启保留冷却窗与连续失败计数; 磁盘数据是不可信输入)。
  */
@@ -108,6 +108,33 @@ describe('FNG-S1: 版本化快照读写', () => {
     expect(store.load(6_000)).toEqual([entry('s1', [{ fingerprint: 'new', expiresAt: 9_999_999_999_999 }], 1)])
   })
 
+  it('receiptTrace save/load 往返; 非法形状丢字段保留条目(inc-267)', () => {
+    const store = new FailureNoticeGovernanceStore(path.join(tmpDir, 'trace-rt.json'))
+    store.save([{ scopeKey: 's1', fingerprints: [{ fingerprint: 'text:boom', expiresAt: 9_999_999_999_999 }], consecutiveFailures: 2, receiptTrace: { atMs: 500, error: 'network down' } }])
+    expect(store.load(1_000)).toEqual([{ scopeKey: 's1', fingerprints: [{ fingerprint: 'text:boom', expiresAt: 9_999_999_999_999 }], consecutiveFailures: 2, receiptTrace: { atMs: 500, error: 'network down' } }])
+    const p = path.join(tmpDir, 'trace-bad.json')
+    fs.writeFileSync(p, JSON.stringify({
+      schemaVersion: FAILURE_NOTICE_GOVERNANCE_SCHEMA_VERSION,
+      entries: [
+        { scopeKey: 's1', fingerprints: [], consecutiveFailures: 1, receiptTrace: { atMs: Number.NaN, error: 'x' } },
+        { scopeKey: 's2', fingerprints: [], consecutiveFailures: 1, receiptTrace: { atMs: 5, error: '  ' } },
+        { scopeKey: 's3', fingerprints: [], consecutiveFailures: 1, receiptTrace: 'nope' },
+        { scopeKey: 's4', fingerprints: [], consecutiveFailures: 1 },
+      ],
+    }), 'utf8')
+    const loaded = new FailureNoticeGovernanceStore(p).load(1_000)
+    expect(loaded.map((e) => e.scopeKey)).toEqual(['s1', 's2', 's3', 's4'])
+    expect(loaded.every((e) => e.receiptTrace === undefined)).toBe(true)
+  })
+
+  it('pruneExpiredFingerprints 保留 receiptTrace(inc-267)', () => {
+    const pruned = pruneExpiredFingerprints([
+      { scopeKey: 's1', fingerprints: [{ fingerprint: 'x', expiresAt: 500 }], consecutiveFailures: 1, receiptTrace: { atMs: 400, error: 'network down' } },
+    ], 1_000)
+    expect(pruned[0].fingerprints).toHaveLength(0)
+    expect(pruned[0].receiptTrace).toEqual({ atMs: 400, error: 'network down' })
+  })
+
   it('boundGovernanceEntries: 超界防御性裁剪取前 maxScopes(与插入序逐出口径一致)', () => {
     const many = Array.from({ length: 12 }, (_, i) => entry('s' + i, [], i))
     expect(boundGovernanceEntries(many, 10).length).toBe(10)
@@ -162,6 +189,15 @@ describe('FNG-S2: FailureNoticeGuard × 持久层挂接(inc-264 集成)', () => 
     expect(guard2.shouldNotify('s1', 'boom', gov({ cooldownMs: 5_000 }))).toEqual({ notify: false, reason: 'same-fingerprint' })
     const guard3 = new FailureNoticeGuard({ store, now: () => 86_401_000 })
     expect(guard3.shouldNotify('s1', 'boom', gov({ cooldownMs: 5_000 }))).toEqual({ notify: true })
+  })
+
+  it('未送达回执追踪跨重启保留(新 guard 水合可见 —— inc-267)', () => {
+    const store = new FailureNoticeGovernanceStore(path.join(tmpDir, 'trace-restart.json'))
+    const guard1 = new FailureNoticeGuard({ store, now: () => 1_000 })
+    guard1.noteFailure('s1')
+    guard1.markReceiptUndelivered('s1', 'network down')
+    const guard2 = new FailureNoticeGuard({ store, now: () => 2_000 })
+    expect(guard2.receiptTraces()).toEqual([{ scopeKey: 's1', atMs: 1_000, error: 'network down' }])
   })
 
   it('连续失败计数跨重启保留(afterFailures 阈值水合)', () => {

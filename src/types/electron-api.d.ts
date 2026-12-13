@@ -1031,6 +1031,8 @@ export interface NWElectronAPI {
       cooldownUntil?: number
       remainingMs: number
       consecutiveFailures: number
+      /** inc-267: 未送达失败回执追踪(缺位 = 无) */
+      noticeTraces?: Array<{ scopeKey: string; atMs: number; error: string }>
     }>>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{

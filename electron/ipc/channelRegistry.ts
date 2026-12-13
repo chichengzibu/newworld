@@ -1790,7 +1790,7 @@ export type SendFailureResendView = {
 
 /**
  * inc-240: 每通道冷却状态视图 —— handler 合并 ChannelSendGuard.snapshotAll 与登记表(displayName);
- * 仅有失败历史的通道行(consecutiveFailures > 0)被 UI 展示, 健康通道不列(退化不隐藏, 噪音不制造)。
+ * 仅有失败历史(consecutiveFailures > 0)或存在未送达回执追踪(inc-267)的通道行被 UI 展示, 健康通道不列(退化不隐藏, 噪音不制造)。
  */
 export type SendGuardStateView = {
   channelId: string
@@ -1801,6 +1801,8 @@ export type SendGuardStateView = {
   /** 快照时刻冷却剩余 ms(0 = 不在冷却); UI 倒计时按 cooldownUntil 本地 tick, 不轮询风暴 */
   remainingMs: number
   consecutiveFailures: number
+  /** inc-267: 未送达失败回执追踪(openclaw lastFailureNotificationDelivery* 等价); 缺位 = 该通道无未送达回执 */
+  noticeTraces?: Array<{ scopeKey: string; atMs: number; error: string }>
 }
 
 /**

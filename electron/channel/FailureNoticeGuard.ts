@@ -24,6 +24,7 @@
  * 消费方: InboundBridge 生成失败 / 发送失败回执路径; 策略面经 IMConfig.failureNoticeGovernance。
  */
 
+import { FAILURE_RECEIPT_TRACE_ERROR_MAX } from './FailureNoticeGovernanceStore'
 import type { FailureNoticeGovernanceStore, FailureNoticeGovernanceEntry } from './FailureNoticeGovernanceStore'
 import { failureNoticeSignature } from './FailureCauseClassifier'
 
@@ -119,6 +120,8 @@ export interface FailureNoticeDecision {
 interface FailureScopeState {
   fingerprints: Map<string, number>
   consecutiveFailures: number
+  /** inc-267: 回执未送达追踪(最近一次未送达失败回执; record 送达成功/reset 恢复清除)。 */
+  receiptTrace?: { atMs: number; error: string }
 }
 
 /**
@@ -183,12 +186,34 @@ export class FailureNoticeGuard {
   record(scopeKey: string, fingerprintRaw: string, gov: ResolvedFailureNoticeGovernance): void {
     const signature = failureNoticeSignature(fingerprintRaw)
     if (!signature) return
-    const st = this.scopes.get(scopeKey) ?? { fingerprints: new Map(), consecutiveFailures: 0 }
+    const st: FailureScopeState = this.scopes.get(scopeKey) ?? { fingerprints: new Map(), consecutiveFailures: 0 }
     this.scopes.set(scopeKey, st)
     this.pruneExpired(st)
     st.fingerprints.set(signature, this.now() + Math.max(SAME_FAILURE_REMINDER_MS, gov.cooldownMs))
+    // inc-267: 送达成功清除未送达追踪(openclaw delivered 状态推进等价)。
+    if (st.receiptTrace) delete st.receiptTrace
     this.evictOverflow()
     this.persist()
+  }
+
+  /** inc-267: 记录一次回执未送达(openclaw lastFailureNotificationDelivery* 追踪等价) —— 未送达事实持久可见,
+   *  送达成功由 record 清除, 健康恢复由 reset 清除; 指纹不 record → 同因下次失败再通知(隐式重试语义不变)。 */
+  markReceiptUndelivered(scopeKey: string, errorText: string): void {
+    const st: FailureScopeState = this.scopes.get(scopeKey) ?? { fingerprints: new Map(), consecutiveFailures: 0 }
+    this.scopes.set(scopeKey, st)
+    const error = errorText.trim().slice(0, FAILURE_RECEIPT_TRACE_ERROR_MAX)
+    st.receiptTrace = { atMs: this.now(), error: error || 'unknown' }
+    this.evictOverflow()
+    this.persist()
+  }
+
+  /** inc-267: 当前未送达回执追踪快照(IPC 可见面; openclaw failureNotificationDeliveryFromJobState 读投影等价)。 */
+  receiptTraces(): Array<{ scopeKey: string; atMs: number; error: string }> {
+    const out: Array<{ scopeKey: string; atMs: number; error: string }> = []
+    for (const [scopeKey, st] of this.scopes) {
+      if (st.receiptTrace) out.push({ scopeKey, atMs: st.receiptTrace.atMs, error: st.receiptTrace.error })
+    }
+    return out
   }
 
   /** 恢复重置: 健康回复清除该 scope 状态, 下一次失败可再通知(openclaw complete()/recovery 等价)。 */
@@ -209,10 +234,12 @@ export class FailureNoticeGuard {
   private hydrate(): void {
     if (!this.store) return
     for (const entry of this.store.load(this.now())) {
-      this.scopes.set(entry.scopeKey, {
+      const st: FailureScopeState = {
         fingerprints: new Map(entry.fingerprints.map((f) => [f.fingerprint, f.expiresAt])),
         consecutiveFailures: entry.consecutiveFailures,
-      })
+      }
+      if (entry.receiptTrace) st.receiptTrace = { ...entry.receiptTrace }
+      this.scopes.set(entry.scopeKey, st)
     }
   }
 
@@ -225,6 +252,7 @@ export class FailureNoticeGuard {
         scopeKey,
         fingerprints: [...st.fingerprints].map(([fingerprint, expiresAt]) => ({ fingerprint, expiresAt })),
         consecutiveFailures: st.consecutiveFailures,
+        ...(st.receiptTrace ? { receiptTrace: { ...st.receiptTrace } } : {}),
       })
     }
     this.store.save(entries)

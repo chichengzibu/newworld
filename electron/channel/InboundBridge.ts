@@ -342,6 +342,12 @@ export class InboundBridge {
       // 【inc-263】发送失败诚实回执: 常规回复发送失败不再对用户静默 —— 同治理尝试一条回执
       // (回执自身送达失败不再通知 —— 无递归; 失败事件上方已发布)。
       await this.sendFailureNotice(ev, target, result.error ?? 'unknown', noticeGov)
+    } else {
+      // 【inc-267】生成失败回执发送失败 —— openclaw lastFailureNotificationDelivery* 追踪等价:
+      // 未送达事实入追踪(跨重启可见, IPC 可见面), 不再零痕迹静默丢失;
+      // 指纹未 record → 同因下次失败再通知(隐式重试语义不变)。
+      this.failureNoticeGuard.markReceiptUndelivered(noticeScopeKey, result.error ?? 'unknown')
+      this.log.warn('InboundBridge: 生成失败回执发送失败(非致命, 已记未送达追踪): ' + (result.error ?? 'unknown'))
     }
     // inc-244: 回复路径已结束 —— 移除 ack 反应(仅附加真正成功才移除, openclaw removeAckReactionAfterReply 纪律; 非致命)
     removeAckReactionAfterReply({
@@ -378,11 +384,24 @@ export class InboundBridge {
         from: 'new-world',
         text: `[New World] 消息发送失败：${errorText}`.slice(0, this.maxReplyLength),
       })
-      if (notice.ok) this.failureNoticeGuard.record(scopeKey, errorText, gov)
+      if (notice.ok) {
+        this.failureNoticeGuard.record(scopeKey, errorText, gov)
+      } else {
+        // 【inc-267】回执未送达追踪(openclaw delivery trace 等价): 无递归通知, 诚实记录。
+        this.failureNoticeGuard.markReceiptUndelivered(scopeKey, notice.error ?? 'unknown')
+        this.log.warn('InboundBridge: 发送失败回执未送达(非致命, 已记追踪): ' + (notice.error ?? 'unknown'))
+      }
     } catch (e) {
-      this.log.warn('InboundBridge: 发送失败回执发送异常(非致命): ' + (e instanceof Error ? e.message : String(e)))
+      const errText = e instanceof Error ? e.message : String(e)
+      this.failureNoticeGuard.markReceiptUndelivered(scopeKey, errText)
+      this.log.warn('InboundBridge: 发送失败回执发送异常(非致命): ' + errText)
     }
   }
+  /** inc-267: 未送达失败回执追踪快照(IPC 可见面; openclaw 送达追踪读投影等价)。 */
+  noticeReceiptTraces(): Array<{ scopeKey: string; atMs: number; error: string }> {
+    return this.failureNoticeGuard.receiptTraces()
+  }
+
   /**
    * 决定回复目标：
    *   - 无规则 / 规则指向本通道 → 回原通道原会话；
