@@ -1043,6 +1043,8 @@ export interface NWElectronAPI {
       total: number
       entries: Array<{ channelId: string; conversationId: string; threadId: string; ownedAt: number }>
     }>>
+    /** 【inc-294】消息反应操作面 —— 锚定平台消息 id 调通道 reaction 原语(add/remove; 无原语通道诚实拒绝) */
+    messageReact: (req: { channelId: string; chatRef: string; messageRef: string; emoji: string; action?: 'add' | 'remove' }) => Promise<IpcResponse<{ ok: boolean; error?: string }>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{
       id: string
@@ -1051,6 +1053,8 @@ export interface NWElectronAPI {
       enabled: boolean
       healthy: boolean
       healthError?: string
+      /** 【inc-294】消息反应原语能力(UI 反应面板诚实显隐依据) */
+      canReact: boolean
     }>>>
     /** Telegram 长轮询状态 */
     pollerStatus?: () => Promise<IpcResponse<{ running: boolean; offset: number; polls: number }>>

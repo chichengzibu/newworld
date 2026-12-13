@@ -1728,6 +1728,7 @@ export const channelChannels = {
   sendFailureResend: 'channel:send-failure-resend',
   sendGuardState: 'channel:send-guard-state',
   threadOwnershipList: 'channel:thread-ownership-list',
+  messageReact: 'channel:message-react',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1743,6 +1744,9 @@ export type ChannelListItemView = {
   enabled: boolean
   healthy: boolean
   healthError?: string
+  /** 【inc-294】消息反应原语能力(openclaw message action react 等价消费面依据) —— 通道实现 reaction 原语才 true;
+   *  UI 反应面板按此诚实显隐, 不引导用户点击必然拒绝的操作 */
+  canReact: boolean
 }
 
 /** channel:health 的 data:ChannelHealth + 回显 channelId */
@@ -1784,6 +1788,22 @@ export type SendFailureRecordView = {
   /** inc-270: 调度终端核算(openclaw OutboundAuditTerminal 等价; 缺位 = 旧版快照记录无核算) */
   dispatch?: DispatchTerminal
   payload?: { to: string; from?: string; text: string }
+}
+
+/** 【inc-294】消息反应操作请求(openclaw message action react 等价消费面) —— 平台消息 id + 会话参照锚定,
+ *  add = 附加 emoji, remove = 移除本 bot 反应(Telegram 原语为整体清除, Discord 为逐 emoji, 语义差异 inc-244 已声明) */
+export type MessageReactRequest = {
+  channelId: string
+  chatRef: string
+  messageRef: string
+  emoji: string
+  action?: 'add' | 'remove'
+}
+
+/** 【inc-294】消息反应操作结果 */
+export type MessageReactView = {
+  ok: boolean
+  error?: string
 }
 
 /** inc-239: 死信重投结果(openclaw resubmit kind 语义 + failed 尝试态); inc-282: reconciled = 跨尝试对账证明原消息已投递; inc-283: duplicated = 重复投递透传 */
@@ -1873,6 +1893,10 @@ export interface ChannelChannelSchemas {
   threadOwnershipList: {
     request: never
     response: ThreadOwnershipListView
+  }
+  messageReact: {
+    request: MessageReactRequest
+    response: MessageReactView
   }
 }
 

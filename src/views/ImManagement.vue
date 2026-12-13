@@ -374,6 +374,42 @@
           </div>
         </div>
 
+        <!-- 【inc-294】消息反应操作面(openclaw message action react 等价消费面) ——
+             平台消息 id + 通道反应原语能力双备才显示(诚实显隐); 锚定选中消息的 providerMessageId -->
+        <div class="reaction-panel" v-if="selectedMessage && canReactMessage(selectedMessage)">
+          <h3>消息反应</h3>
+          <div class="reaction-target">
+            目标平台消息 <code class="receipt-id-value" :title="String(selectedMessage.message?.providerMessageId ?? '')">{{ shortReceiptId(String(selectedMessage.message?.providerMessageId ?? '')) }}</code>
+          </div>
+          <div class="reaction-presets">
+            <el-button
+              v-for="e in REACTION_PRESET_EMOJIS"
+              :key="e"
+              size="small"
+              :loading="reactingKey === 'add:' + e"
+              @click="applyReaction(e, 'add')"
+            >
+{{ e }}
+</el-button>
+          </div>
+          <div class="reaction-custom">
+            <el-input
+              v-model="customReactionEmoji"
+              placeholder="自定义 emoji"
+              size="small"
+              style="width: 180px"
+            />
+            <el-button size="small" :loading="reactingKey === 'add:__custom'" @click="applyReaction(customReactionEmoji, 'add')">附加</el-button>
+            <el-select v-model="removeReactionEmoji" placeholder="移除哪个" size="small" style="width: 110px">
+              <el-option v-for="e in REACTION_PRESET_EMOJIS" :key="e" :label="e" :value="e" />
+            </el-select>
+            <el-button size="small" :loading="reactingKey === 'remove:' + removeReactionEmoji" @click="applyReaction(removeReactionEmoji, 'remove')">移除</el-button>
+          </div>
+          <p class="reaction-note">
+            移除语义随平台原语: Discord 移除该 emoji 本 bot 的反应; Telegram 原语为整体清除本 bot 反应(平台差异如实)。
+          </p>
+        </div>
+
         <!-- 快速回复面板 (P2-01) -->
         <div class="quick-reply-panel" v-if="selectedMessage">
           <h3>快速回复</h3>
@@ -920,6 +956,10 @@ interface ChannelInfo {
   healthError?: string
   lastTested?: string
   updatedAt?: string
+  /** 【inc-294】通道实例 id(channel:list 合并; 消息行 channelId 同源, 反应操作锚定用) */
+  instanceId?: string
+  /** 【inc-294】消息反应原语能力(channel:list 合并; UI 反应面板诚实显隐依据) */
+  canReact?: boolean
 }
 
 const activeTab = ref('config')
@@ -1010,6 +1050,56 @@ async function copyReceiptId(id: string): Promise<void> {
     ElMessage.success('已复制平台消息 id')
   } catch {
     ElMessage.error('复制失败')
+  }
+}
+
+// 【inc-294】消息反应操作面 —— 预设 emoji + 自定义附加 + 逐 emoji 移除(平台原语语义差异如实标注)
+const REACTION_PRESET_EMOJIS = ['👍', '✅', '🎉', '👀', '❤️']
+const customReactionEmoji = ref('')
+const removeReactionEmoji = ref('')
+const reactingKey = ref('')
+
+/** 反应面板显隐: 消息带平台 id 且所在通道实现 reaction 原语(canReact 能力面, inc-294) —— 双备才显示 */
+function canReactMessage(row: any): boolean {
+  const platformId = row?.message?.providerMessageId
+  if (typeof platformId !== 'string' || !platformId) return false
+  const ch = channels.value.find((c) => c.instanceId === row.channelId)
+  return ch?.canReact === true
+}
+
+async function applyReaction(emoji: string, action: 'add' | 'remove'): Promise<void> {
+  const row = selectedMessage.value
+  if (!row) return
+  const platformId = row.message?.providerMessageId
+  if (typeof platformId !== 'string' || !platformId) {
+    ElMessage.warning('该消息无平台 id, 无法反应')
+    return
+  }
+  const e = (emoji || '').trim()
+  if (!e || Array.from(e).length > 64) {
+    ElMessage.warning('emoji 无效(1-64 码点)')
+    return
+  }
+  const key = (action === 'remove' ? 'remove:' : 'add:') + (e === customReactionEmoji.value.trim() && customReactionEmoji.value.trim() !== '' && action === 'add' ? '__custom' : e)
+  reactingKey.value = key
+  try {
+    const res = await window.electronAPI.channel.messageReact({
+      channelId: row.channelId,
+      // 会话参照与快速回复同源纪律(to = 原会话 chat_id, 非发送者; 缺位回落 sender 兜底)
+      chatRef: String(row.message?.to || row.to || row.sender || ''),
+      messageRef: platformId,
+      emoji: e,
+      action,
+    })
+    if (res?.success) {
+      ElMessage.success(action === 'remove' ? '已移除反应 ' + e : '已附加反应 ' + e)
+    } else {
+      ElMessage.error('反应失败: ' + (res?.error ?? '未知错误'))
+    }
+  } catch (err) {
+    ElMessage.error('反应失败: ' + String(err))
+  } finally {
+    reactingKey.value = ''
   }
 }
 
@@ -1501,13 +1591,16 @@ async function refreshHealth(): Promise<void> {
     const byKind = new Map(rows.map((r) => [r.kind, r]))
     channels.value = channels.value.map((ch) => {
       const h: any = byKind.get(ch.kind)
-      if (!h) return { ...ch, healthy: undefined, healthError: undefined }
+      if (!h) return { ...ch, healthy: undefined, healthError: undefined, instanceId: undefined, canReact: false }
       return {
         ...ch,
         healthy: h.healthy,
         healthError: h.healthError,
         testError: h.healthy ? undefined : (h.healthError || 'unhealthy'),
         lastTested: new Date().toLocaleString(),
+        // 【inc-294】实例 id 与反应原语能力随健康检查合并(消息反应面板显隐与锚定依据)
+        instanceId: h.id,
+        canReact: h.canReact === true,
       }
     })
   } catch (e) {
@@ -2506,6 +2599,45 @@ onMounted(async () => {
   font-size: 15px;
   font-weight: 600;
 }
+/* 【inc-294】消息反应操作面(与回执详情/快速回复面板同族形态) */
+.reaction-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--el-border-color-light, #ebeef5);
+  border-radius: 6px;
+
+  h3 {
+    margin: 0 0 8px;
+    font-size: 14px;
+  }
+
+  .reaction-target {
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--el-text-color-secondary, #909399);
+  }
+
+  .reaction-presets {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+
+  .reaction-custom {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .reaction-note {
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: var(--el-text-color-secondary, #909399);
+  }
+}
+
 /* inc-290: 出站回执展示面(回执列 + 回执详情, 与快速回复面板同族形态) */
 .receipt-cell {
   display: inline-flex;

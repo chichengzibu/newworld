@@ -53,6 +53,8 @@ export function registerChannelIpc(ctx: IpcContext): void {
             enabled: m.enabled,
             healthy: health[i]?.healthy ?? false,
             ...(health[i]?.error ? { healthError: health[i].error } : {}),
+            // 【inc-294】反应原语能力可见(UI 反应面板诚实显隐依据, 不引导点击必然拒绝的操作)
+            canReact: typeof router.get(m.id)?.reaction === 'function',
           })),
         }
       } catch (error) {
@@ -170,6 +172,30 @@ export function registerChannelIpc(ctx: IpcContext): void {
           : { success: false, error: result.error ?? result.kind, data: result };
       } catch (error) {
         return { success: false, error: String(error) };
+      }
+    });
+
+    // 【inc-294】消息反应操作面(openclaw message action react 等价消费面):
+    //  消息查看器锚定平台消息 id + 会话参照, 调通道 reaction 原语(inc-244 原语的唯一人工消费面);
+    //  通道无原语 / 通道缺位 / 参照缺位一律诚实拒绝, 不制造假成功。
+    ipcMain.handle(channelChannels.messageReact, async (_event, req: unknown) => {
+      try {
+        const r = req as { channelId?: unknown; chatRef?: unknown; messageRef?: unknown; emoji?: unknown; action?: unknown } | undefined
+        const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
+        const chatRef = typeof r?.chatRef === 'string' ? r.chatRef.trim() : ''
+        const messageRef = typeof r?.messageRef === 'string' ? r.messageRef.trim() : ''
+        const emoji = typeof r?.emoji === 'string' ? r.emoji.trim() : ''
+        const action = r?.action === 'remove' ? 'remove' : 'add'
+        if (!channelId || !chatRef || !messageRef) return { success: false, error: 'channelId/chatRef/messageRef required' }
+        // emoji 有界(1-64 码点): 预设与自定义同门, 平台原语自会拒绝非法字形(诚实错误透传)
+        if (!emoji || Array.from(emoji).length > 64) return { success: false, error: 'emoji invalid (1-64 codepoints)' }
+        const channel = ChannelRouter.getInstance().get(channelId)
+        if (!channel) return { success: false, error: 'channel ' + channelId + ' not found' }
+        if (typeof channel.reaction !== 'function') return { success: false, error: 'channel ' + channelId + ' has no reaction primitive' }
+        await channel.reaction(action, { chatRef, messageRef, emoji })
+        return { success: true, data: { ok: true } }
+      } catch (error) {
+        return { success: false, error: String(error) }
       }
     });
 

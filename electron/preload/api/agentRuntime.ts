@@ -55,6 +55,10 @@ export const channel = {
     threadOwnershipList: (): Promise<IpcResponse<{ total: number; entries: any[] }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_THREAD_OWNERSHIP_LIST),
 
+    // 【inc-294】消息反应操作面 —— 消息查看器锚定平台消息 id, 调通道 reaction 原语(无原语通道诚实拒绝)
+    messageReact: (req: { channelId: string; chatRef: string; messageRef: string; emoji: string; action?: 'add' | 'remove' }): Promise<IpcResponse<{ ok: boolean; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_REACT, req),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),
