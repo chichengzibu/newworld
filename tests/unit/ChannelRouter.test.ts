@@ -15,6 +15,21 @@ vi.mock('electron-log', () => ({
 }))
 
 /**
+ * inc-261: IMConfigStore mock —— register 路径注入 sendGovernance 配置(无磁盘写, 无跨运行污染);
+ * 其余用例 map 为空 → get = undefined → 跟随缺省策略(行为与 inc-236 完全一致)。
+ */
+const { sendGovernanceConfigs } = vi.hoisted(() => ({
+  sendGovernanceConfigs: new Map<string, Record<string, unknown>>(),
+}))
+vi.mock('../../electron/channel/IMConfigStore', () => ({
+  IMConfigStore: {
+    getInstance: () => ({
+      get: (kind: string) => sendGovernanceConfigs.get(kind),
+    }),
+  },
+}))
+
+/**
  * P2-01: ChannelRouter.send (IM 消息快捷回复)
  *
  * 验证 ChannelRouter:
@@ -332,5 +347,47 @@ describe('inc-242: resendFailed 冷却门拒绝不消耗尝试计数(有界自�
     expect(res.kind).toBe('failed')
     const after = router.sendGuard.ledger().find((r) => r.id === entry?.id)
     expect(after?.attempts).toBe(2)
+  })
+})
+
+describe('inc-261: register 应用每通道失败治理策略(IMConfig.sendGovernance)', () => {
+  beforeEach(() => {
+    sendGovernanceConfigs.clear()
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  it('配置 failureThreshold = 1 → 注册即应用: 首次失败即臂冷却', () => {
+    sendGovernanceConfigs.set('im-feishu', { sendGovernance: { failureThreshold: 1 } })
+    const router = ChannelRouter.getInstance()
+    router.register(makeStubChannel('gov-a'), makeMeta('gov-a', 'im-feishu'))
+    expect(router.sendGuard.getEffectivePolicy('gov-a')).toEqual({ failureThreshold: 1, cooldownMs: 60_000 })
+    const fail = router.sendGuard.recordFailure('gov-a', new Error('e1'))
+    expect(fail.cooldownArmed).toBe(true)
+  })
+
+  it('无配置 → 缺省策略(3 次 / 60s): 首次失败不臂冷却', () => {
+    const router = ChannelRouter.getInstance()
+    router.register(makeStubChannel('gov-b'), makeMeta('gov-b', 'im-feishu'))
+    expect(router.sendGuard.getEffectivePolicy('gov-b')).toEqual({ failureThreshold: 3, cooldownMs: 60_000 })
+    expect(router.sendGuard.recordFailure('gov-b', new Error('e1')).cooldownArmed).toBe(false)
+  })
+
+  it('非法配置值 → normalizeSendGovernance 丢弃回落缺省(诚实回落不抛)', () => {
+    sendGovernanceConfigs.set('im-feishu', { sendGovernance: { failureThreshold: 0, cooldownMs: -5 } })
+    const router = ChannelRouter.getInstance()
+    router.register(makeStubChannel('gov-c'), makeMeta('gov-c', 'im-feishu'))
+    expect(router.sendGuard.getEffectivePolicy('gov-c')).toEqual({ failureThreshold: 3, cooldownMs: 60_000 })
+  })
+
+  it('unregister 清除策略覆盖 → 重注册按当时配置重新应用', () => {
+    sendGovernanceConfigs.set('im-feishu', { sendGovernance: { failureThreshold: 1 } })
+    const router = ChannelRouter.getInstance()
+    router.register(makeStubChannel('gov-d'), makeMeta('gov-d', 'im-feishu'))
+    expect(router.sendGuard.getEffectivePolicy('gov-d').failureThreshold).toBe(1)
+    router.unregister('gov-d')
+    sendGovernanceConfigs.clear()
+    router.register(makeStubChannel('gov-d'), makeMeta('gov-d', 'im-feishu'))
+    expect(router.sendGuard.getEffectivePolicy('gov-d')).toEqual({ failureThreshold: 3, cooldownMs: 60_000 })
   })
 })

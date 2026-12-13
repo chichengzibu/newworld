@@ -21,7 +21,8 @@ import { EventBus } from '../runtime/bridge/EventBus'
 import { IMMessageRouter } from './IMMessageRouter'
 import { IMMessageStore } from './IMMessageStore'
 import { RetryPolicy } from '../agent/RetryPolicy'
-import { ChannelSendGuard } from './ChannelSendGuard'
+import { ChannelSendGuard, normalizeSendGovernance } from './ChannelSendGuard'
+import { IMConfigStore } from './IMConfigStore'
 import { isChunkSendError } from './MessageChunker'
 import type {
   Channel,
@@ -60,7 +61,11 @@ export class ChannelRouter {
     }
     this.channels.set(channel.id, channel)
     this.metadata.set(channel.id, { ...meta, createdAt: Date.now() })
-    // 订阅 channel 收到的消息
+    // 【inc-261】配置化失败治理: 每通道失败阈值/冷却随注册应用(IMConfig.sendGovernance,
+    // normalizeSendGovernance 有界归一); channel-config:save → refreshChannels → 重注册,
+    // 策略自然跟随热更新(openclaw channels.<channel> 配置面等价)。
+    const governance = normalizeSendGovernance(IMConfigStore.getInstance().get(meta.kind)?.sendGovernance)
+    if (governance) this.sendGuard.setChannelPolicy(channel.id, governance)    // 订阅 channel 收到的消息
     channel.onMessage(async msg => {
       const m = this.metadata.get(channel.id)
       if (!m) return
@@ -93,6 +98,8 @@ export class ChannelRouter {
     const ok1 = this.channels.delete(channelId)
     const ok2 = this.metadata.delete(channelId)
     this.handlers.delete(channelId)
+    // 【inc-261】通道注销即清除策略覆盖(重注册时按当时配置重新应用, 不残留旧策略)
+    this.sendGuard.clearChannelPolicy(channelId)
     return ok1 || ok2
   }
 
