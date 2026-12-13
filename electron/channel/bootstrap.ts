@@ -16,6 +16,8 @@ import { ChannelRouter } from './ChannelRouter'
 import { SendFailureLedgerStore } from './SendFailureLedger'
 import { attachSlackThreadParticipationStore } from './SlackThreadParticipation'
 import { SlackThreadParticipationStore } from './SlackThreadParticipationStore'
+import { attachBotThreadOwnershipStore } from './BotThreadOwnership'
+import { BotThreadOwnershipStore } from './BotThreadOwnershipStore'
 import { attachFailureNoticeGovernanceStore } from './FailureNoticeGuard'
 import { FailureNoticeGovernanceStore } from './FailureNoticeGovernanceStore'
 import { DeadLetterAutoRetry } from './DeadLetterAutoRetry'
@@ -684,6 +686,18 @@ function attachSlackThreadParticipation(): void {
 }
 
 /**
+ * inc-277: bot 线程所有权持久化挂接(openclaw 三平台线程参与持久状态等价;
+ * 重启保留所有权记录 —— bot 线程提及策略事实面跨重启; 存储故障非致命, 回复路径不受影响)。
+ */
+function attachBotThreadOwnership(): void {
+  try {
+    attachBotThreadOwnershipStore(new BotThreadOwnershipStore(BotThreadOwnershipStore.defaultPath()))
+  } catch (e) {
+    LogManager.getInstance().warn('[bootstrap] bot 线程所有权持久化挂接失败(非致命)', e)
+  }
+}
+
+/**
  * inc-264: 失败通知治理状态持久化挂接(openclaw cron job state 持久化冷却等价;
  * 重启保留冷却窗与连续失败计数 —— 故障持续期重启不再刷屏; 存储故障非致命, 回复路径不受影响)。
  */
@@ -706,6 +720,7 @@ function ensureDeadLetterAutoRetry(): void {
 export function initChannels(): void {
   attachSendFailureLedger()
   attachSlackThreadParticipation()
+  attachBotThreadOwnership()
   attachFailureNoticeGovernance()
   ensureDeadLetterAutoRetry()
   registerEnabledChannels()
