@@ -74,6 +74,9 @@ let wechatWorkInboundCount = 0
 /** inc-28:飞书事件订阅回调端点(厂商回调,需用户侧自行公网暴露) */
 let feishuCallbackServer: FeishuCallbackServer | null = null
 let feishuInboundCount = 0
+/** inc-251:Lark 事件订阅回调端点(飞书/Lark 族 —— 同类 FeishuCallbackServer, im-lark 配置源; 需用户侧自行公网暴露) */
+let larkCallbackServer: FeishuCallbackServer | null = null
+let larkInboundCount = 0
 /** inc-30:钉钉企业机器人 HTTP 模式回调端点(厂商回调,需用户侧自行公网暴露) */
 let dingtalkCallbackServer: DingTalkCallbackServer | null = null
 let dingtalkInboundCount = 0
@@ -437,6 +440,63 @@ async function stopFeishuCallback(): Promise<void> {
 }
 
 /**
+ * inc-251:Lark 事件订阅回调端点 —— 飞书/Lark 族双实例(同类 FeishuCallbackServer)。
+ * openclaw 单一 feishu 扩展双域证据(client.ts resolveSdkDomain: domain 'lark' → Lark.Domain.Lark,
+ * 官方 @larksuiteoapi/node-sdk 同服两域): Lark 与飞书事件 schema/验签/加密机制同构, 仅 API 域不同
+ * (open.larksuite.com vs open.feishu.cn)。与飞书实例的差异仅在配置源: getConfig 显式注入
+ * im-lark(每请求活读, 热重载跟随); 推送目标 router.get('im-lark')。
+ * wire 路径沿用族约定 /feishu/callback(独立端口, 状态面板如实展示各自地址)。
+ */
+async function startLarkCallback(): Promise<void> {
+  if (larkCallbackServer) return
+  const imConfig = IMConfigStore.getInstance().get('im-lark')
+  const config = resolveFeishuCallbackConfig(imConfig)
+  if (!config || !imConfig) {
+    LogManager.getInstance().info('[bootstrap] Lark callback disabled or not configured')
+    return
+  }
+  const router = ChannelRouter.getInstance()
+  const configuredPort = imConfig.callbackPort
+  const listenPort = normalizeCallbackPort(configuredPort)
+  if (configuredPort !== undefined && configuredPort !== 0 && listenPort === 0) {
+    LogManager.getInstance().warn(
+      '[bootstrap] invalid Lark callbackPort, falling back to ephemeral port',
+      configuredPort,
+    )
+  }
+  const server = new FeishuCallbackServer({
+    getConfig: () => resolveFeishuCallbackConfig(IMConfigStore.getInstance().get('im-lark')),
+    pushMessage: (message) => {
+      const channel = router.get('im-lark') as {
+        __pushIncoming?: (msg: ChannelMessage) => void
+      } | undefined
+      if (!channel || typeof channel.__pushIncoming !== 'function') {
+        throw new Error('channel im-lark does not expose an inbound entry point')
+      }
+      channel.__pushIncoming(message)
+      larkInboundCount += 1
+    },
+    port: listenPort,
+  })
+  larkCallbackServer = server
+  const result = await server.start()
+  if (!result.ok) {
+    LogManager.getInstance().warn('[bootstrap] Lark callback server failed to start', result)
+    if (larkCallbackServer === server) larkCallbackServer = null
+  }
+}
+
+async function stopLarkCallback(): Promise<void> {
+  const current = larkCallbackServer
+  larkCallbackServer = null
+  larkInboundCount = 0
+  if (!current) return
+  await current.stop().catch((error) => {
+    LogManager.getInstance().warn('[bootstrap] stopping Lark callback failed', error)
+  })
+}
+
+/**
  * inc-30:钉钉企业机器人 HTTP 模式回调端点。enabled 且 appSecret 配置时启动。
  * 与签名中继一样,监听地址需要用户自行暴露到公网(反向代理 / 隧道);
  * 默认回环监听,不对外。
@@ -632,6 +692,9 @@ export function initChannels(): void {
   void enqueueChannelTransition(startFeishuCallback).catch((error) => {
     LogManager.getInstance().warn('[bootstrap] starting Feishu callback failed', error)
   })
+  void enqueueChannelTransition(startLarkCallback).catch((error) => {
+    LogManager.getInstance().warn('[bootstrap] starting Lark callback failed', error)
+  })
   void enqueueChannelTransition(startDingTalkCallback).catch((error) => {
     LogManager.getInstance().warn('[bootstrap] starting DingTalk callback failed', error)
   })
@@ -651,6 +714,7 @@ export function refreshChannels(): Promise<void> {
     await stopWebhookIngress()
     await stopWechatWorkCallback()
     await stopFeishuCallback()
+    await stopLarkCallback()
     await stopDingTalkCallback()
     await stopWechatMpCallback()
     await stopWhatsAppCallback()
@@ -663,6 +727,7 @@ export function refreshChannels(): Promise<void> {
     await startWebhookIngress()
     await startWechatWorkCallback()
     await startFeishuCallback()
+    await startLarkCallback()
     await startDingTalkCallback()
     await startWechatMpCallback()
     await startWhatsAppCallback()
@@ -677,6 +742,7 @@ export function shutdownChannels(): Promise<void> {
     await stopWebhookIngress()
     await stopWechatWorkCallback()
     await stopFeishuCallback()
+    await stopLarkCallback()
     await stopDingTalkCallback()
     await stopWechatMpCallback()
     await stopWhatsAppCallback()
@@ -719,6 +785,15 @@ export function getInboundStatus(): Record<string, { running: boolean; messages:
       messages: feishuInboundCount,
       // inc-28:附带回调端点状态(含实际绑定端口与路径),与企微同形状
       ...(feishuCallbackServer ? { callback: feishuCallbackServer.getStatus() } : {}),
+    }
+  }
+  const larkConfig = IMConfigStore.getInstance().get('im-lark')
+  if (resolveFeishuCallbackConfig(larkConfig)) {
+    out['im-lark'] = {
+      running: larkCallbackServer?.isRunning() ?? false,
+      messages: larkInboundCount,
+      // inc-251:Lark 复用飞书/Lark 族回调端点(同类, im-lark 配置源),与飞书同形状
+      ...(larkCallbackServer ? { callback: larkCallbackServer.getStatus() } : {}),
     }
   }
 
