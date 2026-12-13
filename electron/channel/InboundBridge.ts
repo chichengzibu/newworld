@@ -264,8 +264,9 @@ export class InboundBridge {
     // (openclaw sent-thread-cache failure-notice 族 + telegram-error-policy 冷却族 + failure-alerts
     // after 阈值族三族融合; 策略面 IMConfig.failureNoticeGovernance, 缺省 always / 1h / 1)。
     // 抑制不吞事件: reply:failed 照常发布(附 noticeSuppressed 抑制原因), 仅不发用户可见回执。
-    // 【inc-268】每会话解析(openclaw errorPolicy 层叠等价): 精确会话键 > '*' 通配 > 通道级 > 缺省。
-    const noticeGov = resolveFailureNoticeGovernanceFor(channelConfig?.failureNoticeGovernance, ev.message.to)
+    // 【inc-268】每会话解析(openclaw errorPolicy 层叠等价): 精确会话键 > '*' 通配 > 通道级 > 缺省;
+    // 【inc-272】话题级覆盖(openclaw topics 字段合并等价): 携带 threadId 时话题级字段优先于会话级。
+    const noticeGov = resolveFailureNoticeGovernanceFor(channelConfig?.failureNoticeGovernance, ev.message.to, ev.message.threadId)
     const noticeScopeKey = makeFailureNoticeScopeKey(ev.channelId, ev.message.to, ev.message.threadId)
     let reply: string
     let failureFingerprint = ''

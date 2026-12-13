@@ -146,7 +146,9 @@ export interface IMConfig {
    * afterFailures = 连续失败达此次数才通知(缺省 1, openclaw after 等价)。
    * 【inc-268】overrides = 每会话覆盖(「会话 → 覆盖项」映射; openclaw telegram errorPolicy 层叠等价):
    * 键 = 会话目标(to, trim 非空且 ≤ 200, 原型链键拒收), '*' = 会话通配回落, 有界 100 条目;
-   * 解析级联 = 精确会话键 > '*' > 通道级字段 > 缺省值(resolveFailureNoticeGovernanceFor)。
+   * 解析级联 = 精确会话键 > '*' > 通道级字段 > 缺省值(resolveFailureNoticeGovernanceFor);
+   * 【inc-272】覆盖项可携带 topics 子表(话题级覆盖, openclaw topics 字段合并纪律等价): 传入 threadId 时
+   * 话题合并字段 > 会话条目字段 > 通道级 > 缺省。
    * 消费方: InboundBridge 生成失败 / 发送失败回执路径(normalizeFailureNoticeGovernance 有界归一,
    * 非法字段逐项丢弃回落缺省); 治理状态经 FailureNoticeGovernanceStore 快照持久化(inc-264, 跨重启水合;
    * 存储引擎与 openclaw cron job state 的偏离如实声明)。

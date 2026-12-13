@@ -28,8 +28,9 @@
  * 上游改名 telegram-error-policy.ts → error-policy.ts 如实记录) + group-config-helpers.ts
  * resolveTelegramScopedGroupConfig(群组级 [chatId, '*'] 整条目选取 + 话题级 { ...default, ...exact } 字段合并)
  * + feishu policy.ts resolveFeishuGroupConfig(精确 → 大小写不敏感回落 → '*')。
- * 偏离如实声明: v1 会话级(话题级 topics 留 backlog), 键仅精确匹配不做大小写不敏感回落(provider 原生 ID,
- * 避免歧义碰撞), 有界 100 条目/键长 200, 原型链键拒收; 账户层本项目无对应物(单账号通道, inc-263 已声明)。
+ * 偏离如实声明: v1 会话级; 话题级覆盖已于 inc-272 闭合(openclaw topics 字段合并纪律等价 ——
+ * resolveTelegramScopedGroupConfig { ...wildcard, ...exact } 逐字段合并 + resolveTelegramErrorPolicy topic > group 级联),
+ * 键仅精确匹配不做大小写不敏感回落(provider 原生 ID, 避免歧义碰撞), 有界 100 条目/键长 200, 原型链键拒收; 账户层本项目无对应物(单账号通道, inc-263 已声明)。
  * 消费方: InboundBridge 生成失败 / 发送失败回执路径; 策略面经 IMConfig.failureNoticeGovernance。
  */
 
@@ -47,6 +48,10 @@ export interface FailureNoticeGovernanceOverride {
   policy?: FailureNoticePolicyMode
   cooldownMs?: number
   afterFailures?: number
+  /** 【inc-272】话题级覆盖(openclaw resolveTelegramScopedGroupConfig topics 等价): 键 = 线程 ID(trim 非空且 ≤ maxKeyLength,
+   * 原型链键拒收), '*' = 话题通配; 解析按字段合并 { ...wildcard, ...exact }(exact 逐字段优先), 合并后话题字段 > 会话条目字段 > 通道级 > 缺省;
+   * 话题条目仅收三个治理字段 —— 嵌套 topics 由归一器剥离(无更深层); 有界 maxTopicsPerEntry 条目。 */
+  topics?: Record<string, FailureNoticeGovernanceOverride>
 }
 
 export interface FailureNoticeGovernancePolicy {
@@ -57,7 +62,8 @@ export interface FailureNoticeGovernancePolicy {
   afterFailures?: number
   /** 【inc-268】每会话覆盖(openclaw telegram errorPolicy 层叠等价, 群组级 + '*' 通配): 键 = 会话目标(to,
    * trim 非空且 ≤ 200, 原型链键拒收), 值 = 覆盖项(三字段与通道级同一校验器); 解析级联见
-   * resolveFailureNoticeGovernanceFor。有界 100 条目。 */
+   * resolveFailureNoticeGovernanceFor。有界 100 条目。【inc-272】覆盖项可携带 topics 子表(话题级覆盖,
+   * openclaw topics 字段合并纪律等价, 有界 maxTopicsPerEntry 条目)。 */
   overrides?: Record<string, FailureNoticeGovernanceOverride>
 }
 
@@ -75,8 +81,9 @@ export const FAILURE_NOTICE_BOUNDS = {
   cooldownMs: { min: 0, max: 604_800_000 },
   afterFailures: { min: 1, max: 100 },
   /** 【inc-268】每会话覆盖有界(配置面有界纪律): 条目上限 100(超限按插入序保留前 100, 其余丢弃),
-   * 键长上限 200(会话 ID 量级充足; 非法键逐项丢弃)。 */
-  overrides: { maxEntries: 100, maxKeyLength: 200 },
+   * 键长上限 200(会话 ID 量级充足; 非法键逐项丢弃)。
+   * 【inc-272】话题子表有界: 每会话条目 topics 上限 50 条(同一键纪律, 超限按插入序截断)。 */
+  overrides: { maxEntries: 100, maxKeyLength: 200, maxTopicsPerEntry: 50 },
 } as const
 
 /** inc-266: openclaw SAME_FAILURE_REMINDER_MS 等价 —— 同一未解决失败至多每 24h 提醒一次;
@@ -125,28 +132,45 @@ function pickGovernanceFields(rec: Record<string, unknown>): FailureNoticeGovern
 /** 配置归一 —— 非法字段逐项丢弃回落缺省(inc-261 normalizeSendGovernance 纪律等价);
  * 全部非法/非对象 → undefined(= 跟随缺省)。纯函数无 IO, 配置读侧与 UI 侧共用。
  * 【inc-268】overrides 逐项归一: 键 trim 非空且 ≤ maxKeyLength(原型链键 __proto__/constructor/prototype 拒收 ——
- * 配置为用户可写面, 防御性丢弃), 值同一校验器, 全字段非法条目丢弃, 有效条目按插入序至多 maxEntries。 */
+ * 配置为用户可写面, 防御性丢弃), 值同一校验器, 全字段非法条目丢弃, 有效条目按插入序至多 maxEntries。
+ * 【inc-272】覆盖项可携带 topics 子表(话题级覆盖): coerceOverrideMap 同一键纪律归一(有界 maxTopicsPerEntry 条目),
+ * 话题层 withTopics = false —— 话题条目仅收三个治理字段, 嵌套 topics 被剥离(无更深层)。 */
+function coerceOverrideMap(
+  raw: unknown,
+  maxEntries: number,
+  withTopics: boolean,
+): Record<string, FailureNoticeGovernanceOverride> | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const entries: Record<string, FailureNoticeGovernanceOverride> = {}
+  let count = 0
+  for (const [rawKey, rawVal] of Object.entries(raw)) {
+    if (count >= maxEntries) break
+    const key = rawKey.trim()
+    if (!key || key.length > FAILURE_NOTICE_BOUNDS.overrides.maxKeyLength) continue
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+    if (rawVal === null || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue
+    const recVal = rawVal as Record<string, unknown>
+    const entry = pickGovernanceFields(recVal)
+    if (withTopics) {
+      const topics = coerceOverrideMap(recVal.topics, FAILURE_NOTICE_BOUNDS.overrides.maxTopicsPerEntry, false)
+      if (topics) entry.topics = topics
+    }
+    if (
+      entry.policy === undefined && entry.cooldownMs === undefined &&
+      entry.afterFailures === undefined && entry.topics === undefined
+    ) continue
+    entries[key] = entry
+    count += 1
+  }
+  return count > 0 ? entries : undefined
+}
+
 export function normalizeFailureNoticeGovernance(raw: unknown): FailureNoticeGovernancePolicy | undefined {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const rec = raw as Record<string, unknown>
   const out: FailureNoticeGovernancePolicy = pickGovernanceFields(rec)
-  const ov = rec.overrides
-  if (ov !== null && typeof ov === 'object' && !Array.isArray(ov)) {
-    const entries: Record<string, FailureNoticeGovernanceOverride> = {}
-    let count = 0
-    for (const [rawKey, rawVal] of Object.entries(ov)) {
-      if (count >= FAILURE_NOTICE_BOUNDS.overrides.maxEntries) break
-      const key = rawKey.trim()
-      if (!key || key.length > FAILURE_NOTICE_BOUNDS.overrides.maxKeyLength) continue
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
-      if (rawVal === null || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue
-      const entry = pickGovernanceFields(rawVal as Record<string, unknown>)
-      if (entry.policy === undefined && entry.cooldownMs === undefined && entry.afterFailures === undefined) continue
-      entries[key] = entry
-      count += 1
-    }
-    if (count > 0) out.overrides = entries
-  }
+  const ov = coerceOverrideMap(rec.overrides, FAILURE_NOTICE_BOUNDS.overrides.maxEntries, true)
+  if (ov) out.overrides = ov
   return out.policy === undefined && out.cooldownMs === undefined && out.afterFailures === undefined && out.overrides === undefined
     ? undefined
     : out
@@ -165,8 +189,16 @@ export function resolveFailureNoticeGovernance(raw: unknown): ResolvedFailureNot
 
 /** 【inc-268】每会话解析(openclaw resolveTelegramErrorPolicy 字段级联 + resolveTelegramScopedGroupConfig
  * 群组级 [chatId, '*'] 选取纪律等价): 级联 = 精确会话键 > '*' 会话通配 > 通道级字段 > 缺省值。
- * ?? nullish 安全 —— cooldownMs 0 为合法值不得穿底回落; 无覆盖命中时等价 resolveFailureNoticeGovernance。 */
-export function resolveFailureNoticeGovernanceFor(raw: unknown, to: string): ResolvedFailureNoticeGovernance {
+ * ?? nullish 安全 —— cooldownMs 0 为合法值不得穿底回落; 无覆盖命中时等价 resolveFailureNoticeGovernance。
+ * 【inc-272】话题级覆盖(openclaw resolveTelegramScopedGroupConfig topics + resolveTelegramErrorPolicy topic > group
+ * 级联等价): 传入 threadId 且命中会话条目携带 topics 子表时 —— topicConfig = 逐字段合并 { ...topics['*'],
+ * ...topics[threadId] }(exact 逐字段优先), 级联变为话题合并字段 > 会话条目字段 > 通道级字段 > 缺省值;
+ * threadId 缺位或条目无 topics → 行为与 inc-268 完全一致(向后兼容)。 */
+export function resolveFailureNoticeGovernanceFor(
+  raw: unknown,
+  to: string,
+  threadId?: string,
+): ResolvedFailureNoticeGovernance {
   const p = normalizeFailureNoticeGovernance(raw)
   let entry: FailureNoticeGovernanceOverride | undefined
   if (p?.overrides) {
@@ -174,10 +206,17 @@ export function resolveFailureNoticeGovernanceFor(raw: unknown, to: string): Res
     if (key && Object.hasOwn(p.overrides, key)) entry = p.overrides[key]
     else if (Object.hasOwn(p.overrides, '*')) entry = p.overrides['*']
   }
+  let topic: FailureNoticeGovernanceOverride | undefined
+  const tid = threadId?.trim()
+  if (tid && entry?.topics) {
+    const wildcard = Object.hasOwn(entry.topics, '*') ? entry.topics['*'] : undefined
+    const exact = Object.hasOwn(entry.topics, tid) ? entry.topics[tid] : undefined
+    topic = wildcard && exact ? { ...wildcard, ...exact } : (exact ?? wildcard)
+  }
   return {
-    mode: entry?.policy ?? p?.policy ?? DEFAULT_MODE,
-    cooldownMs: entry?.cooldownMs ?? p?.cooldownMs ?? DEFAULT_COOLDOWN_MS,
-    afterFailures: entry?.afterFailures ?? p?.afterFailures ?? DEFAULT_AFTER_FAILURES,
+    mode: topic?.policy ?? entry?.policy ?? p?.policy ?? DEFAULT_MODE,
+    cooldownMs: topic?.cooldownMs ?? entry?.cooldownMs ?? p?.cooldownMs ?? DEFAULT_COOLDOWN_MS,
+    afterFailures: topic?.afterFailures ?? entry?.afterFailures ?? p?.afterFailures ?? DEFAULT_AFTER_FAILURES,
   }
 }
 
