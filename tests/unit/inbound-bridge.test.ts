@@ -932,3 +932,121 @@ describe('IB-14: 原生引用生产者(inc-279, openclaw native-quote 等价)', 
     expect(outbound).not.toHaveProperty('replyQuoteText')
   })
 })
+
+describe('IB-15: 回复指令标签(inc-286, openclaw reply directive tag 融合等价)', () => {
+  it('[[reply_to_current]] → 标签剥离, 正文发送, 缺省参照保持', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '[[reply_to_current]]收到' }).handle(
+      inbound({
+        message: { to: 'chat-rd1', from: 'user-1', text: '你好', providerMessageId: 'in-1', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '你好',
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0]).toMatchObject({
+      text: '收到',
+      replyToMessageId: 'in-1',
+    })
+  })
+
+  it('[[reply_to:<id>]] 显式 → 显式 id 优先参照(不携带原生引用)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '[[reply_to:msg-42]]已收到' }).handle(
+      inbound({
+        message: { to: 'chat-rd2', from: 'user-1', text: '你好', providerMessageId: 'in-2', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '你好',
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    const outbound = sendSpy.mock.calls[0][0]
+    expect(outbound.replyToMessageId).toBe('msg-42')
+    expect(outbound).not.toHaveProperty('replyQuoteText')
+  })
+
+  it('入站 providerMessageId 缺位时显式参照 → 仍生效', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '[[reply_to:msg-9]]好' }).handle(
+      inbound({
+        message: { to: 'chat-rd3', from: 'user-1', text: '你好', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '你好',
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].replyToMessageId).toBe('msg-9')
+  })
+
+  it('replyToMode off → 标签剥离且显式参照剥离(治理纪律)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, replyToMode: 'off' })
+    await InboundBridge.getInstance({ replyGenerator: async () => '[[reply_to:msg-7]]收到' }).handle(
+      inbound({
+        message: { to: 'chat-rd4', from: 'user-1', text: '你好', providerMessageId: 'in-3', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '你好',
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    const outbound = sendSpy.mock.calls[0][0]
+    expect(outbound.text).toBe('收到')
+    expect(outbound).not.toHaveProperty('replyToMessageId')
+  })
+
+  it('回复仅为指令标签 → 无可投递正文, 不发空消息', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '[[reply_to_current]]' }).handle(
+      inbound({
+        message: { to: 'chat-rd5', from: 'user-1', text: '你好', providerMessageId: 'in-4', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '你好',
+      }),
+    )
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('围栏块内标签 → 字面保留, 缺省参照不受影响', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true })
+    const reply = '示例:\n```\n[[reply_to_current]]\n```'
+    await InboundBridge.getInstance({ replyGenerator: async () => reply }).handle(
+      inbound({
+        message: { to: 'chat-rd6', from: 'user-1', text: '你好', providerMessageId: 'in-5', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '你好',
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    const outbound = sendSpy.mock.calls[0][0]
+    expect(outbound.text).toBe(reply)
+    expect(outbound.replyToMessageId).toBe('in-5')
+  })
+
+  it('跨通道改道 → 标签剥离, 目标通道无参照', async () => {
+    const tgSend = vi.fn(async () => {})
+    const fsSend = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', tgSend), meta('im-telegram', 'im-telegram'))
+    router.register(stubChannel('im-feishu', fsSend), meta('im-feishu', 'im-feishu'))
+    await InboundBridge.getInstance({ replyGenerator: async () => '[[reply_to_current]]已转发' }).handle(
+      inbound({
+        message: { to: 'chat-rd7', from: 'user-1', text: '你好', providerMessageId: 'in-6', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '你好',
+        matchedRule: {
+          id: 'r-rd', trigger: '.*', targetChannel: 'im-feishu',
+          targetUserId: 'ou-rd', priority: 50, enabled: true,
+        },
+      }),
+    )
+    expect(tgSend).not.toHaveBeenCalled()
+    expect(fsSend).toHaveBeenCalledOnce()
+    const outbound = fsSend.mock.calls[0][0]
+    expect(outbound.text).toBe('已转发')
+    expect(outbound).not.toHaveProperty('replyToMessageId')
+  })
+})

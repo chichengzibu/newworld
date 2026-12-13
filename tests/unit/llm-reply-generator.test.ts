@@ -157,3 +157,21 @@ describe('LG-4: 群聊待处理历史上下文(inc-278)', () => {
     expect(req.messages[1]).toMatchObject({ role: 'user', content: historyContext })
   })
 })
+
+describe('LG-5: 回复指令标签提示(inc-286)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  it('系统提示声明指令标签语义(投递元数据/投递前剥离/通道治理)', async () => {
+    await createLlmReplyGenerator()(ctx)
+    const sys = chatSpy.mock.calls[0][0].messages[0].content
+    expect(sys).toContain('[[reply_to_current]]')
+    expect(sys).toContain('[[reply_to:')
+    expect(sys).toContain('投递前自动剥离')
+    expect(sys).toContain('replyToMode off')
+  })
+})
