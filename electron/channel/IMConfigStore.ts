@@ -141,19 +141,23 @@ export interface IMConfig {
    */
   groupHistoryLimit?: number
   /**
-   * 【inc-258】回复线程治理开关(openclaw channels.<channel>.replyToMode 等价)。
+   * 【inc-258/inc-284】回复线程治理开关(openclaw channels.<channel>.replyToMode 等价,
+   * 全集 off|first|all|batched —— threads-and-sessions.md 活体取证)。
    * 'off' = 剥离回复元数据(replyToMessageId/threadId/rootMessageId 不携带, 顶层发送;
    * ack/typing 不受影响 —— 反应级独立参照); 'all' = 正常携带(缺省, 保持既有行为)。
-   * openclaw 全集 off/first/all/batched —— first(单次)/batched 未接线(本项目每事件单回复,
-   * turn 级单次语义无可观测差异, 如实挂账); 未知值诚实回落 'all'(resolveReplyToMode 归一)。
-   * 消费方: InboundBridge 同通道回复路径(取证见 reply-threading.ts, 调研文档 inc-258)。
+   * 【inc-284】first/batched 单次模式接受: 本项目每事件单回复, 每回合唯一回复即首个回复,
+   * 单次与 all 可观测等价(接受 = 配置面忠实, 外部配置携 first/batched 不再被静默改写;
+   * 折叠声明与规划器 backlog 见 ReplyToMode.ts 头注)。未知值诚实回落 'all'(resolveReplyToMode 归一)。
+   * 消费方: InboundBridge 同通道回复路径 + IPC channel:send 显式回复参照治理
+   * (openclaw off 亦禁用显式 [[reply_to_*]] 参照纪律等价; 调研文档 inc-284)。
    */
-  replyToMode?: 'off' | 'all'
+  replyToMode?: 'off' | 'first' | 'all' | 'batched'
   /**
-   * 【inc-258】每会话类型覆盖(openclaw replyToModeByChatType 等价) —— 优先序:
+   * 【inc-258/inc-284】每会话类型覆盖(openclaw replyToModeByChatType 等价) —— 优先序:
    * replyToModeByChatType[chatType] ?? replyToMode ?? 'all'(每 chat-type 覆盖通道缺省)。
+   * 主动发送路径(IPC channel:send)无 conversationType, 仅通道级生效(如实声明)。
    */
-  replyToModeByChatType?: { direct?: 'off' | 'all'; group?: 'off' | 'all' }
+  replyToModeByChatType?: { direct?: 'off' | 'first' | 'all' | 'batched'; group?: 'off' | 'first' | 'all' | 'batched' }
   /**
    * 【inc-261】发送失败治理参数(每通道可配, ChannelSendGuard 策略面消费)。
    * failureThreshold = 连续失败达此次数后臂冷却(缺省 3); cooldownMs = 冷却时长 ms(缺省 60_000)。
