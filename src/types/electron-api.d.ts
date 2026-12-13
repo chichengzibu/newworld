@@ -1013,6 +1013,8 @@ export interface NWElectronAPI {
       partial: boolean
       sentChunks?: number
       totalChunks?: number
+      /** 【inc-291】部分失败前已实际投递块的平台 id（缺位 = 旧版快照记录无证据 / 通道无法回报 id） */
+      sentChunkIds?: string[]
       cooldownArmed: boolean
       rejectedByCooldown: boolean
       cooldownRemainingMs: number

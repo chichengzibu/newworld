@@ -262,3 +262,42 @@ describe('inc-282: deliveryIdentity 与 payload.threadId 快照保真', () => {
     expect(reloaded[0]?.payload).toEqual({ to: 'C1', text: 'hi' })
   })
 })
+
+describe('inc-291: sentChunkIds 快照保真与磁盘投毒', () => {
+  let dir: string
+  let file: string
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nwh-ledger291-'))
+    file = path.join(dir, 'send-failure-ledger.json')
+  })
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('sentChunkIds 随快照往返保真(save → load 保真, 部分失败证据跨重启可见)', () => {
+    const store = new SendFailureLedgerStore(file)
+    const records = [rec('s1', NOW, { partial: true, sentChunks: 1, totalChunks: 2, sentChunkIds: ['111.222', '111.223'] })]
+    store.save(records)
+    const loaded = store.load(NOW)
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0]?.sentChunkIds).toEqual(['111.222', '111.223'])
+  })
+
+  it('磁盘投毒 sentChunkIds(非数组) → 载入丢弃该字段(条目保留 —— 磁盘是不可信输入纪律)', () => {
+    const store = new SendFailureLedgerStore(file)
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [{ ...rec('p', NOW), sentChunkIds: 'not-an-array' }] }), 'utf-8')
+    const reloaded = store.load(NOW)
+    expect(reloaded).toHaveLength(1)
+    expect(reloaded[0]?.sentChunkIds).toBeUndefined()
+  })
+
+  it('磁盘投毒 sentChunkIds 含非字符串 → 非字符串项逐项过滤(条目保留)', () => {
+    const store = new SendFailureLedgerStore(file)
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [{ ...rec('q', NOW), sentChunkIds: ['111.222', 42, ''] }] }), 'utf-8')
+    const reloaded = store.load(NOW)
+    expect(reloaded).toHaveLength(1)
+    expect(reloaded[0]?.sentChunkIds).toEqual(['111.222'])
+  })
+})

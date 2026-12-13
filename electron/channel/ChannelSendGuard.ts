@@ -84,6 +84,9 @@ export interface SendFailureRecord {
   partial: boolean
   sentChunks?: number
   totalChunks?: number
+  /** 【inc-291】部分失败前已实际投递块的平台 id（sentBeforeError id 全集,
+   *  openclaw partial-results 证据等价; 可选 = 旧版快照记录无证据 / 通道无法回报 id） */
+  sentChunkIds?: string[]
   /** 本次失败是否触发/重置了冷却 */
   cooldownArmed: boolean
   /** 是否为冷却窗内拒绝的发送（fail-fast，非真实发送失败） */
@@ -262,6 +265,8 @@ export class ChannelSendGuard {
       partial: isChunkSendError(error),
       sentChunks: isChunkSendError(error) ? error.sentChunks : undefined,
       totalChunks: isChunkSendError(error) ? error.totalChunks : undefined,
+      // 【inc-291】部分失败证据: 错误对象携带的块 id 入记(空数组 = 诚实缺位不编造; 拷贝防引用泄漏)
+      ...(isChunkSendError(error) && error.sentChunkIds.length > 0 ? { sentChunkIds: [...error.sentChunkIds] } : {}),
       cooldownArmed: armed,
       rejectedByCooldown: false,
       cooldownRemainingMs: armed ? policy.cooldownMs : 0,

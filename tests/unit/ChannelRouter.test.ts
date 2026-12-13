@@ -44,6 +44,7 @@ import { IMMessageStore } from '../../electron/channel/IMMessageStore'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
 import type { Channel, ChannelMessage, ChannelSendReceipt } from '../../electron/contracts/types'
 import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
+import { ChunkSendError } from '../../electron/channel/MessageChunker'
 
 function makeStubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<ChannelSendReceipt | undefined>): Channel {
   return {
@@ -687,5 +688,50 @@ it('通道回报多块回执全集 → 台账主 id = 首块 + providerMessageId
     const stored = IMMessageStore.getInstance().query({ channelId: 'im-receipt-2', direction: 'out', limit: 10 })
     expect(stored).toHaveLength(1)
     expect(stored[0].message.providerMessageId).toBeUndefined()
+  })
+})
+
+describe('inc-291: 部分失败事件与台账携带 sentChunkIds', () => {
+  beforeEach(() => {
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  it('通道抛带 sentChunkIds 的 ChunkSendError → fail 事件 partial 携带 + 台账条目入记', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      makeStubChannel('im-inc291-1', async () => {
+        throw new ChunkSendError('ChunkSendError: 1/2 chunks sent before failure: HTTP 400: bad request', 1, 2, { sentChunkIds: ['111', '222'] })
+      }),
+      makeMeta('im-inc291-1', 'im-feishu'),
+    )
+    const busSpy = vi.fn()
+    EventBus.getInstance().subscribe('im:channel:send:fail', busSpy)
+    const result = await router.send('im-inc291-1', { to: 'u1', text: 'hi' })
+    expect(result.ok).toBe(false)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(busSpy).toHaveBeenCalled()
+    const callArg = busSpy.mock.calls[0][0] as { channelId: string; partial?: { sentChunkIds?: string[] } }
+    expect(callArg.partial?.sentChunkIds).toEqual(['111', '222'])
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.partial).toBe(true)
+    expect(entry?.sentChunkIds).toEqual(['111', '222'])
+  })
+
+  it('通道抛无 id 的 ChunkSendError(空数组) → 事件 partial 字段缺位, 台账字段缺位', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      makeStubChannel('im-inc291-2', async () => {
+        throw new ChunkSendError('ChunkSendError: 1/2 chunks sent before failure: HTTP 400: bad request', 1, 2)
+      }),
+      makeMeta('im-inc291-2', 'im-feishu'),
+    )
+    const busSpy = vi.fn()
+    EventBus.getInstance().subscribe('im:channel:send:fail', busSpy)
+    await router.send('im-inc291-2', { to: 'u1', text: 'hi' })
+    await new Promise((r) => setTimeout(r, 0))
+    const callArg = busSpy.mock.calls[0][0] as { partial?: { sentChunkIds?: string[] } }
+    expect(callArg.partial?.sentChunkIds).toBeUndefined()
+    expect(router.sendGuard.ledger()[0]?.sentChunkIds).toBeUndefined()
   })
 })

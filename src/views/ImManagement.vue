@@ -192,7 +192,11 @@
             <el-table-column label="错误" prop="error" min-width="220" show-overflow-tooltip />
             <el-table-column label="部分投递" width="90">
               <template #default="{ row }">
-                <span v-if="row.partial">{{ row.sentChunks }}/{{ row.totalChunks }} 块</span>
+                <!-- 【inc-291】部分失败证据: 携带已投递块 id 的条目悬停可见(id 全集为重投/对账依据, 不新增列避免噪声) -->
+                <span
+                  v-if="row.partial"
+                  :title="Array.isArray(row.sentChunkIds) && row.sentChunkIds.length ? '已投递块平台 id: ' + row.sentChunkIds.join(', ') : undefined"
+                >{{ row.sentChunks }}/{{ row.totalChunks }} 块</span>
                 <span v-else>—</span>
               </template>
             </el-table-column>

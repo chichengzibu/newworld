@@ -83,6 +83,11 @@ function coerceLedgerRecord(raw: unknown): SendFailureRecord | undefined {
         ...(typeof raw.payload.threadId === 'string' ? { threadId: raw.payload.threadId } : {}),
       }
     : undefined
+  // 【inc-291】sentChunkIds 逐条校验(磁盘是不可信输入, 与 deliveryIdentity 同纪律:
+  // 非数组 → 缺位; 非空字符串逐项过滤; 全滤空 → 缺位 = 旧记录无证据语义)
+  const sentChunkIds = Array.isArray(raw.sentChunkIds)
+    ? raw.sentChunkIds.filter((x: unknown): x is string => typeof x === 'string' && x.trim() !== '')
+    : []
   return {
     id,
     channelId,
@@ -91,6 +96,7 @@ function coerceLedgerRecord(raw: unknown): SendFailureRecord | undefined {
     partial: raw.partial === true,
     ...(typeof raw.sentChunks === 'number' ? { sentChunks: raw.sentChunks } : {}),
     ...(typeof raw.totalChunks === 'number' ? { totalChunks: raw.totalChunks } : {}),
+    ...(sentChunkIds.length ? { sentChunkIds } : {}),
     cooldownArmed: raw.cooldownArmed === true,
     rejectedByCooldown: raw.rejectedByCooldown === true,
     cooldownRemainingMs: typeof raw.cooldownRemainingMs === 'number' && Number.isFinite(raw.cooldownRemainingMs)
@@ -158,6 +164,7 @@ export class SendFailureLedgerStore {
           partial: r.partial,
           ...(r.sentChunks !== undefined ? { sentChunks: r.sentChunks } : {}),
           ...(r.totalChunks !== undefined ? { totalChunks: r.totalChunks } : {}),
+          ...(r.sentChunkIds && r.sentChunkIds.length ? { sentChunkIds: r.sentChunkIds } : {}),
           cooldownArmed: r.cooldownArmed,
           rejectedByCooldown: r.rejectedByCooldown,
           cooldownRemainingMs: r.cooldownRemainingMs,

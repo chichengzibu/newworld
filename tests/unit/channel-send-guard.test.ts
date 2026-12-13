@@ -1150,3 +1150,79 @@ describe('inc-282: recordFailure deliveryIdentity 附挂 + payload threadId 透�
     expect(guard.ledger()[0]?.payload).toEqual({ to: 'C1', text: 'hi', threadId: '100.1' })
   })
 })
+
+describe('inc-291: sentChunkIds 部分失败证据(收集 + 台账入记)', () => {
+  it('sendOne 返回块 id → ChunkSendError.sentChunkIds 按序收集(sentBeforeError id 全集)', async () => {
+    let n = 0
+    const err = await sendChunksSequentially(['a', 'b', 'c'], async (_chunk, i) => {
+      n++
+      if (n === 3) throw new Error('HTTP 500')
+      return 'id-' + i
+    }).catch((e: unknown) => e)
+    expect(isChunkSendError(err)).toBe(true)
+    if (isChunkSendError(err)) {
+      expect(err.sentChunks).toBe(2)
+      expect(err.totalChunks).toBe(3)
+      expect(err.sentChunkIds).toEqual(['id-0', 'id-1'])
+    }
+  })
+
+  it('sendOne void 返回(旧行为兼容) → sentChunkIds 空数组(诚实缺位)', async () => {
+    let n = 0
+    const err = await sendChunksSequentially(['a', 'b'], async () => {
+      n++
+      if (n === 2) throw new Error('boom')
+    }).catch((e: unknown) => e)
+    expect(isChunkSendError(err)).toBe(true)
+    if (isChunkSendError(err)) {
+      expect(err.sentChunks).toBe(1)
+      expect(err.sentChunkIds).toEqual([])
+    }
+  })
+
+  it('空/空白 id 返回 → 诚实过滤(不编造)', async () => {
+    let n = 0
+    const err = await sendChunksSequentially(['a', 'b', 'c'], async () => {
+      n++
+      if (n === 3) throw new Error('boom')
+      if (n === 2) return '   '
+      return ''
+    }).catch((e: unknown) => e)
+    expect(isChunkSendError(err)).toBe(true)
+    if (isChunkSendError(err)) {
+      expect(err.sentChunks).toBe(2)
+      expect(err.sentChunkIds).toEqual([])
+    }
+  })
+
+  it('ChunkSendError 重抛保留 sentChunkIds(同一实例不重建)', async () => {
+    const inner = new ChunkSendError('inner', 1, 3, { sentChunkIds: ['x1'] })
+    let caught: unknown
+    try {
+      await sendChunksSequentially(['a', 'b', 'c'], async (_chunk, i) => {
+        if (i === 1) throw inner
+      })
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBe(inner)
+    expect((caught as ChunkSendError).sentChunkIds).toEqual(['x1'])
+  })
+
+  it('recordFailure: ChunkSendError 携带 sentChunkIds → 台账条目入记(拷贝, 不随错误对象数组变异)', () => {
+    const guard = new ChannelSendGuard()
+    const err = new ChunkSendError('ChunkSendError: 1/2 chunks sent before failure: boom', 1, 2, { sentChunkIds: ['111', '222'] })
+    guard.recordFailure('im-slack', err)
+    expect(guard.ledger()[0]?.sentChunkIds).toEqual(['111', '222'])
+    ;(err.sentChunkIds as string[]).push('333')
+    expect(guard.ledger()[0]?.sentChunkIds).toEqual(['111', '222'])
+  })
+
+  it('recordFailure: sentChunkIds 空数组 / 非分块错误 → 字段缺位(旧快照语义)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-slack', new ChunkSendError('partial fail', 1, 2))
+    expect(guard.ledger()[0]?.sentChunkIds).toBeUndefined()
+    guard.recordFailure('im-slack', new Error('HTTP 500: oops'))
+    expect(guard.ledger()[1]?.sentChunkIds).toBeUndefined()
+  })
+})

@@ -192,7 +192,13 @@ export class SlackChannel implements Channel {
           throw new Error(`SlackChannel: ${data.error ?? 'HTTP ' + res.status}`)
         }
         // 【inc-288】回执捕获: Slack chat.postMessage 成功响应携 ts(消息 id 即 ts), 逐块捕获。
-        if (typeof data.ts === 'string' && data.ts.trim()) chunkTsList[index] = data.ts.trim()
+        // 【inc-291】返回捕获 ts → 部分失败错误携带 sentChunkIds(块级证据; 对账路径同样受益)。
+        if (typeof data.ts === 'string' && data.ts.trim()) {
+          const sentTs = data.ts.trim()
+          chunkTsList[index] = sentTs
+          return sentTs
+        }
+        return
       })
     } catch (err) {
       // 【inc-282】台账携带投递身份: 本次尝试身份随错误对象抛出(openclaw queueId 跨重试稳定等价 ——

@@ -194,12 +194,23 @@ export class TelegramChannel implements Channel {
             this.log.warn('TelegramChannel: 原生引用被拒, 回落 legacy 回复参照重试: ' + String(err)),
         })
         // 【inc-288】回执捕获(回落路径同样回报): 逐块 message_id。
-        if (typeof outcome.result?.message_id === 'number') chunkMessageIds[index] = String(outcome.result.message_id)
+        // 【inc-291】返回捕获 id → sendChunksSequentially 收集入部分失败证据 sentChunkIds。
+        if (typeof outcome.result?.message_id === 'number') {
+          const sentId = String(outcome.result.message_id)
+          chunkMessageIds[index] = sentId
+          return sentId
+        }
         return
       }
       const sent = await callTelegramApi<{ message_id?: number }>(apiBase, botToken, 'sendMessage', { body })
       // 【inc-288】回执捕获: 逐块 message_id(常规路径)。
-      if (typeof sent?.message_id === 'number') chunkMessageIds[index] = String(sent.message_id)
+      // 【inc-291】返回捕获 id → 部分失败错误携带 sentChunkIds(块级证据)。
+      if (typeof sent?.message_id === 'number') {
+        const sentId = String(sent.message_id)
+        chunkMessageIds[index] = sentId
+        return sentId
+      }
+      return
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'TelegramChannel')
     this.log.info(`TelegramChannel: 消息已发送到 ${msg.to}`)
