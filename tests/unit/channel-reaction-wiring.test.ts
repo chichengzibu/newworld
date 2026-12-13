@@ -159,6 +159,26 @@ describe('inc-244: DiscordChannel.reaction 原生原语', () => {
     expect(call[1].method).toBe('DELETE')
   })
 
+  it('add 自定义表情显示形态 <:name:id> → 解包 name:id 标识符(inc-298, openclaw normalizeReactionEmoji 等价)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    const ch = new DiscordChannel('im-discord')
+    await ch.reaction('add', { chatRef: 'ch-42', messageRef: 'msg-7', emoji: '<:party:123456789>' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toContain('/reactions/party%3A123456789/@me')
+  })
+
+  it('add 变体选择符形态 → 剥离 U+FE0F 后编码(inc-298, 与 Telegram 同族纪律)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    const ch = new DiscordChannel('im-discord')
+    await ch.reaction('add', { chatRef: 'ch-42', messageRef: 'msg-7', emoji: '\u2764\uFE0F' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toContain('/reactions/%E2%9D%A4/@me')
+  })
+
   it('HTTP 非 2xx → 抛错; 未配置 → 抛错', async () => {
     IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
     mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => 'Forbidden' })

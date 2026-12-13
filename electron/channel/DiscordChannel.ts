@@ -18,6 +18,7 @@ import {
   normalizeResumeAfterChunks,
 } from './MessageChunker'
 import { normalizeDiscordReplyMessageId } from './ReplyReference'
+import { normalizeDiscordReactionEmoji } from './DiscordReactionEmoji'
 import type {
   Channel,
   ChannelMessage,
@@ -118,15 +119,18 @@ export class DiscordChannel implements Channel {
     }
   }
   /**
-   * 消息反应(inc-244): PUT/DELETE /channels/{ch}/messages/{msg}/reactions/{emoji}/@me
+   * 消息反应(inc-244 → inc-298): PUT/DELETE /channels/{ch}/messages/{msg}/reactions/{emoji}/@me
    * (openclaw send.reactions.ts createOwnMessageReaction/deleteOwnMessageReaction 等价取证)。
+   * emoji 归一(inc-298, openclaw send.shared.ts normalizeReactionEmoji 融合等价):
+   * 自定义表情显示形态 <a?:name:id> 解包为 name:id 标识符; 其余剥离变体选择符(U+FE0E/U+FE0F);
+   * 编码在 URL 拼装处完成(模块纯函数, 偏离声明)。
    * add → PUT(204); remove → DELETE 该 emoji 自己的反应。未配置抛错; 非 2xx 抛错(调用方句柄失败纪律如实)。
    */
   async reaction(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void> {
     const config = this.configStore.get('im-discord')
     if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
-    const emoji = ref.emoji.trim()
+    const emoji = normalizeDiscordReactionEmoji(ref.emoji)
     if (!emoji) throw new Error('DiscordChannel: reaction 需要非空 emoji')
     const url = `https://discord.com/api/v10/channels/${ref.chatRef}/messages/${ref.messageRef}/reactions/${encodeURIComponent(emoji)}/@me`
     const res = await fetch(url, {
