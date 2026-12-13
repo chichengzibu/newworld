@@ -476,7 +476,7 @@ describe('sendChunksSequentially: 部分失败语义', () => {
 
 describe('ChannelRouter 集成: 冷却 fail-fast + 部分失败事件 + recordSuccess 重置', () => {
 
-  function makeStubChannel(id: string, sendImpl: (msg: ChannelMessage) => Promise<void>): Channel {
+  function makeStubChannel(id: string, sendImpl: (msg: ChannelMessage) => Promise<string | undefined>): Channel {
 
     return {
 

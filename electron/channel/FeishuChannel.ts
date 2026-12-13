@@ -60,7 +60,7 @@ export class FeishuChannel implements Channel {
    * 发送消息(inc-253: 编排迁移至 FeishuFamilySend —— openclaw sendReplyOrFallbackDirect 等价)。
    * 直发(receive_id_type 自目标推断, inc-250) + 引用回复(replyToMessageId) + 撤回回落(230011/231003) + envelope 诚实纪律。
    */
-  async send(msg: ChannelMessage): Promise<void> {
+  async send(msg: ChannelMessage): Promise<string | undefined> {
     return this.familySend.send(msg)
   }
 

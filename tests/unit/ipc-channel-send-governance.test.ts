@@ -122,3 +122,17 @@ describe('E 每 chat-type 覆盖不适用(主动发送)', () => {
     expect(lastSentOutbound().replyToMessageId).toBe('om_9')
   })
 })
+
+describe('G inc-285 平台回执面(响应 messageId)', () => {
+  it('通道回报平台消息 id → 响应 data 携带 messageId(诚实回填, 不编造)', async () => {
+    sendSpy.mockResolvedValue({ ok: true, platformMessageId: 'om_ipc_42' })
+    const r = (await invokeSend({ channelId: 'im-feishu-1', to: 'oc_1', text: 'hi' })) as any
+    expect(r.success).toBe(true)
+    expect(r.data.messageId).toBe('om_ipc_42')
+  })
+
+  it('通道无法回报 → 响应不携带 messageId(缺位不编造)', async () => {
+    const r = (await invokeSend({ channelId: 'im-feishu-1', to: 'oc_1', text: 'hi' })) as any
+    expect(r.data.messageId).toBeUndefined()
+  })
+})

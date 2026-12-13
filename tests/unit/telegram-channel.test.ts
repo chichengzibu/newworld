@@ -311,3 +311,33 @@ describe('TG-6: inc-279 原生引用面(reply_parameters + 引用拒绝回落)',
     expect((seen[0].body.reply_parameters as { quote_position?: number }).quote_position).toBe(7)
   })
 })
+
+describe('inc-285: 平台回执面(send 回报主平台消息 id)', () => {
+  it('成功发送 → 回报首块 message_id 字符串(openclaw primaryPlatformMessageId 等价)', async () => {
+    responder = () => ({ payload: { ok: true, result: { message_id: 4242 } } })
+    const receipt = await new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'hi' })
+    expect(receipt).toBe('4242')
+  })
+
+  it('多块文本 → 仅回报首块 message_id(主 id 纪律, openclaw platformMessageIds[0] 等价)', async () => {
+    let n = 0
+    responder = () => ({ payload: { ok: true, result: { message_id: 100 + (++n) } } })
+    const receipt = await new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'x'.repeat(TELEGRAM_TEXT_CHUNK_LIMIT + 1) })
+    expect(seen.filter((s) => s.url.includes('/sendMessage'))).toHaveLength(2)
+    expect(receipt).toBe('101')
+  })
+
+  it('原生引用回落路径 → 同样回报 message_id(回执面与回复路径独立)', async () => {
+    let calls = 0
+    responder = (path) => {
+      if (path.includes('/sendMessage')) {
+        calls++
+        if (calls === 1) return { payload: { ok: false, error_code: 400, description: 'Bad Request: quote not found' } }
+      }
+      return defaultResponder(path)
+    }
+    const receipt = await new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'hi', replyToMessageId: '123', replyQuoteText: '被引用的消息' })
+    expect(seen.filter((s) => s.url.includes('/sendMessage'))).toHaveLength(2)
+    expect(receipt).toBe('42') // defaultResponder sendMessage result.message_id = 42
+  })
+})

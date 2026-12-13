@@ -30,7 +30,7 @@ export class WhatsAppChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<void> {
+  async send(msg: ChannelMessage): Promise<string | undefined> {
     const config = this.configStore.get('im-whatsapp')
     if (!config?.enabled) throw new Error('WhatsAppChannel: 通道未启用或未配置')
     // IM 真连通:UI 保存 phoneNumberId，老配置用 appId
@@ -58,6 +58,9 @@ export class WhatsAppChannel implements Channel {
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'WhatsAppChannel')
     this.log.info(`WhatsAppChannel: 消息已发送到 ${msg.to}`)
+    // 【inc-285】回执面如实: Cloud API 响应形态未在证据链取证(官方文档不可达),
+    // 不编造 → 如实返回 undefined(无身份不回执, backlog)。
+    return undefined
   }
 
   onMessage(handler: MessageHandler): Disposable {

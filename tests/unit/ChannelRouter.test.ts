@@ -40,11 +40,12 @@ vi.mock('../../electron/channel/IMConfigStore', () => ({
  */
 
 import { ChannelRouter } from '../../electron/channel/ChannelRouter'
+import { IMMessageStore } from '../../electron/channel/IMMessageStore'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
 import type { Channel, ChannelMessage } from '../../electron/contracts/types'
 import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
 
-function makeStubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<void>): Channel {
+function makeStubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<string | undefined>): Channel {
   return {
     id,
     send: sendImpl ?? (async () => {}),
@@ -653,5 +654,27 @@ describe('inc-283: 重投复用投递身份 + 对账重复投递结论', () => {
     expect(res.ok).toBe(true)
     expect(res.kind).toBe('reconciled')
     expect(res.duplicated).toBeUndefined()
+  })
+})
+
+describe('inc-285: 平台回执回填(出站台账 providerMessageId + result platformMessageId)', () => {
+  it('通道回报平台消息 id → result 返回 platformMessageId + 出站台账记录携带 providerMessageId', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(makeStubChannel('im-receipt-1', async () => 'om_receipt_1'), makeMeta('im-receipt-1', 'im-feishu'))
+    const result = await router.send('im-receipt-1', { to: 'oc_1', text: 'hi' })
+    expect(result).toEqual({ ok: true, platformMessageId: 'om_receipt_1' })
+    const stored = IMMessageStore.getInstance().query({ channelId: 'im-receipt-1', direction: 'out', limit: 10 })
+    expect(stored).toHaveLength(1)
+    expect(stored[0].message.providerMessageId).toBe('om_receipt_1')
+  })
+
+  it('通道无法回报 → result 无 platformMessageId + 台账记录原样(不编造)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(makeStubChannel('im-receipt-2', async () => undefined), makeMeta('im-receipt-2', 'im-feishu'))
+    const result = await router.send('im-receipt-2', { to: 'oc_2', text: 'hi' })
+    expect(result).toEqual({ ok: true })
+    const stored = IMMessageStore.getInstance().query({ channelId: 'im-receipt-2', direction: 'out', limit: 10 })
+    expect(stored).toHaveLength(1)
+    expect(stored[0].message.providerMessageId).toBeUndefined()
   })
 })

@@ -1814,8 +1814,8 @@ export type SendGuardStateView = {
  * 请求/响应 schema,口径同既有域(响应 = data 载荷)。list 的健康检查并行 +
  * 8s 截止(不可达端点不拖死 UI);send 的请求 replyToId = 消息查看器快速回复携带的
  * 入站平台消息 id, handler 经 replyToMode 治理消费(off 剥离, inc-284),
- * data 只回真实已发送的 channelId/to、不编造平台
- * messageId;message-history 的 handler 只向 query 传 channelId/limit
+ * data 回真实已发送的 channelId/to + [inc-285] 平台回执 messageId
+ * (通道回报的主平台消息 id; 无法回报的通道缺位不编造);message-history 的 handler 只向 query 传 channelId/limit
  * (direction/sinceMs 不经边界)。
  */
 export interface ChannelChannelSchemas {
@@ -1841,7 +1841,7 @@ export interface ChannelChannelSchemas {
   }
   send: {
     request: { channelId: string; to: string; text?: string; replyToId?: string }
-    response: { channelId: string; to: string }
+    response: { channelId: string; to: string; messageId?: string }
   }
   inboundStatus: {
     request: never

@@ -291,3 +291,38 @@ describe('inc-257: 话题根锚点(root_id 钉住 + 话题锚定回落)', () => 
     expect(JSON.parse(String(createCall[1].body)).root_id).toBe('om_root_9')
   })
 })
+
+describe('inc-285: 平台回执面(send 回报主平台消息 id)', () => {
+  it('直发成功 → 回报 data.message_id(openclaw primaryPlatformMessageId 等价)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { message_id: 'om_direct_1' } }), text: async () => '' })
+    const receipt = await ch.send({ to: 'oc_group_1', text: 'hi' })
+    expect(receipt).toBe('om_direct_1')
+  })
+
+  it('引用回复成功 → 回报 reply 端点 data.message_id', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { message_id: 'om_reply_9' } }), text: async () => '' })
+    const receipt = await ch.send({ to: 'oc_group_1', text: 'hi', replyToMessageId: 'om_target_1' })
+    expect(receipt).toBe('om_reply_9')
+  })
+
+  it('响应缺 data.message_id → 如实返回 undefined(无身份不回执)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    const receipt = await ch.send({ to: 'oc_group_1', text: 'hi' })
+    expect(receipt).toBeUndefined()
+  })
+
+  it('撤回回落直发 → 回报回落直发 message_id(回执跟随实际投递面)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 230011, msg: 'message withdrawn' }), text: async () => '' })
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { message_id: 'om_fallback_3' } }), text: async () => '' })
+    const receipt = await ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: 'om_1' })
+    expect(receipt).toBe('om_fallback_3')
+  })
+})

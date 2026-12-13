@@ -30,7 +30,7 @@ export class DingTalkChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<void> {
+  async send(msg: ChannelMessage): Promise<string | undefined> {
     const config = this.configStore.get('im-dingtalk')
     if (!config?.enabled) {
       throw new Error('DingTalkChannel: 通道未启用或未配置')
@@ -71,6 +71,9 @@ export class DingTalkChannel implements Channel {
       'DingTalkChannel',
     )
     this.log.info(`DingTalkChannel: 消息已发送到 ${msg.to}`)
+    // 【inc-285】回执面如实: asyncsend_v2 errcode 0 仅异步任务受理, task_id 是任务 id 非消息 id,
+    // 实际投递需 getsendresult 回查(官方页不可达, backlog, inc-241 诚实注记同构) → 如实返回 undefined(无身份不回执)。
+    return undefined
   }
 
   onMessage(handler: MessageHandler): Disposable {

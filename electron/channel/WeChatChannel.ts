@@ -34,7 +34,7 @@ export class WeChatChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<void> {
+  async send(msg: ChannelMessage): Promise<string | undefined> {
     const config = this.configStore.get('im-wechat')
     if (!config?.enabled) throw new Error('WeChatChannel: 通道未启用或未配置')
     const token = await this.getAccessToken()
@@ -56,6 +56,9 @@ export class WeChatChannel implements Channel {
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'WeChatChannel')
     this.log.info(`WeChatChannel: 消息已发送到 ${msg.to}`)
+    // 【inc-285】回执面如实: 公众号客服消息接口响应形态未在证据链取证(官方文档不可达),
+    // 不编造 → 如实返回 undefined(无身份不回执, backlog)。
+    return undefined
   }
 
   onMessage(handler: MessageHandler): Disposable {

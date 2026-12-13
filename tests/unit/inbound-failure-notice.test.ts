@@ -15,7 +15,7 @@ import { EventBus } from '../../electron/runtime/bridge/EventBus'
 import type { Channel, ChannelMessage, ChannelHealth } from '../../electron/contracts/types'
 import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
 
-function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<void>): Channel {
+function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<string | undefined>): Channel {
   return {
     id,
     send: sendImpl ?? (async () => {}),

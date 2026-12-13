@@ -31,7 +31,7 @@ export class WechatWorkChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<void> {
+  async send(msg: ChannelMessage): Promise<string | undefined> {
     const config = this.configStore.get('im-wechat-work')
     if (!config?.enabled) {
       throw new Error('WechatWorkChannel: 通道未启用或未配置')
@@ -80,6 +80,9 @@ export class WechatWorkChannel implements Channel {
       'WechatWorkChannel',
     )
     this.log.info(`WechatWorkChannel: 消息已发送到 ${msg.to}`)
+    // 【inc-285】回执面如实: 企微 message/send 响应形态未在证据链取证,
+    // 不编造 → 如实返回 undefined(无身份不回执, backlog)。
+    return undefined
   }
 
   onMessage(handler: MessageHandler): Disposable {
