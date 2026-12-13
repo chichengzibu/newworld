@@ -23,7 +23,8 @@ import type { ReplyContext, ReplyGenerator } from './InboundBridge'
 const SYSTEM_PROMPT =
   '你是 New World 桌面 AI 助手，正在通过 IM 即时消息通道回复用户。' +
   '回答要简洁、准确、直接；不要编造未经验证的事实，不要输出 Markdown 表格。' +
-  '入站消息可能带时间信封 [通道 发送者 星期 日期 时间 偏移]，它是消息到达时刻；相对时间表述(今天/昨天/上周等)以信封时刻为基准换算。'
+  '入站消息可能带时间信封 [通道 发送者 星期 日期 时间 偏移]，它是消息到达时刻；相对时间表述(今天/昨天/上周等)以信封时刻为基准换算。' +
+  '入站消息可能带群聊历史上下文标记 [Chat messages since your last reply - for context] 与 [Current message - respond to this] —— 前者为 bot 静默期间群内消息(仅作上下文理解, 勿逐条回应), 后者为本次需回应的消息。'
 
 /** IM 单轮回复的硬超时，避免桥接被慢模型永久挂住 */
 const REPLY_TIMEOUT_MS = 90_000
@@ -93,7 +94,7 @@ export function createLlmReplyGenerator(): ReplyGenerator {
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           // 【inc-230】时间信封拼进用户消息(openclaw 信封形态: [envelope] message text)
-          { role: 'user', content: ctx.envelope ? `${ctx.envelope} ${ctx.cleanContent}` : ctx.cleanContent },
+          { role: 'user', content: ctx.historyContext ?? (ctx.envelope ? `${ctx.envelope} ${ctx.cleanContent}` : ctx.cleanContent) },
         ],
         ...(resolved.inline
           ? { config: resolved.inline, provider: resolved.inline.provider }
