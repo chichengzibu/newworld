@@ -411,6 +411,22 @@ async function stopWechatWorkCallback(): Promise<void> {
  * (反向代理 / 隧道);默认回环监听,不对外。
  * callbackPort 沿用 inc-26 固定端口语义(0/缺省 = 每次启动自动分配)。
  */
+/**
+ * 【inc-313】飞书/Lark 族 bot 身份后台探测(openclaw startBotIdentityRecovery 简化版):
+ * 通道注册后 fire-and-forget 探测 im-feishu/im-lark bot open_id —— 不阻塞启动, 失败非致命(保留既有身份)。
+ * 退避重试族不融合(单进程通道生命周期短, 详见 FeishuBotIdentity.ts 头注释, 挂账如实声明)。
+ */
+function refreshFeishuFamilyBotIdentities(): void {
+  const router = ChannelRouter.getInstance()
+  for (const channelId of ['im-feishu', 'im-lark']) {
+    const ch = router.get(channelId) as { refreshBotIdentity?: () => Promise<boolean> } | undefined
+    if (!ch || typeof ch.refreshBotIdentity !== 'function') continue
+    void ch.refreshBotIdentity().catch((error) => {
+      LogManager.getInstance().warn('[bootstrap] bot identity refresh failed: ' + channelId, error)
+    })
+  }
+}
+
 async function startFeishuCallback(): Promise<void> {
   if (feishuCallbackServer) return
   const imConfig = IMConfigStore.getInstance().get('im-feishu')
@@ -751,6 +767,7 @@ export function initChannels(): void {
   ensureBridge()
   startPoller()
   startInboundReceivers()
+  refreshFeishuFamilyBotIdentities()
   void enqueueChannelTransition(startWebhookIngress).catch((error) => {
     LogManager.getInstance().warn('[bootstrap] starting IM webhook ingress failed', error)
   })
@@ -792,6 +809,7 @@ export function refreshChannels(): Promise<void> {
     ensureBridge()
     startPoller()
     startInboundReceivers()
+    refreshFeishuFamilyBotIdentities()
     await startWebhookIngress()
     await startWechatWorkCallback()
     await startFeishuCallback()

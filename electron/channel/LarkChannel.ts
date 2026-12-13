@@ -28,6 +28,7 @@ import type {
 } from '../contracts/types'
 import { InboundReactionLedger } from './InboundReactionLedger'
 import { InboundReactionLedgerStore } from './InboundReactionLedgerStore'
+import { FeishuBotIdentityStore, fetchFeishuBotIdentity, type FeishuBotIdentityRecord } from './FeishuBotIdentity'
 import { FeishuFamilySend } from './FeishuFamilySend'
 import { FeishuFamilyLiveness } from './FeishuFamilyLiveness'
 
@@ -41,6 +42,9 @@ export class LarkChannel implements Channel {
   private handlers: MessageHandler[] = []
   /** 【inc-310 → inc-311】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger + 持久化快照, 通道专属文件) */
   private reactionLedgerBox: InboundReactionLedger
+  /** 【inc-313】bot 身份(bot open_id) —— 持久化快照 + bootstrap 后台探测(Lark 域 baseUrl, openclaw monitor.bot-identity 等价) */
+  private readonly botIdentityStore: FeishuBotIdentityStore
+  private botIdentity: FeishuBotIdentityRecord | undefined
   /** inc-252: 飞书/Lark 族活性原语共享状态机(openclaw 单实现双域等价) —— Lark 域 = baseUrl()(apiBaseUrl 或 open.larksuite.com)。 */
   private readonly liveness = new FeishuFamilyLiveness({
     channelLabel: 'LarkChannel',
@@ -66,6 +70,9 @@ export class LarkChannel implements Channel {
     this.reactionLedgerBox = new InboundReactionLedger({
       store: new InboundReactionLedgerStore(InboundReactionLedgerStore.defaultPath(id)),
     })
+    // 【inc-313】bot 身份载入(持久化快照; 缺失/损坏 → 无身份, 自反应守卫不触发如实)
+    this.botIdentityStore = new FeishuBotIdentityStore(FeishuBotIdentityStore.defaultPath(id))
+    this.botIdentity = this.botIdentityStore.load()
   }
 
   private baseUrl(): string {
@@ -149,9 +156,56 @@ export class LarkChannel implements Channel {
     return this.reactionLedgerBox.subscribe(handler)
   }
 
-  /** 【inc-310】入站注入点: Lark 回调端点将 reaction.created/deleted_v1 映射后走这里 → 订阅链 + 有界留痕。 */
+  /** 【inc-310】入站注入点: Lark 回调端点将 reaction.created/deleted_v1 映射后走这里 → 订阅链 + 有界留痕。
+   * 【inc-313】自反应守卫(openclaw resolveReactionSyntheticEvent senderId === botOpenId 等价):
+   * 身份已知且操作者为本 bot → 跳过留痕并 warn(非静默); 身份缺位 → 照常留痕(不编造)。 */
   __pushReactionEvent(ev: ChannelInboundReactionEvent): void {
+    const botOpenId = this.currentBotOpenId()
+    if (botOpenId && ev.operatorId === botOpenId) {
+      this.log.warn('LarkChannel: 入站反应为本 bot 自身(自反应守卫, 跳过留痕): ' + ev.messageRef)
+      return
+    }
     this.reactionLedgerBox.push(ev)
+  }
+
+  /** 【inc-313】bot open_id 读取面(身份仅在与当前配置 appId 一致时消费 —— openclaw cached.appId 核对等价) */
+  botOpenId(): string | undefined {
+    return this.currentBotOpenId()
+  }
+
+  private currentBotOpenId(): string | undefined {
+    const config = this.configStore.get('im-lark')
+    if (!this.botIdentity || !config?.appId) return undefined
+    return this.botIdentity.appId === config.appId ? this.botIdentity.botOpenId : undefined
+  }
+
+  /**
+   * 【inc-313】bot 身份探测(openclaw fetchBotIdentityForMonitor 等价; Lark 域 baseUrl):
+   * bot/v3/info → appId 附带 → 持久化快照; 失败 warn 非致命并保留既有身份(缓存回落等价)。
+   */
+  async refreshBotIdentity(): Promise<boolean> {
+    const config = this.configStore.get('im-lark')
+    if (!config?.enabled || !config.appId || !config.appSecret) return false
+    const token = await this.getAccessToken()
+    if (!token) {
+      this.log.warn('LarkChannel: bot 身份探测跳过(auth fail, 非致命)')
+      return false
+    }
+    const probe = await fetchFeishuBotIdentity({ baseUrl: this.baseUrl(), token })
+    if (!probe.ok) {
+      this.log.warn('LarkChannel: bot 身份探测失败(非致命, 保留既有身份): ' + probe.error)
+      return false
+    }
+    const record: FeishuBotIdentityRecord = {
+      appId: config.appId,
+      botOpenId: probe.botOpenId,
+      fetchedAt: new Date().toISOString(),
+      ...(probe.botName !== undefined ? { botName: probe.botName } : {}),
+    }
+    this.botIdentity = record
+    this.botIdentityStore.save(record)
+    this.log.info('LarkChannel: bot 身份已解析: ' + record.botOpenId + (record.botName ? ' (' + record.botName + ')' : ''))
+    return true
   }
 
   /** 【inc-310 → inc-311】近期入站反应事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)。 */
