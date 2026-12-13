@@ -180,6 +180,13 @@ export interface ChannelMessage {
   providerMessageId?: string
   /** 引用回复目标消息 id(inc-253, openclaw defaultReplyTargetMessageId 等价) —— 出站消息携带(入站不产出); 飞书/Lark 族发送编排经 reply 端点引用回复, 目标撤回回落直发 */
   replyToMessageId?: string
+  /** 原生引用文本(inc-279, openclaw native-quote.ts buildTelegramNativeQuoteCandidate 等价) —— 出站消息携带(入站不产出);
+   *  入站原文前缀截断 1024 UTF-16 码元(引用为目标消息文本的前缀, position 恒 0); 仅 Telegram 消费
+   *  (sendMessage reply_parameters.quote), 其余平台如实忽略(opt-in 消费纪律) */
+  replyQuoteText?: string
+  /** 引用起始位置(恒 0 —— 前缀引用纪律, openclaw native-quote.ts position 纪律等价) —— 出站消息携带;
+   *  仅 Telegram 消费(reply_parameters.quote_position) */
+  replyQuotePosition?: number
   /** 线程锚点(inc-256, openclaw monitor.message-handler.ts root_id/thread_id 等价) —— 入站可产出(飞书话题/线程事件: root_id 优先 thread_id 兜底); 出站可携带(飞书族 reply_in_thread 钉住 + 线程回复不回落顶层); 其余平台暂不产出/不消费(如实) */
   threadId?: string
   /** 话题根锚点(inc-257, openclaw message-send.ts create 分支 root_id + reply-dispatcher.ts rootId 等价) —— 入站可产出(飞书话题事件 root_id, 原生 om_ id, 区别于 threadId 之 thread_id 兜底); 出站可携带(飞书族直发话题钉住 root_id + 线程回复撤回话题锚定回落); 其余平台暂不产出/不消费(如实) */
