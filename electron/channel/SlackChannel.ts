@@ -13,6 +13,16 @@ import { EventBus } from '../runtime/bridge/EventBus'
 import { chunkForChannelLimit, sendChunksSequentially, SLACK_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import { normalizeSlackThreadTs } from './ReplyReference'
 import { recordSlackThreadParticipation } from './SlackThreadParticipation'
+import { randomUUID } from 'node:crypto'
+import { classifyDeliveryCertainty } from './DeliveryCertainty'
+import {
+  withSlackDeliveryMetadata,
+  reconcileUnknownSlackSend,
+  SLACK_RECONCILE_REQUEST_TIMEOUT_MS,
+  type SlackConversationLookupQuery,
+  type SlackConversationLookupResponse,
+} from './SlackDeliveryReconcile'
+
 import type {
   Channel,
   ChannelMessage,
@@ -84,6 +94,36 @@ function normalizeSlackEmojiName(raw: string): string {
   if (!shortname || !skinTone) return shortname ?? withoutColons
   return shortname + '::skin-tone-' + skinTone
 }
+/** 对账扫描 fetch(inc-280, openclaw scanSlackConversationForDelivery IO 等价):
+ * 线程作用域 → conversations.replies, 通道作用域 → conversations.history;
+ * 10s 硬超时(有界纪律); envelope ok:false / 非 2xx → 抛错(对账入口 catch → unresolved)。 */
+async function performSlackReconcileLookup(
+  query: SlackConversationLookupQuery,
+  botToken: string,
+): Promise<SlackConversationLookupResponse> {
+  const method = query.ts != null ? 'conversations.replies' : 'conversations.history'
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), SLACK_RECONCILE_REQUEST_TIMEOUT_MS)
+  try {
+    const res = await fetch('https://slack.com/api/' + method, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        Authorization: 'Bearer ' + botToken,
+      },
+      body: JSON.stringify(query),
+      signal: ctrl.signal,
+    })
+    const data = (await res.json().catch(() => ({}))) as SlackConversationLookupResponse
+    if (!res.ok || data.ok === false) {
+      throw new Error('SlackChannel: ' + (data.error ?? 'HTTP ' + res.status))
+    }
+    return data
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export class SlackChannel implements Channel {
   public readonly id: string
   private log = LogManager.getInstance()
@@ -99,6 +139,7 @@ export class SlackChannel implements Channel {
     const config = this.configStore.get('im-slack')
     if (!config?.enabled) throw new Error('SlackChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('SlackChannel: 缺少 botToken')
+    const botToken = config.botToken
     // inc-235: 出站分块发送 —— Slack 官方硬限 40000 字符(超过截断 + message_truncated 警告)/
     // 推荐值 4000 / openclaw SLACK_TEXT_LIMIT = 8000(extensions/slack/src/limits.ts);
     // inc-236: 顺序发送走 sendChunksSequentially —— 中途失败抛 ChunkSendError 携带已发块数/总块数。
@@ -110,24 +151,66 @@ export class SlackChannel implements Channel {
     // 【inc-260】线程锚点优先(openclaw resolveSlackReplyThreadTs threadId ?? replyToId 等价):
     // 入站 threadId(线程根 ts)优先于 replyToMessageId(父消息 ts)—— 线程内回复钉住根 ts, 直发回复钉住父 ts。
     const threadTs = normalizeSlackThreadTs(msg.threadId) ?? normalizeSlackThreadTs(msg.replyToMessageId)
-    await sendChunksSequentially(chunks, async (chunk, index) => {
-      const res = await fetch('https://slack.com/api/chat.postMessage', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          Authorization: `Bearer ${config.botToken}`,
-        },
-        body: JSON.stringify({
-          channel: msg.to,
-          text: chunk,
-          ...(index === 0 && threadTs ? { thread_ts: threadTs } : {}),
-        }),
+    // 【inc-280】投递身份(openclaw queueId 等价 —— 本项目单进程直接发送模型:
+    // 每次 send() 内 randomUUID(), 通道内部事实不入 ChannelMessage 契约;
+    // 对账标记 = sha256(identity) 公开, 签名密钥 = 原始 identity 秘密(openclaw 同构分离)。
+    const identity = randomUUID()
+    const sentAt = Date.now()
+    try {
+      await sendChunksSequentially(chunks, async (chunk, index) => {
+        const metadata = withSlackDeliveryMetadata(undefined, {
+          identity,
+          channelId: msg.to,
+          threadTs,
+          partIndex: index,
+          partCount: chunks.length,
+        })
+        const res = await fetch('https://slack.com/api/chat.postMessage', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            Authorization: `Bearer ${config.botToken}`,
+          },
+          body: JSON.stringify({
+            channel: msg.to,
+            text: chunk,
+            ...(index === 0 && threadTs ? { thread_ts: threadTs } : {}),
+            ...(metadata ? { metadata } : {}),
+          }),
+        })
+        const data = (await res.json()) as { ok?: boolean; error?: string }
+        if (!res.ok || !data.ok) {
+          throw new Error(`SlackChannel: ${data.error ?? 'HTTP ' + res.status}`)
+        }
       })
-      const data = (await res.json()) as { ok?: boolean; error?: string }
-      if (!res.ok || !data.ok) {
-        throw new Error(`SlackChannel: ${data.error ?? 'HTTP ' + res.status}`)
+    } catch (err) {
+      // 【inc-280】未知发送对账(openclaw delivery-queue-reconciliation.ts + send.ts 对账融合等价):
+      // 歧义失败(投递确定性 != definitely-not-delivered, inc-241 分类器单一真源)→
+      // 扫描会话历史对账持久投递标记; 证明已发 → 视为成功(事实已在平台, 不制造假失败,
+      // 人工重投无重复投递风险); unresolved → 抛出原错误(既有行为); 对账过程自身一律非致命。
+      if (classifyDeliveryCertainty(err).certainty !== 'definitely-not-delivered') {
+        try {
+          const verdict = await reconcileUnknownSlackSend({
+            lookup: (query) => performSlackReconcileLookup(query, botToken),
+            identity,
+            channelId: msg.to,
+            ...(threadTs ? { threadTs } : {}),
+            sentAt,
+          })
+          if (verdict.status === 'sent') {
+            this.log.warn('SlackChannel: 未知发送失败经历史对账证明已投递, 按已发送处理: ' + verdict.messageId)
+            if (threadTs) recordSlackThreadParticipation(msg.to, threadTs)
+            void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'SlackChannel')
+            this.log.info('SlackChannel: 消息已发送到 ' + msg.to + '(对账证明已投递)')
+            return
+          }
+          this.log.warn('SlackChannel: 未知发送对账未决(' + verdict.error + '), 保持原失败')
+        } catch (reconcileErr) {
+          this.log.warn('SlackChannel: 未知发送对账异常(非致命): ' + String(reconcileErr))
+        }
       }
-    })
+      throw err
+    }
     // 【inc-260】线程参与记录(openclaw sent-thread-cache.ts recordSlackThreadParticipation 等价):
     // 成功投递且处于线程(thread_ts 可解析)→ 记录参与, 同线程后续消息免 @提及(bot_thread_participant 证据)。
     if (threadTs) recordSlackThreadParticipation(msg.to, threadTs)

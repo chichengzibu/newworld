@@ -646,7 +646,7 @@ describe('ChannelRouter 集成: 冷却 fail-fast + 部分失败事件 + recordSu
 
 describe('inc-236: Slack 分块中途失败 → ChunkSendError 部分信息(真实通道 + fetch 桩)', () => {
 
-  it('9000 字符两块, 第二块平台拒绝 → sentChunks=1/totalChunks=2, 仅 2 次 POST', async () => {
+  it('9000 字符两块, 第二块平台拒绝 → sentChunks=1/totalChunks=2, 2 次发送 + 1 次对账扫描', async () => {
 
     IMConfigStore.getInstance().set('im-slack' as never, { enabled: true, botToken: 'xoxb-t' } as never)
 
@@ -710,7 +710,7 @@ describe('inc-236: Slack 分块中途失败 → ChunkSendError 部分信息(真�
 
     expect(err.message).toContain('SlackChannel: rate_limited')
 
-    expect(n).toBe(2) // 第一块已发, 第二块失败, 无更多请求
+    expect(n).toBe(3) // 第一块已发 + 第二块失败 + inc-280 歧义失败对账历史扫描一次(无标记 → 原错误保留)
 
   })
 
