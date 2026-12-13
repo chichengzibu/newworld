@@ -1730,6 +1730,7 @@ export const channelChannels = {
   threadOwnershipList: 'channel:thread-ownership-list',
   messageReact: 'channel:message-react',
   allowedReactions: 'channel:allowed-reactions',
+  messageReactions: 'channel:message-reactions',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1819,6 +1820,29 @@ export type AllowedReactionsView = {
   ok: boolean
   supported: boolean
   allowed?: string[]
+  error?: string
+}
+
+/** 【inc-299】消息反应读取请求(审计留痕面, openclaw fetchReactionsDiscord/listReactionsFeishu 读取原语消费面) */
+export type MessageReactionsRequest = {
+  channelId: string
+  chatRef: string
+  messageRef: string
+}
+
+/** 【inc-299】消息反应读取摘要视图 —— 与契约 ChannelReactionSummary 同构(registry 纯视图层, 结构拷贝不引契约运行时) */
+export type MessageReactionSummaryView = {
+  emoji: string
+  count: number
+  operators?: Array<{ id: string; kind: 'app' | 'user' | 'unknown' }>
+}
+
+/** 【inc-299】消息反应读取结果 —— supported=false = 通道无读取原语(诚实缺位);
+ *  reactions = 平台原生形态摘要数组(空数组 = 平台明确回报无反应, 诚实空集) */
+export type MessageReactionsView = {
+  ok: boolean
+  supported: boolean
+  reactions?: MessageReactionSummaryView[]
   error?: string
 }
 
@@ -1917,6 +1941,10 @@ export interface ChannelChannelSchemas {
   allowedReactions: {
     request: AllowedReactionsRequest
     response: AllowedReactionsView
+  }
+  messageReactions: {
+    request: MessageReactionsRequest
+    response: MessageReactionsView
   }
 }
 

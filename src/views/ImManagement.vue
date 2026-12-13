@@ -426,6 +426,15 @@
             移除语义随平台原语: Discord 移除该 emoji 本 bot 的反应; Telegram 原语为整体清除本 bot 反应(平台差异如实)。
             纯数字输入按自定义表情 id 提交(Telegram 判别为 custom_emoji_id, inc-296)。
           </p>
+          <!-- 【inc-299】反应审计留痕面(openclaw fetchReactionsDiscord/listReactionsFeishu 读取原语消费面) ——
+               显式按钮触发(审计读取低频, 不自动打平台); 无读取原语通道诚实 supported=false -->
+          <div class="reaction-audit">
+            <el-button size="small" :loading="reactionAuditLoading" @click="loadMessageReactions">读取反应</el-button>
+            <span v-if="reactionAuditNote" class="reaction-audit-note">{{ reactionAuditNote }}</span>
+            <span v-for="(row, idx) in reactionAuditRows" :key="idx" class="reaction-audit-item" :title="reactionAuditTitle(row)">
+              {{ row.emoji }} ×{{ row.count }}
+            </span>
+          </div>
         </div>
 
         <!-- 快速回复面板 (P2-01) -->
@@ -1051,12 +1060,15 @@ function selectMessageForReply(row: any): void {
   replyText.value = ''
   // 【inc-295】选中即预取会话允许反应(反应面板显隐依赖平台 id, 预取独立于面板显隐 —— 失败静默退化)
   void prefetchAllowedReactions(row)
+  // 【inc-299】选中切换清审计态(防残留读数错位)
+  clearReactionAudit()
 }
 
 function clearMessageSelection(): void {
   selectedMessage.value = null
   replyText.value = ''
   allowedReactionEmoji.value = null
+  clearReactionAudit()
 }
 
 /** inc-290: 回执 id 截断展示(完整 id 见回执详情; 原生 title 提供全值) */
@@ -1126,6 +1138,58 @@ async function prefetchAllowedReactions(row: any): Promise<void> {
     }
   } catch {
     // 预取失败退化为不过滤(诚实退化)
+  }
+}
+
+// 【inc-299】反应审计留痕面 —— 显式读取(openclaw 读取原语消费面);
+// 无读取原语通道诚实 supported=false(Telegram/Slack 平台事实); 选中切换清态(防残留读数错位)。
+type ReactionAuditRow = { emoji: string; count: number; operators?: Array<{ id: string; kind: string }> }
+const reactionAuditLoading = ref(false)
+const reactionAuditNote = ref('')
+const reactionAuditRows = ref<ReactionAuditRow[]>([])
+
+/** 审计项 title: 操作者可回报时展示明细(飞书 operator), 否则反馈存量概述 */
+function reactionAuditTitle(row: ReactionAuditRow): string {
+  if (!row.operators || row.operators.length === 0) return row.emoji + ' ×' + String(row.count)
+  return row.operators.map((o) => o.kind + ':' + (o.id || '未知')).join(', ')
+}
+
+function clearReactionAudit(): void {
+  reactionAuditLoading.value = false
+  reactionAuditNote.value = ''
+  reactionAuditRows.value = []
+}
+
+async function loadMessageReactions(): Promise<void> {
+  const row = selectedMessage.value
+  if (!row) return
+  const platformId = row.message?.providerMessageId
+  if (typeof platformId !== 'string' || !platformId) {
+    ElMessage.warning('该消息无平台 id, 无法读取反应')
+    return
+  }
+  reactionAuditLoading.value = true
+  reactionAuditNote.value = ''
+  reactionAuditRows.value = []
+  try {
+    const res = await window.electronAPI.channel.messageReactions({
+      channelId: row.channelId,
+      // 会话参照与快速回复/反应操作同源纪律(to = 原会话 chat_id, 非发送者)
+      chatRef: String(row.message?.to || row.to || row.sender || ''),
+      messageRef: platformId,
+    })
+    if (res?.success && res.data?.supported) {
+      reactionAuditRows.value = res.data.reactions ?? []
+      reactionAuditNote.value = reactionAuditRows.value.length ? '' : '平台侧无反应(诚实空集)'
+    } else if (res?.success) {
+      reactionAuditNote.value = '该通道无反应读取原语'
+    } else {
+      reactionAuditNote.value = '读取失败: ' + (res?.error ?? '未知错误')
+    }
+  } catch (err) {
+    reactionAuditNote.value = '读取失败: ' + String(err)
+  } finally {
+    reactionAuditLoading.value = false
   }
 }
 
@@ -2710,6 +2774,27 @@ onMounted(async () => {
     margin: 8px 0 0;
     font-size: 12px;
     color: var(--el-text-color-secondary, #909399);
+  }
+
+  .reaction-audit {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+
+  .reaction-audit-note {
+    font-size: 12px;
+    color: var(--el-text-color-secondary, #909399);
+  }
+
+  .reaction-audit-item {
+    font-size: 13px;
+    padding: 2px 8px;
+    border: 1px solid var(--el-border-color-light, #ebeef5);
+    border-radius: 4px;
+    cursor: default;
   }
 }
 

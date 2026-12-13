@@ -24,7 +24,7 @@
  *  - 错误标签: channelLabel 前缀(FeishuChannel / LarkChannel) —— 错误消息子串
  *    ("bot not in chat"、"HTTP 500" 等)原样保留, 既有断言不受影响。
  */
-import type { ChannelReactionRef } from '../contracts/types'
+import type { ChannelReactionRef, ChannelReactionSummary } from '../contracts/types'
 import type { IMConfig } from './IMConfigStore'
 import {
   resolveFeishuEmojiType,
@@ -46,6 +46,13 @@ export interface FeishuFamilyLivenessDeps {
   getAccessToken: () => Promise<string | null>
   /** 瞬态失败记录(非致命纪律)。 */
   logWarn: (message: string) => void
+}
+
+/** inc-299: 飞书反应读取分页行 —— emoji_type 聚合中间形态(openclaw listReactionsFeishu 行形态等价)。 */
+interface FeishuReactionRow {
+  emojiType: string
+  operatorId: string
+  operatorKind: 'app' | 'user' | 'unknown'
 }
 
 export class FeishuFamilyLiveness {
@@ -109,6 +116,75 @@ export class FeishuFamilyLiveness {
       throw new Error(this.deps.channelLabel + ': reaction 附加成功但未返回 reaction_id')
     }
     this.ackReactionIds.set(memoryKey, reactionId)
+  }
+
+  /**
+   * 消息反应读取原语(inc-299, openclaw listReactionsFeishu 融合等价; inc-252 双域共享):
+   * GET im/v1/messages/{message_id}/reactions 分页枚举 → 按 emoji_type 聚合(count = 实例数, operators = 逐实例操作者)。
+   * 分页纪律(openclaw 等价): has_more → page_token 必备缺位抛错; 重复 token 抛错(环守卫)。
+   * operator_type 非 app/user → unknown(openclaw 纪律); 空 emoji_type 行跳过(无标识无呈现价值 —— 偏离声明)。
+   * 未配置 / 无 token 抛错(与 reaction 同纪律); 平台错误抛错(调用方诚实透传)。
+   */
+  async listMessageReactions(messageRef: string): Promise<readonly ChannelReactionSummary[]> {
+    const config = this.deps.getConfig()
+    if (!config?.enabled) {
+      throw new Error(this.deps.channelLabel + ': 通道未启用或未配置')
+    }
+    const token = await this.deps.getAccessToken()
+    if (!token) {
+      throw new Error(this.deps.channelLabel + ': accessToken 获取失败')
+    }
+    const rows: FeishuReactionRow[] = []
+    const seenPageTokens = new Set<string>()
+    let pageToken: string | undefined
+    for (;;) {
+      const query = pageToken ? '?page_token=' + encodeURIComponent(pageToken) : ''
+      const data = await this.feishuApi(
+        token,
+        'GET',
+        '/open-apis/im/v1/messages/' + encodeURIComponent(messageRef) + '/reactions' + query,
+      )
+      if (Array.isArray(data.items)) {
+        for (const item of data.items) {
+          if (item === null || typeof item !== 'object') continue
+          const it = item as { reaction_type?: unknown; operator?: unknown }
+          const reactionType = it.reaction_type as { emoji_type?: unknown } | undefined
+          const emojiType = typeof reactionType?.emoji_type === 'string' ? reactionType.emoji_type : ''
+          if (!emojiType) continue // 空标识跳过(openclaw 保留空形态 —— 偏离声明)
+          const operator = it.operator as { operator_type?: unknown; operator_id?: unknown } | undefined
+          const operatorKind = operator?.operator_type === 'app' ? 'app' : operator?.operator_type === 'user' ? 'user' : 'unknown'
+          const operatorId = typeof operator?.operator_id === 'string' ? operator.operator_id : ''
+          rows.push({ emojiType, operatorId, operatorKind })
+        }
+      }
+      if (data.has_more !== true) break
+      const next = typeof data.page_token === 'string' ? data.page_token.trim() : ''
+      if (!next) {
+        throw new Error(this.deps.channelLabel + ': reaction 分页缺 next page token')
+      }
+      if (seenPageTokens.has(next)) {
+        throw new Error(this.deps.channelLabel + ': reaction 分页返回重复 page token')
+      }
+      seenPageTokens.add(next)
+      pageToken = next
+    }
+    // 按 emoji_type 聚合: 首现序保序(稳定可解释), count = 实例数, operators = 逐实例明细。
+    const order: string[] = []
+    const byType = new Map<string, { count: number; operators: Array<{ id: string; kind: 'app' | 'user' | 'unknown' }> }>()
+    for (const row of rows) {
+      let entry = byType.get(row.emojiType)
+      if (!entry) {
+        entry = { count: 0, operators: [] }
+        byType.set(row.emojiType, entry)
+        order.push(row.emojiType)
+      }
+      entry.count += 1
+      entry.operators.push({ id: row.operatorId, kind: row.operatorKind })
+    }
+    return order.map((emojiType) => {
+      const entry = byType.get(emojiType)
+      return { emoji: emojiType, count: entry?.count ?? 0, operators: entry?.operators ?? [] }
+    })
   }
 
   /**
@@ -220,7 +296,8 @@ export class FeishuFamilyLiveness {
   /** 飞书 open API 调用 —— HTTP 非 2xx 抛错; envelope code!==0 抛错(openclaw assertFeishuApiSuccess 等价); 返回 data。 */
   private async feishuApi(
     token: string,
-    method: 'POST' | 'DELETE',
+    // inc-299: GET 扩展 —— 反应读取原语分页枚举(查询串由调用方拼 path, 无 body 无 Content-Type)
+    method: 'POST' | 'DELETE' | 'GET',
     path: string,
     body?: unknown,
   ): Promise<Record<string, unknown>> {

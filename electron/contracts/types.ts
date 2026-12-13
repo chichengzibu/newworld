@@ -144,6 +144,10 @@ export interface Channel {
    *  不重复投递已到达平台的块(超越 openclaw final-text-replay 全量回放面)。
    *  未声明的通道不接收断点参数(调用方诚实回落全量回放, opt-in 消费纪律同 reaction/typing)。 */
   readonly supportsChunkResume?: boolean
+  /** 【inc-299】消息反应读取原语(审计留痕面, openclaw fetchReactionsDiscord/listReactionsFeishu 融合等价) —— 可选能力: 无枚举原语的平台不实现。
+   *  Telegram Bot API 无反应枚举原语 / Slack 无 get-reactions 端点(反应随消息体携带) → 不实现, IPC 诚实 supported=false。
+   *  返回数组(空数组 = 平台明确回报无反应, 诚实空集); 抛错 = 平台事实(调用方诚实透传)。 */
+  listMessageReactions?(params: { chatRef: string; messageRef: string }): Promise<readonly ChannelReactionSummary[]>
 }
 
 /** 消息反应参照(inc-244) */
@@ -154,6 +158,28 @@ export interface ChannelReactionRef {
   messageRef: string
   /** emoji */
   emoji: string
+}
+
+/** 反应操作者(inc-299) —— 平台侧操作者事实(openclaw feishu operator 等价); 平台不回报者不编造 */
+export interface ChannelReactionOperator {
+  /** 平台侧操作者 id(缺位如实回报空串, 不编造) */
+  id: string
+  /** 操作者类型(openclaw operatorType 等价: app / user / unknown 不可识别) */
+  kind: 'app' | 'user' | 'unknown'
+}
+
+/**
+ * 消息反应读取摘要(inc-299, 审计留痕面, openclaw fetchReactionsDiscord/listReactionsFeishu 融合等价)。
+ * emoji 保持平台原生形态(emoji 字形 / Discord name:id / 飞书 emoji_type 枚举)—— 不强行归一形态;
+ * operators 缺位 = 平台未回报或 v1 未拉取(Discord 用户列表 N+1 成本, 如实声明, backlog)。
+ */
+export interface ChannelReactionSummary {
+  /** 反应标识(平台原生形态) */
+  emoji: string
+  /** 平台侧该反应实例计数(count) */
+  count: number
+  /** 操作者明细(平台可回报者; 缺位 = 未回报, 不编造) */
+  operators?: readonly ChannelReactionOperator[]
 }
 
 /**

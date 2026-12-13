@@ -26,6 +26,7 @@ import type {
   Disposable,
   ChannelHealth,
   ChannelReactionRef,
+  ChannelReactionSummary,
   ChannelSendReceipt,
 } from '../contracts/types'
 
@@ -141,6 +142,39 @@ export class DiscordChannel implements Channel {
       const errText = await res.text()
       throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
     }
+  }
+  /**
+   * 消息反应读取原语(inc-299, openclaw fetchReactionsDiscord 融合等价, send.reactions.ts 取证):
+   * GET /channels/{ch}/messages/{msg} → reactions[] → buildReactionIdentifier 等价标识符(自定义 → name:id, 标准 → name) + count。
+   * 用户列表(listMessageReactionUsers N+1 调用)v1 不拉 —— 审计面 v1 = 反应存量盘点, operators 缺位(偏离声明, backlog)。
+   * 非数组 → [](诚实空集, 与 inc-295 纪律一致); 未配置 / HTTP 非 2xx 抛错(平台事实如实透传)。
+   */
+  async listMessageReactions(params: { chatRef: string; messageRef: string }): Promise<readonly ChannelReactionSummary[]> {
+    const config = this.configStore.get('im-discord')
+    if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
+    const res = await fetch(`https://discord.com/api/v10/channels/${params.chatRef}/messages/${params.messageRef}`, {
+      headers: { Authorization: `Bot ${config.botToken}` },
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
+    }
+    const data = (await res.json().catch(() => ({}))) as { reactions?: unknown }
+    if (!Array.isArray(data.reactions)) return []
+    const out: ChannelReactionSummary[] = []
+    for (const reaction of data.reactions) {
+      if (reaction === null || typeof reaction !== 'object') continue
+      const r = reaction as { count?: unknown; emoji?: unknown }
+      const emoji = (typeof r.emoji === 'object' && r.emoji !== null ? r.emoji : {}) as { id?: unknown; name?: unknown }
+      const name = typeof emoji.name === 'string' ? emoji.name : ''
+      const id = typeof emoji.id === 'string' ? emoji.id : ''
+      const identifier = name && id ? name + ':' + id : name
+      if (!identifier) continue
+      const count = typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 0
+      out.push({ emoji: identifier, count })
+    }
+    return out
   }
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)

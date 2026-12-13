@@ -339,3 +339,62 @@ describe('inc-256: om_ 原生锚点纪律(isFeishuNativeMessageId)', () => {
     expect(isFeishuNativeMessageId(123)).toBeUndefined()
   })
 })
+
+describe('inc-299: FeishuChannel.listMessageReactions 反应读取原语', () => {
+  it('单页 → 按 emoji_type 聚合(count = 实例数, operators = 逐实例明细)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({
+      ok: true, status: 200,
+      json: async () => ({ code: 0, data: { items: [
+        { reaction_id: 'rc_1', reaction_type: { emoji_type: 'THUMBSUP' }, operator: { operator_type: 'user', operator_id: 'ou_1' } },
+        { reaction_id: 'rc_2', reaction_type: { emoji_type: 'THUMBSUP' }, operator: { operator_type: 'app', operator_id: 'cli_1' } },
+        { reaction_id: 'rc_3', reaction_type: { emoji_type: 'OK' }, operator: { operator_type: 'user', operator_id: 'ou_2' } },
+      ], has_more: false } }),
+      text: async () => '',
+    })
+    const rows = await ch.listMessageReactions({ chatRef: 'oc_1', messageRef: 'om_1' })
+    expect(mockFetch).toHaveBeenCalledTimes(2) // token + list
+    const listCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(listCall[0])).toBe('https://open.feishu.cn/open-apis/im/v1/messages/om_1/reactions')
+    expect(listCall[1].method).toBe('GET')
+    expect((listCall[1].headers as Record<string, string>).Authorization).toBe('Bearer t-abc')
+    expect(rows).toEqual([
+      { emoji: 'THUMBSUP', count: 2, operators: [{ id: 'ou_1', kind: 'user' }, { id: 'cli_1', kind: 'app' }] },
+      { emoji: 'OK', count: 1, operators: [{ id: 'ou_2', kind: 'user' }] },
+    ])
+  })
+
+  it('分页聚合 + 环守卫: 重复 page_token 抛错(openclaw 等价)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { items: [{ reaction_id: 'rc_1', reaction_type: { emoji_type: 'THUMBSUP' }, operator: { operator_type: 'user', operator_id: 'ou_1' } }], has_more: true, page_token: 'pt_1' } }), text: async () => '' })
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { items: [{ reaction_id: 'rc_2', reaction_type: { emoji_type: 'THUMBSUP' }, operator: { operator_type: 'unknown' } }], has_more: true, page_token: 'pt_1' } }), text: async () => '' })
+    await expect(ch.listMessageReactions({ chatRef: 'oc_1', messageRef: 'om_1' })).rejects.toThrow(/重复 page token/)
+    expect(mockFetch).toHaveBeenCalledTimes(3) // token + 两页
+    const page2 = mockFetch.mock.calls[2] as [string, RequestInit]
+    expect(String(page2[0])).toContain('page_token=pt_1')
+  })
+
+  it('has_more 而 page_token 缺位 → 抛错(openclaw 分页纪律)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { items: [], has_more: true } }), text: async () => '' })
+    await expect(ch.listMessageReactions({ chatRef: 'oc_1', messageRef: 'om_1' })).rejects.toThrow(/缺 next page token/)
+  })
+
+  it('operator 缺位 → unknown/空 id(不编造); 空 emoji_type 行跳过', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { items: [{ reaction_id: 'rc_1', reaction_type: { emoji_type: 'OK' } }, { reaction_id: 'rc_2', reaction_type: {} }], has_more: false } }), text: async () => '' })
+    const rows = await ch.listMessageReactions({ chatRef: 'oc_1', messageRef: 'om_1' })
+    expect(rows).toEqual([{ emoji: 'OK', count: 1, operators: [{ id: '', kind: 'unknown' }] }])
+  })
+
+  it('未配置 → 抛错(与 reaction 同纪律)', async () => {
+    IMConfigStore.getInstance().set('im-feishu', { enabled: false, appId: '', appSecret: '' })
+    const ch = new FeishuChannel('im-feishu')
+    await expect(ch.listMessageReactions({ chatRef: 'oc_1', messageRef: 'om_1' })).rejects.toThrow()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+})

@@ -216,6 +216,30 @@ export function registerChannelIpc(ctx: IpcContext): void {
       } catch (error) {
         return { success: false, error: String(error) }
       }
+    })
+
+    // 【inc-299】消息反应读取面(审计留痕, openclaw fetchReactionsDiscord/listReactionsFeishu 消费面等价):
+    //  无读取原语通道(Telegram/Slack 平台事实)诚实 supported=false; 平台错误如实透传; 回报逐条拷贝(与 inc-295 同纪律)。
+    ipcMain.handle(channelChannels.messageReactions, async (_event, req: unknown) => {
+      try {
+        const r = req as { channelId?: unknown; chatRef?: unknown; messageRef?: unknown } | undefined
+        const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
+        const chatRef = typeof r?.chatRef === 'string' ? r.chatRef.trim() : ''
+        const messageRef = typeof r?.messageRef === 'string' ? r.messageRef.trim() : ''
+        if (!channelId || !chatRef || !messageRef) return { success: false, error: 'channelId/chatRef/messageRef required' }
+        const channel = ChannelRouter.getInstance().get(channelId)
+        if (!channel) return { success: true, data: { ok: true, supported: false } }
+        if (typeof channel.listMessageReactions !== 'function') return { success: true, data: { ok: true, supported: false } }
+        const reactions = await channel.listMessageReactions({ chatRef, messageRef })
+        const view = reactions.map((x) => ({
+          emoji: x.emoji,
+          count: x.count,
+          ...(x.operators ? { operators: x.operators.map((o) => ({ id: o.id, kind: o.kind })) } : {}),
+        }))
+        return { success: true, data: { ok: true, supported: true, reactions: view } }
+      } catch (error) {
+        return { success: false, error: String(error) }
+      }
     });
 
     // 【inc-240】失败冷却态可见(openclaw channels-status-issues 退化可见纪律等价:

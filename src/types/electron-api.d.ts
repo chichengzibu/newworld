@@ -1047,6 +1047,7 @@ export interface NWElectronAPI {
     messageReact: (req: { channelId: string; chatRef: string; messageRef: string; emoji: string; action?: 'add' | 'remove' }) => Promise<IpcResponse<{ ok: boolean; error?: string }>>
     /** 【inc-295】会话允许反应预取 —— 反应操作前知悉会话允许集(supported=false = 通道无预取原语; allowed 缺位 = 平台未回报) */
     allowedReactions: (req: { channelId: string; chatRef: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; allowed?: string[]; error?: string }>>
+    messageReactions: (req: { channelId: string; chatRef: string; messageRef: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; reactions?: Array<{ emoji: string; count: number; operators?: Array<{ id: string; kind: 'app' | 'user' | 'unknown' }> }>; error?: string }>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{
       id: string

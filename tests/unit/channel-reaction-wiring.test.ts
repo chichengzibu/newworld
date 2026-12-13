@@ -179,6 +179,30 @@ describe('inc-244: DiscordChannel.reaction 原生原语', () => {
     expect(String(call[0])).toContain('/reactions/%E2%9D%A4/@me')
   })
 
+  it('inc-299 listMessageReactions → GET message reactions[] 映射标识符+count(openclaw fetchReactionsDiscord 等价)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 'msg-7', reactions: [{ count: 2, me: false, emoji: { id: null, name: '👀' } }, { count: 1, emoji: { id: '123456789', name: 'party' } }, { count: 0, emoji: {} }] }),
+    })
+    const ch = new DiscordChannel('im-discord')
+    const rows = await ch.listMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })
+    expect(rows).toEqual([
+      { emoji: '👀', count: 2 },
+      { emoji: 'party:123456789', count: 1 },
+    ])
+  })
+
+  it('inc-299 listMessageReactions reactions 缺位 → [](诚实空集); 未配置 → 抛错', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ id: 'msg-7' }) })
+    const ch = new DiscordChannel('im-discord')
+    expect(await ch.listMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })).toEqual([])
+    IMConfigStore.getInstance().set('im-discord', { enabled: false, botToken: '' })
+    await expect(ch.listMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })).rejects.toThrow()
+  })
+
   it('HTTP 非 2xx → 抛错; 未配置 → 抛错', async () => {
     IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
     mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => 'Forbidden' })

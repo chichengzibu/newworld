@@ -21,6 +21,7 @@ import type {
   Disposable,
   ChannelHealth,
   ChannelReactionRef,
+  ChannelReactionSummary,
   ChannelSendReceipt,
 } from '../contracts/types'
 import { FeishuFamilySend } from './FeishuFamilySend'
@@ -72,6 +73,15 @@ export class LarkChannel implements Channel {
   /** 消息反应原语(inc-252, 与 FeishuChannel 共享 FeishuFamilyLiveness —— openclaw 单实现双域等价)。 */
   async reaction(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void> {
     return this.liveness.reaction(action, ref)
+  }
+
+  /**
+   * 消息反应读取原语(inc-299, openclaw listReactionsFeishu 融合等价; inc-252 双域共享)。
+   * 实现迁移至 FeishuFamilyLiveness —— 分页纪律/环守卫/聚合口径见该文件。
+   */
+  listMessageReactions(params: { chatRef: string; messageRef: string }): Promise<readonly ChannelReactionSummary[]> {
+    void params.chatRef // 飞书族反应锚定消息 id, 会话参照本原语不使用(与 typing 同纪律)
+    return this.liveness.listMessageReactions(params.messageRef)
   }
 
   /** typing 指示器原语(inc-252, 与 FeishuChannel 共享 FeishuFamilyLiveness —— "Typing" 反应与 backoff 跳闸纪律同构)。 */

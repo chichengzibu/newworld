@@ -63,6 +63,10 @@ export const channel = {
     allowedReactions: (req: { channelId: string; chatRef: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; allowed?: string[]; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_ALLOWED_REACTIONS, req),
 
+    // 【inc-299】消息反应读取面(审计留痕) —— 无读取原语通道诚实 supported=false(Telegram/Slack 平台事实)
+    messageReactions: (req: { channelId: string; chatRef: string; messageRef: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; reactions?: Array<{ emoji: string; count: number; operators?: Array<{ id: string; kind: 'app' | 'user' | 'unknown' }> }>; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_REACTIONS, req),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),
