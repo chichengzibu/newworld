@@ -256,6 +256,13 @@ export class InboundBridge {
       from: 'new-world',
       text: reply.slice(0, this.maxReplyLength),
     }
+    // 【inc-253】引用回复接线(openclaw defaultReplyTargetMessageId 等价):
+    // 回原通道时携带入站消息 id —— 飞书/Lark 族发送编排经 reply 端点引用回复,
+    // 目标撤回/删除(230011/231003)自动回落直发; 跨通道改道不携带(源平台消息 id 在目标通道无意义);
+    // 其它平台暂不消费该字段(如实: 仅飞书/Lark 族接线, 其余留 backlog)。
+    if (target.channelId === ev.channelId && ev.message.providerMessageId) {
+      outbound.replyToMessageId = ev.message.providerMessageId
+    }
     const result = await this.router.send(target.channelId, outbound)
     void this.bus.publish(result.ok ? 'im:channel:reply:sent' : 'im:channel:reply:failed', {
       channelId: ev.channelId,

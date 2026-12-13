@@ -8,6 +8,7 @@
  * 活性原语(inc-249): reaction(ack 反应, emoji_type 封闭枚举) + typing("Typing" 反应, backoff 熔断)
  * 发送目标(inc-250): receive_id_type 自目标推断 —— 群会话 to = chat_id(oc_) 回复落群, 单聊 to = open_id(ou_)
  * 活性原语(inc-252): reaction/typing 迁移至 FeishuFamilyLiveness —— 单实现双域, Lark 共享同一状态机
+ * 发送编排(inc-253): send 迁移至 FeishuFamilySend —— 直发/引用回复/撤回回落单实现双域共享, envelope 诚实纪律
  */
 
 import { LogManager } from '../core/LogManager'
@@ -21,7 +22,7 @@ import type {
   ChannelHealth,
   ChannelReactionRef,
 } from '../contracts/types'
-import { resolveFeishuReceiveIdType } from './FeishuLiveness'
+import { FeishuFamilySend } from './FeishuFamilySend'
 import { FeishuFamilyLiveness } from './FeishuFamilyLiveness'
 
 export class FeishuChannel implements Channel {
@@ -40,49 +41,27 @@ export class FeishuChannel implements Channel {
     getAccessToken: () => this.getAccessToken(),
     logWarn: (message) => this.log.warn(message),
   })
+  /** inc-253: 飞书/Lark 族发送编排共享(openclaw sendReplyOrFallbackDirect 等价) —— 直发/引用回复/撤回回落单一实现。 */
+  private readonly familySend = new FeishuFamilySend({
+    channelLabel: 'FeishuChannel',
+    getBaseUrl: () => 'https://open.feishu.cn',
+    getConfig: () => this.configStore.get('im-feishu'),
+    getAccessToken: () => this.getAccessToken(),
+    logInfo: (message) => this.log.info(message),
+    logWarn: (message) => this.log.warn(message),
+    publishSendOk: (msgTo) => void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo }, 'FeishuChannel'),
+  })
 
   constructor(id: string = 'feishu-main') {
     this.id = id
   }
 
+  /**
+   * 发送消息(inc-253: 编排迁移至 FeishuFamilySend —— openclaw sendReplyOrFallbackDirect 等价)。
+   * 直发(receive_id_type 自目标推断, inc-250) + 引用回复(replyToMessageId) + 撤回回落(230011/231003) + envelope 诚实纪律。
+   */
   async send(msg: ChannelMessage): Promise<void> {
-    const config = this.configStore.get('im-feishu')
-    if (!config?.enabled) {
-      throw new Error('FeishuChannel: 通道未启用或未配置')
-    }
-    const token = await this.getAccessToken()
-    if (!token) {
-      throw new Error('FeishuChannel: accessToken 获取失败')
-    }
-    const body = {
-      receive_id: msg.to,
-      msg_type: msg.text ? 'text' : 'post',
-      content: JSON.stringify({ text: msg.text ?? '' }),
-    }
-    // 【inc-250】receive_id_type 自目标推断(openclaw resolveFeishuSendTarget 等价):
-    // 群会话 to = chat_id(oc_) → 回复落群; 单聊 to = open_id(ou_) → 既有约定不变。
-    const receiveIdType = resolveFeishuReceiveIdType(msg.to)
-    const res = await fetch(
-      'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=' + receiveIdType,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      },
-    )
-    if (!res.ok) {
-      const errText = await res.text()
-      throw new Error(`FeishuChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
-    }
-    void this.bus.publish(
-      'im:channel:send:ok',
-      { channelId: this.id, msgTo: msg.to },
-      'FeishuChannel',
-    )
-    this.log.info(`FeishuChannel: 消息已发送到 ${msg.to}`)
+    return this.familySend.send(msg)
   }
 
   /**

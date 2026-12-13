@@ -57,6 +57,7 @@ import type { ChannelMessage } from '../../contracts/types'
 import { IMConfigStore, type IMConfig } from '../IMConfigStore'
 import { normalizeCallbackPort } from './CallbackPort'
 import { normalizeProviderTimestamp } from '../InboundEnvelope'
+import { resolveFeishuConversationType } from '../FeishuLiveness'
 import {
   decryptFeishuEvent,
   verifyFeishuSignature,
@@ -193,7 +194,7 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   const header = asPlainRecord(payload.header)
   // 【inc-249】活性事实(openclaw extensions/feishu bot.ts / monitor.message-handler.ts mention 纪律等价):
   // providerMessageId = reaction/typing 消息级参照(缺位 → ack 不具备资格, 如实);
-  // conversationType/canDetectMention = chat_type(openclaw canDetectMention = isGroup 原样;
+  // conversationType/canDetectMention = chat_type 归一(inc-253, openclaw chat-type.ts 等价 —— topic_group 亦为群;
   // v1 schema 无 chat_type → direct + false);
   // wasMentioned = mentions 数组非空的存在性启发 —— openclaw 按 bot open_id 校验后声明
   // (open_id 按应用隔离), 本项目无 bot open_id 来源, 以存在性语义替代;
@@ -203,19 +204,22 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   const chatId = typeof message.chat_id === 'string' && message.chat_id.length > 0 ? message.chat_id : undefined
   const chatType = message.chat_type
   const mentionCount = Array.isArray(message.mentions) ? message.mentions.length : 0
+  // 【inc-253】chat_type 归一(openclaw chat-type.ts normalizeFeishuChatType 等价): topic_group 亦为群 ——
+  // 误判 direct 会令话题群消息丢失群语义(回复目标/ack 门控/mention 检测全错)。
+  const conversationType = resolveFeishuConversationType(chatType)
   return {
     kind: 'text',
     message: {
       // 【inc-250】群会话回复目标 = chat_id(回复落群, 非 DM 式发给发送者);
       // 单聊 → 发送者 open_id(既有约定不变); 群但 chat_id 缺失 → 回落 openId(防御,
       // 飞书事件恒携带 chat_id)。
-      to: chatType === 'group' && chatId ? chatId : openId,
+      to: conversationType === 'group' && chatId ? chatId : openId,
       from: openId,
       text,
       receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts),
       ...(messageId ? { providerMessageId: messageId } : {}),
-      conversationType: chatType === 'group' ? 'group' : 'direct',
-      canDetectMention: chatType === 'group',
+      conversationType,
+      canDetectMention: conversationType === 'group',
       wasMentioned: mentionCount > 0,
     },
   }

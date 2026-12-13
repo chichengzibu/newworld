@@ -178,6 +178,8 @@ export interface ChannelMessage {
   senderUtcOffsetMinutes?: number
   /** 平台消息 id(inc-244; Telegram message_id / Discord message id) —— reaction 等消息级操作的参照; 出站消息不携带 */
   providerMessageId?: string
+  /** 引用回复目标消息 id(inc-253, openclaw defaultReplyTargetMessageId 等价) —— 出站消息携带(入站不产出); 飞书/Lark 族发送编排经 reply 端点引用回复, 目标撤回回落直发 */
+  replyToMessageId?: string
   /** 会话类型(inc-244; Telegram chat.type private→direct, group/supergroup/channel→group; Discord guild_id 有→group, 无/null→direct) —— ack 反应门控元数据; 出站消息不携带 */
   conversationType?: 'direct' | 'group'
   /** mention 事实(inc-245; openclaw InboundMentionFacts 等价) —— wasMentioned: 平台证据表明本消息 @ 了本 bot(Discord 含 @everyone, 作者非 bot 由接收端过滤保证); 出站消息不携带 */
