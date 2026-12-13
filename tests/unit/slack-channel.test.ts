@@ -7,6 +7,7 @@
  *  - replyToMessageId 合法 ts → thread_ts 携带(trim + /^\d+\.\d+$/ 归一);
  *  - 非法 ts → 诚实丢弃(不带 thread_ts);
  *  - 多块文本 → 仅首块携带 thread_ts(first-chunk-only 纪律)。
+ *  - [inc-280] 未知发送对账: 投递元数据标记挂载 + 歧义失败历史对账 + 证明已发视为成功(SI 族)。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
@@ -14,10 +15,18 @@ vi.mock('electron-log', () => ({
   default: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, transports: { file: { resolvePathFn: () => {}, maxSize: 0, format: '' }, console: { level: 'info' } } },
 }))
 
+// [inc-280] 投递身份钉住: 仅 stub randomUUID(openclaw queueId 等价), 真实 crypto 原语保留
+vi.mock('node:crypto', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('node:crypto')>()
+  return { ...orig, randomUUID: () => 'inc280-test-identity' }
+})
+
 import { SlackChannel } from '../../electron/channel/SlackChannel'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { SLACK_TEXT_CHUNK_LIMIT } from '../../electron/channel/MessageChunker'
 import { hasSlackThreadParticipation, clearSlackThreadParticipationCache, slackThreadParticipationSize } from '../../electron/channel/SlackThreadParticipation'
+import { createHash } from 'node:crypto'
+import { createSlackDeliveryIdentity, createSlackDeliverySignature } from '../../electron/channel/SlackDeliveryReconcile'
 
 let mockFetch: any
 
@@ -58,7 +67,7 @@ describe('SL-1: SlackChannel.send 基本往返', () => {
     const [url, init] = mockFetch.mock.calls[0]
     expect(url).toBe('https://slack.com/api/chat.postMessage')
     expect(init.headers.Authorization).toBe('Bearer xoxb-test')
-    expect(JSON.parse(init.body)).toEqual({ channel: 'C123', text: 'hello' })
+    expect(JSON.parse(init.body)).toMatchObject({ channel: 'C123', text: 'hello' })
   })
 
   it('envelope ok:false → 如实抛错', async () => {
@@ -78,7 +87,7 @@ describe('SL-2: inc-255 引用回复 thread_ts', () => {
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1234567890.2' }))
     await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0, replyToMessageId: '1234567890.1' } as any)
     const [, init] = mockFetch.mock.calls[0]
-    expect(JSON.parse(init.body)).toEqual({ channel: 'C1', text: 'hi', thread_ts: '1234567890.1' })
+    expect(JSON.parse(init.body)).toMatchObject({ channel: 'C1', text: 'hi', thread_ts: '1234567890.1' })
   })
 
   it('replyToMessageId 非法(无点分) → 诚实丢弃(不带 thread_ts)', async () => {
@@ -87,7 +96,7 @@ describe('SL-2: inc-255 引用回复 thread_ts', () => {
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1234567890.2' }))
     await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0, replyToMessageId: '1234567890' } as any)
     const [, init] = mockFetch.mock.calls[0]
-    expect(JSON.parse(init.body)).toEqual({ channel: 'C1', text: 'hi' })
+    expect(JSON.parse(init.body)).toMatchObject({ channel: 'C1', text: 'hi' })
   })
 
   it('多块文本 → 仅首块携带 thread_ts(first-chunk-only)', async () => {
@@ -110,7 +119,7 @@ describe('SL-3: inc-260 线程锚点优先 + 线程参与记录', () => {
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1234567890.2' }))
     await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0, threadId: '100.1', replyToMessageId: '200.1' } as any)
     const [, init] = mockFetch.mock.calls[0]
-    expect(JSON.parse(init.body)).toEqual({ channel: 'C1', text: 'hi', thread_ts: '100.1' })
+    expect(JSON.parse(init.body)).toMatchObject({ channel: 'C1', text: 'hi', thread_ts: '100.1' })
   })
 
   it('threadId 非法 + replyToMessageId 合法 → thread_ts = replyToMessageId(回落)', async () => {
@@ -119,7 +128,7 @@ describe('SL-3: inc-260 线程锚点优先 + 线程参与记录', () => {
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1234567890.2' }))
     await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0, threadId: 'bad', replyToMessageId: '200.1' } as any)
     const [, init] = mockFetch.mock.calls[0]
-    expect(JSON.parse(init.body)).toEqual({ channel: 'C1', text: 'hi', thread_ts: '200.1' })
+    expect(JSON.parse(init.body)).toMatchObject({ channel: 'C1', text: 'hi', thread_ts: '200.1' })
   })
 
   it('成功投递且线程内 → 记录线程参与', async () => {
@@ -146,5 +155,102 @@ describe('SL-3: inc-260 线程锚点优先 + 线程参与记录', () => {
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1234567890.2' }))
     await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C9', ts: 0 } as any)
     expect(slackThreadParticipationSize()).toBe(0)
+  })
+})
+const SI_IDENTITY = 'inc280-test-identity'
+
+/** 构造合法投递标记(与发送端挂载同构; identity 由文件级 vi.mock 钉住) */
+function siMarker(channelId: string, threadTs: string | undefined, partIndex: number, partCount: number): Record<string, unknown> {
+  return {
+    newworld_delivery_id: createSlackDeliveryIdentity(SI_IDENTITY),
+    newworld_delivery_part_index: partIndex,
+    newworld_delivery_part_count: partCount,
+    newworld_delivery_signature: createSlackDeliverySignature({ identity: SI_IDENTITY, channelId, ...(threadTs ? { threadTs } : {}), partIndex, partCount }),
+  }
+}
+
+describe('SI: inc-280 未知发送对账(投递元数据标记 + 历史扫描 + 证明已发视为成功)', () => {
+  it('SI-1 正常发送 -> body 携带投递元数据标记(事件名 + 四键)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1234567890.1' }))
+    await channel.send({ id: 'm', text: 'hello', channel: 'im-slack', from: 'nw', to: 'C123', ts: 0 } as any)
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body)
+    expect(body.metadata.event_type).toBe('newworld_delivery')
+    expect(body.metadata.event_payload.newworld_delivery_id).toBe(
+      createHash('sha256').update(SI_IDENTITY).digest('base64url'),
+    )
+    expect(body.metadata.event_payload.newworld_delivery_part_index).toBe(0)
+    expect(body.metadata.event_payload.newworld_delivery_part_count).toBe(1)
+    expect(typeof body.metadata.event_payload.newworld_delivery_signature).toBe('string')
+  })
+
+  it('SI-2 歧义失败(HTTP 500) + 历史证明已发 -> 视为成功(不抛错, 记录线程参与)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({}, 500))
+      .mockResolvedValueOnce(mockJsonResponse({
+        ok: true,
+        has_more: false,
+        messages: [{
+          ts: '111.222',
+          thread_ts: '100.1',
+          metadata: { event_payload: siMarker('C1', '100.1', 0, 1) },
+        }],
+      }))
+    await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0, threadId: '100.1' } as any)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockFetch.mock.calls[1][0]).toBe('https://slack.com/api/conversations.replies')
+    expect(hasSlackThreadParticipation('C1', '100.1')).toBe(true)
+  })
+
+  it('SI-3 歧义失败 + 历史无标记 -> 原错误保留', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({}, 500))
+      .mockResolvedValueOnce(mockJsonResponse({ ok: true, has_more: false, messages: [] }))
+    await expect(
+      channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any),
+    ).rejects.toThrow(/HTTP 500/)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockFetch.mock.calls[1][0]).toBe('https://slack.com/api/conversations.history')
+  })
+
+  it('SI-4 确定失败(HTTP 404) -> 不对账(仅一次发送请求)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({}, 404))
+    await expect(
+      channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any),
+    ).rejects.toThrow(/HTTP 404/)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('SI-5 多块 -> 每块携带分块坐标(0..n-1 / n, 签名互异)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1.1' }))
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1.2' }))
+    await channel.send({ id: 'm', text: 'x'.repeat(SLACK_TEXT_CHUNK_LIMIT + 1), channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any)
+    const first = JSON.parse(mockFetch.mock.calls[0][1].body)
+    const second = JSON.parse(mockFetch.mock.calls[1][1].body)
+    expect(first.metadata.event_payload.newworld_delivery_part_index).toBe(0)
+    expect(second.metadata.event_payload.newworld_delivery_part_index).toBe(1)
+    expect(first.metadata.event_payload.newworld_delivery_part_count).toBe(2)
+    expect(second.metadata.event_payload.newworld_delivery_part_count).toBe(2)
+    expect(first.metadata.event_payload.newworld_delivery_signature).not.toBe(second.metadata.event_payload.newworld_delivery_signature)
+  })
+
+  it('SI-6 对账自身异常 -> 非致命(原错误保留)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({}, 500))
+      .mockRejectedValueOnce(new Error('reconcile network down'))
+    await expect(
+      channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any),
+    ).rejects.toThrow(/HTTP 500/)
   })
 })
