@@ -37,6 +37,12 @@ import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig } from 
 import { IMConfigStore } from './IMConfigStore'
 import { normalizeGroupRequireMention, resolveGroupReplyDecision } from './GroupReplyPolicy'
 import { resolveReplyToMode } from './ReplyToMode'
+import {
+  FailureNoticeGuard,
+  makeFailureNoticeScopeKey,
+  resolveFailureNoticeGovernance,
+} from './FailureNoticeGuard'
+import type { ResolvedFailureNoticeGovernance } from './FailureNoticeGuard'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
 import type { ChannelMessage } from '../contracts/types'
@@ -84,6 +90,8 @@ export class InboundBridge {
   private router = ChannelRouter.getInstance()
   private replyGenerator: ReplyGenerator
   private maxReplyLength: number
+  /** 【inc-263】失败通知治理状态机(生成失败 / 发送失败回执去重 + 冷却 + 阈值; 内存态, 时钟缺省 Date.now) */
+  private failureNoticeGuard = new FailureNoticeGuard()
   private unsubscribe: Unsubscribe | null = null
   private started = false
 
@@ -252,19 +260,37 @@ export class InboundBridge {
       })
     }
 
+    // 【inc-263】失败通知治理: 生成失败诚实回执经 FailureNoticeGuard 去重 + 冷却 + 阈值门控
+    // (openclaw sent-thread-cache failure-notice 族 + telegram-error-policy 冷却族 + failure-alerts
+    // after 阈值族三族融合; 策略面 IMConfig.failureNoticeGovernance, 缺省 always / 1h / 1)。
+    // 抑制不吞事件: reply:failed 照常发布(附 noticeSuppressed 抑制原因), 仅不发用户可见回执。
+    const noticeGov = resolveFailureNoticeGovernance(channelConfig?.failureNoticeGovernance)
+    const noticeScopeKey = makeFailureNoticeScopeKey(ev.channelId, ev.message.to, ev.message.threadId)
     let reply: string
+    let failureFingerprint = ''
     try {
       reply = (await this.replyGenerator(ctx)).trim()
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e)
       this.log.warn(`InboundBridge: 生成回复失败: ${reason}`)
+      this.failureNoticeGuard.noteFailure(noticeScopeKey)
+      const decision = this.failureNoticeGuard.shouldNotify(noticeScopeKey, reason, noticeGov)
       void this.bus.publish('im:channel:reply:failed', {
         channelId: ev.channelId,
         stage: 'generate',
         error: reason,
+        ...(decision.notify ? {} : { noticeSuppressed: decision.reason }),
       })
+      if (!decision.notify) {
+        this.log.info(
+          'InboundBridge: 生成失败回执被治理抑制(' + (decision.reason ?? 'unknown') + ', 通道=' + ev.channelId + ')',
+        )
+        typing?.onCleanup()
+        return
+      }
       // 诚实回执：把可操作的原因告诉 IM 用户，而不是伪造一个回答
       reply = `[New World] 暂时无法生成回复：${reason}`
+      failureFingerprint = reason
     }
     // inc-243: 回复生成完毕(成功/失败均计) —— 发送最终消息前停 typing 刷新
     typing?.onCleanup()
@@ -307,6 +333,16 @@ export class InboundBridge {
       to: target.to,
       ...(result.ok ? {} : { stage: 'send', error: result.error }),
     })
+    // 【inc-263】治理状态推进: 失败回执已送达 → 臂冷却窗; 健康回复 → 恢复重置
+    // (openclaw recordSlackThreadFailureNotice + complete()/recovery 清除事件等价)。
+    if (result.ok) {
+      if (failureFingerprint) this.failureNoticeGuard.record(noticeScopeKey, failureFingerprint, noticeGov)
+      else this.failureNoticeGuard.reset(noticeScopeKey)
+    } else if (!failureFingerprint) {
+      // 【inc-263】发送失败诚实回执: 常规回复发送失败不再对用户静默 —— 同治理尝试一条回执
+      // (回执自身送达失败不再通知 —— 无递归; 失败事件上方已发布)。
+      await this.sendFailureNotice(ev, target, result.error ?? 'unknown', noticeGov)
+    }
     // inc-244: 回复路径已结束 —— 移除 ack 反应(仅附加真正成功才移除, openclaw removeAckReactionAfterReply 纪律; 非致命)
     removeAckReactionAfterReply({
       removeAfterReply: true,
@@ -316,6 +352,37 @@ export class InboundBridge {
     })
   }
 
+  /**
+   * 【inc-263】发送失败诚实回执: 常规回复发送失败时尝试一条用户可见回执(openclaw terminal
+   * failure notification 纪律等价)。同治理: 阈值未到 / 窗内已通知 → 抑制; 送达 → 臂冷却窗。
+   * 回执送达失败不再通知(无递归, 诚实静默); 失败事件已由主路径发布。
+   */
+  private async sendFailureNotice(
+    ev: InboundEvent,
+    target: { channelId: string; to: string },
+    errorText: string,
+    gov: ResolvedFailureNoticeGovernance,
+  ): Promise<void> {
+    const scopeKey = makeFailureNoticeScopeKey(ev.channelId, ev.message.to, ev.message.threadId)
+    this.failureNoticeGuard.noteFailure(scopeKey)
+    const decision = this.failureNoticeGuard.shouldNotify(scopeKey, errorText, gov)
+    if (!decision.notify) {
+      this.log.info(
+        'InboundBridge: 发送失败回执被治理抑制(' + (decision.reason ?? 'unknown') + ', 通道=' + ev.channelId + ')',
+      )
+      return
+    }
+    try {
+      const notice = await this.router.send(target.channelId, {
+        to: target.to,
+        from: 'new-world',
+        text: `[New World] 消息发送失败：${errorText}`.slice(0, this.maxReplyLength),
+      })
+      if (notice.ok) this.failureNoticeGuard.record(scopeKey, errorText, gov)
+    } catch (e) {
+      this.log.warn('InboundBridge: 发送失败回执发送异常(非致命): ' + (e instanceof Error ? e.message : String(e)))
+    }
+  }
   /**
    * 决定回复目标：
    *   - 无规则 / 规则指向本通道 → 回原通道原会话；

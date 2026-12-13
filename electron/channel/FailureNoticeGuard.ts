@@ -1,0 +1,194 @@
+/**
+ * New World - Channel / FailureNoticeGuard (inc-263)
+ *
+ * 失败通知治理: 用户可见失败回执(生成失败 / 发送失败诚实回执)的去重 + 冷却 + 阈值门控。
+ *
+ * 对标取证(openclaw 三族融合, 取证与调研见 docs/release 调研文档 inc-263):
+ *   - sent-thread-cache.ts failure-notice 族: 指纹 = failureText.trim().replace(/\s+/gu, " "),
+ *     scope 键(线程/通道)记录最后送达指纹, 同指纹在窗内抑制重复送达;
+ *     MAX_FAILURE_NOTICES = 1000 有界; 健康回合 clear(complete()) 使下一次失败可再通知。
+ *   - telegram-error-policy.ts: scope → messageKey → expiresAt 两级 map, 冷却窗内同消息抑制,
+ *     访问时剪除过期项, scope 数 > 100 全局剪除。
+ *   - cron/service/failure-alerts.ts: after 阈值(连续失败达 N 才通知, 缺省 1),
+ *     cooldown 持久化于 job state 使重启不刷屏(本项目内存态, 偏离如实声明)。
+ *
+ * 偏离(如实声明):
+ *   - openclaw cron 冷却持久化跨重启; 本模块为内存态(与 sent-thread-cache 族一致), 持久化留 backlog;
+ *   - openclaw 同失败长提醒窗固定 24h(SAME_FAILURE_REMINDER_MS); 本模块统一 cooldownMs
+ *     (缺省 1h = failure-alerts DEFAULT_FAILURE_ALERT_COOLDOWN_MS, 可配至 24h), 不另设 24h 长窗;
+ *   - scope 键 = channelId + 会话(to) + 线程(threadId 可选); openclaw accountId/teamId 层
+ *     本项目无对应物(单账号通道)。
+ *
+ * 消费方: InboundBridge 生成失败 / 发送失败回执路径; 策略面经 IMConfig.failureNoticeGovernance。
+ */
+
+/** 失败通知策略模式(openclaw telegram errorPolicy 三值等价):
+ *   always = 照常通知(指纹去重 + 冷却窗); once = 每 scope 窗内至多一条; silent = 永不通知(事件照常发布)。 */
+export type FailureNoticePolicyMode = 'always' | 'once' | 'silent'
+
+export interface FailureNoticeGovernancePolicy {
+  policy?: FailureNoticePolicyMode
+  /** 同 scope + 同指纹两次通知的最小间隔 ms(缺省 3_600_000 = 1h) */
+  cooldownMs?: number
+  /** 连续失败达此次数才通知(缺省 1 = 即通知, openclaw after 等价) */
+  afterFailures?: number
+}
+
+export interface ResolvedFailureNoticeGovernance {
+  mode: FailureNoticePolicyMode
+  cooldownMs: number
+  afterFailures: number
+}
+
+/** 配置边界(openclaw telegram cooldown 4h / failure-alerts 1h 之间取可配域 0..24h; 阈值 1..100 与
+ * inc-261 failureThreshold 同界): 有界纪律, 非法值归一时逐项丢弃。 */
+export const FAILURE_NOTICE_BOUNDS = {
+  cooldownMs: { min: 0, max: 86_400_000 },
+  afterFailures: { min: 1, max: 100 },
+} as const
+
+const DEFAULT_MODE: FailureNoticePolicyMode = 'always'
+const DEFAULT_COOLDOWN_MS = 3_600_000
+const DEFAULT_AFTER_FAILURES = 1
+/** scope 上限(openclaw MAX_FAILURE_NOTICES = 1000 有界纪律等价; 超限逐出最早插入的 scope) */
+const MAX_SCOPES = 1000
+
+/** 指纹归一(openclaw failureText.trim().replace(/\s+/gu, " ") 等价): 空白折叠 + trim;
+ * 归一为空 = 无法指纹化(调用方决定不去重, 照常通知)。 */
+export function normalizeFailureFingerprint(text: string): string {
+  return text.trim().replace(/\s+/gu, ' ')
+}
+
+/** scope 键: channelId + 会话(+ 线程); openclaw accountId:teamId:channelId:thread|channel 族等价。 */
+export function makeFailureNoticeScopeKey(channelId: string, to: string, threadId?: string): string {
+  const base = `${channelId}|${to}`
+  return threadId ? `${base}|thread|${threadId}` : base
+}
+
+/** 配置归一 —— 非法字段逐项丢弃回落缺省(inc-261 normalizeSendGovernance 纪律等价);
+ * 全部非法/非对象 → undefined(= 跟随缺省)。纯函数无 IO, 配置读侧与 UI 侧共用。 */
+export function normalizeFailureNoticeGovernance(raw: unknown): FailureNoticeGovernancePolicy | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const rec = raw as Record<string, unknown>
+  const out: FailureNoticeGovernancePolicy = {}
+  const p = rec.policy
+  if (p === 'always' || p === 'once' || p === 'silent') out.policy = p
+  const cd = rec.cooldownMs
+  if (
+    typeof cd === 'number' && Number.isInteger(cd) &&
+    cd >= FAILURE_NOTICE_BOUNDS.cooldownMs.min && cd <= FAILURE_NOTICE_BOUNDS.cooldownMs.max
+  ) {
+    out.cooldownMs = cd
+  }
+  const af = rec.afterFailures
+  if (
+    typeof af === 'number' && Number.isInteger(af) &&
+    af >= FAILURE_NOTICE_BOUNDS.afterFailures.min && af <= FAILURE_NOTICE_BOUNDS.afterFailures.max
+  ) {
+    out.afterFailures = af
+  }
+  return out.policy === undefined && out.cooldownMs === undefined && out.afterFailures === undefined ? undefined : out
+}
+
+/** 解析(归一 + 填缺省) —— 消费侧单一入口; 非法/缺位字段回落 always / 1h / 1。 */
+export function resolveFailureNoticeGovernance(raw: unknown): ResolvedFailureNoticeGovernance {
+  const p = normalizeFailureNoticeGovernance(raw)
+  return {
+    mode: p?.policy ?? DEFAULT_MODE,
+    cooldownMs: p?.cooldownMs ?? DEFAULT_COOLDOWN_MS,
+    afterFailures: p?.afterFailures ?? DEFAULT_AFTER_FAILURES,
+  }
+}
+
+export interface FailureNoticeDecision {
+  notify: boolean
+  /** 抑制原因(仅 notify = false 时有值): silent / below-threshold / same-fingerprint / once-window */
+  reason?: 'silent' | 'below-threshold' | 'same-fingerprint' | 'once-window'
+}
+
+interface FailureScopeState {
+  fingerprints: Map<string, number>
+  consecutiveFailures: number
+}
+
+/**
+ * FailureNoticeGuard: scope → (指纹 → 冷却截止 + 连续失败计数) 状态机。
+ * 纯内存(持久化留 backlog, 偏离如实声明); 时钟可注入(测试确定性); 决策与记录分离 ——
+ * shouldNotify 纯读, record 仅在回执真正送达后调用(openclaw recordDelivered 纪律)。
+ */
+export class FailureNoticeGuard {
+  private readonly scopes = new Map<string, FailureScopeState>()
+  private readonly now: () => number
+
+  constructor(opts: { now?: () => number } = {}) {
+    this.now = opts.now ?? (() => Date.now())
+  }
+
+  /** 计一次失败(无论是否通知); 返回该 scope 当前连续失败计数。 */
+  noteFailure(scopeKey: string): number {
+    const st = this.scopes.get(scopeKey) ?? { fingerprints: new Map(), consecutiveFailures: 0 }
+    this.scopes.set(scopeKey, st)
+    st.consecutiveFailures += 1
+    this.pruneExpired(st)
+    this.evictOverflow()
+    return st.consecutiveFailures
+  }
+
+  /** 本次失败是否应通知? 纯决策(不写状态); 送达后由 record 落冷却窗。 */
+  shouldNotify(scopeKey: string, fingerprintRaw: string, gov: ResolvedFailureNoticeGovernance): FailureNoticeDecision {
+    if (gov.mode === 'silent') return { notify: false, reason: 'silent' }
+    const st = this.scopes.get(scopeKey)
+    if (st && st.consecutiveFailures < gov.afterFailures) return { notify: false, reason: 'below-threshold' }
+    const fingerprint = normalizeFailureFingerprint(fingerprintRaw)
+    if (!fingerprint) return { notify: true }
+    const expiresAt = st?.fingerprints.get(fingerprint)
+    if (gov.mode === 'always' && expiresAt !== undefined && expiresAt > this.now()) {
+      return { notify: false, reason: 'same-fingerprint' }
+    }
+    if (gov.mode === 'once' && st) {
+      this.pruneExpired(st)
+      if (st.fingerprints.size > 0) return { notify: false, reason: 'once-window' }
+    }
+    return { notify: true }
+  }
+
+  /** 记录一次已送达通知: 臂冷却窗(openclaw recordSlackThreadFailureNotice / telegram set expiry 等价)。 */
+  record(scopeKey: string, fingerprintRaw: string, gov: ResolvedFailureNoticeGovernance): void {
+    const fingerprint = normalizeFailureFingerprint(fingerprintRaw)
+    if (!fingerprint) return
+    const st = this.scopes.get(scopeKey) ?? { fingerprints: new Map(), consecutiveFailures: 0 }
+    this.scopes.set(scopeKey, st)
+    this.pruneExpired(st)
+    st.fingerprints.set(fingerprint, this.now() + gov.cooldownMs)
+    this.evictOverflow()
+  }
+
+  /** 恢复重置: 健康回复清除该 scope 状态, 下一次失败可再通知(openclaw complete()/recovery 等价)。 */
+  reset(scopeKey: string): void {
+    this.scopes.delete(scopeKey)
+  }
+
+  scopeCount(): number {
+    return this.scopes.size
+  }
+
+  /** 测试隔离: 清空全部状态。 */
+  clearAllForTest(): void {
+    this.scopes.clear()
+  }
+
+  private pruneExpired(st: FailureScopeState): void {
+    const now = this.now()
+    for (const [key, expiresAt] of st.fingerprints) {
+      if (expiresAt <= now) st.fingerprints.delete(key)
+    }
+  }
+
+  private evictOverflow(): void {
+    while (this.scopes.size > MAX_SCOPES) {
+      const oldest = this.scopes.keys().next()
+      if (oldest.done) break
+      this.scopes.delete(oldest.value)
+    }
+  }
+}
