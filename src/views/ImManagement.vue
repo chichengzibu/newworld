@@ -1264,11 +1264,14 @@ async function handleResend(id: string, certainty?: string): Promise<void> {
   resendingId.value = id
   try {
     const res = await window.electronAPI.channel.sendFailureResend(id)
-    const data = res?.data as { kind?: string } | undefined
+    const data = res?.data as { kind?: string; duplicated?: boolean } | undefined
     if (res?.success) {
       // inc-282: 跨尝试对账证明原消息已投递 → 条目已终结移除, 与实际重投区分提示
       if (data?.kind === 'reconciled') {
-        ElMessage.success('对账证明原消息已投递，已从台账移除，无需重投')
+        // inc-283: 同身份重复投递如实声明(多次尝试各自发帖, 请人工核对)
+        ElMessage.success(data?.duplicated
+          ? '对账证明原消息已投递（平台存在同身份重复投递，请人工核对），已从台账移除，无需重投'
+          : '对账证明原消息已投递，已从台账移除，无需重投')
       } else {
         ElMessage.success('已按原目标原文本重投')
       }

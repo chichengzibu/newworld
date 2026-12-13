@@ -9,7 +9,7 @@
  *  - SR-4 ts 格式化: 毫秒 -> 秒 6 位小数 / 负值归零;
  *  - SR-5 常量时字符串比较: 等长 timingSafeEqual / 长度异 false / 非字符串 false;
  *  - SR-6 会话历史扫描: complete -> sent / partial/none -> unresolved retryable /
- *    冲突 -> 不可重试 / 分页 cursor / has_more 无 cursor / 页预算尽 / 非法标记跳过;
+ *    同身份重复 -> 容忍合并 sent + duplicated(inc-283) / 分页 cursor / has_more 无 cursor / 页预算尽 / 非法标记跳过;
  *  - SR-7 对账入口: 扫描窗(sentAt - lookback - skew .. + skew) / 身份缺位 /
  *    异常 -> 可重试 retryCount < 3 / threadTs -> conversations.replies 作用域 / 证据序单调。
  */
@@ -230,7 +230,7 @@ describe('SR-6: scanSlackConversationForDelivery 会话历史扫描', () => {
     expect(s2.reconciliation).toMatchObject({ status: 'unresolved', retryable: false })
   })
 
-  it('冲突(同 partIndex 异 messageId) -> unresolved 不可重试(evidence conflict)', async () => {
+  it('同 partIndex 异 messageId(跨尝试重复投递) -> 容忍合并 sent + duplicated(首见 messageId, inc-283)', async () => {
     const marker = makeMarker('C1', undefined, 0, 1)
     const lookup = vi.fn().mockResolvedValue(okResponse([
       markerMessage('111.222', marker),
@@ -240,8 +240,24 @@ describe('SR-6: scanSlackConversationForDelivery 会话历史扫描', () => {
       lookup, channelId: 'C1', oldest: '1.000000', latest: '99999.000000',
       identity: IDENTITY, deliveryId: deliveryIdOf(IDENTITY), retryCount: 0,
     })
-    expect(scan.evidence).toBe('conflict')
-    expect(scan.reconciliation).toMatchObject({ status: 'unresolved', retryable: false })
+    expect(scan.evidence).toBe('complete')
+    expect(scan.reconciliation).toMatchObject({ status: 'sent', messageId: '111.222', duplicated: true })
+  })
+
+  it('多 part 其一重复 -> 覆盖完整仍 sent + duplicated(inc-283)', async () => {
+    const m0 = makeMarker('C1', undefined, 0, 2)
+    const m1 = makeMarker('C1', undefined, 1, 2)
+    const lookup = vi.fn().mockResolvedValue(okResponse([
+      markerMessage('222.333', m1),
+      markerMessage('111.222', m0),
+      markerMessage('999.888', m0),
+    ]))
+    const scan = await scanSlackConversationForDelivery({
+      lookup, channelId: 'C1', oldest: '1.000000', latest: '99999.000000',
+      identity: IDENTITY, deliveryId: deliveryIdOf(IDENTITY), retryCount: 0,
+    })
+    expect(scan.evidence).toBe('complete')
+    expect(scan.reconciliation).toMatchObject({ status: 'sent', messageId: '111.222', duplicated: true })
   })
 
   it('分页 cursor -> 第二页命中', async () => {
@@ -374,6 +390,16 @@ describe('SR-7: reconcileUnknownSlackSend 对账入口', () => {
     const lookup = vi.fn().mockResolvedValue(okResponse([markerMessage('111.222', marker)]))
     const r = await reconcileUnknownSlackSend({ lookup, identity: IDENTITY, channelId: 'C1', sentAt: SENT_AT })
     expect(r).toMatchObject({ status: 'sent', messageId: '111.222' })
+  })
+
+  it('重复投递标记 -> reconcileUnknownSlackSend 传递 duplicated(inc-283)', async () => {
+    const marker = makeMarker('C1', undefined, 0, 1)
+    const lookup = vi.fn().mockResolvedValue(okResponse([
+      markerMessage('111.222', marker),
+      markerMessage('999.888', marker),
+    ]))
+    const r = await reconcileUnknownSlackSend({ lookup, identity: IDENTITY, channelId: 'C1', sentAt: SENT_AT })
+    expect(r).toMatchObject({ status: 'sent', messageId: '111.222', duplicated: true })
   })
 
   it('证据序单调(none < partial < conflict < complete)', () => {

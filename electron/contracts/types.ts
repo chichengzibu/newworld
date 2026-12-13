@@ -105,7 +105,7 @@ export interface Channel {
   reaction?(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void>
   /** 未知发送对账（inc-282, openclaw delivery-queue-recovery 重投前对账门等价）—— 可选能力: 无法自证投递的平台不实现。
    *  对账语义: 上一次发送尝试留下投递身份且确定性非 definitely-not-delivered 时, 人工重投前先问本钩子
-   *  原消息是否已实际到达平台; sent + messageId = 证明已投递(调用方终结条目不再重投);
+   *  原消息是否已实际到达平台; sent + messageId = 证明已投递(调用方终结条目不再重投; duplicated = 同身份重复投递, 投递事实仍成立);
    *  unresolved = 无法判定(调用方按原失败路径继续重投)。对账异常抛错, 调用方非致命治理。 */
   reconcileUnknownSend?(params: {
     deliveryIdentity: string
@@ -114,7 +114,7 @@ export interface Channel {
     /** 原发送失败时刻（ms）—— 对账历史扫描窗锚点 */
     sentAt: number
   }): Promise<
-    | { status: 'sent'; messageId: string }
+    | { status: 'sent'; messageId: string; duplicated?: boolean }
     | { status: 'unresolved'; error: string }
   >
 }
@@ -203,6 +203,11 @@ export interface ChannelMessage {
   replyQuotePosition?: number
   /** 线程锚点(inc-256, openclaw monitor.message-handler.ts root_id/thread_id 等价) —— 入站可产出(飞书话题/线程事件: root_id 优先 thread_id 兜底); 出站可携带(飞书族 reply_in_thread 钉住 + 线程回复不回落顶层); 其余平台暂不产出/不消费(如实) */
   threadId?: string
+  /** 跨尝试投递身份（inc-283, openclaw deliveryIntentId/queueId 稳定复用等价）—— 出站可携带;
+   *  具备对账能力的通道(重投对账门)在重投回放时以其为本次尝试投递身份, 保证多次尝试的标记
+   *  同身份可合并对账; 不具备该能力的通道如实忽略(opt-in 消费纪律, replyQuoteText 同构);
+   *  常规发送不携带(通道内部自生身份)。 */
+  deliveryIdentity?: string
   /** 话题根锚点(inc-257, openclaw message-send.ts create 分支 root_id + reply-dispatcher.ts rootId 等价) —— 入站可产出(飞书话题事件 root_id, 原生 om_ id, 区别于 threadId 之 thread_id 兜底); 出站可携带(飞书族直发话题钉住 root_id + 线程回复撤回话题锚定回落); 其余平台暂不产出/不消费(如实) */
   rootMessageId?: string
   /** 会话类型(inc-244; Telegram chat.type private→direct, group/supergroup/channel→group; Discord guild_id 有→group, 无/null→direct) —— ack 反应门控元数据; 出站消息不携带 */

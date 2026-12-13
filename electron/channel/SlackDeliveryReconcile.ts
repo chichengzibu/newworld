@@ -74,7 +74,8 @@ export interface SlackDeliveryMarkerMetadata {
 
 /** 对账结果(openclaw ChannelMessageUnknownSendReconciliationResult 等价, 双态) */
 export type SlackReconciliationResult =
-  | { status: 'sent'; messageId: string; threadTs?: string }
+  /** inc-283: duplicated = 同身份重复投递(多次投递尝试各自发帖) —— 投递事实仍成立, 消息 id 取首见消息 */
+  | { status: 'sent'; messageId: string; threadTs?: string; duplicated?: boolean }
   | { status: 'unresolved'; error: string; retryable: boolean }
 
 /** 扫描查询形态(conversations.history / conversations.replies 参数子集) */
@@ -250,6 +251,8 @@ export async function scanSlackConversationForDelivery(params: {
   let cursor: string | undefined
   let expectedPartCount: number | undefined
   const deliveryParts = new Map<number, SlackDeliveryPart>()
+  /** inc-283: 同身份同 part 坐标的重复消息计数(跨尝试重复投递容忍合并的证据) */
+  let duplicateMessageCount = 0
   for (let page = 0; page < SLACK_RECONCILE_MAX_PAGES; page += 1) {
     const query: SlackConversationLookupQuery = {
       channel: params.channelId,
@@ -303,7 +306,7 @@ export async function scanSlackConversationForDelivery(params: {
       }
       expectedPartCount ??= part.partCount
       const existing = deliveryParts.get(part.partIndex)
-      if (expectedPartCount !== part.partCount || (existing && existing.messageId !== part.messageId)) {
+      if (expectedPartCount !== part.partCount) {
         return {
           reconciliation: unresolvedDelivery(
             'Slack history contains conflicting durable delivery markers',
@@ -312,7 +315,15 @@ export async function scanSlackConversationForDelivery(params: {
           evidence: 'conflict',
         }
       }
-      deliveryParts.set(part.partIndex, part)
+      if (!existing) {
+        deliveryParts.set(part.partIndex, part)
+      } else if (existing.messageId !== part.messageId) {
+        // 【inc-283】跨尝试身份复用(openclaw queueId 稳定复用 + partial-reply-reconciliation 等价):
+        // 同身份同 part 坐标异消息 id = 多次投递尝试各自发帖(签名校验已通过, 非标记碰撞) ——
+        // 投递事实成立(可能重复), 不再判 conflict 拒绝结论;
+        // 对账结论取首见消息 id, duplicated 标志如实声明重复投递。
+        duplicateMessageCount += 1
+      }
     }
     if (expectedPartCount !== undefined && deliveryParts.size === expectedPartCount) {
       const completeParts = [...deliveryParts.values()].sort((a, b) => a.partIndex - b.partIndex)
@@ -322,6 +333,8 @@ export async function scanSlackConversationForDelivery(params: {
           status: 'sent',
           messageId: completeParts[0].messageId,
           ...(reconciledThreadTs ? { threadTs: reconciledThreadTs } : {}),
+          // inc-283: 同身份重复投递如实声明(多次投递尝试各自发帖, 投递事实仍成立)
+          ...(duplicateMessageCount > 0 ? { duplicated: true } : {}),
         },
         evidence: 'complete',
       }

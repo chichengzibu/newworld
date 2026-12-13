@@ -311,3 +311,31 @@ describe('SI-7/SI-8: inc-282 跨尝试身份对账（deliveryIdentity 附挂 + r
     expect(verdict.status).toBe('unresolved')
   })
 })
+
+
+describe('SI-9: inc-283 跨尝试身份复用(msg.deliveryIdentity)', () => {
+  it('SI-9a 携带 deliveryIdentity -> 标记以复用身份计算(跨尝试同签名)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1234567890.1' }))
+    await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0, deliveryIdentity: 'inc283-reused-identity' } as any)
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body)
+    expect(body.metadata.event_payload.newworld_delivery_id).toBe(
+      createHash('sha256').update('inc283-reused-identity').digest('base64url'),
+    )
+    expect(body.metadata.event_payload.newworld_delivery_signature).toBe(
+      createSlackDeliverySignature({ identity: 'inc283-reused-identity', channelId: 'C1', partIndex: 0, partCount: 1 }),
+    )
+  })
+
+  it('SI-9b 空白 deliveryIdentity -> 诚实回落本次随机身份(缺位纪律)', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1234567890.1' }))
+    await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0, deliveryIdentity: '   ' } as any)
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body)
+    expect(body.metadata.event_payload.newworld_delivery_id).toBe(
+      createHash('sha256').update(SI_IDENTITY).digest('base64url'),
+    )
+  })
+})

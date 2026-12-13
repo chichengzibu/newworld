@@ -581,3 +581,77 @@ describe('inc-282: resendFailed 重投前对账门（跨尝试身份对账）', 
     expect(reconcileThreadTs).toBe('100.1')
   })
 })
+
+
+describe('inc-283: 重投复用投递身份 + 对账重复投递结论', () => {
+  beforeEach(() => {
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  function failure283(message: string, identity?: string): Error {
+    const err = new Error(message)
+    if (identity) (err as { deliveryIdentity?: string }).deliveryIdentity = identity
+    return err
+  }
+
+  it('重投回放携带台账投递身份(openclaw queueId 稳定复用等价)', async () => {
+    const router = ChannelRouter.getInstance()
+    const seen: Array<ChannelMessage | undefined> = []
+    router.register(
+      makeStubChannel('im-slack-r1', async (msg) => {
+        seen.push(msg)
+        throw failure283('HTTP 404: channel_not_found', 'inc283-router-identity')
+      }),
+      makeMeta('im-slack-r1', 'im-slack'),
+    )
+    await router.send('im-slack-r1', { to: 'C1', text: 'hi' })
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.deliveryIdentity).toBe('inc283-router-identity')
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.kind).toBe('failed')
+    expect(seen).toHaveLength(2)
+    expect(seen[1]?.deliveryIdentity).toBe('inc283-router-identity')
+  })
+
+  it('对账证明已发且重复投递 -> kind=reconciled 且 duplicated=true(条目终结)', async () => {
+    const router = ChannelRouter.getInstance()
+    const reconcileSpy = vi.fn(async () => ({ status: 'sent' as const, messageId: '111.222', duplicated: true }))
+    router.register(
+      {
+        ...makeStubChannel('im-slack-r2', async () => {
+          throw failure283('平台业务错误: 无码级证据', 'inc283-router-identity-2')
+        }),
+        reconcileUnknownSend: reconcileSpy,
+      },
+      makeMeta('im-slack-r2', 'im-slack'),
+    )
+    await router.send('im-slack-r2', { to: 'C1', text: 'hi' })
+    const entry = router.sendGuard.ledger()[0]
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(true)
+    expect(res.kind).toBe('reconciled')
+    expect(res.duplicated).toBe(true)
+    expect(router.sendGuard.ledger()).toHaveLength(0)
+  })
+
+  it('对账证明已发无重复 -> duplicated 缺位(旧语义不变)', async () => {
+    const router = ChannelRouter.getInstance()
+    const reconcileSpy = vi.fn(async () => ({ status: 'sent' as const, messageId: '111.222' }))
+    router.register(
+      {
+        ...makeStubChannel('im-slack-r3', async () => {
+          throw failure283('平台业务错误: 无码级证据', 'inc283-router-identity-3')
+        }),
+        reconcileUnknownSend: reconcileSpy,
+      },
+      makeMeta('im-slack-r3', 'im-slack'),
+    )
+    await router.send('im-slack-r3', { to: 'C1', text: 'hi' })
+    const entry = router.sendGuard.ledger()[0]
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(true)
+    expect(res.kind).toBe('reconciled')
+    expect(res.duplicated).toBeUndefined()
+  })
+})
