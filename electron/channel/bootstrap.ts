@@ -16,6 +16,8 @@ import { ChannelRouter } from './ChannelRouter'
 import { SendFailureLedgerStore } from './SendFailureLedger'
 import { attachSlackThreadParticipationStore } from './SlackThreadParticipation'
 import { SlackThreadParticipationStore } from './SlackThreadParticipationStore'
+import { attachFailureNoticeGovernanceStore } from './FailureNoticeGuard'
+import { FailureNoticeGovernanceStore } from './FailureNoticeGovernanceStore'
 import { DeadLetterAutoRetry } from './DeadLetterAutoRetry'
 import { createChannelByKind, ALL_CHANNEL_KINDS } from './factory'
 import { TelegramChannel } from './TelegramChannel'
@@ -681,6 +683,17 @@ function attachSlackThreadParticipation(): void {
   }
 }
 
+/**
+ * inc-264: 失败通知治理状态持久化挂接(openclaw cron job state 持久化冷却等价;
+ * 重启保留冷却窗与连续失败计数 —— 故障持续期重启不再刷屏; 存储故障非致命, 回复路径不受影响)。
+ */
+function attachFailureNoticeGovernance(): void {
+  try {
+    attachFailureNoticeGovernanceStore(new FailureNoticeGovernanceStore(FailureNoticeGovernanceStore.defaultPath()))
+  } catch (e) {
+    LogManager.getInstance().warn('[bootstrap] 失败通知治理持久化挂接失败(非致命)', e)
+  }
+}
 /** inc-242: 死信有界自动重投调度器(全局单例; 合格性由持久台账派生, 重启自然恢复) */
 let deadLetterAutoRetry: DeadLetterAutoRetry | null = null
 
@@ -693,6 +706,7 @@ function ensureDeadLetterAutoRetry(): void {
 export function initChannels(): void {
   attachSendFailureLedger()
   attachSlackThreadParticipation()
+  attachFailureNoticeGovernance()
   ensureDeadLetterAutoRetry()
   registerEnabledChannels()
   ensureBridge()

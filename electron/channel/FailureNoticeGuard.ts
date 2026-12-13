@@ -13,7 +13,7 @@
  *     cooldown 持久化于 job state 使重启不刷屏(本项目内存态, 偏离如实声明)。
  *
  * 偏离(如实声明):
- *   - openclaw cron 冷却持久化跨重启; 本模块为内存态(与 sent-thread-cache 族一致), 持久化留 backlog;
+ *   - openclaw cron 冷却持久化跨重启; 本模块经 FailureNoticeGovernanceStore(inc-264)快照持久化 —— 存储引擎偏离如实声明(persistedJson 版本化原子写 vs 原生状态库, inc-262/inc-239 同族); 失败禁用纪律为 openclaw disablePersistentStore 等价;
  *   - openclaw 同失败长提醒窗固定 24h(SAME_FAILURE_REMINDER_MS); 本模块统一 cooldownMs
  *     (缺省 1h = failure-alerts DEFAULT_FAILURE_ALERT_COOLDOWN_MS, 可配至 24h), 不另设 24h 长窗;
  *   - scope 键 = channelId + 会话(to) + 线程(threadId 可选); openclaw accountId/teamId 层
@@ -21,6 +21,8 @@
  *
  * 消费方: InboundBridge 生成失败 / 发送失败回执路径; 策略面经 IMConfig.failureNoticeGovernance。
  */
+
+import type { FailureNoticeGovernanceStore, FailureNoticeGovernanceEntry } from './FailureNoticeGovernanceStore'
 
 /** 失败通知策略模式(openclaw telegram errorPolicy 三值等价):
  *   always = 照常通知(指纹去重 + 冷却窗); once = 每 scope 窗内至多一条; silent = 永不通知(事件照常发布)。 */
@@ -113,17 +115,32 @@ interface FailureScopeState {
 
 /**
  * FailureNoticeGuard: scope → (指纹 → 冷却截止 + 连续失败计数) 状态机。
- * 纯内存(持久化留 backlog, 偏离如实声明); 时钟可注入(测试确定性); 决策与记录分离 ——
+ * 内存真源 + 可选快照持久化(inc-264 FailureNoticeGovernanceStore, 未挂接 = 纯内存); 时钟可注入(测试确定性); 决策与记录分离 ——
  * shouldNotify 纯读, record 仅在回执真正送达后调用(openclaw recordDelivered 纪律)。
  */
+/** inc-264: 缺省持久化存储引导(bootstrap 挂接; 未挂接 = 纯内存, v1 行为不变)。 */
+let attachedGovernanceStore: FailureNoticeGovernanceStore | null = null
+
+/** inc-264: 挂接缺省持久化存储(openclaw cron job state 持久化等价 —— 冷却窗与连续失败计数跨重启保留)。 */
+export function attachFailureNoticeGovernanceStore(store: FailureNoticeGovernanceStore): void {
+  attachedGovernanceStore = store
+}
+
+/** inc-264: 解除挂接(测试隔离 / 关闭用; 不清磁盘文件本身)。 */
+export function detachFailureNoticeGovernanceStore(): void {
+  attachedGovernanceStore = null
+}
+
 export class FailureNoticeGuard {
   private readonly scopes = new Map<string, FailureScopeState>()
   private readonly now: () => number
+  private readonly store: FailureNoticeGovernanceStore | null
 
-  constructor(opts: { now?: () => number } = {}) {
+  constructor(opts: { now?: () => number; store?: FailureNoticeGovernanceStore } = {}) {
     this.now = opts.now ?? (() => Date.now())
+    this.store = opts.store ?? attachedGovernanceStore
+    if (this.store) this.hydrate()
   }
-
   /** 计一次失败(无论是否通知); 返回该 scope 当前连续失败计数。 */
   noteFailure(scopeKey: string): number {
     const st = this.scopes.get(scopeKey) ?? { fingerprints: new Map(), consecutiveFailures: 0 }
@@ -131,6 +148,7 @@ export class FailureNoticeGuard {
     st.consecutiveFailures += 1
     this.pruneExpired(st)
     this.evictOverflow()
+    this.persist()
     return st.consecutiveFailures
   }
 
@@ -161,11 +179,12 @@ export class FailureNoticeGuard {
     this.pruneExpired(st)
     st.fingerprints.set(fingerprint, this.now() + gov.cooldownMs)
     this.evictOverflow()
+    this.persist()
   }
 
   /** 恢复重置: 健康回复清除该 scope 状态, 下一次失败可再通知(openclaw complete()/recovery 等价)。 */
   reset(scopeKey: string): void {
-    this.scopes.delete(scopeKey)
+    if (this.scopes.delete(scopeKey)) this.persist()
   }
 
   scopeCount(): number {
@@ -175,6 +194,31 @@ export class FailureNoticeGuard {
   /** 测试隔离: 清空全部状态。 */
   clearAllForTest(): void {
     this.scopes.clear()
+  }
+
+  /** inc-264: 水合 —— 自持久存储载入治理状态(过期指纹已由 store.load 剪除; 磁盘数据已形状校验)。 */
+  private hydrate(): void {
+    if (!this.store) return
+    for (const entry of this.store.load(this.now())) {
+      this.scopes.set(entry.scopeKey, {
+        fingerprints: new Map(entry.fingerprints.map((f) => [f.fingerprint, f.expiresAt])),
+        consecutiveFailures: entry.consecutiveFailures,
+      })
+    }
+  }
+
+  /** inc-264: 整表快照落盘(状态变更操作实际生效时调用; 存储失败非致命 —— store 内失败禁用纪律)。 */
+  private persist(): void {
+    if (!this.store) return
+    const entries: FailureNoticeGovernanceEntry[] = []
+    for (const [scopeKey, st] of this.scopes) {
+      entries.push({
+        scopeKey,
+        fingerprints: [...st.fingerprints].map(([fingerprint, expiresAt]) => ({ fingerprint, expiresAt })),
+        consecutiveFailures: st.consecutiveFailures,
+      })
+    }
+    this.store.save(entries)
   }
 
   private pruneExpired(st: FailureScopeState): void {
