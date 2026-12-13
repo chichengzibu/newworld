@@ -122,7 +122,7 @@ export class ChannelRouter {
   }
 
   /** 通过 channelId 发送消息 */
-  async send(channelId: string, message: ChannelMessage): Promise<{ ok: boolean; error?: string; rejectedByCooldown?: boolean }> {
+  async send(channelId: string, message: ChannelMessage): Promise<{ ok: boolean; error?: string; rejectedByCooldown?: boolean; platformMessageId?: string }> {
     const channel = this.channels.get(channelId)
     if (!channel) {
       // inc-270: 调度核算 —— 通道缺位 = 请求从未派发, 未派发终端入台账(openclaw
@@ -152,15 +152,19 @@ export class ChannelRouter {
     // 不可重试错误 (4xx 等) 会立即抛出,不走 retry
     const retry = new RetryPolicy({ maxAttempts: 3, baseDelayMs: 1000, maxDelayMs: 8000, backoffMultiplier: 2 })
     try {
-      await retry.execute(() => channel.send(message), `channel-send:${channelId}`)
+      // 【inc-285】平台回执(openclaw receipt.primaryPlatformMessageId 等价): 通道回报本次发送的主平台消息 id
+      // (可回报通道: Slack/Telegram/Discord/飞书/Lark; 无法回报的通道如实 undefined)。
+      const platformMessageId = await retry.execute(() => channel.send(message), `channel-send:${channelId}`)
       this.sendGuard.recordSuccess(channelId)
       // 【inc-274】bot 线程所有权 —— 本机发送成功的线程消息记录(本地出站跟踪等价 openclaw
       // resolveBotThreadMentionPolicy 所有权事实面; 入站匹配以 (channelId, 会话, threadId) 为键)。
       if (message.threadId) recordBotThreadOwnership(channelId, message.to, message.threadId)
       // 出站消息入台账：IM 回复 / UI 快速回复都能在消息查看器里看到
-      this.messageStore.record(channelId, 'out', message)
+      // 【inc-285】回执回填(openclaw receipt.platformMessageIds 等价): 通道回报的平台消息 id 写入出站台账记录 ——
+      // 消息查看器快速回复可参照出站消息(providerMessageId 消费面, UI 零改动)。
+      this.messageStore.record(channelId, 'out', platformMessageId ? { ...message, providerMessageId: platformMessageId } : message)
       void this.bus.publish('im:channel:send:ok', { channelId })
-      return { ok: true }
+      return platformMessageId ? { ok: true, platformMessageId } : { ok: true }
     } catch (e) {
       // inc-236: 失败计数 + 台账入记; ChunkSendError 携带分块部分失败信息(已投递至第 N 块)
       // inc-239: 失败记录携带待重投载荷(openclaw 死信保留载荷等价 —— 无载荷不可重投)

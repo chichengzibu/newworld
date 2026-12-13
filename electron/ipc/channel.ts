@@ -131,8 +131,9 @@ export function registerChannelIpc(ctx: IpcContext): void {
         if (!result.ok) {
           return { success: false, error: result.error || 'send failed' }
         }
-        // 不编造 messageId：各通道 send() 未回报平台消息 id，只回真实已发送的目标
-        return { success: true, data: { channelId: msg.channelId, to: msg.to } }
+        // 【inc-285】平台回执(openclaw receipt.primaryPlatformMessageId 等价): 可回报通道(Slack/Telegram/Discord/飞书/Lark)
+        // 回报真实平台消息 id; 无法回报的通道如实 undefined(缺位不编造)。
+        return { success: true, data: { channelId: msg.channelId, to: msg.to, ...(result.platformMessageId ? { messageId: result.platformMessageId } : {}) } }
       } catch (error) {
         ctx.log.error('channel:send 失败', error)
         return { success: false, error: String(error) }

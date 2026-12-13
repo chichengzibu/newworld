@@ -78,7 +78,7 @@ export class FeishuFamilySend {
    * (线程上下文 reply_in_thread 钉住; 撤回 → 直发回落, 线程上下文话题锚定回落 inc-257);
    * 无 → 直发(receive_id_type 自目标推断 inc-250 + 话题钉住 root_id inc-257)。envelope code!==0 两路如实抛错。
    */
-  async send(msg: ChannelMessage): Promise<void> {
+  async send(msg: ChannelMessage): Promise<string | undefined> {
     const config = this.deps.getConfig()
     if (!config?.enabled) {
       throw new Error(this.deps.channelLabel + ': 通道未启用或未配置')
@@ -104,9 +104,10 @@ export class FeishuFamilySend {
       // reply_in_thread=true 钉住回复于线程内; 线程回复撤回 → 话题锚定回落或抛错(inc-257, 见下)。
       const inThread = Boolean(msg.threadId)
       const verdict = await this.tryReply(token, replyAnchor, msgType, content, inThread)
-      if (verdict === 'replied') {
+      if (verdict.status === 'replied') {
         this.succeed(msg)
-        return
+        // 【inc-285】回执: reply 端点 data.message_id(缺位 → 如实 undefined)。
+        return verdict.messageId
       }
       if (inThread) {
         // 【inc-257】openclaw reply-dispatcher.ts allowTopLevelReplyFallback 等价:
@@ -121,8 +122,10 @@ export class FeishuFamilySend {
         this.deps.logWarn(this.deps.channelLabel + ': 引用回复目标不可用(已撤回/删除), 回落直发: ' + replyAnchor)
       }
     }
-    await this.sendDirect(token, msg, msgType, content)
+    // 【inc-285】回执: 直发 data.message_id(缺位 → 如实 undefined)。
+    const directMessageId = await this.sendDirect(token, msg, msgType, content)
     this.succeed(msg)
+    return directMessageId
   }
 
   private succeed(msg: ChannelMessage): void {
@@ -137,7 +140,7 @@ export class FeishuFamilySend {
    * 【inc-256】replyInThread → reply_in_thread=true(线程上下文钉住); 撤回判定后的回落/不回落
    * 由调用方裁决(openclaw sendReplyOrFallbackDirect 分工等价)。
    */
-  private async tryReply(token: string, replyToMessageId: string, msgType: string, content: string, replyInThread: boolean): Promise<'replied' | 'withdrawn'> {
+  private async tryReply(token: string, replyToMessageId: string, msgType: string, content: string, replyInThread: boolean): Promise<{ status: 'replied'; messageId?: string } | { status: 'withdrawn' }> {
     const res = await fetch(
       this.deps.getBaseUrl() + '/open-apis/im/v1/messages/' + encodeURIComponent(replyToMessageId) + '/reply',
       {
@@ -150,9 +153,14 @@ export class FeishuFamilySend {
         body: JSON.stringify({ msg_type: msgType, content, uuid: randomUUID(), ...(replyInThread ? { reply_in_thread: true } : {}) }),
       },
     )
-    const payload = (await res.json().catch(() => ({}))) as { code?: unknown; msg?: unknown }
-    if (res.ok && payload.code === 0) return 'replied'
-    if (isWithdrawnReplyErrorCode(payload.code)) return 'withdrawn'
+    // 【inc-285】回执解析: reply 端点成功响应 data.message_id(openclaw receipt.platformMessageIds 等价);
+    // 缺位 → 无身份不回执(如实 undefined), 投递事实仍由 envelope code 治理。
+    const payload = (await res.json().catch(() => ({}))) as { code?: unknown; msg?: unknown; data?: { message_id?: unknown } }
+    if (res.ok && payload.code === 0) {
+      const messageId = payload.data && typeof payload.data.message_id === 'string' ? payload.data.message_id.trim() : ''
+      return messageId ? { status: 'replied', messageId } : { status: 'replied' }
+    }
+    if (isWithdrawnReplyErrorCode(payload.code)) return { status: 'withdrawn' }
     if (!res.ok) {
       throw new Error(this.deps.channelLabel + ': reply HTTP ' + res.status)
     }
@@ -164,7 +172,7 @@ export class FeishuFamilySend {
    * receive_id_type 自目标前缀推断; HTTP 非 2xx 抛错; envelope code!==0 如实抛错(assertFeishuApiSuccess 等价);
    * 【inc-257】话题钉住 root_id(仅原生 om_ 锚点)。
    */
-  private async sendDirect(token: string, msg: ChannelMessage, msgType: string, content: string): Promise<void> {
+  private async sendDirect(token: string, msg: ChannelMessage, msgType: string, content: string): Promise<string | undefined> {
     const receiveIdType = resolveFeishuReceiveIdType(msg.to)
     // 【inc-257】话题钉住(openclaw message-send.ts create 分支等价: Feishu accepts root_id although the SDK
     // omits it from create's type) —— 有话题上下文的直发钉住话题根; 仅收原生 om_ 锚点(isFeishuNativeMessageId 验证)。
@@ -184,9 +192,12 @@ export class FeishuFamilySend {
       const errText = await res.text()
       throw new Error(this.deps.channelLabel + ': HTTP ' + res.status + ' ' + errText.slice(0, 200))
     }
-    const payload = (await res.json().catch(() => ({}))) as { code?: number; msg?: string }
+    // 【inc-285】回执解析: 直发响应 data.message_id(openclaw receipt.platformMessageIds 等价); 缺位 → 如实 undefined。
+    const payload = (await res.json().catch(() => ({}))) as { code?: number; msg?: string; data?: { message_id?: unknown } }
     if (payload.code !== 0) {
       throw new Error(this.deps.channelLabel + ': ' + (payload.msg ?? 'unknown error') + ' (code ' + String(payload.code) + ')')
     }
+    const messageId = payload.data && typeof payload.data.message_id === 'string' ? payload.data.message_id.trim() : ''
+    return messageId || undefined
   }
 }

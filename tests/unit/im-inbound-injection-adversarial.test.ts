@@ -119,7 +119,7 @@ describe('A: IMSecurityManager 模式防火墙(注入形态)', () => {
   })
 })
 
-function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<void>): Channel {
+function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<string | undefined>): Channel {
   return {
     id,
     send: sendImpl ?? (async () => {}),

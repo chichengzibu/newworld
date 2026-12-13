@@ -224,3 +224,30 @@ describe('P1-01: inc-255 引用参照 message_reference', () => {
     expect(second.message_reference).toBeUndefined()
   })
 })
+
+describe('inc-285: 平台回执面(send 回报首块消息 id)', () => {
+  it('成功发送 → 回报成功响应体 id(openclaw createDiscordSendResult result.id 等价)', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ id: '1234567890123456789', channel_id: 'ch-1' }))
+    const receipt = await channel.send({ id: 'm1', text: 'hello', channel: 'discord', from: 'nw', to: 'ch-1', ts: Date.now() } as any)
+    expect(receipt).toBe('1234567890123456789')
+  })
+
+  it('多块文本 → 仅回报首块 id(主 id 纪律)', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ id: '111', channel_id: 'ch-1' }))
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ id: '222', channel_id: 'ch-1' }))
+    const receipt = await channel.send({ id: 'm1', text: 'x'.repeat(DISCORD_TEXT_CHUNK_LIMIT + 1), channel: 'discord', from: 'nw', to: 'ch-1', ts: Date.now() } as any)
+    expect(receipt).toBe('111')
+  })
+
+  it('响应缺 id → 如实返回 undefined(无身份不回执)', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({}))
+    const receipt = await channel.send({ id: 'm1', text: 'hello', channel: 'discord', from: 'nw', to: 'ch-1', ts: Date.now() } as any)
+    expect(receipt).toBeUndefined()
+  })
+})

@@ -36,7 +36,7 @@ export class RocketChannel implements Channel {
     return base.replace(/\/$/, '')
   }
 
-  async send(msg: ChannelMessage): Promise<void> {
+  async send(msg: ChannelMessage): Promise<string | undefined> {
     const config = this.configStore.get('im-rocket')
     if (!config?.enabled) throw new Error('RocketChannel: 通道未启用或未配置')
     if (!config.botToken || !config.appId) throw new Error('RocketChannel: 缺少 botToken(X-Auth-Token)与 appId(X-User-Id)')
@@ -55,6 +55,9 @@ export class RocketChannel implements Channel {
     }
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'RocketChannel')
     this.log.info(`RocketChannel: 消息已发送到 ${msg.to}`)
+    // 【inc-285】回执面如实: 自建 server 受理面, 响应 {success} 不回报平台消息 id →
+    // 如实返回 undefined(无身份不回执; server 侧提供 id 面后可接线, backlog)。
+    return undefined
   }
 
   onMessage(handler: MessageHandler): Disposable {
