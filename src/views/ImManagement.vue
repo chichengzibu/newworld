@@ -579,6 +579,44 @@
           />
           <span class="muted">冷却窗内直接拒绝发送(0 = 不冷却; 缺省 60 秒)</span>
         </el-form-item>
+        <!-- 【inc-263】失败通知治理(每通道可配) —— 生成/发送失败回执的去重 + 冷却 + 阈值
+             (openclaw sent-thread-cache failure-notice 族 + telegram-error-policy 冷却族 +
+             failure-alerts after 阈值族三族融合)。缺省 always / 3600 秒 / 1 次; 空 = 不写(跟随缺省)。
+             silent 仅不发用户可见回执, reply:failed 事件照常发布(可观测性不丢)。 -->
+        <el-form-item label="失败通知策略">
+          <el-select
+            :model-value="formData.failureNoticeGovernance?.policy ?? ''"
+            @update:model-value="setFailureNoticeGovernance('policy', $event)"
+          >
+            <el-option label="跟随缺省(照常通知)" value="" />
+            <el-option label="去重通知(always)" value="always" />
+            <el-option label="窗内一次(once)" value="once" />
+            <el-option label="静默(silent)" value="silent" />
+          </el-select>
+          <span class="muted">同一失败窗内只通知一次; silent 仍发布事件仅不发回执</span>
+        </el-form-item>
+        <el-form-item label="通知冷却(秒)">
+          <el-input-number
+            :model-value="formData.failureNoticeGovernance?.cooldownMs !== undefined ? formData.failureNoticeGovernance.cooldownMs / 1000 : undefined"
+            :min="0"
+            :max="86400"
+            :controls="false"
+            placeholder="默认 3600"
+            @update:model-value="setFailureNoticeGovernance('cooldownSeconds', $event)"
+          />
+          <span class="muted">同一失败两次通知的最小间隔(0 = 不冷却; 缺省 3600 秒, 上限 86400)</span>
+        </el-form-item>
+        <el-form-item label="失败阈值">
+          <el-input-number
+            :model-value="formData.failureNoticeGovernance?.afterFailures"
+            :min="1"
+            :max="100"
+            :controls="false"
+            placeholder="默认 1"
+            @update:model-value="setFailureNoticeGovernance('afterFailures', $event)"
+          />
+          <span class="muted">连续失败达此次数才通知(openclaw after 等价; 缺省 1 = 即通知)</span>
+        </el-form-item>
 
         <el-form-item label="启用">
           <el-switch v-model="formData.enabled" />
@@ -1316,6 +1354,24 @@ function setSendGovernance(key: 'failureThreshold' | 'cooldownSeconds', value: n
   }
   if (next.failureThreshold === undefined && next.cooldownMs === undefined) delete formData.sendGovernance
   else formData.sendGovernance = next
+}
+
+/** 【inc-263】失败通知治理参数写入 —— 空值 = 删除键(缺省 = always / 3600s / 1 次语义);
+ * 冷却以秒展示写回 ms(整数); 三键皆空 = 删除整个 failureNoticeGovernance(与 unset 语义一致)。 */
+function setFailureNoticeGovernance(key: 'policy' | 'cooldownSeconds' | 'afterFailures', value: string | number | null | undefined): void {
+  const next = { ...(formData.failureNoticeGovernance || {}) }
+  if (key === 'policy') {
+    if (value === 'always' || value === 'once' || value === 'silent') next.policy = value
+    else delete next.policy
+  } else if (value === null || value === undefined) {
+    delete next[key === 'cooldownSeconds' ? 'cooldownMs' : key]
+  } else if (key === 'cooldownSeconds') {
+    next.cooldownMs = Math.round(Number(value)) * 1000
+  } else {
+    next.afterFailures = Math.round(Number(value))
+  }
+  if (next.policy === undefined && next.cooldownMs === undefined && next.afterFailures === undefined) delete formData.failureNoticeGovernance
+  else formData.failureNoticeGovernance = next
 }
 
 async function handleSave(): Promise<void> {

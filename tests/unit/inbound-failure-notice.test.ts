@@ -1,0 +1,170 @@
+/**
+ * InboundBridge 失败通知治理集成测试(inc-263)
+ *
+ * 覆盖: 生成失败回执的去重 / 恢复重置 / silent / afterFailures 阈值 /
+ * 发送失败诚实回执尝试与窗内抑制。发送失败用例经 vi.spyOn(router, 'send') 控制结果,
+ * 避开 RetryPolicy 真实退避等待(1s/2s/4s)。
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ChannelRouter } from '../../electron/channel/ChannelRouter'
+import { InboundBridge } from '../../electron/channel/InboundBridge'
+import type { InboundEvent } from '../../electron/channel/InboundBridge'
+import { IMMessageStore } from '../../electron/channel/IMMessageStore'
+import { IMConfigStore } from '../../electron/channel/IMConfigStore'
+import { EventBus } from '../../electron/runtime/bridge/EventBus'
+import type { Channel, ChannelMessage, ChannelHealth } from '../../electron/contracts/types'
+import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
+
+function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<void>): Channel {
+  return {
+    id,
+    send: sendImpl ?? (async () => {}),
+    onMessage: () => ({ dispose: () => {} }),
+    healthCheck: async (): Promise<ChannelHealth> => ({ healthy: true }),
+  }
+}
+
+function meta(id: string, kind: ChannelKind): Omit<ChannelMetadata, 'createdAt'> {
+  return { id, kind, displayName: id, enabled: true, priority: 1, configRef: id }
+}
+
+function inbound(overrides: Partial<InboundEvent> = {}): InboundEvent {
+  return {
+    channelId: 'im-telegram',
+    channelKind: 'im-telegram',
+    message: { to: 'chat-777', from: 'user-555', text: '帮我总结一下' },
+    allowed: true,
+    sanitized: true,
+    cleanContent: '帮我总结一下',
+    ...overrides,
+  }
+}
+
+function failedEvents(): Array<{ noticeSuppressed?: string; stage?: string }> {
+  const events: Array<{ noticeSuppressed?: string; stage?: string }> = []
+  EventBus.getInstance().subscribe('im:channel:reply:failed', (payload) =>
+    events.push(payload as { noticeSuppressed?: string; stage?: string }),
+  )
+  return events
+}
+
+beforeEach(() => {
+  ;(IMConfigStore as unknown as { instance: unknown }).instance = null
+  ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+  InboundBridge.reset()
+  EventBus.getInstance().clear()
+  IMMessageStore.getInstance().clear()
+  vi.restoreAllMocks()
+})
+
+describe('IFN-1: 生成失败回执治理', () => {
+  it('首次回执送达; 同会话二次同因失败 → 抑制(事件携 noticeSuppressed)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { throw new Error('模型未配置') },
+    })
+    await bridge.handle(inbound())
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].text).toContain('模型未配置')
+    expect(events).toHaveLength(2)
+    expect(events[0].noticeSuppressed).toBeUndefined()
+    expect(events[1].noticeSuppressed).toBe('same-fingerprint')
+  })
+
+  it('不同原因各自通知(指纹去重非全量抑制)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    let n = 0
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { n++; throw new Error(n === 1 ? '限流' : '超时') },
+    })
+    await bridge.handle(inbound())
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledTimes(2)
+    expect(sendSpy.mock.calls[0][0].text).toContain('限流')
+    expect(sendSpy.mock.calls[1][0].text).toContain('超时')
+  })
+
+  it('失败 → 健康恢复 → 同因再失败 → 回执再通知(recovery 重置等价)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    let n = 0
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { n++; if (n === 2) return '一切正常'; throw new Error('boom') },
+    })
+    await bridge.handle(inbound())
+    await bridge.handle(inbound())
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledTimes(3)
+    expect(sendSpy.mock.calls[0][0].text).toContain('暂时无法生成回复')
+    expect(sendSpy.mock.calls[1][0].text).toBe('一切正常')
+    expect(sendSpy.mock.calls[2][0].text).toContain('暂时无法生成回复')
+  })
+
+  it('silent 策略: 不发回执, 事件携 noticeSuppressed=silent', async () => {
+    IMConfigStore.getInstance().set('im-telegram', { failureNoticeGovernance: { policy: 'silent' } })
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { throw new Error('模型未配置') },
+    })
+    await bridge.handle(inbound())
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(events).toHaveLength(1)
+    expect(events[0].noticeSuppressed).toBe('silent')
+  })
+
+  it('afterFailures=2: 首次抑制(below-threshold), 第二次通知', async () => {
+    IMConfigStore.getInstance().set('im-telegram', { failureNoticeGovernance: { afterFailures: 2 } })
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { throw new Error('模型未配置') },
+    })
+    await bridge.handle(inbound())
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(events[0].noticeSuppressed).toBe('below-threshold')
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(events[1].noticeSuppressed).toBeUndefined()
+  })
+})
+
+describe('IFN-2: 发送失败诚实回执', () => {
+  it('发送失败 → 尝试回执(router.send 两次, 第二次携发送失败文本)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', async () => {}), meta('im-telegram', 'im-telegram'))
+    const sentTexts: string[] = []
+    vi.spyOn(router, 'send').mockImplementation(async (_id: string, msg: ChannelMessage) => {
+      sentTexts.push(msg.text ?? '')
+      if ((msg.text ?? '').includes('发送失败')) return { ok: true }
+      return { ok: false, error: 'network down' }
+    })
+    await InboundBridge.getInstance({ replyGenerator: async () => 'hi' }).handle(inbound())
+    expect(sentTexts).toHaveLength(2)
+    expect(sentTexts[0]).toBe('hi')
+    expect(sentTexts[1]).toContain('消息发送失败')
+    expect(sentTexts[1]).toContain('network down')
+  })
+
+  it('回执送达臂窗; 同因二次 → 抑制(不再发回执)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', async () => {}), meta('im-telegram', 'im-telegram'))
+    const sentTexts: string[] = []
+    vi.spyOn(router, 'send').mockImplementation(async (_id: string, msg: ChannelMessage) => {
+      sentTexts.push(msg.text ?? '')
+      if ((msg.text ?? '').includes('发送失败')) return { ok: true }
+      return { ok: false, error: 'network down' }
+    })
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => 'hi' })
+    await bridge.handle(inbound())
+    await bridge.handle(inbound())
+    expect(sentTexts).toHaveLength(3)
+    expect(sentTexts.filter(t => t.includes('发送失败'))).toHaveLength(1)
+  })
+})

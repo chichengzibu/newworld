@@ -24,6 +24,7 @@ import {
 import { migrateLegacyPlaintextFile } from '../core/legacyConfigMigration'
 import type { ImplicitMentionsConfig } from './MentionDetection'
 import type { SendGovernancePolicy } from './ChannelSendGuard'
+import type { FailureNoticeGovernancePolicy } from './FailureNoticeGuard'
 
 export interface IMConfig {
   channelKind: ChannelKind
@@ -136,7 +137,16 @@ export interface IMConfig {
    * 本面为出站发送路径自身的治理配置化; maxLedgerEntries 维持 guard 级常量, 台账全通道共享)。
    */
   sendGovernance?: SendGovernancePolicy
-  /** 元信息 */
+  /**
+   * 【inc-263】失败通知治理参数(每通道可配, FailureNoticeGuard 策略面消费)。
+   * policy = 'always'(缺省, 指纹去重通知) / 'once'(每 scope 窗内至多一条) / 'silent'(永不通知, 事件照常发布);
+   * cooldownMs = 同 scope + 同指纹两次通知最小间隔(缺省 1h = openclaw failure-alerts
+   * DEFAULT_FAILURE_ALERT_COOLDOWN_MS 等价, 可配至 24h; telegram-error-policy 族缺省 4h 偏离如实声明);
+   * afterFailures = 连续失败达此次数才通知(缺省 1, openclaw after 等价)。
+   * 消费方: InboundBridge 生成失败 / 发送失败回执路径(normalizeFailureNoticeGovernance 有界归一,
+   * 非法字段逐项丢弃回落缺省); 治理状态为内存态(openclaw cron 冷却持久化于 job state 的偏离如实声明, 持久化留 backlog)。
+   */
+  failureNoticeGovernance?: FailureNoticeGovernancePolicy  /** 元信息 */
   enabled: boolean
   updatedAt: number
 }
