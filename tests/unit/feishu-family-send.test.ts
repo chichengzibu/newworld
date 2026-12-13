@@ -187,3 +187,53 @@ describe('inc-253: 归一与撤回码(纯函数)', () => {
     expect(isWithdrawnReplyErrorCode('230011')).toBe(false)
   })
 })
+
+
+describe('inc-256: 线程纪律(om_ 锚点 + reply_in_thread + 线程回复不回落顶层)', () => {
+  it('非原生锚点(内部 UUID) → 诚实丢弃转直发, 不调用 reply 端点', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: '550e8400-e29b-41d4-a716-446655440000' })
+    expect(mockFetch).toHaveBeenCalledTimes(2) // token + create
+    const sendCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(sendCall[0])).toContain('/im/v1/messages?receive_id_type=')
+    expect(String(sendCall[0])).not.toContain('/reply')
+  })
+
+  it('原生锚点 + threadId → reply 端点 + reply_in_thread=true(线程钉住)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { message_id: 'om_2' } }), text: async () => '' })
+    await ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: 'om_1', threadId: 'omt_1' })
+    const replyCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(replyCall[0])).toContain('/im/v1/messages/om_1/reply')
+    expect(JSON.parse(String(replyCall[1].body)).reply_in_thread).toBe(true)
+  })
+
+  it('原生锚点无 threadId → reply 体不含 reply_in_thread 键(既有约定不变)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: 'om_1' })
+    const replyCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(replyCall[0])).toContain('/im/v1/messages/om_1/reply')
+    expect(JSON.parse(String(replyCall[1].body)).reply_in_thread).toBeUndefined()
+  })
+
+  it('线程上下文撤回(230011) → 如实抛错不回落顶层(openclaw send.ts allowTopLevelReplyFallback 等价)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 230011, msg: 'message withdrawn' }), text: async () => '' })
+    await expect(ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: 'om_1', threadId: 'omt_1' })).rejects.toThrow(/线程回复不回落顶层/)
+    expect(mockFetch).toHaveBeenCalledTimes(2) // token + reply; 无直发回落
+  })
+
+  it('锚点 trim 纪律: 前后空白 om_x → reply URL 用 om_x', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: '  om_x  ' })
+    expect(String(mockFetch.mock.calls[1][0])).toContain('/im/v1/messages/om_x/reply')
+  })
+})

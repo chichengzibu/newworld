@@ -207,6 +207,12 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   // 【inc-253】chat_type 归一(openclaw chat-type.ts normalizeFeishuChatType 等价): topic_group 亦为群 ——
   // 误判 direct 会令话题群消息丢失群语义(回复目标/ack 门控/mention 检测全错)。
   const conversationType = resolveFeishuConversationType(chatType)
+  // 【inc-256】线程锚点(openclaw monitor.message-handler.ts 等价: root_id?.trim() || thread_id?.trim()):
+  // 话题/线程事件携带 root_id 或 thread_id —— root_id 优先(openclaw 优先序), 仅收非空字符串;
+  // 缺位 → undefined(非话题消息诚实缺位, 出站线程纪律不触发)。
+  const rootIdRaw = typeof message.root_id === 'string' ? message.root_id.trim() : ''
+  const threadIdRaw = typeof message.thread_id === 'string' ? message.thread_id.trim() : ''
+  const threadAnchor = rootIdRaw || threadIdRaw || undefined
   return {
     kind: 'text',
     message: {
@@ -218,6 +224,7 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
       text,
       receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts),
       ...(messageId ? { providerMessageId: messageId } : {}),
+      ...(threadAnchor ? { threadId: threadAnchor } : {}),
       conversationType,
       canDetectMention: conversationType === 'group',
       wasMentioned: mentionCount > 0,

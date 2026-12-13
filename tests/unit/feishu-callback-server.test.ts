@@ -71,6 +71,9 @@ function v2TextEvent(overrides: {
   messageId?: string | null
   /** null = 消息体不含 chat_id 键(inc-250 防御测试) */
   chatId?: string | null
+  /** root_id / thread_id(inc-256 线程锚点捕获) */
+  rootId?: string
+  threadId?: string
 } = {}): Record<string, unknown> {
   return {
     schema: '2.0',
@@ -91,6 +94,8 @@ function v2TextEvent(overrides: {
         message_type: overrides.messageType ?? 'text',
         content: overrides.content ?? JSON.stringify({ text: overrides.text ?? 'hello feishu' }),
         ...(overrides.mentions !== undefined ? { mentions: overrides.mentions } : {}),
+        ...(overrides.rootId !== undefined ? { root_id: overrides.rootId } : {}),
+        ...(overrides.threadId !== undefined ? { thread_id: overrides.threadId } : {}),
       },
     },
   }
@@ -1012,5 +1017,44 @@ describe('inc-253: chat_type 归一(topic_group 群语义)', () => {
       conversationType: 'direct',
       canDetectMention: false,
     })
+  })
+})
+
+
+describe('inc-256: 线程锚点捕获(root_id 优先)', () => {
+  it('root_id + thread_id 同在 → threadId = root_id(root_id 优先, openclaw monitor.message-handler 等价)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ rootId: 'om_root_1', threadId: 'omt_1' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].threadId).toBe('om_root_1')
+  })
+
+  it('仅 thread_id → threadId = thread_id', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ threadId: 'omt_2' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].threadId).toBe('omt_2')
+  })
+
+  it('两者皆无 → threadId 缺位(非话题消息诚实缺位, 出站线程纪律不触发)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].threadId).toBeUndefined()
   })
 })

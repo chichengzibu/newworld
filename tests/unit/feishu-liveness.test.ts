@@ -35,6 +35,7 @@ import {
   resolveFeishuReceiveIdType,
   getBackoffCodeFromResponse,
   isFeishuBackoffError,
+  isFeishuNativeMessageId,
 } from '../../electron/channel/FeishuLiveness'
 
 let mockFetch: any
@@ -320,5 +321,21 @@ describe('inc-250: 飞书/Lark 发送目标纪律', () => {
     await ch.send({ to: 'oc_group_1', from: 'user-1', text: 'hi' })
     const sendCall = mockFetch.mock.calls[1] as [string, RequestInit]
     expect(String(sendCall[0])).toContain('https://open.larksuite.com/open-apis/im/v1/messages?receive_id_type=chat_id')
+  })
+})
+
+
+describe('inc-256: om_ 原生锚点纪律(isFeishuNativeMessageId)', () => {
+  it('om_ 前缀 → 原样保留(仅 trim)', () => {
+    expect(isFeishuNativeMessageId('om_abc123')).toBe('om_abc123')
+    expect(isFeishuNativeMessageId('  om_x  ')).toBe('om_x')
+  })
+
+  it('非原生 id → undefined(内部 UUID 不是合法回复锚点, reply 端点会以 99992354 拒绝; openclaw normalizeFeishuNativeMessageId 等价)', () => {
+    expect(isFeishuNativeMessageId('550e8400-e29b-41d4-a716-446655440000')).toBeUndefined()
+    expect(isFeishuNativeMessageId('om')).toBeUndefined()
+    expect(isFeishuNativeMessageId('')).toBeUndefined()
+    expect(isFeishuNativeMessageId(undefined)).toBeUndefined()
+    expect(isFeishuNativeMessageId(123)).toBeUndefined()
   })
 })
