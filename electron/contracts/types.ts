@@ -180,6 +180,8 @@ export interface ChannelMessage {
   providerMessageId?: string
   /** 引用回复目标消息 id(inc-253, openclaw defaultReplyTargetMessageId 等价) —— 出站消息携带(入站不产出); 飞书/Lark 族发送编排经 reply 端点引用回复, 目标撤回回落直发 */
   replyToMessageId?: string
+  /** 线程锚点(inc-256, openclaw monitor.message-handler.ts root_id/thread_id 等价) —— 入站可产出(飞书话题/线程事件: root_id 优先 thread_id 兜底); 出站可携带(飞书族 reply_in_thread 钉住 + 线程回复不回落顶层); 其余平台暂不产出/不消费(如实) */
+  threadId?: string
   /** 会话类型(inc-244; Telegram chat.type private→direct, group/supergroup/channel→group; Discord guild_id 有→group, 无/null→direct) —— ack 反应门控元数据; 出站消息不携带 */
   conversationType?: 'direct' | 'group'
   /** mention 事实(inc-245; openclaw InboundMentionFacts 等价) —— wasMentioned: 平台证据表明本消息 @ 了本 bot(Discord 含 @everyone, 作者非 bot 由接收端过滤保证); 出站消息不携带 */

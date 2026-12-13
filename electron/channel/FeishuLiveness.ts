@@ -110,3 +110,15 @@ export function resolveFeishuReceiveIdType(target: string): FeishuReceiveIdType 
 export function resolveFeishuConversationType(chatType: unknown): 'group' | 'direct' {
   return chatType === 'group' || chatType === 'topic_group' ? 'group' : 'direct'
 }
+
+/**
+ * 飞书原生消息 id 纪律(inc-256, openclaw threading-reply.ts normalizeFeishuNativeMessageId 等价):
+ * 飞书消息 id 为 om_*; 内部 run/event id(UUID)不是合法回复锚点 —— reply API 会以
+ * 99992354 拒绝。只认 trim 后 om_ 前缀的非空 id, 其余 → undefined(调用方如实丢弃锚点转直发,
+ * 不转发合成锚点)。
+ */
+export function isFeishuNativeMessageId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const id = raw.trim()
+  return id.startsWith('om_') ? id : undefined
+}

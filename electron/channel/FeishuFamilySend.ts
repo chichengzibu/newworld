@@ -17,18 +17,21 @@
  *    本项目原 send 仅检 HTTP 层, inc-253 升级 envelope 诚实纪律(失败进 ChannelSendGuard 台账治理)。
  *
  * 【与 openclaw 的偏离(如实声明)】
- *  - 无线程模式(reply_in_thread)/root_id 线程接线: 话题群检测需 im.chat.get chat_mode
- *    (openclaw bot-topic-context.ts 证据: 原生话题会话以 chat_type group 到达), 本项目无该检测面,
- *    引用回复(非线程)先行, 线程模式留 backlog(随话题检测)。
+ *  - 【inc-256】线程纪律已接线(取证: threading-reply.ts om_ 锚点 + 99992354 拒绝 / message-send.ts
+ *    reply_in_thread opt-in / send.ts replyInThread && allowTopLevelReplyFallback !== true 不回落):
+ *    回复锚点须为原生 om_ id(UUID 等合成锚点丢弃 → 直发 + warn); 线程上下文(入站 threadId) →
+ *    reply_in_thread=true 钉住 + 线程回复撤回不回落顶层(如实抛错, 回落会逃出线程)。
+ *    残余 backlog: root_id 直发线程接线 / im.chat.get chat_mode 话题检测 / thread_id 水合
+ *    (openclaw bot-topic-context.ts getMessageFeishu 等价, 需新 API 面 + 缓存)。
  *  - 无 SDK 重试包装: openclaw requestFeishuApi retryTransient 在 SDK 层; 本项目为原生 fetch 面(W7 既有形态),
  *    uuid 去重字段保留(未来重试接线的幂等基础)。
- *  - 撤回回落语义同构: 230011/231003 → 直发回落 + warn 日志; 无线程模式故 openclaw
- *    「线程模式不回落」分支不适用(留线程迭代)。
+ *  - 撤回回落语义同构: 230011/231003 → 直发回落 + warn 日志; 线程上下文例外(inc-256) ——
+ *    线程回复不回落顶层(openclaw send.ts allowTopLevelReplyFallback 纪律, 如实抛错)。
  */
 import { randomUUID } from 'node:crypto'
 import type { ChannelMessage } from '../contracts/types'
 import type { IMConfig } from './IMConfigStore'
-import { resolveFeishuReceiveIdType } from './FeishuLiveness'
+import { resolveFeishuReceiveIdType, isFeishuNativeMessageId } from './FeishuLiveness'
 
 /** 回复目标已撤回/删除 envelope 码 —— openclaw send.ts WITHDRAWN_REPLY_ERROR_CODES 原样。 */
 export const FEISHU_WITHDRAWN_REPLY_ERROR_CODES = new Set([230011, 231003])
@@ -65,7 +68,8 @@ export class FeishuFamilySend {
 
   /**
    * 发送编排(openclaw sendMessageFeishu + sendReplyOrFallbackDirect 等价):
-   * 配置/token 门 → 有 replyToMessageId → reply 端点引用回复(撤回 → 直发回落);
+   * 配置/token 门 → 有 replyToMessageId → om_ 原生锚点纪律(inc-256) → reply 端点引用回复
+   * (线程上下文 reply_in_thread 钉住; 撤回 → 直发回落, 线程上下文不回落);
    * 无 → 直发(receive_id_type 自目标推断, inc-250)。envelope code!==0 两路如实抛错。
    */
   async send(msg: ChannelMessage): Promise<void> {
@@ -79,14 +83,27 @@ export class FeishuFamilySend {
     }
     const msgType = msg.text ? 'text' : 'post'
     const content = JSON.stringify({ text: msg.text ?? '' })
-    if (msg.replyToMessageId) {
-      const verdict = await this.tryReply(token, msg.replyToMessageId, msgType, content)
+    // 【inc-256】om_ 原生锚点纪律(openclaw threading-reply.ts 等价): UUID 等合成锚点会被
+    // reply API 以 99992354 拒绝 —— 如实丢弃锚点转直发, 不转发。
+    const replyAnchor = isFeishuNativeMessageId(msg.replyToMessageId)
+    if (msg.replyToMessageId && !replyAnchor) {
+      this.deps.logWarn(this.deps.channelLabel + ': 回复目标非原生消息 id(om_), 丢弃锚点转直发: ' + msg.replyToMessageId)
+    }
+    if (replyAnchor) {
+      // 【inc-256】线程上下文(入站 threadId, 飞书事件 root_id/thread_id 等价):
+      // reply_in_thread=true 钉住回复于线程内; 线程回复撤回不回落顶层(openclaw send.ts
+      // replyInThread && allowTopLevelReplyFallback !== true —— 回落会逃出线程, 如实抛错)。
+      const inThread = Boolean(msg.threadId)
+      const verdict = await this.tryReply(token, replyAnchor, msgType, content, inThread)
       if (verdict === 'replied') {
         this.succeed(msg)
         return
       }
-      // withdrawn → 直发回落(openclaw sendReplyOrFallbackDirect 纪律; 无线程模式, 无「不回落」分支)
-      this.deps.logWarn(this.deps.channelLabel + ': 引用回复目标不可用(已撤回/删除), 回落直发: ' + msg.replyToMessageId)
+      if (inThread) {
+        throw new Error(this.deps.channelLabel + ': 线程回复目标不可用(已撤回/删除), 线程回复不回落顶层: ' + replyAnchor)
+      }
+      // withdrawn → 直发回落(openclaw sendReplyOrFallbackDirect 纪律; 非线程上下文)
+      this.deps.logWarn(this.deps.channelLabel + ': 引用回复目标不可用(已撤回/删除), 回落直发: ' + replyAnchor)
     }
     await this.sendDirect(token, msg, msgType, content)
     this.succeed(msg)
@@ -101,8 +118,10 @@ export class FeishuFamilySend {
    * 引用回复(openclaw message-send.ts reply 分支等价): POST im/v1/messages/{id}/reply。
    * replied = 成功; withdrawn = 目标不可用(调用方回落直发); 其余错误如实抛错。
    * uuid: 飞书按 UUID 一小时去重(含响应丢失场景) —— openclaw message-send.ts 纪律等价。
+   * 【inc-256】replyInThread → reply_in_thread=true(线程上下文钉住); 撤回判定后的回落/不回落
+   * 由调用方裁决(openclaw sendReplyOrFallbackDirect 分工等价)。
    */
-  private async tryReply(token: string, replyToMessageId: string, msgType: string, content: string): Promise<'replied' | 'withdrawn'> {
+  private async tryReply(token: string, replyToMessageId: string, msgType: string, content: string, replyInThread: boolean): Promise<'replied' | 'withdrawn'> {
     const res = await fetch(
       this.deps.getBaseUrl() + '/open-apis/im/v1/messages/' + encodeURIComponent(replyToMessageId) + '/reply',
       {
@@ -111,7 +130,8 @@ export class FeishuFamilySend {
           Authorization: 'Bearer ' + token,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ msg_type: msgType, content, uuid: randomUUID() }),
+        // 【inc-256】reply_in_thread opt-in(openclaw message-send.ts 等价: ...(replyInThread ? {reply_in_thread: true} : {}))
+        body: JSON.stringify({ msg_type: msgType, content, uuid: randomUUID(), ...(replyInThread ? { reply_in_thread: true } : {}) }),
       },
     )
     const payload = (await res.json().catch(() => ({}))) as { code?: unknown; msg?: unknown }

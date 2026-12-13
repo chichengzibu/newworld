@@ -279,8 +279,15 @@ export class InboundBridge {
     // 回原通道时携带入站消息 id —— 飞书/Lark 族发送编排经 reply 端点引用回复,
     // 目标撤回/删除(230011/231003)自动回落直发; 跨通道改道不携带(源平台消息 id 在目标通道无意义);
     // 其它平台暂不消费该字段(如实: 仅飞书/Lark 族接线, 其余留 backlog)。
-    if (target.channelId === ev.channelId && ev.message.providerMessageId) {
-      outbound.replyToMessageId = ev.message.providerMessageId
+    // 【inc-256】线程锚点携带: 入站 threadId(飞书事件 root_id/thread_id) → 出站线程纪律
+    // (reply_in_thread 钉住 + 线程回复不回落顶层); 同样仅同通道, 其余平台不消费。
+    if (target.channelId === ev.channelId) {
+      if (ev.message.providerMessageId) {
+        outbound.replyToMessageId = ev.message.providerMessageId
+      }
+      if (ev.message.threadId) {
+        outbound.threadId = ev.message.threadId
+      }
     }
     const result = await this.router.send(target.channelId, outbound)
     void this.bus.publish(result.ok ? 'im:channel:reply:sent' : 'im:channel:reply:failed', {
