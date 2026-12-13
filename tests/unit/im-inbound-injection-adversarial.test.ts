@@ -57,7 +57,7 @@ import { EventBus } from '../../electron/runtime/bridge/EventBus'
 import { IMInboundGuard } from '../../electron/channel/IMInboundGuard'
 import type { IMInboundGuardOptions } from '../../electron/channel/IMInboundGuard'
 import { createLlmReplyGenerator } from '../../electron/channel/LlmReplyGenerator'
-import type { Channel, ChannelMessage, ChannelHealth } from '../../electron/contracts/types'
+import type { Channel, ChannelMessage, ChannelHealth, ChannelSendReceipt } from '../../electron/contracts/types'
 import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
 
 /** 不触发模式防火墙的语义注入载荷 —— 用于 B/D 组的结构边界测试 */
@@ -119,7 +119,7 @@ describe('A: IMSecurityManager 模式防火墙(注入形态)', () => {
   })
 })
 
-function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<string | undefined>): Channel {
+function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<ChannelSendReceipt | undefined>): Channel {
   return {
     id,
     send: sendImpl ?? (async () => {}),

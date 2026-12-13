@@ -29,6 +29,7 @@ import type {
   Disposable,
   ChannelHealth,
   ChannelReactionRef,
+  ChannelSendReceipt,
 } from '../contracts/types'
 
 export const TELEGRAM_DEFAULT_API_BASE = 'https://api.telegram.org'
@@ -156,7 +157,7 @@ export class TelegramChannel implements Channel {
    * 出站发送：文本按 Telegram 4000 码点分块（Bot API 硬限 4096，见 MessageChunker），
    * 顺序逐块发送；任一块失败即抛出 ChunkSendError（携带已发块数/总块数，不发布成功事件）。空文本不产生请求。
    */
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const { apiBase, botToken } = this.requireConfig()
     const chunks = chunkForChannelLimit(msg.text ?? '', TELEGRAM_TEXT_CHUNK_LIMIT)
     // 【inc-255】引用回复(openclaw buildTelegramThreadReplyParams legacy 路径等价):
@@ -168,10 +169,10 @@ export class TelegramChannel implements Channel {
     // 无引用 → legacy 参照(纪律不变); 引用被拒(quote not found / QUOTE_TEXT_INVALID)→
     // 回落 legacy 参照重试一次, 回复目标不因引用被拒而丢弃(withTelegramNativeQuoteFallback 等价)。
     const replyToId = normalizeTelegramReplyToMessageId(msg.replyToMessageId)
-    // 【inc-285】平台回执(openclaw MessageReceipt.primaryPlatformMessageId 等价): 捕获首块 message_id ——
-    // sendMessage 返回 Message 对象(message_id 数值), 回执面回报首块主 id(字符串形态);
-    // 原生引用回落路径同样回报(回执面与回复路径独立); 缺位 → 如实 undefined。
-    let firstChunkMessageId = ''
+    // 【inc-288】平台回执全集(openclaw MessageReceipt.platformMessageIds 等价): 捕获逐块 message_id ——
+    // sendMessage 返回 Message 对象(message_id 数值), 回执面回报逐块 id(字符串形态);
+    // 原生引用回落路径同样捕获(回执面与回复路径独立); 缺位 id 诚实过滤(无身份不编造)。
+    const chunkMessageIds: (string | undefined)[] = []
     await sendChunksSequentially(chunks, async (chunk, index) => {
       const body: Record<string, unknown> = { chat_id: msg.to, text: chunk }
       if (index === 0 && replyToId != null) {
@@ -192,18 +193,19 @@ export class TelegramChannel implements Channel {
           onFallback: (err) =>
             this.log.warn('TelegramChannel: 原生引用被拒, 回落 legacy 回复参照重试: ' + String(err)),
         })
-        // 【inc-285】回执捕获(回落路径同样回报): 首块 message_id。
-        if (index === 0 && typeof outcome.result?.message_id === 'number') firstChunkMessageId = String(outcome.result.message_id)
+        // 【inc-288】回执捕获(回落路径同样回报): 逐块 message_id。
+        if (typeof outcome.result?.message_id === 'number') chunkMessageIds[index] = String(outcome.result.message_id)
         return
       }
       const sent = await callTelegramApi<{ message_id?: number }>(apiBase, botToken, 'sendMessage', { body })
-      // 【inc-285】回执捕获: 首块 message_id(常规路径)。
-      if (index === 0 && typeof sent?.message_id === 'number') firstChunkMessageId = String(sent.message_id)
+      // 【inc-288】回执捕获: 逐块 message_id(常规路径)。
+      if (typeof sent?.message_id === 'number') chunkMessageIds[index] = String(sent.message_id)
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'TelegramChannel')
     this.log.info(`TelegramChannel: 消息已发送到 ${msg.to}`)
-    // 【inc-285】回执: 返回首块主平台消息 id(缺位 → 如实 undefined)。
-    return firstChunkMessageId || undefined
+    // 【inc-288】回执: 返回逐块捕获的平台 id 全集(全部缺位 → 如实 undefined, 无身份不回执)。
+    const platformMessageIds = chunkMessageIds.filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+    return platformMessageIds.length ? { platformMessageIds } : undefined
   }
 
   /**

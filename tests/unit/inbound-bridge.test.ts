@@ -17,10 +17,10 @@ import { readGroupHistory, resetGroupHistory, HISTORY_CONTEXT_MARKER, CURRENT_ME
 import { IMMessageStore } from '../../electron/channel/IMMessageStore'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
-import type { Channel, ChannelMessage, ChannelHealth } from '../../electron/contracts/types'
+import type { Channel, ChannelMessage, ChannelHealth, ChannelSendReceipt } from '../../electron/contracts/types'
 import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
 
-function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<string | undefined>): Channel {
+function stubChannel(id: string, sendImpl?: (msg: ChannelMessage) => Promise<ChannelSendReceipt | undefined>): Channel {
   return {
     id,
     send: sendImpl ?? (async () => {}),

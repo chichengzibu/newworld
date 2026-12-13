@@ -30,6 +30,7 @@ import type {
   Disposable,
   ChannelHealth,
   ChannelReactionRef,
+  ChannelSendReceipt,
 } from '../contracts/types'
 
 /**
@@ -135,7 +136,7 @@ export class SlackChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const config = this.configStore.get('im-slack')
     if (!config?.enabled) throw new Error('SlackChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('SlackChannel: 缺少 botToken')
@@ -160,10 +161,10 @@ export class SlackChannel implements Channel {
     const reusedIdentity = typeof msg.deliveryIdentity === 'string' ? msg.deliveryIdentity.trim() : ''
     const identity = reusedIdentity || randomUUID()
     const sentAt = Date.now()
-    // 【inc-285】平台回执(openclaw MessageReceipt.primaryPlatformMessageId 等价): 捕获首块 ts ——
-    // Slack 消息 id 即 ts 本身; 多块发送仅回报首块 id(主 id 纪律);
+    // 【inc-288】平台回执全集(openclaw MessageReceipt.platformMessageIds 等价): 捕获逐块 ts ——
+    // Slack 消息 id 即 ts 本身; 多块发送回报全部块 id(主 id = platformMessageIds[0]);
     // 对账证明路径以表对账裁决 messageId 为准(平台事实); 响应缺 ts → 如实 undefined。
-    let firstChunkTs = ''
+    const chunkTsList: (string | undefined)[] = []
     try {
       await sendChunksSequentially(chunks, async (chunk, index) => {
         const metadata = withSlackDeliveryMetadata(undefined, {
@@ -190,8 +191,8 @@ export class SlackChannel implements Channel {
         if (!res.ok || !data.ok) {
           throw new Error(`SlackChannel: ${data.error ?? 'HTTP ' + res.status}`)
         }
-        // 【inc-285】回执捕获: Slack chat.postMessage 成功响应携 ts(消息 id 即 ts), 仅捕获首块。
-        if (index === 0 && typeof data.ts === 'string' && data.ts.trim()) firstChunkTs = data.ts.trim()
+        // 【inc-288】回执捕获: Slack chat.postMessage 成功响应携 ts(消息 id 即 ts), 逐块捕获。
+        if (typeof data.ts === 'string' && data.ts.trim()) chunkTsList[index] = data.ts.trim()
       })
     } catch (err) {
       // 【inc-282】台账携带投递身份: 本次尝试身份随错误对象抛出(openclaw queueId 跨重试稳定等价 ——
@@ -216,8 +217,8 @@ export class SlackChannel implements Channel {
             if (threadTs) recordSlackThreadParticipation(msg.to, threadTs)
             void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'SlackChannel')
             this.log.info('SlackChannel: 消息已发送到 ' + msg.to + '(对账证明已投递)')
-            // 【inc-285】回执: 对账证明已投递 → 表对账裁决 messageId 即平台事实(主 id)。
-            return verdict.messageId
+            // 【inc-288】回执: 对账证明已投递 → 表对账裁决 messageId 即平台事实(单消息回执)。
+            return { platformMessageIds: [verdict.messageId] }
           }
           this.log.warn('SlackChannel: 未知发送对账未决(' + verdict.error + '), 保持原失败')
         } catch (reconcileErr) {
@@ -231,8 +232,9 @@ export class SlackChannel implements Channel {
     if (threadTs) recordSlackThreadParticipation(msg.to, threadTs)
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'SlackChannel')
     this.log.info(`SlackChannel: 消息已发送到 ${msg.to}`)
-    // 【inc-285】回执: 返回首块捕获的主平台消息 id(缺位 → 如实 undefined)。
-    return firstChunkTs || undefined
+    // 【inc-288】回执: 返回逐块捕获的平台 id 全集(全部缺位 → 如实 undefined, 无身份不回执)。
+    const platformMessageIds = chunkTsList.filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+    return platformMessageIds.length ? { platformMessageIds } : undefined
   }
 
   /**

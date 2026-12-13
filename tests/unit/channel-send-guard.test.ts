@@ -68,7 +68,7 @@ import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 
 import { SlackChannel } from '../../electron/channel/SlackChannel'
 
-import type { Channel, ChannelMessage } from '../../electron/contracts/types'
+import type { Channel, ChannelMessage, ChannelSendReceipt } from '../../electron/contracts/types'
 
 import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
 
@@ -476,7 +476,7 @@ describe('sendChunksSequentially: 部分失败语义', () => {
 
 describe('ChannelRouter 集成: 冷却 fail-fast + 部分失败事件 + recordSuccess 重置', () => {
 
-  function makeStubChannel(id: string, sendImpl: (msg: ChannelMessage) => Promise<string | undefined>): Channel {
+  function makeStubChannel(id: string, sendImpl: (msg: ChannelMessage) => Promise<ChannelSendReceipt | undefined>): Channel {
 
     return {
 

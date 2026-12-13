@@ -17,6 +17,7 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelSendReceipt,
 } from '../contracts/types'
 
 export class RocketChannel implements Channel {
@@ -36,7 +37,7 @@ export class RocketChannel implements Channel {
     return base.replace(/\/$/, '')
   }
 
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const config = this.configStore.get('im-rocket')
     if (!config?.enabled) throw new Error('RocketChannel: 通道未启用或未配置')
     if (!config.botToken || !config.appId) throw new Error('RocketChannel: 缺少 botToken(X-Auth-Token)与 appId(X-User-Id)')

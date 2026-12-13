@@ -84,14 +84,25 @@ export interface Skill {
 }
 
 /**
+ * 出站回执(inc-288, openclaw MessageReceipt.platformMessageIds 全集等价) —— 通道回报的逐块平台消息 id
+ *  (发送序; 块为单逻辑发送的有序平台消息)。主 id = platformMessageIds[0](归一去重后首个,
+ *  openclaw primaryPlatformMessageId 等价); 聚合纪律见 electron/channel/MessageReceipt.ts。
+ *  无法回报 id 的通道如实返回 undefined(hasProviderIdentity 纪律: 无身份不回执)。
+ */
+export interface ChannelSendReceipt {
+  platformMessageIds: readonly string[]
+}
+
+/**
  * Channel 域入口(参考 spec 段 4)
  */
 export interface Channel {
   id: string
-  /** 出站发送(inc-285, openclaw MessageReceipt.primaryPlatformMessageId 等价) —— 返回本次发送的主平台消息 id
-   *  (首块 id; 多块发送仅回报首块, openclaw platformMessageIds[0] 等价);
+  /** 出站发送(inc-285 → inc-288, openclaw MessageReceipt 全集融合等价) —— 返回本次发送的回执:
+   *  逐块平台消息 id(发送序; 多块发送回报全部块 id, 主 id = platformMessageIds[0] 归一后首个,
+   *  openclaw platformMessageIds 全集等价; inc-285 仅回报首块, inc-288 起全集);
    *  无法回报 id 的平台如实返回 undefined(openclaw hasProviderIdentity 纪律: 无身份不回执, 不编造)。 */
-  send(msg: ChannelMessage): Promise<string | undefined>
+  send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined>
   onMessage(handler: MessageHandler): Disposable
   healthCheck(): Promise<ChannelHealth>
   /** 输入状态指示器(inc-243, openclaw typing-lifecycle 等价) —— 可选能力: 无原生原语的平台不实现。
@@ -193,10 +204,14 @@ export interface ChannelMessage {
   receivedAt?: number
   /** Provider 上报的发送者 UTC 偏移(分钟, inc-238; QQ RFC3339 timestamp 尾部偏移) —— 信封发送者时区渲染元数据(readSenderArrival 等价); 出站消息不携带 */
   senderUtcOffsetMinutes?: number
-  /** 平台消息 id(inc-244; Telegram message_id / Discord message id) —— reaction 等消息级操作的参照;
+  /** 平台消息 id(inc-244; Telegram message_id / Discord message id) —— 主平台消息 id(回执 platformMessageIds[0]);
    *  出站消息发送时不携带; inc-285 起出站台账记录由 ChannelRouter 回填通道回报的平台消息 id
-   *  (openclaw receipt.platformMessageIds 等价, 消息查看器快速回复可参照出站消息) */
+   *  (openclaw primaryPlatformMessageId 等价, 消息查看器快速回复可参照出站消息) */
   providerMessageId?: string
+  /** 平台消息 id 全集(inc-288; 逐块平台 id, 发送序) —— 出站台账记录由 ChannelRouter 经回执聚合回填
+   *  (openclaw platformMessageIds 全集等价); providerMessageId = 主 id(首块), 二者同源同存;
+   *  无法回报 id 的通道二者均诚实缺位 */
+  providerMessageIds?: string[]
   /** 引用回复目标消息 id(inc-253, openclaw defaultReplyTargetMessageId 等价) —— 出站消息携带(入站不产出); 飞书/Lark 族发送编排经 reply 端点引用回复, 目标撤回回落直发 */
   replyToMessageId?: string
   /** 原生引用文本(inc-279, openclaw native-quote.ts buildTelegramNativeQuoteCandidate 等价) —— 出站消息携带(入站不产出);

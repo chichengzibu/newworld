@@ -26,6 +26,7 @@ import { IMConfigStore } from './IMConfigStore'
 import { isChunkSendError } from './MessageChunker'
 import { PlatformMessageNotDispatchedError } from './DispatchAccounting'
 import { recordBotThreadOwnership } from './BotThreadOwnership'
+import { buildMessageReceipt, resolveReceiptPrimaryId } from './MessageReceipt'
 import type {
   Channel,
   ChannelMessage,
@@ -152,17 +153,21 @@ export class ChannelRouter {
     // 不可重试错误 (4xx 等) 会立即抛出,不走 retry
     const retry = new RetryPolicy({ maxAttempts: 3, baseDelayMs: 1000, maxDelayMs: 8000, backoffMultiplier: 2 })
     try {
-      // 【inc-285】平台回执(openclaw receipt.primaryPlatformMessageId 等价): 通道回报本次发送的主平台消息 id
+      // 【inc-288】平台回执全集(openclaw MessageReceipt.platformMessageIds 等价): 通道回报逐块平台 id
       // (可回报通道: Slack/Telegram/Discord/飞书/Lark; 无法回报的通道如实 undefined)。
-      const platformMessageId = await retry.execute(() => channel.send(message), `channel-send:${channelId}`)
+      const receipt = await retry.execute(() => channel.send(message), `channel-send:${channelId}`)
       this.sendGuard.recordSuccess(channelId)
       // 【inc-274】bot 线程所有权 —— 本机发送成功的线程消息记录(本地出站跟踪等价 openclaw
       // resolveBotThreadMentionPolicy 所有权事实面; 入站匹配以 (channelId, 会话, threadId) 为键)。
       if (message.threadId) recordBotThreadOwnership(channelId, message.to, message.threadId)
+      // 【inc-288】回执聚合(openclaw createMessageReceiptFromOutboundResults 单发送投影等价):
+      // 归一去重 + 主 id 解析(platformMessageIds[0]); 无身份 → 无聚合(诚实缺位, 不编造)。
+      const builtReceipt = receipt ? buildMessageReceipt({ channelId, chunkIds: receipt.platformMessageIds }) : undefined
+      const platformMessageId = builtReceipt ? resolveReceiptPrimaryId(builtReceipt) : undefined
       // 出站消息入台账：IM 回复 / UI 快速回复都能在消息查看器里看到
-      // 【inc-285】回执回填(openclaw receipt.platformMessageIds 等价): 通道回报的平台消息 id 写入出站台账记录 ——
-      // 消息查看器快速回复可参照出站消息(providerMessageId 消费面, UI 零改动)。
-      this.messageStore.record(channelId, 'out', platformMessageId ? { ...message, providerMessageId: platformMessageId } : message)
+      // 【inc-288】回执回填全集(openclaw platformMessageIds 等价): providerMessageId = 主 id(inc-285 兼容面) +
+      // providerMessageIds = 逐块全集(消息查看器快速回复可参照出站消息; 全集消费面为后续迭代, UI 零改动)。
+      this.messageStore.record(channelId, 'out', builtReceipt && platformMessageId ? { ...message, providerMessageId: platformMessageId, providerMessageIds: builtReceipt.platformMessageIds } : message)
       void this.bus.publish('im:channel:send:ok', { channelId })
       return platformMessageId ? { ok: true, platformMessageId } : { ok: true }
     } catch (e) {

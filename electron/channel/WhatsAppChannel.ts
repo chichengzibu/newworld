@@ -17,6 +17,7 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelSendReceipt,
 } from '../contracts/types'
 
 export class WhatsAppChannel implements Channel {
@@ -30,7 +31,7 @@ export class WhatsAppChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const config = this.configStore.get('im-whatsapp')
     if (!config?.enabled) throw new Error('WhatsAppChannel: 通道未启用或未配置')
     // IM 真连通:UI 保存 phoneNumberId，老配置用 appId

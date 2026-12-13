@@ -21,6 +21,7 @@ import type {
   Disposable,
   ChannelHealth,
   ChannelReactionRef,
+  ChannelSendReceipt,
 } from '../contracts/types'
 import { FeishuFamilySend } from './FeishuFamilySend'
 import { FeishuFamilyLiveness } from './FeishuFamilyLiveness'
@@ -64,7 +65,7 @@ export class LarkChannel implements Channel {
    * 发送消息(inc-253: 编排迁移至 FeishuFamilySend —— openclaw sendReplyOrFallbackDirect 等价, 与 FeishuChannel 共享)。
    * 直发(receive_id_type 自目标推断, inc-250) + 引用回复(replyToMessageId) + 撤回回落(230011/231003) + envelope 诚实纪律。
    */
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     return this.familySend.send(msg)
   }
 

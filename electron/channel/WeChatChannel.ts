@@ -19,6 +19,7 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelSendReceipt,
 } from '../contracts/types'
 
 export class WeChatChannel implements Channel {
@@ -34,7 +35,7 @@ export class WeChatChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const config = this.configStore.get('im-wechat')
     if (!config?.enabled) throw new Error('WeChatChannel: 通道未启用或未配置')
     const token = await this.getAccessToken()

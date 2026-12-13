@@ -24,6 +24,7 @@ import type {
   Disposable,
   ChannelHealth,
   ChannelReactionRef,
+  ChannelSendReceipt,
 } from '../contracts/types'
 
 export class DiscordChannel implements Channel {
@@ -37,7 +38,7 @@ export class DiscordChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const config = this.configStore.get('im-discord')
     if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
     if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
@@ -53,9 +54,9 @@ export class DiscordChannel implements Channel {
     // fail_if_not_exists=false 显式锁定优雅语义(默认值未取证 —— 参照目标已删则正常发送不带参照,
     // 等价 Telegram allow_sending_without_reply / 飞书撤回回落, 取证见 ReplyReference)。
     const replyRefId = normalizeDiscordReplyMessageId(msg.replyToMessageId)
-    // 【inc-285】平台回执(openclaw createDiscordSendResult result.id 等价): Discord 成功响应即消息 JSON(id snowflake),
-    // 捕获首块 id 为主平台消息 id; 缺位 → 如实 undefined。
-    let firstChunkMessageId = ''
+    // 【inc-288】平台回执全集(openclaw createDiscordSendResult result.id 等价): Discord 成功响应即消息 JSON(id snowflake),
+    // 逐块捕获平台 id; 缺位 → 如实 undefined。
+    const chunkMessageIds: (string | undefined)[] = []
     await sendChunksSequentially(chunks, async (chunk, index) => {
       const res = await fetch(url, {
         method: 'POST',
@@ -74,16 +75,15 @@ export class DiscordChannel implements Channel {
         const errText = await res.text()
         throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
       }
-      // 【inc-285】回执捕获: 首块成功响应体即消息 JSON(openclaw result.id 等价); 解析失败非致命(回执面不重于投递事实)。
-      if (index === 0) {
-        const data = (await res.json().catch(() => ({}))) as { id?: unknown }
-        if (typeof data.id === 'string' && data.id.trim()) firstChunkMessageId = data.id.trim()
-      }
+      // 【inc-288】回执捕获: 成功响应体即消息 JSON(openclaw result.id 等价); 解析失败非致命(回执面不重于投递事实)。
+      const data = (await res.json().catch(() => ({}))) as { id?: unknown }
+      if (typeof data.id === 'string' && data.id.trim()) chunkMessageIds[index] = data.id.trim()
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'DiscordChannel')
     this.log.info(`DiscordChannel: 消息已发送到 ${msg.to}`)
-    // 【inc-285】回执: 返回首块主平台消息 id(缺位 → 如实 undefined)。
-    return firstChunkMessageId || undefined
+    // 【inc-288】回执: 返回逐块捕获的平台 id 全集(全部缺位 → 如实 undefined, 无身份不回执)。
+    const platformMessageIds = chunkMessageIds.filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+    return platformMessageIds.length ? { platformMessageIds } : undefined
   }
 
   /**

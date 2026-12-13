@@ -340,22 +340,22 @@ describe('SI-9: inc-283 跨尝试身份复用(msg.deliveryIdentity)', () => {
   })
 })
 
-describe('SI-10: inc-285 平台回执面(send 回报主平台消息 id)', () => {
-  it('SI-10a 成功发送 → 回报首块 ts(Slack 消息 id 即 ts, openclaw primaryPlatformMessageId 等价)', async () => {
+describe('SI-10: inc-288 平台回执全集面(send 回报逐块平台消息 id)', () => {
+  it('SI-10a 成功发送 → 回报逐块 ts 全集(单块, Slack 消息 id 即 ts, openclaw platformMessageIds 等价)', async () => {
     configSlack()
     const channel = new SlackChannel()
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1734567890.000100' }))
     const receipt = await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any)
-    expect(receipt).toBe('1734567890.000100')
+    expect(receipt).toEqual({ platformMessageIds: ['1734567890.000100'] })
   })
 
-  it('SI-10b 多块 → 仅回报首块 ts(主 id 纪律, openclaw platformMessageIds[0] 等价)', async () => {
+  it('SI-10b 多块 → 回报全部块 ts(全集面, 主 id = platformMessageIds[0] 归一后首个)', async () => {
     configSlack()
     const channel = new SlackChannel()
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1111111111.000001' }))
     mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '1111111111.000002' }))
     const receipt = await channel.send({ id: 'm', text: 'x'.repeat(SLACK_TEXT_CHUNK_LIMIT + 1), channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any)
-    expect(receipt).toBe('1111111111.000001')
+    expect(receipt).toEqual({ platformMessageIds: ['1111111111.000001', '1111111111.000002'] })
   })
 
   it('SI-10c 响应缺 ts → 如实返回 undefined(无身份不回执, openclaw hasProviderIdentity 纪律)', async () => {
@@ -377,6 +377,6 @@ describe('SI-10: inc-285 平台回执面(send 回报主平台消息 id)', () => 
         messages: [{ ts: '999.888', metadata: { event_payload: siMarker('C1', undefined, 0, 1) } }],
       }))
     const receipt = await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any)
-    expect(receipt).toBe('999.888')
+    expect(receipt).toEqual({ platformMessageIds: ['999.888'] })
   })
 })
