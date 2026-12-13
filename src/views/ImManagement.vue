@@ -228,6 +228,40 @@
           </el-table>
         </div>
 
+        <!-- 【inc-287】bot 线程所有权展示面 —— openclaw thread participation 可见性纪律等价:
+             所有权记录是 bot 线程提及策略的事实依据, 可见可解释(openclaw 该状态保持内部, 展示面为超出扩展)。 -->
+        <div class="ownership-panel">
+          <div class="inbound-head">
+            <div>
+              <h3>bot 线程所有权</h3>
+              <p class="inbound-hint">
+                bot 发送过消息的线程被记录为已拥有（跨重启持久, LRU 有界）。
+                所有权态是 bot 线程提及策略的事实依据：通道开启 requireMentionInBotThreads 时，
+                已拥有线程仅原生 @ 提及才响应。本面只读 —— 记录仅产生于真实出站发送。
+              </p>
+            </div>
+            <el-button size="small" :loading="ownershipLoading" @click="refreshThreadOwnership(true)">
+              刷新所有权记录
+            </el-button>
+          </div>
+          <p v-if="ownershipTotal > 0" class="ownership-count">
+            共 {{ ownershipTotal }} 条记录<span v-if="ownershipEntries.length < ownershipTotal">，显示最近 {{ ownershipEntries.length }} 条</span>
+          </p>
+          <el-table
+            :data="ownershipEntries"
+            stripe
+            size="small"
+            empty-text="暂无所有权记录 —— bot 尚未回复过线程消息"
+          >
+            <el-table-column label="记录时间" width="170">
+              <template #default="{ row }">{{ formatLedgerTs(row.ownedAt) }}</template>
+            </el-table-column>
+            <el-table-column label="通道" prop="channelId" width="130" />
+            <el-table-column label="会话" prop="conversationId" min-width="180" show-overflow-tooltip />
+            <el-table-column label="线程" prop="threadId" min-width="180" show-overflow-tooltip />
+          </el-table>
+        </div>
+
         <div class="status-summary">
           <el-statistic title="在线" :value="statusSummary.online" />
           <el-statistic title="离线" :value="statusSummary.offline" />
@@ -1301,6 +1335,32 @@ async function handleResend(id: string, certainty?: string): Promise<void> {
   }
 }
 
+// ---------- 【inc-287】bot 线程所有权展示面 ----------
+const ownershipEntries = ref<any[]>([])
+const ownershipTotal = ref(0)
+const ownershipLoading = ref(false)
+
+async function refreshThreadOwnership(manual = false): Promise<void> {
+  ownershipLoading.value = true
+  try {
+    const res = await window.electronAPI.channel.threadOwnershipList()
+    if (res?.success && res.data) {
+      ownershipEntries.value = res.data.entries ?? []
+      ownershipTotal.value = res.data.total ?? 0
+    } else {
+      ownershipEntries.value = []
+      ownershipTotal.value = 0
+      if (manual) ElMessage.error('读取线程所有权记录失败：' + (res?.error ?? '未知错误'))
+    }
+  } catch (e) {
+    ownershipEntries.value = []
+    ownershipTotal.value = 0
+    if (manual) ElMessage.error('读取线程所有权记录失败：' + String(e))
+  } finally {
+    ownershipLoading.value = false
+  }
+}
+
 // ---------- 【inc-240】失败冷却态可视化 ----------
 const guardStates = ref<any[]>([])
 const cooldownLoading = ref(false)
@@ -2001,6 +2061,7 @@ onMounted(async () => {
   await refreshInbound()
   await refreshDeadLetters()
   await refreshCooldown()
+  await refreshThreadOwnership()
   initialLoading.value = false
 })
 </script>
@@ -2194,6 +2255,19 @@ onMounted(async () => {
   border-radius: 10px;
   background: var(--card-bg, #fff);
   border: 1px solid var(--border-color, #e4e7ed);
+}
+/* inc-287: bot 线程所有权展示面面板 —— 与死信/冷却面板同族形态(监控/健康面) */
+.ownership-panel {
+  margin-bottom: 20px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e4e7ed);
+}
+.ownership-count {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text-secondary, #999);
 }
 .cooldown-empty {
   font-size: 13px;

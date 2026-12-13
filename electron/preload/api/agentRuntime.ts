@@ -51,6 +51,10 @@ export const channel = {
     sendGuardState: (): Promise<IpcResponse<any[]>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_SEND_GUARD_STATE),
 
+    // 【inc-287】bot 线程所有权展示面 —— bot 线程参与态可见可解释(提及策略事实依据)
+    threadOwnershipList: (): Promise<IpcResponse<{ total: number; entries: any[] }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_THREAD_OWNERSHIP_LIST),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),

@@ -216,7 +216,7 @@ const domains = [
     name: 'channel',
     mapName: 'channelChannels',
     channels: channelChannels,
-    expectedCount: 10,
+    expectedCount: 11,
     src: readFileSync(join(root, 'electron/ipc/channel.ts'), 'utf8'),
   },
   {

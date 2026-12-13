@@ -45,6 +45,7 @@ import type { UserProfileStats } from '../hermes/UserProfile'
 import type { SkillAcceptance } from '../learning/AcceptanceLog'
 import type { SkillProposal } from '../learning/SelfLearner'
 import type { RouteRule, ChannelKind } from '../channel/ChannelTypes'
+import type { BotThreadOwnershipEntry } from '../channel/BotThreadOwnershipStore'
 import type { DeliveryCertainty } from '../channel/DeliveryCertainty'
 import type { DispatchTerminal } from '../channel/DispatchAccounting'
 import type { CrashReportData } from '../insight/CrashReport'
@@ -1726,6 +1727,7 @@ export const channelChannels = {
   sendFailureLedger: 'channel:send-failure-ledger',
   sendFailureResend: 'channel:send-failure-resend',
   sendGuardState: 'channel:send-guard-state',
+  threadOwnershipList: 'channel:thread-ownership-list',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1811,6 +1813,15 @@ export type SendGuardStateView = {
 }
 
 /**
+ * inc-287: bot 线程所有权展示面视图(openclaw thread participation 可见性纪律等价) ——
+ * total 为全量条数, entries 为 ownedAt 降序的最近 BOT_THREAD_OWNERSHIP_LIST_LIMIT 条(展示面有界)。
+ */
+export type ThreadOwnershipListView = {
+  total: number
+  entries: BotThreadOwnershipEntry[]
+}
+
+/**
  * 请求/响应 schema,口径同既有域(响应 = data 载荷)。list 的健康检查并行 +
  * 8s 截止(不可达端点不拖死 UI);send 的请求 replyToId = 消息查看器快速回复携带的
  * 入站平台消息 id, handler 经 replyToMode 治理消费(off 剥离, inc-284),
@@ -1858,6 +1869,10 @@ export interface ChannelChannelSchemas {
   sendGuardState: {
     request: never
     response: SendGuardStateView[]
+  }
+  threadOwnershipList: {
+    request: never
+    response: ThreadOwnershipListView
   }
 }
 

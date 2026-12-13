@@ -1036,6 +1036,11 @@ export interface NWElectronAPI {
       /** inc-267: 未送达失败回执追踪(缺位 = 无) */
       noticeTraces?: Array<{ scopeKey: string; atMs: number; error: string }>
     }>>>
+    /** inc-287: bot 线程所有权展示面 —— bot 线程参与(出站跟踪)事实依据与提及策略; entries 为最近 200 条(ownedAt 降序), total 为全量 */
+    threadOwnershipList: () => Promise<IpcResponse<{
+      total: number
+      entries: Array<{ channelId: string; conversationId: string; threadId: string; ownedAt: number }>
+    }>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{
       id: string
