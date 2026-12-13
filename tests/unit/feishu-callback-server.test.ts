@@ -1058,3 +1058,44 @@ describe('inc-256: 线程锚点捕获(root_id 优先)', () => {
     expect(harness.pushed[0].threadId).toBeUndefined()
   })
 })
+
+
+describe('inc-257: 话题根锚点独立捕获(rootMessageId)', () => {
+  it('root_id 在 → rootMessageId = root_id(与 threadId 并存, threadId 仍 root_id 优先)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ rootId: 'om_root_1', threadId: 'omt_1' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].rootMessageId).toBe('om_root_1')
+    expect(harness.pushed[0].threadId).toBe('om_root_1')
+  })
+
+  it('仅 thread_id → rootMessageId 缺位(thread_id 不是话题根)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ threadId: 'omt_2' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].rootMessageId).toBeUndefined()
+    expect(harness.pushed[0].threadId).toBe('omt_2')
+  })
+
+  it('两者皆无 → rootMessageId 缺位(非话题消息诚实缺位)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].rootMessageId).toBeUndefined()
+  })
+})

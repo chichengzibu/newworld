@@ -281,12 +281,17 @@ export class InboundBridge {
     // 其它平台暂不消费该字段(如实: 仅飞书/Lark 族接线, 其余留 backlog)。
     // 【inc-256】线程锚点携带: 入站 threadId(飞书事件 root_id/thread_id) → 出站线程纪律
     // (reply_in_thread 钉住 + 线程回复不回落顶层); 同样仅同通道, 其余平台不消费。
+    // 【inc-257】话题根锚点携带: 入站 rootMessageId(飞书话题事件 root_id) → 出站直发话题钉住
+    // (create root_id) + 线程回复撤回话题锚定回落(openclaw reply-dispatcher.ts rootId 等价)。
     if (target.channelId === ev.channelId) {
       if (ev.message.providerMessageId) {
         outbound.replyToMessageId = ev.message.providerMessageId
       }
       if (ev.message.threadId) {
         outbound.threadId = ev.message.threadId
+      }
+      if (ev.message.rootMessageId) {
+        outbound.rootMessageId = ev.message.rootMessageId
       }
     }
     const result = await this.router.send(target.channelId, outbound)

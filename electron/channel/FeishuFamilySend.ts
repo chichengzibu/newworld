@@ -21,12 +21,18 @@
  *    reply_in_thread opt-in / send.ts replyInThread && allowTopLevelReplyFallback !== true 不回落):
  *    回复锚点须为原生 om_ id(UUID 等合成锚点丢弃 → 直发 + warn); 线程上下文(入站 threadId) →
  *    reply_in_thread=true 钉住 + 线程回复撤回不回落顶层(如实抛错, 回落会逃出线程)。
- *    残余 backlog: root_id 直发线程接线 / im.chat.get chat_mode 话题检测 / thread_id 水合
+ *    残余 backlog: im.chat.get chat_mode 话题检测 / thread_id 水合
  *    (openclaw bot-topic-context.ts getMessageFeishu 等价, 需新 API 面 + 缓存)。
+ *  - 【inc-257】话题根锚点接线(取证: message-send.ts create 分支 root_id —— "Feishu accepts root_id
+ *    although the SDK omits it from create's type" / reply-dispatcher.ts allowTopLevelReplyFallback =
+ *    threadReplyMode && rootId && anchor && anchor !== rootId): rootMessageId(入站 root_id, 仅收原生
+ *    om_) → ① 直发话题钉住(create root_id, 不逃逸顶层); ② 线程回复撤回 → 话题根锚定直发回落
+ *    (仍在话题内); 话题根缺位或与回复锚点相同 → 如实抛错(inc-256 纪律保留)。
  *  - 无 SDK 重试包装: openclaw requestFeishuApi retryTransient 在 SDK 层; 本项目为原生 fetch 面(W7 既有形态),
  *    uuid 去重字段保留(未来重试接线的幂等基础)。
- *  - 撤回回落语义同构: 230011/231003 → 直发回落 + warn 日志; 线程上下文例外(inc-256) ——
- *    线程回复不回落顶层(openclaw send.ts allowTopLevelReplyFallback 纪律, 如实抛错)。
+ *  - 撤回回落语义同构: 230011/231003 → 直发回落 + warn 日志; 线程上下文例外(inc-256/257) ——
+ *    仅话题根(root_id)存在且不同于回复锚点时允许话题锚定回落(openclaw reply-dispatcher.ts
+ *    allowTopLevelReplyFallback 等价), 否则如实抛错。
  */
 import { randomUUID } from 'node:crypto'
 import type { ChannelMessage } from '../contracts/types'
@@ -69,8 +75,8 @@ export class FeishuFamilySend {
   /**
    * 发送编排(openclaw sendMessageFeishu + sendReplyOrFallbackDirect 等价):
    * 配置/token 门 → 有 replyToMessageId → om_ 原生锚点纪律(inc-256) → reply 端点引用回复
-   * (线程上下文 reply_in_thread 钉住; 撤回 → 直发回落, 线程上下文不回落);
-   * 无 → 直发(receive_id_type 自目标推断, inc-250)。envelope code!==0 两路如实抛错。
+   * (线程上下文 reply_in_thread 钉住; 撤回 → 直发回落, 线程上下文话题锚定回落 inc-257);
+   * 无 → 直发(receive_id_type 自目标推断 inc-250 + 话题钉住 root_id inc-257)。envelope code!==0 两路如实抛错。
    */
   async send(msg: ChannelMessage): Promise<void> {
     const config = this.deps.getConfig()
@@ -89,10 +95,13 @@ export class FeishuFamilySend {
     if (msg.replyToMessageId && !replyAnchor) {
       this.deps.logWarn(this.deps.channelLabel + ': 回复目标非原生消息 id(om_), 丢弃锚点转直发: ' + msg.replyToMessageId)
     }
+    // 【inc-257】话题根锚点纪律(openclaw message-send.ts create 分支 root_id + reply-dispatcher.ts rootId 等价):
+    // 仅原生 om_ 根为合法话题锚点 —— omt_ 线程 id/合成 id 不是 root_id(诚实缺位);
+    // 用途: ① 直发话题钉住(create root_id); ② 线程回复撤回 → 话题锚定直发回落(见下)。
+    const topicRoot = isFeishuNativeMessageId(msg.rootMessageId)
     if (replyAnchor) {
       // 【inc-256】线程上下文(入站 threadId, 飞书事件 root_id/thread_id 等价):
-      // reply_in_thread=true 钉住回复于线程内; 线程回复撤回不回落顶层(openclaw send.ts
-      // replyInThread && allowTopLevelReplyFallback !== true —— 回落会逃出线程, 如实抛错)。
+      // reply_in_thread=true 钉住回复于线程内; 线程回复撤回 → 话题锚定回落或抛错(inc-257, 见下)。
       const inThread = Boolean(msg.threadId)
       const verdict = await this.tryReply(token, replyAnchor, msgType, content, inThread)
       if (verdict === 'replied') {
@@ -100,10 +109,17 @@ export class FeishuFamilySend {
         return
       }
       if (inThread) {
-        throw new Error(this.deps.channelLabel + ': 线程回复目标不可用(已撤回/删除), 线程回复不回落顶层: ' + replyAnchor)
+        // 【inc-257】openclaw reply-dispatcher.ts allowTopLevelReplyFallback 等价:
+        // threadReplyMode && rootId && anchor && anchor !== rootId —— 话题根存在且不同于回复锚点时,
+        // 直发回落经 root_id 钉住话题(仍在话题内, 非逃逸顶层); 否则如实抛错(inc-256 纪律保留)。
+        if (!topicRoot || replyAnchor === topicRoot) {
+          throw new Error(this.deps.channelLabel + ': 线程回复目标不可用(已撤回/删除), 线程回复不回落顶层: ' + replyAnchor)
+        }
+        this.deps.logWarn(this.deps.channelLabel + ': 线程回复目标不可用(已撤回/删除), 回落话题根锚定直发(root_id, 仍在话题内): ' + replyAnchor)
+      } else {
+        // withdrawn → 直发回落(openclaw sendReplyOrFallbackDirect 纪律; 非线程上下文)
+        this.deps.logWarn(this.deps.channelLabel + ': 引用回复目标不可用(已撤回/删除), 回落直发: ' + replyAnchor)
       }
-      // withdrawn → 直发回落(openclaw sendReplyOrFallbackDirect 纪律; 非线程上下文)
-      this.deps.logWarn(this.deps.channelLabel + ': 引用回复目标不可用(已撤回/删除), 回落直发: ' + replyAnchor)
     }
     await this.sendDirect(token, msg, msgType, content)
     this.succeed(msg)
@@ -145,10 +161,14 @@ export class FeishuFamilySend {
 
   /**
    * 直发(openclaw message-send.ts create 分支 + inc-250 纪律等价):
-   * receive_id_type 自目标前缀推断; HTTP 非 2xx 抛错; envelope code!==0 如实抛错(assertFeishuApiSuccess 等价)。
+   * receive_id_type 自目标前缀推断; HTTP 非 2xx 抛错; envelope code!==0 如实抛错(assertFeishuApiSuccess 等价);
+   * 【inc-257】话题钉住 root_id(仅原生 om_ 锚点)。
    */
   private async sendDirect(token: string, msg: ChannelMessage, msgType: string, content: string): Promise<void> {
     const receiveIdType = resolveFeishuReceiveIdType(msg.to)
+    // 【inc-257】话题钉住(openclaw message-send.ts create 分支等价: Feishu accepts root_id although the SDK
+    // omits it from create's type) —— 有话题上下文的直发钉住话题根; 仅收原生 om_ 锚点(isFeishuNativeMessageId 验证)。
+    const topicRoot = isFeishuNativeMessageId(msg.rootMessageId)
     const res = await fetch(
       this.deps.getBaseUrl() + '/open-apis/im/v1/messages?receive_id_type=' + receiveIdType,
       {
@@ -157,7 +177,7 @@ export class FeishuFamilySend {
           Authorization: 'Bearer ' + token,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ receive_id: msg.to, msg_type: msgType, content, uuid: randomUUID() }),
+        body: JSON.stringify({ receive_id: msg.to, msg_type: msgType, content, uuid: randomUUID(), ...(topicRoot ? { root_id: topicRoot } : {}) }),
       },
     )
     if (!res.ok) {

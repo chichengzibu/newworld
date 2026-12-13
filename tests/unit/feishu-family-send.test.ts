@@ -237,3 +237,57 @@ describe('inc-256: 线程纪律(om_ 锚点 + reply_in_thread + 线程回复不�
     expect(String(mockFetch.mock.calls[1][0])).toContain('/im/v1/messages/om_x/reply')
   })
 })
+
+
+describe('inc-257: 话题根锚点(root_id 钉住 + 话题锚定回落)', () => {
+  it('无回复锚点 + rootMessageId → create 体携带 root_id(直发话题钉住)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_1', text: 'hi', rootMessageId: 'om_root_1' })
+    expect(mockFetch).toHaveBeenCalledTimes(2) // token + create
+    const sendCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(sendCall[0])).toContain('/im/v1/messages?receive_id_type=')
+    expect(JSON.parse(String(sendCall[1].body)).root_id).toBe('om_root_1')
+  })
+
+  it('rootMessageId 非原生(omt_ 线程 id) → create 体不含 root_id(诚实缺位)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_1', text: 'hi', rootMessageId: 'omt_1' })
+    const sendCall = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(JSON.parse(String(sendCall[1].body)).root_id).toBeUndefined()
+  })
+
+  it('线程回复撤回 + 话题根不同于锚点 → 回落 root_id 锚定直发(仍在话题内, 不抛错)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 230011, msg: 'message withdrawn' }), text: async () => '' })
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: 'om_1', threadId: 'omt_1', rootMessageId: 'om_root_9' })
+    expect(mockFetch).toHaveBeenCalledTimes(3) // token + reply + create(话题锚定)
+    const createCall = mockFetch.mock.calls[2] as [string, RequestInit]
+    expect(String(createCall[0])).toContain('/im/v1/messages?receive_id_type=')
+    expect(JSON.parse(String(createCall[1].body)).root_id).toBe('om_root_9')
+  })
+
+  it('线程回复撤回 + 话题根 === 回复锚点 → 如实抛错不回落(openclaw anchor !== rootId 条件)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 230011, msg: 'message withdrawn' }), text: async () => '' })
+    await expect(ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: 'om_1', threadId: 'omt_1', rootMessageId: 'om_1' })).rejects.toThrow(/线程回复不回落顶层/)
+    expect(mockFetch).toHaveBeenCalledTimes(2) // token + reply; 无回落
+  })
+
+  it('非线程撤回回落 + rootMessageId → 回落 create 携带 root_id(openclaw sendDirect 复用 params rootId)', async () => {
+    const ch = enabledFeishu()
+    mockToken()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 230011, msg: 'message withdrawn' }), text: async () => '' })
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0 }), text: async () => '' })
+    await ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: 'om_1', rootMessageId: 'om_root_9' })
+    expect(mockFetch).toHaveBeenCalledTimes(3) // token + reply + create
+    const createCall = mockFetch.mock.calls[2] as [string, RequestInit]
+    expect(JSON.parse(String(createCall[1].body)).root_id).toBe('om_root_9')
+  })
+})

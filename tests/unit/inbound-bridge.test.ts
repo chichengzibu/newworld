@@ -363,3 +363,39 @@ describe('IB-6: 线程锚点接线(inc-256)', () => {
     expect(fsSend.mock.calls[0][0].threadId).toBeUndefined()
   })
 })
+
+
+describe('IB-7: 话题根锚点接线(inc-257)', () => {
+  it('同通道: 入站 rootMessageId → outbound 携带(与 replyToMessageId/threadId 并存)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-feishu', sendSpy), meta('im-feishu', 'im-feishu'))
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(
+      inbound({
+        channelId: 'im-feishu',
+        channelKind: 'im-feishu',
+        message: { to: 'oc_1', from: 'ou_1', text: 'hi', providerMessageId: 'om_9', threadId: 'omt_1', rootMessageId: 'om_root_9' },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0]).toMatchObject({ replyToMessageId: 'om_9', threadId: 'omt_1', rootMessageId: 'om_root_9' })
+  })
+
+  it('跨通道改道: rootMessageId 不携带(源平台话题根在目标通道无意义)', async () => {
+    const tgSend = vi.fn(async () => {})
+    const fsSend = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', tgSend), meta('im-telegram', 'im-telegram'))
+    router.register(stubChannel('im-feishu', fsSend), meta('im-feishu', 'im-feishu'))
+    await InboundBridge.getInstance({ replyGenerator: async () => 'fwd' }).handle(
+      inbound({
+        message: { to: 'chat-777', from: 'user-555', text: 'hi', rootMessageId: 'om_root_9' },
+        matchedRule: {
+          id: 'r7', trigger: '.*', targetChannel: 'im-feishu',
+          targetUserId: 'ou-9', priority: 50, enabled: true,
+        },
+      }),
+    )
+    expect(fsSend).toHaveBeenCalledOnce()
+    expect(fsSend.mock.calls[0][0].rootMessageId).toBeUndefined()
+  })
+})
