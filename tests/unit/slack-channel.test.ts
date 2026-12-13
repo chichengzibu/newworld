@@ -418,3 +418,58 @@ describe('SI-12: inc-292 逐块断点续投 resumeAfterChunks(Slack)', () => {
     expect(new SlackChannel().supportsChunkResume).toBe(true)
   })
 })
+
+describe('inc-304: SlackChannel 消息动作面(edit/delete/pin)', () => {
+  it('editMessage → chat.update {channel, ts, text}(Bearer 鉴权)', async () => {
+    configSlack()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true }))
+    const channel = new SlackChannel()
+    await channel.editMessage({ chatRef: 'C123', messageRef: '1733999999.000200', text: '新内容' })
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://slack.com/api/chat.update')
+    expect(call[1].method).toBe('POST')
+    expect((call[1].headers as Record<string, string>).Authorization).toBe('Bearer xoxb-test')
+    expect(JSON.parse(String(call[1].body))).toEqual({ channel: 'C123', ts: '1733999999.000200', text: '新内容' })
+  })
+
+  it('editMessage 空 text → 抛错不发请求', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    await expect(channel.editMessage({ chatRef: 'C123', messageRef: '1.1', text: '  ' })).rejects.toThrow()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('deleteMessage → chat.delete {channel, ts}', async () => {
+    configSlack()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true }))
+    const channel = new SlackChannel()
+    await channel.deleteMessage({ chatRef: 'C123', messageRef: '1733999999.000200' })
+    const call = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(String(call[0])).toBe('https://slack.com/api/chat.delete')
+    expect(JSON.parse(String(call[1].body))).toEqual({ channel: 'C123', ts: '1733999999.000200' })
+  })
+
+  it('setPinned → pins.add / pins.remove {channel, ts}', async () => {
+    configSlack()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({ ok: true }))
+      .mockResolvedValueOnce(mockJsonResponse({ ok: true }))
+    const channel = new SlackChannel()
+    await channel.setPinned({ chatRef: 'C123', messageRef: '1733999999.000200', pinned: true })
+    expect(String((mockFetch.mock.calls[0] as [string, RequestInit])[0])).toBe('https://slack.com/api/pins.add')
+    await channel.setPinned({ chatRef: 'C123', messageRef: '1733999999.000200', pinned: false })
+    const unpin = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(String(unpin[0])).toBe('https://slack.com/api/pins.remove')
+    expect(JSON.parse(String(unpin[1].body))).toEqual({ channel: 'C123', ts: '1733999999.000200' })
+  })
+
+  it('envelope ok:false → 如实抛错透传; 未配置 → 抛错不发请求', async () => {
+    configSlack()
+    mockFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error: 'message_not_found' }))
+    const channel = new SlackChannel()
+    await expect(channel.deleteMessage({ chatRef: 'C123', messageRef: '999.999' })).rejects.toThrow('message_not_found')
+    IMConfigStore.getInstance().set('im-slack' as never, { enabled: false, botToken: '' } as never)
+    await expect(channel.setPinned({ chatRef: 'C123', messageRef: '1.1', pinned: true })).rejects.toThrow()
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+})

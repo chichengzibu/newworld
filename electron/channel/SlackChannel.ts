@@ -303,6 +303,52 @@ export class SlackChannel implements Channel {
     }
   }
 
+  /**
+   * Slack Web API 公共调用面(inc-304): POST https://slack.com/api/{method} + Bearer 鉴权 + JSON body。
+   * 非 2xx 抛错; envelope ok:false 抛错(与 reaction 同纪律 —— 消息动作面无幂等无操作码, 平台事实如实透传)。
+   */
+  private async slackApiCall(method: string, body: Record<string, unknown>): Promise<void> {
+    const config = this.configStore.get('im-slack')
+    if (!config?.enabled) throw new Error('SlackChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('SlackChannel: 缺少 botToken')
+    const res = await fetch('https://slack.com/api/' + method, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        Authorization: 'Bearer ' + config.botToken,
+      },
+      body: JSON.stringify(body),
+    })
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string }
+    if (!res.ok) throw new Error('SlackChannel: HTTP ' + res.status)
+    if (!data.ok) throw new Error('SlackChannel: ' + (data.error ?? 'unknown error'))
+  }
+
+  /**
+   * 消息编辑(inc-304, openclaw applySlackMessageEdit 融合等价): chat.update {channel, ts, text}。
+   * messageRef = Slack ts; 空 text 抛; openclaw blocks/native data 回落面未融合(偏离声明, backlog)。
+   */
+  async editMessage(params: { chatRef: string; messageRef: string; text: string }): Promise<void> {
+    if (!params.text || !params.text.trim()) throw new Error('SlackChannel: editMessage 需要非空 text')
+    await this.slackApiCall('chat.update', { channel: params.chatRef, ts: params.messageRef, text: params.text })
+  }
+
+  /**
+   * 消息删除(inc-304, openclaw deleteSlackMessage 融合等价): chat.delete {channel, ts}。
+   * 不可逆(消费面确认门禁); message_not_found 等 envelope 错误如实透传(不吞, 平台事实可见性优先)。
+   */
+  async deleteMessage(params: { chatRef: string; messageRef: string }): Promise<void> {
+    await this.slackApiCall('chat.delete', { channel: params.chatRef, ts: params.messageRef })
+  }
+
+  /**
+   * 置顶/取消置顶(inc-304, openclaw createSlackPinUpdater 融合等价):
+   * pins.add / pins.remove {channel, ts}(messageRef = ts)。
+   */
+  async setPinned(params: { chatRef: string; messageRef: string; pinned: boolean }): Promise<void> {
+    await this.slackApiCall(params.pinned ? 'pins.add' : 'pins.remove', { channel: params.chatRef, ts: params.messageRef })
+  }
+
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)
     return { dispose: () => { const i = this.handlers.indexOf(handler); if (i >= 0) this.handlers.splice(i, 1) } }
