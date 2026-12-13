@@ -129,12 +129,15 @@ export function normalizeGroupMentions(groups: unknown): Record<string, GroupMen
 
 /**
  * resolveGroupMentionOverride —— 每群提及覆盖解析(openclaw resolveFromScopes 字段级级联等价:
- * 精确会话键 > '*' 通配 > 缺位 = 跟随通道级)。hasOwn 严格键查找(原型链不命中)。
+ * 精确会话键 > 大小写不敏感会话键 [inc-281] > '*' 通配 > 缺位 = 跟随通道级)。hasOwn 严格键查找(原型链不命中)。
  * chatId 空/缺位 → undefined(无解析面, 与 inc-268 空会话 ID 不写同精神)。
  */
 /**
  * 【inc-276】pickGroupScopedBoolean —— 每群条目字段级级联私有助手(openclaw resolveFromScopes 纪律等价:
- * 精确会话键 > '*' 通配 > 缺位)。hasOwn 严格查找(原型链不命中); 字段间不串扰。
+ * 条目无该字段则级联续探, 字段间不串扰)。
+ * 【inc-281】键级联升三层(openclaw resolveFeishuExplicitGroupConfigKey + resolveScopeKeyCaseInsensitive 等价):
+ * 精确会话键 > 大小写不敏感会话键(两侧 trim + toLowerCase, 插入序首键命中, '*' 除外) > '*' 通配 > 缺位.
+ * hasOwn 严格查找(原型链不命中)。
  */
 function pickGroupScopedBoolean(
   groups: Record<string, GroupMentionPolicy> | undefined,
@@ -144,9 +147,24 @@ function pickGroupScopedBoolean(
   if (!groups) return undefined
   const id = chatId?.trim()
   if (!id) return undefined
-  for (const key of [id, '*']) {
-    if (!Object.prototype.hasOwnProperty.call(groups, key)) continue
+  // 层 1: 精确会话键(inc-268/275 纪律不变: hasOwn 严格查找, 原型链不命中)
+  if (Object.prototype.hasOwnProperty.call(groups, id)) {
+    const v = groups[id]?.[field]
+    if (v === true || v === false) return v
+  }
+  // 层 2: 大小写不敏感(inc-281, openclaw resolveFeishuExplicitGroupConfigKey CI 层 +
+  // resolveScopeKeyCaseInsensitive 等价: 两侧 trim + toLowerCase, 插入序首键命中, '*' 除外;
+  // 字段级级联 —— 候选条目无该字段续下一候选, openclaw resolveFromScopes value !== undefined 纪律等价)
+  const lowered = id.toLowerCase()
+  for (const key of Object.keys(groups)) {
+    if (key === '*') continue
+    if (key.trim().toLowerCase() !== lowered) continue
     const v = groups[key]?.[field]
+    if (v === true || v === false) return v
+  }
+  // 层 3: '*' 通配(inc-268/275 纪律不变)
+  if (Object.prototype.hasOwnProperty.call(groups, '*')) {
+    const v = groups['*']?.[field]
     if (v === true || v === false) return v
   }
   return undefined
@@ -163,7 +181,7 @@ export function resolveGroupMentionOverride(
  * 【inc-276】resolveGroupBotThreadMentionOverride —— 每群 bot 线程提及覆盖解析(openclaw feishu
  * bot-thread-mentions.ts configuredBotThreadMention 等价: groupConfig?.requireMentionInBotThreads ??
  * account.config.requireMentionInBotThreads; .tmp-build-logs/inc276-* 活体取证)。字段级级联与
- * resolveGroupMentionOverride 同一(精确 > '*' > 缺位, 字段间不串扰 —— 条目无该字段 → 通配 → 缺位);
+ * resolveGroupMentionOverride 同一(精确 > 大小写不敏感 [inc-281] > '*' > 缺位, 字段间不串扰 —— 条目无该字段 → 次层级 → 缺位);
  * 缺位 = 回落通道级三态(InboundBridge 消费, 消费序 = 每群 ?? 通道级)。
  */
 export function resolveGroupBotThreadMentionOverride(
