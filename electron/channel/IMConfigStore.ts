@@ -134,6 +134,13 @@ export interface IMConfig {
    */
   groupMentions?: Record<string, GroupMentionPolicy>
   /**
+   * 【inc-278】群消息待处理历史窗口上限(openclaw channels.<channel>.historyLimit ?? messages.groupChat.historyLimit 等价,
+   * resolvePromptHistoryLimit 归一: 缺省 50 / 上限 200 / 0 = 禁用)。openclaw 两层配置面(每通道 ?? 全局 groupChat)
+   * 本项目仅通道级面(单账号通道, 如实声明)。消费方: InboundBridge(门控静默记录 + 分派侧上下文 + 记录,
+   * openclaw chatHistories 等价); 内存态不持久化(openclaw chatHistories 亦进程内 Map, 同构)。
+   */
+  groupHistoryLimit?: number
+  /**
    * 【inc-258】回复线程治理开关(openclaw channels.<channel>.replyToMode 等价)。
    * 'off' = 剥离回复元数据(replyToMessageId/threadId/rootMessageId 不携带, 顶层发送;
    * ack/typing 不受影响 —— 反应级独立参照); 'all' = 正常携带(缺省, 保持既有行为)。

@@ -132,3 +132,28 @@ describe('LG-3: 时间信封(inc-230)', () => {
     expect(req.messages[1]).toMatchObject({ role: 'user', content: '帮我总结今天的工作' })
   })
 })
+
+describe('LG-4: 群聊待处理历史上下文(inc-278)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  it('ctx.historyContext 存在 → 用户消息即 historyContext(当前消息已含于上下文)', async () => {
+    const historyContext = '[Chat messages since your last reply - for context]' + String.fromCharCode(10) + 'user-1: first entry' + String.fromCharCode(10) + String.fromCharCode(10) + '[Current message - respond to this]' + String.fromCharCode(10) + '帮我总结今天的工作'
+    await createLlmReplyGenerator()({ ...ctx, historyContext })
+    const req = chatSpy.mock.calls[0][0]
+    expect(req.messages[1]).toMatchObject({ role: 'user', content: historyContext })
+    expect(req.messages[0].content).toContain('Chat messages since your last reply')
+  })
+
+  it('historyContext 优先于 envelope(当前消息已含于上下文, 不双重拼接)', async () => {
+    const envelope = '[Telegram user-1 周六 2026-12-12 06:20:31 UTC+8]'
+    const historyContext = '[Chat messages since your last reply - for context]' + String.fromCharCode(10) + 'user-1: first entry' + String.fromCharCode(10) + String.fromCharCode(10) + '[Current message - respond to this]' + String.fromCharCode(10) + envelope + ' 帮我总结今天的工作'
+    await createLlmReplyGenerator()({ ...ctx, envelope, historyContext })
+    const req = chatSpy.mock.calls[0][0]
+    expect(req.messages[1]).toMatchObject({ role: 'user', content: historyContext })
+  })
+})

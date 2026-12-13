@@ -12,7 +12,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ChannelRouter } from '../../electron/channel/ChannelRouter'
 import { InboundBridge } from '../../electron/channel/InboundBridge'
-import type { InboundEvent } from '../../electron/channel/InboundBridge'
+import type { InboundEvent, ReplyContext } from '../../electron/channel/InboundBridge'
+import { readGroupHistory, resetGroupHistory, HISTORY_CONTEXT_MARKER, CURRENT_MESSAGE_MARKER } from '../../electron/channel/ChannelHistoryWindow'
 import { IMMessageStore } from '../../electron/channel/IMMessageStore'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
@@ -50,6 +51,7 @@ beforeEach(() => {
   InboundBridge.reset()
   EventBus.getInstance().clear()
   IMMessageStore.getInstance().clear()
+  resetGroupHistory()
 })
 
 describe('IB-1: 基本闭环', () => {
@@ -702,5 +704,119 @@ describe('IB-12: 每群 bot 线程提及继承(inc-276, openclaw group ?? accoun
       }),
     )
     expect(sendSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('IB-13: 群消息待处理历史(inc-278, openclaw chatHistories 等价)', () => {
+  it('门控静默消息 → 记入待处理历史(openclaw bot.ts 门控记录等价)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '不应生成' }).handle(
+      inbound({
+        message: { to: 'chat-gh1', from: 'user-1', text: '静默期间闲聊', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '静默期间闲聊',
+      }),
+    )
+    expect(sendSpy).not.toHaveBeenCalled()
+    const entries = readGroupHistory('im-telegram', 'chat-gh1', 50)
+    expect(entries).toHaveLength(1)
+    expect(entries[0].sender).toBe('user-1')
+    expect(entries[0].body).toBe('静默期间闲聊')
+  })
+
+  it('门控消息 + 后续提及 → historyContext 含静默期内容(核心价值)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '不应生成' }).handle(
+      inbound({
+        message: { to: 'chat-gh2', from: 'user-1', text: '静默期间闲聊', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '静默期间闲聊',
+      }),
+    )
+    let captured: ReplyContext | undefined
+    sendSpy.mockClear()
+    await InboundBridge.getInstance({ replyGenerator: async (c) => { captured = c; return '提及回复' } }).handle(
+      inbound({
+        message: { to: 'chat-gh2', from: 'user-2', text: '@bot 总结一下', conversationType: 'group', canDetectMention: true, wasMentioned: true },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(captured).toBeDefined()
+    expect(captured!.historyContext).toContain(HISTORY_CONTEXT_MARKER)
+    expect(captured!.historyContext).toContain('静默期间闲聊')
+    expect(captured!.historyContext).toContain(CURRENT_MESSAGE_MARKER)
+  })
+
+  it('分派消息 → 记入待处理历史(openclaw turn 管线记录等价)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '回复' }).handle(
+      inbound({
+        message: { to: 'chat-gh3', from: 'user-1', text: '普通群消息', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+        cleanContent: '普通群消息',
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    const entries = readGroupHistory('im-telegram', 'chat-gh3', 50)
+    expect(entries).toHaveLength(1)
+    expect(entries[0].body).toBe('普通群消息')
+  })
+
+  it('groupHistoryLimit 0 → 历史禁用(不记录, 无上下文)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, groupHistoryLimit: 0 })
+    await InboundBridge.getInstance({ replyGenerator: async () => '不应生成' }).handle(
+      inbound({
+        message: { to: 'chat-gh4', from: 'user-1', text: '静默消息', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(readGroupHistory('im-telegram', 'chat-gh4', 50)).toEqual([])
+    let captured: ReplyContext | undefined
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: false, groupHistoryLimit: 0 })
+    await InboundBridge.getInstance({ replyGenerator: async (c) => { captured = c; return '回复' } }).handle(
+      inbound({
+        message: { to: 'chat-gh4', from: 'user-2', text: '普通消息', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(captured!.historyContext).toBeUndefined()
+    expect(readGroupHistory('im-telegram', 'chat-gh4', 50)).toEqual([])
+  })
+
+  it('会话隔离: 其它会话条目不进入上下文', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '不应生成' }).handle(
+      inbound({
+        message: { to: 'chat-gh5a', from: 'user-1', text: '其它会话的消息', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    let captured: ReplyContext | undefined
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: false })
+    await InboundBridge.getInstance({ replyGenerator: async (c) => { captured = c; return '回复' } }).handle(
+      inbound({
+        message: { to: 'chat-gh5b', from: 'user-1', text: '普通消息', conversationType: 'group', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(captured!.historyContext).toBeUndefined()
+  })
+
+  it('直聊 → 不记历史(历史面仅群消息)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '私聊回复' }).handle(
+      inbound({
+        message: { to: 'chat-gh6', from: 'user-1', text: '私聊', conversationType: 'direct', canDetectMention: true, wasMentioned: false },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(readGroupHistory('im-telegram', 'chat-gh6', 50)).toEqual([])
   })
 })

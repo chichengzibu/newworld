@@ -36,6 +36,7 @@ import type { AckReactionHandle } from './AckReaction'
 import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig, resolveBotThreadMentionPolicy } from './MentionDetection'
 import { IMConfigStore } from './IMConfigStore'
 import { normalizeGroupRequireMention, normalizeRequireMentionInBotThreads, resolveGroupReplyDecision, normalizeGroupMentions, resolveGroupMentionOverride, resolveGroupBotThreadMentionOverride } from './GroupReplyPolicy'
+import { resolvePromptHistoryLimit, recordGroupHistoryEntry, buildGroupHistoryContext, readGroupHistory } from './ChannelHistoryWindow'
 import { isBotThreadOwned } from './BotThreadOwnership'
 import { resolveReplyToMode } from './ReplyToMode'
 import {
@@ -68,6 +69,9 @@ export interface ReplyContext {
   cleanContent: string
   /** 【inc-230】时间信封: [通道 发送者 星期 日期 时间 偏移]; 生成器拼进用户消息, 消息时序对模型可见 */
   envelope?: string
+  /** 【inc-278】群聊待处理历史上下文(openclaw buildPendingContext 等价): [历史标记 + 历史条目 + 当前消息标记 + 当前消息]
+   * 包装形态; 仅群消息且历史非空时产出; 生成器优先消费(当前消息已含于上下文, 不再另行拼接)。 */
+  historyContext?: string
   matchedRule?: RouteRule
 }
 
@@ -170,6 +174,11 @@ export class InboundBridge {
     // normalizeImplicitMentionsConfig 为运行时归一层(只收显式布尔, 未知键/非布尔值丢弃)。
     const channelConfig = IMConfigStore.getInstance().get(ev.channelKind)
     const implicitMentionsConfig = normalizeImplicitMentionsConfig(channelConfig?.implicitMentions)
+
+    // 【inc-278】群消息待处理历史窗口上限(openclaw resolvePromptHistoryLimit 等价: 通道级配置
+    // 缺省 50 / 上限 200 / 0 = 禁用; openclaw 每通道 historyLimit ?? 全局 groupChat 两层, 本项目
+    // 单账号通道仅通道级面, 如实声明)。仅群消息消费(直聊无历史面)。
+    const historyLimit = resolvePromptHistoryLimit(channelConfig?.groupHistoryLimit)
     // 【inc-274】bot 线程提及策略(openclaw resolveBotThreadMentionPolicy 等价):
     // 所有权事实 = 本地出站跟踪(本机在该线程发送过携带 threadId 的消息 —— openclaw 根作者判定的
     // 参与近似, 通道无消息读取 API, 偏离如实声明); 三态覆盖: true = 仅显式提及有效(隐式提及过滤为
@@ -210,10 +219,35 @@ export class InboundBridge {
       effectiveWasMentioned: mentionDecision.effectiveWasMentioned,
     })
     if (!groupReplyDecision.dispatch) {
+      // 【inc-278】门控静默消息待处理历史记录(openclaw bot.ts 432-450 等价: ingress.admission !== dispatch
+      // → record({historyKey, limit, entry}); 仅群消息 —— bot 后续被触发时获得「静默期间群内说了什么」的上下文。
+      if (ev.message.conversationType === 'group') {
+        recordGroupHistoryEntry(ev.channelId, ev.message.to ?? '', {
+          sender: ev.message.from ?? 'unknown',
+          body: clean,
+          ...(ev.message.receivedAt !== undefined ? { timestamp: ev.message.receivedAt } : {}),
+          ...(ev.message.providerMessageId ? { messageId: ev.message.providerMessageId } : {}),
+        }, historyLimit)
+      }
       this.log.info(
         'InboundBridge: 群消息回复门控静默(' + (groupReplyDecision.suppressReason ?? 'mention-required') + ', 通道=' + ev.channelId + ', 会话=' + (ev.message.to ?? 'unknown') + ')',
       )
       return
+    }
+
+    // 【inc-278】分派侧待处理历史(openclaw turn 管线 history 参数等价 —— 本项目单轮生成器在本层记录):
+    // 先自既有历史构建上下文(当前消息未入历史, 避免历史与当前重复), 再记录当前消息(历史恒持最近 limit 条群会话流)。
+    if (ev.message.conversationType === 'group' && historyLimit > 0) {
+      const ctxContent = ctx.envelope ? `${ctx.envelope} ${ctx.cleanContent}` : clean
+      if (readGroupHistory(ev.channelId, ev.message.to ?? '', historyLimit).length > 0) {
+        ctx.historyContext = buildGroupHistoryContext(ev.channelId, ev.message.to ?? '', ctxContent, historyLimit)
+      }
+      recordGroupHistoryEntry(ev.channelId, ev.message.to ?? '', {
+        sender: ev.message.from ?? 'unknown',
+        body: clean,
+        ...(ev.message.receivedAt !== undefined ? { timestamp: ev.message.receivedAt } : {}),
+        ...(ev.message.providerMessageId ? { messageId: ev.message.providerMessageId } : {}),
+      }, historyLimit)
     }
 
     // inc-243: typing 指示器生命周期 —— 仅实现了 typing 原语的平台启用(Telegram/Discord 原生,
