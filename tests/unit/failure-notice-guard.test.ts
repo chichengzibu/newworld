@@ -2,7 +2,7 @@
  * FailureNoticeGuard 单元测试(inc-263)
  *
  * 覆盖: 指纹归一 / scope 键 / 配置归一与解析 / always·once·silent 三模式决策 /
- * 长提醒窗(inc-266) / afterFailures 阈值 / reset 恢复 / 空指纹不写状态 / scope 有界逐出。
+ * 长提醒窗(inc-266) / afterFailures 阈值 / reset 恢复 / 空指纹不写状态 / scope 有界逐出 / 未送达回执追踪(inc-267)。
  * 取证: openclaw sent-thread-cache.ts failure-notice 族 + telegram-error-policy.ts +
  * cron/service/failure-alerts.ts(三族融合, 见 docs/release 调研文档 inc-263; inc-266 长提醒窗 = SAME_FAILURE_REMINDER_MS 字面公式)。
  */
@@ -227,5 +227,39 @@ describe('FN-4: 同失败长提醒窗(inc-266, openclaw SAME_FAILURE_REMINDER_MS
   it('边界: cooldownMs 提至 0..604800000(7 天) —— 604800000 合法, 604800001 丢弃', () => {
     expect(normalizeFailureNoticeGovernance({ cooldownMs: 604_800_000 })).toEqual({ cooldownMs: 604_800_000 })
     expect(normalizeFailureNoticeGovernance({ cooldownMs: 604_800_001 })).toBeUndefined()
+  })
+})
+
+describe('FN-5: 未送达回执追踪(inc-267, openclaw delivery trace 等价)', () => {
+  it('markReceiptUndelivered → 快照可见; 空白 trim; 空 error 回落 unknown', () => {
+    const t = 1_000
+    const g = new FailureNoticeGuard({ now: () => t })
+    g.markReceiptUndelivered('s1', '  network down  ')
+    expect(g.receiptTraces()).toEqual([{ scopeKey: 's1', atMs: 1_000, error: 'network down' }])
+    g.markReceiptUndelivered('s2', '   ')
+    expect(g.receiptTraces()).toHaveLength(2)
+    expect(g.receiptTraces()[1].error).toBe('unknown')
+  })
+
+  it('错误文本有界 500(FAILURE_RECEIPT_TRACE_ERROR_MAX 同口径)', () => {
+    const g = new FailureNoticeGuard()
+    g.markReceiptUndelivered('s1', 'x'.repeat(800))
+    expect(g.receiptTraces()[0].error).toHaveLength(500)
+  })
+
+  it('record 送达成功清除追踪(delivered 状态推进等价)', () => {
+    const g = new FailureNoticeGuard()
+    g.markReceiptUndelivered('s1', 'network down')
+    expect(g.receiptTraces()).toHaveLength(1)
+    g.record('s1', 'boom', gov())
+    expect(g.receiptTraces()).toHaveLength(0)
+  })
+
+  it('reset 恢复清除追踪(scope 整清)', () => {
+    const g = new FailureNoticeGuard()
+    g.noteFailure('s1')
+    g.markReceiptUndelivered('s1', 'network down')
+    g.reset('s1')
+    expect(g.receiptTraces()).toHaveLength(0)
   })
 })

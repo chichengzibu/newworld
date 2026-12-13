@@ -17,6 +17,7 @@
 
 import { ipcMain } from 'electron'
 import { ChannelRouter } from '../channel/ChannelRouter'
+import { InboundBridge } from '../channel/InboundBridge'
 import { IMMessageStore } from '../channel/IMMessageStore'
 import { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import { IMPermissionManager } from '../channel/IMPermissionManager'
@@ -160,8 +161,19 @@ export function registerChannelIpc(ctx: IpcContext): void {
         const router = ChannelRouter.getInstance();
         const states = router.sendGuard.snapshotAll();
         const byId = new Map(states.map((s) => [s.channelId, s]));
+        // 【inc-267】未送达失败回执追踪快照(openclaw 送达追踪读投影等价), 按通道聚合入行。
+        const traces = InboundBridge.getInstance().noticeReceiptTraces();
+        const tracesByChannel = new Map<string, Array<{ scopeKey: string; atMs: number; error: string }>>();
+        for (const t of traces) {
+          const bar = t.scopeKey.indexOf('|');
+          const channelId = bar > 0 ? t.scopeKey.slice(0, bar) : t.scopeKey;
+          const list = tracesByChannel.get(channelId) ?? [];
+          list.push(t);
+          tracesByChannel.set(channelId, list);
+        }
         const rows = router.listMetadata().map((m) => {
           const s = byId.get(m.id);
+          const noticeTraces = tracesByChannel.get(m.id);
           return {
             channelId: m.id,
             displayName: m.displayName,
@@ -169,6 +181,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
             ...(s?.cooldownUntil !== undefined ? { cooldownUntil: s.cooldownUntil } : {}),
             remainingMs: s?.remainingMs ?? 0,
             consecutiveFailures: s?.consecutiveFailures ?? 0,
+            ...(noticeTraces && noticeTraces.length ? { noticeTraces } : {}),
           };
         });
         return { success: true, data: rows };

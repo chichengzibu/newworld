@@ -121,7 +121,7 @@
               <h3>失败冷却</h3>
               <p class="inbound-hint">
                 同一通道连续 3 次发送失败即臂冷却 60 秒（窗内 fail-fast 0 请求，防自动回复风暴猛敲坏通道）；
-                期满放行一次探测发送 —— 成功清零，失败重臂冷却。
+                期满放行一次探测发送 —— 成功清零，失败重臂冷却。未送达的失败回执会入追踪并跨重启可见。
               </p>
             </div>
             <el-button size="small" :loading="cooldownLoading" @click="refreshCooldown(true)">
@@ -141,6 +141,15 @@
               <strong>{{ row.displayName }}</strong>
               <span class="cooldown-row-id">{{ row.channelId }}</span>
             </div>
+            <el-tag
+              v-if="row.noticeTraces && row.noticeTraces.length"
+              type="danger"
+              size="small"
+              disable-transitions
+              :title="receiptTraceTitle(row)"
+            >
+              回执未送达 · {{ row.noticeTraces.length }}
+            </el-tag>
             <el-tag v-if="row.inCooldown" type="danger" size="small" disable-transitions>
               冷却中 · {{ cooldownRemainingSec(row) }}s 后探测
             </el-tag>
@@ -1170,11 +1179,20 @@ const cooldownNow = ref(Date.now())
 let cooldownTimer: number | null = null
 
 // 仅展示有失败历史的通道(consecutiveFailures > 0) —— 健康通道不列, 退化不隐藏
-const cooldownRows = computed(() => guardStates.value.filter((r) => (r.consecutiveFailures ?? 0) > 0))
+const cooldownRows = computed(() => guardStates.value.filter((r) => (r.consecutiveFailures ?? 0) > 0 || (Array.isArray(r.noticeTraces) && r.noticeTraces.length > 0)))
 
 function cooldownRemainingSec(row: any): number {
   if (!row.cooldownUntil) return 0
   return Math.max(0, Math.ceil((row.cooldownUntil - cooldownNow.value) / 1000))
+}
+
+/** inc-267: 未送达回执追踪 title(错误 + 距今分钟, 至多 3 条)。 */
+function receiptTraceTitle(row: any): string {
+  const traces = Array.isArray(row?.noticeTraces) ? row.noticeTraces : []
+  return traces
+    .slice(0, 3)
+    .map((t: any) => t.error + '(' + Math.max(1, Math.round((Date.now() - t.atMs) / 60000)) + '分钟前)')
+    .join('; ')
 }
 
 async function refreshCooldown(manual = false): Promise<void> {

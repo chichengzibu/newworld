@@ -28,6 +28,8 @@
  *  - 磁盘数据是不可信输入: 载入逐条形状校验(scopeKey 非空、指纹非空、expiresAt 有限、计数非负整数),
  *    非法条目丢弃; 载入时剪除已过期指纹(重启后过期冷却窗自然失效);
  *  - 有界裁剪为防御性(快照恒 ≤ 运行时上限, 篡改文件取前 1000 与插入序口径一致)。
+ *  - inc-267: 条目可选 receiptTrace(回执未送达追踪 {atMs, error}) —— openclaw lastFailureNotificationDelivery*
+ *    追踪等价; 可选字段兼容扩展不升 schema 版本(旧版降级读取优雅丢弃该字段, 无迁移损失)。
  */
 
 import * as path from 'node:path'
@@ -38,6 +40,9 @@ import { getHost } from '../platform/runtime'
 /** 治理状态文件 schema 版本(readVersionedJson/writeVersionedJson 口径) */
 export const FAILURE_NOTICE_GOVERNANCE_SCHEMA_VERSION = 1
 
+/** inc-267: 追踪错误文本上限(下层定义避免与 guard 循环依赖; guard 侧同口径引用) */
+export const FAILURE_RECEIPT_TRACE_ERROR_MAX = 500
+
 /** 持久快照上限 —— 与 FailureNoticeGuard 运行时 scope 上限同口径(openclaw persistent.maxEntries=1000 同族) */
 export const FAILURE_NOTICE_GOVERNANCE_PERSIST_MAX_SCOPES = 1000
 
@@ -46,6 +51,8 @@ export interface FailureNoticeGovernanceEntry {
   scopeKey: string
   fingerprints: Array<{ fingerprint: string; expiresAt: number }>
   consecutiveFailures: number
+  /** inc-267: 回执未送达追踪(openclaw lastFailureNotificationDelivery* 等价); 缺位 = 无未送达回执 */
+  receiptTrace?: { atMs: number; error: string }
 }
 
 /** 磁盘条目形状校验收口: 非法条目丢弃, 合法条目逐字段重建(磁盘数据是不可信输入);
@@ -67,7 +74,21 @@ function coerceGovernanceEntry(raw: unknown): FailureNoticeGovernanceEntry | und
       }
     }
   }
-  return { scopeKey, fingerprints, consecutiveFailures: count }
+  let receiptTrace: { atMs: number; error: string } | undefined
+  const rt = raw.receiptTrace
+  if (isPlainRecord(rt)) {
+    const atMs = rt.atMs
+    const err = rt.error
+    if (
+      typeof atMs === 'number' && Number.isFinite(atMs) && atMs >= 0 &&
+      typeof err === 'string' && err.trim()
+    ) {
+      receiptTrace = { atMs, error: err.slice(0, FAILURE_RECEIPT_TRACE_ERROR_MAX) }
+    }
+  }
+  return receiptTrace
+    ? { scopeKey, fingerprints, consecutiveFailures: count, receiptTrace }
+    : { scopeKey, fingerprints, consecutiveFailures: count }
 }
 
 /** 有界裁剪纯函数: 至多 maxScopes 条(防御性 —— 快照恒 ≤ 运行时上限; 篡改文件取前 maxScopes,
@@ -88,6 +109,7 @@ export function pruneExpiredFingerprints(
     scopeKey: e.scopeKey,
     fingerprints: e.fingerprints.filter((f) => f.expiresAt > now),
     consecutiveFailures: e.consecutiveFailures,
+    ...(e.receiptTrace ? { receiptTrace: { ...e.receiptTrace } } : {}),
   }))
 }
 
@@ -149,6 +171,7 @@ export class FailureNoticeGovernanceStore {
           scopeKey: e.scopeKey,
           fingerprints: e.fingerprints.map((f) => ({ fingerprint: f.fingerprint, expiresAt: f.expiresAt })),
           consecutiveFailures: e.consecutiveFailures,
+          ...(e.receiptTrace ? { receiptTrace: { ...e.receiptTrace } } : {}),
         })),
       })
     } catch (e) {

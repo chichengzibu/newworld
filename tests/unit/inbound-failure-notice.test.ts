@@ -197,3 +197,44 @@ describe('IFN-3: 签名分类(inc-265)', () => {
     expect(sendSpy).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('IFN-4: 未送达回执追踪(inc-267, openclaw delivery trace 等价)', () => {
+  it('生成失败回执发送失败 → 追踪入态(错误透传)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', async () => {}), meta('im-telegram', 'im-telegram'))
+    vi.spyOn(router, 'send').mockImplementation(async () => ({ ok: false, error: 'network down' }))
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => { throw new Error('模型未配置') } })
+    await bridge.handle(inbound())
+    const traces = bridge.noticeReceiptTraces()
+    expect(traces).toHaveLength(1)
+    expect(traces[0].scopeKey).toBe('im-telegram|chat-777')
+    expect(traces[0].error).toBe('network down')
+  })
+
+  it('发送失败回执发送失败 → 追踪入态', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', async () => {}), meta('im-telegram', 'im-telegram'))
+    vi.spyOn(router, 'send').mockImplementation(async () => ({ ok: false, error: 'send broken' }))
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => 'hi' })
+    await bridge.handle(inbound())
+    const traces = bridge.noticeReceiptTraces()
+    expect(traces).toHaveLength(1)
+    expect(traces[0].error).toBe('send broken')
+  })
+
+  it('追踪入态后同因重试送达成功 → 追踪清除(隐式重试 + 恢复等价)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', async () => {}), meta('im-telegram', 'im-telegram'))
+    let n = 0
+    vi.spyOn(router, 'send').mockImplementation(async () => {
+      n++
+      if (n === 1) return { ok: false, error: 'transient' }
+      return { ok: true }
+    })
+    const bridge = InboundBridge.getInstance({ replyGenerator: async () => { throw new Error('模型未配置') } })
+    await bridge.handle(inbound())
+    expect(bridge.noticeReceiptTraces()).toHaveLength(1)
+    await bridge.handle(inbound())
+    expect(bridge.noticeReceiptTraces()).toHaveLength(0)
+  })
+})
