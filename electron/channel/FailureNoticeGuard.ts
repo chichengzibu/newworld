@@ -23,6 +23,7 @@
  */
 
 import type { FailureNoticeGovernanceStore, FailureNoticeGovernanceEntry } from './FailureNoticeGovernanceStore'
+import { failureNoticeSignature } from './FailureCauseClassifier'
 
 /** 失败通知策略模式(openclaw telegram errorPolicy 三值等价):
  *   always = 照常通知(指纹去重 + 冷却窗); once = 每 scope 窗内至多一条; silent = 永不通知(事件照常发布)。 */
@@ -55,11 +56,9 @@ const DEFAULT_AFTER_FAILURES = 1
 /** scope 上限(openclaw MAX_FAILURE_NOTICES = 1000 有界纪律等价; 超限逐出最早插入的 scope) */
 const MAX_SCOPES = 1000
 
-/** 指纹归一(openclaw failureText.trim().replace(/\s+/gu, " ") 等价): 空白折叠 + trim;
- * 归一为空 = 无法指纹化(调用方决定不去重, 照常通知)。 */
-export function normalizeFailureFingerprint(text: string): string {
-  return text.trim().replace(/\s+/gu, ' ')
-}
+/** inc-265: 指纹归一纯函数移入 FailureCauseClassifier(签名分类家族);
+ * 此处重导出保持既有导入路径不变。 */
+export { normalizeFailureFingerprint } from './FailureCauseClassifier'
 
 /** scope 键: channelId + 会话(+ 线程); openclaw accountId:teamId:channelId:thread|channel 族等价。 */
 export function makeFailureNoticeScopeKey(channelId: string, to: string, threadId?: string): string {
@@ -108,6 +107,7 @@ export interface FailureNoticeDecision {
   reason?: 'silent' | 'below-threshold' | 'same-fingerprint' | 'once-window'
 }
 
+/** inc-265: fingerprints 字段存的是通知签名(cause:<类别> 或 text:<归一指纹>)—— 字段名保持史试口径(持久化 schema 兼容)。 */
 interface FailureScopeState {
   fingerprints: Map<string, number>
   consecutiveFailures: number
@@ -157,9 +157,9 @@ export class FailureNoticeGuard {
     if (gov.mode === 'silent') return { notify: false, reason: 'silent' }
     const st = this.scopes.get(scopeKey)
     if (st && st.consecutiveFailures < gov.afterFailures) return { notify: false, reason: 'below-threshold' }
-    const fingerprint = normalizeFailureFingerprint(fingerprintRaw)
-    if (!fingerprint) return { notify: true }
-    const expiresAt = st?.fingerprints.get(fingerprint)
+    const signature = failureNoticeSignature(fingerprintRaw)
+    if (!signature) return { notify: true }
+    const expiresAt = st?.fingerprints.get(signature)
     if (gov.mode === 'always' && expiresAt !== undefined && expiresAt > this.now()) {
       return { notify: false, reason: 'same-fingerprint' }
     }
@@ -170,14 +170,14 @@ export class FailureNoticeGuard {
     return { notify: true }
   }
 
-  /** 记录一次已送达通知: 臂冷却窗(openclaw recordSlackThreadFailureNotice / telegram set expiry 等价)。 */
+  /** 记录一次已送达通知: 臂冷却窗(openclaw recordSlackThreadFailureNotice / telegram set expiry 等价; inc-265 签名分类后入窗)。 */
   record(scopeKey: string, fingerprintRaw: string, gov: ResolvedFailureNoticeGovernance): void {
-    const fingerprint = normalizeFailureFingerprint(fingerprintRaw)
-    if (!fingerprint) return
+    const signature = failureNoticeSignature(fingerprintRaw)
+    if (!signature) return
     const st = this.scopes.get(scopeKey) ?? { fingerprints: new Map(), consecutiveFailures: 0 }
     this.scopes.set(scopeKey, st)
     this.pruneExpired(st)
-    st.fingerprints.set(fingerprint, this.now() + gov.cooldownMs)
+    st.fingerprints.set(signature, this.now() + gov.cooldownMs)
     this.evictOverflow()
     this.persist()
   }

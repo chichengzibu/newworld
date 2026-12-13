@@ -168,3 +168,32 @@ describe('IFN-2: 发送失败诚实回执', () => {
     expect(sentTexts.filter(t => t.includes('发送失败'))).toHaveLength(1)
   })
 })
+
+describe('IFN-3: 签名分类(inc-265)', () => {
+  it('provider 文案漂移同原 → 抑制(分类签名等价, 文案微变不产生新签名)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    let n = 0
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { n++; throw new Error(n === 1 ? 'rate limit exceeded (req-a)' : 'rate limit exceeded (req-b) 429') },
+    })
+    await bridge.handle(inbound())
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(events).toHaveLength(2)
+    expect(events[1].noticeSuppressed).toBe('same-fingerprint')
+  })
+
+  it('unknown 错误 → 文本指纹回落(不同文本各自通知)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    let n = 0
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { n++; throw new Error('weird error #' + n) },
+    })
+    await bridge.handle(inbound())
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledTimes(2)
+  })
+})
