@@ -24,6 +24,7 @@ import { RetryPolicy } from '../agent/RetryPolicy'
 import { ChannelSendGuard, normalizeSendGovernance } from './ChannelSendGuard'
 import { IMConfigStore } from './IMConfigStore'
 import { isChunkSendError } from './MessageChunker'
+import { isPermanentDeliveryError } from './PermanentDeliveryError'
 import { PlatformMessageNotDispatchedError } from './DispatchAccounting'
 import { recordBotThreadOwnership } from './BotThreadOwnership'
 import { buildMessageReceipt, resolveReceiptPrimaryId } from './MessageReceipt'
@@ -185,6 +186,8 @@ export class ChannelRouter {
         cooldown: fail.cooldownArmed,
         retryAfterMs: fail.retryAfterMs,
         partial,
+        // 【inc-293】永久投递错误标记随失败事件携带(非永久字段缺位 = 诚实缺位)
+        ...(isPermanentDeliveryError(e) ? { permanent: true } : {}),
       })
       return { ok: false, error: String(e) }
     }

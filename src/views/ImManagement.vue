@@ -189,7 +189,13 @@
               <template #default="{ row }">{{ formatLedgerTs(row.ts) }}</template>
             </el-table-column>
             <el-table-column label="通道" prop="channelId" width="130" />
-            <el-table-column label="错误" prop="error" min-width="220" show-overflow-tooltip />
+            <el-table-column label="错误" min-width="220" show-overflow-tooltip>
+              <template #default="{ row }">
+                <!-- 【inc-293】永久错误标记: 平台明确拒绝(会话不存在/bot 被拉黑等), 自动重投已弃, 转人工裁决 -->
+                <el-tag v-if="row.permanentError" type="danger" size="small" disable-transitions>永久</el-tag>
+                {{ row.error }}
+              </template>
+            </el-table-column>
             <el-table-column label="部分投递" width="90">
               <template #default="{ row }">
                 <!-- 【inc-291】部分失败证据: 携带已投递块 id 的条目悬停可见(id 全集为重投/对账依据, 不新增列避免噪声) -->
@@ -1339,19 +1345,24 @@ async function refreshDeadLetters(): Promise<void> {
   }
 }
 
-async function handleResend(id: string, certainty?: string, ledgerRow?: { partial?: boolean; sentChunks?: number }): Promise<void> {
+async function handleResend(id: string, certainty?: string, ledgerRow?: { partial?: boolean; sentChunks?: number; permanentError?: boolean }): Promise<void> {
   // 【inc-292】逐块断点续投提示 —— 部分投递证据条目: 重投跳过已投递前缀块(不重复投递), 确认框如实说明。
   const resumeNote = ledgerRow?.partial && typeof ledgerRow.sentChunks === 'number' && ledgerRow.sentChunks > 0
     ? `上次已投递前 ${ledgerRow.sentChunks} 块, 重投将跳过它们只发送剩余块。`
     : ''
+  // 【inc-293】永久失败警示 —— 平台明确拒绝的条目即使确定未投递也先确认(重投大概率再次失败, 人工裁决)。
+  const permanentNote = ledgerRow?.permanentError === true
+    ? '平台已明确拒绝本次发送（永久失败：会话不存在/bot 被拉黑等），重投大概率再次失败。'
+    : ''
   // inc-241: 重投重复风险分级确认 —— 确定未投递直接重投; 可能已投递/不确定先确认(防重复消息)。
   // 旧版快照记录无确定性判定(缺位)按不确定对待 —— 风险未知时保守。
-  if (certainty !== 'definitely-not-delivered') {
+  // 【inc-293】永久失败条目一律先确认(平台明确拒绝, 人工裁决优先)。
+  if (certainty !== 'definitely-not-delivered' || ledgerRow?.permanentError === true) {
     try {
       await ElMessageBox.confirm(
         certainty === 'possibly-delivered'
-          ? '上次失败可能已部分或全部投递，重投可能造成重复消息。' + resumeNote + '确定继续重投？'
-          : '上次失败无法确定是否已投递（平台业务错误暂无码级证据），重投可能造成重复消息。' + resumeNote + '确定继续重投？',
+          ? '上次失败可能已部分或全部投递，重投可能造成重复消息。' + permanentNote + resumeNote + '确定继续重投？'
+          : '上次失败无法确定是否已投递（平台业务错误暂无码级证据），重投可能造成重复消息。' + permanentNote + resumeNote + '确定继续重投？',
         '重投确认',
         { confirmButtonText: '继续重投', cancelButtonText: '取消', type: 'warning' },
       )

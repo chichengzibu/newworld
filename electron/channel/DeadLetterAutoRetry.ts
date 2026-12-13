@@ -12,6 +12,8 @@
  * 【设计(与本项目既有纪律的协同)】
  *  - 只自动重投「确定未投递且有保留载荷」的条目(inc-241 DeliveryCertainty 协同): 无重复投递风险;
  *    possibly-delivered / unknown / 旧记录缺位条目一律人工裁决 —— inc-241 分级确认纪律不被自动化绕过。
+ *  - 永久投递错误条目失去自动重投资格(inc-293, openclaw isPermanentDeliveryError 融合等价):
+ *    平台已明确拒绝(会话不存在/bot 被拉黑等), 自动重试无意义且消耗有界预算, 转人工裁决。
  *  - 有界: 每条目自动重投至多 3 次(attempts 计满即止, 转人工), 每分钟扫描一轮 —— 保守于
  *    openclaw maxAttempts 8 族(本项目单进程无 durable queue, 保守口径如实)。
  *  - 零新投递路径: 重投复用 ChannelRouter.resendFailed(载荷/冷却门/台账语义全复用);
@@ -48,6 +50,8 @@ export function isAutoRetryEligible(
   const maxAttempts = opts.maxAttempts ?? DEAD_LETTER_AUTO_RETRY_MAX_ATTEMPTS
   const intervalMs = opts.intervalMs ?? DEAD_LETTER_AUTO_RETRY_INTERVAL_MS
   if (!entry.payload) return false
+  // 【inc-293】永久投递错误(平台明确拒绝)不自动重投(openclaw isPermanentDeliveryError 停止恢复等价)
+  if (entry.permanentError === true) return false
   if (entry.certainty !== 'definitely-not-delivered') return false
   if (entry.attempts >= maxAttempts) return false
   if (now - entry.ts < intervalMs) return false

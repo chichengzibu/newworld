@@ -201,3 +201,13 @@ describe('inc-242: DeadLetterAutoRetry 死信有界自动重投调度', () => {
     })
   })
 })
+
+describe('inc-293: 永久投递错误条目失去自动重投资格(openclaw isPermanentDeliveryError 停止恢复等价)', () => {
+  it('permanentError=true 条目 → isAutoRetryEligible false(其余条件全合格)', () => {
+    expect(isAutoRetryEligible(rec({ permanentError: true }), NOW)).toBe(false)
+  })
+
+  it('permanentError 缺位条目 → 资格不变(旧记录语义)', () => {
+    expect(isAutoRetryEligible(rec({ permanentError: undefined }), NOW)).toBe(true)
+  })
+})

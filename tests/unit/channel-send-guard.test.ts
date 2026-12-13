@@ -1226,3 +1226,33 @@ describe('inc-291: sentChunkIds 部分失败证据(收集 + 台账入记)', () =
     expect(guard.ledger()[1]?.sentChunkIds).toBeUndefined()
   })
 })
+
+describe('inc-293: 永久投递错误标记入记(recordFailure / markResubmitAttempt)', () => {
+  it('平台明确拒绝错误 → 台账条目 permanentError=true', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-tg', new Error('Telegram sendMessage: API 400 Bad Request: chat not found'), { to: 'u1', text: 'hi' })
+    const entry = guard.ledger()[0]
+    expect(entry?.permanentError).toBe(true)
+  })
+
+  it('瞬态错误 → 字段缺位(诚实缺位不编造)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-tg', new Error('Telegram sendMessage: HTTP 502 Bad Gateway'), { to: 'u1', text: 'hi' })
+    const entry = guard.ledger()[0]
+    expect(entry?.permanentError).toBeUndefined()
+  })
+
+  it('markResubmitAttempt 重投失败命中永久模式 → 标记升级(只升不降)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-tg', new Error('HTTP 502 boom'), { to: 'u1', text: 'hi' })
+    const entry = guard.ledger()[0]
+    expect(entry?.permanentError).toBeUndefined()
+    guard.markResubmitAttempt(entry!.id, new Error('Bad Request: bot was blocked by the user'))
+    const after = guard.ledger().find((r) => r.id === entry!.id)
+    expect(after?.permanentError).toBe(true)
+    // 后续瞬态重投失败不抹除既有永久标记(历史证明不被单次结果抹除)
+    guard.markResubmitAttempt(entry!.id, new Error('HTTP 502 again'))
+    const after2 = guard.ledger().find((r) => r.id === entry!.id)
+    expect(after2?.permanentError).toBe(true)
+  })
+})

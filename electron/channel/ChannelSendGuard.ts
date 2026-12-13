@@ -47,6 +47,7 @@ import { isChunkSendError } from './MessageChunker'
 import { classifyDeliveryCertainty } from './DeliveryCertainty'
 import type { DeliveryCertainty } from './DeliveryCertainty'
 import { classifyDispatchTerminal } from './DispatchAccounting'
+import { isPermanentDeliveryError } from './PermanentDeliveryError'
 import type { DispatchTerminal } from './DispatchAccounting'
 
 /** 死信重投载荷（inc-239）：重投 = 按原目标原文本重发一次 */
@@ -87,6 +88,10 @@ export interface SendFailureRecord {
   /** 【inc-291】部分失败前已实际投递块的平台 id（sentBeforeError id 全集,
    *  openclaw partial-results 证据等价; 可选 = 旧版快照记录无证据 / 通道无法回报 id） */
   sentChunkIds?: string[]
+  /** 【inc-293】永久投递错误标记(openclaw isPermanentDeliveryError 融合等价) —— 平台明确拒绝
+   *  (会话不存在/bot 被拉黑等), 自动重投失去资格转人工裁决; 只升不降(一次证明即事实);
+   *  可选 = 旧版快照记录无判定 / 非永久错误 */
+  permanentError?: boolean
   /** 本次失败是否触发/重置了冷却 */
   cooldownArmed: boolean
   /** 是否为冷却窗内拒绝的发送（fail-fast，非真实发送失败） */
@@ -277,6 +282,9 @@ export class ChannelSendGuard {
         : {}),
       // inc-270: 调度终端核算 —— 分块部分投递等本端事实参与分类(纯函数无新 IO)
       dispatch: classifyDispatchTerminal(error, isChunkSendError(error) ? { sentChunks: error.sentChunks } : {}),
+      // 【inc-293】永久投递错误标记(openclaw isPermanentDeliveryError 融合等价): 平台明确拒绝入记标记,
+      // 自动重投失去资格(DeadLetterAutoRetry 协同); 非永久错误字段缺位 = 诚实缺位。
+      ...(isPermanentDeliveryError(error) ? { permanentError: true } : {}),
       ...(payload ? { payload } : {}),
     })
     return { cooldownArmed: armed, retryAfterMs: armed ? policy.cooldownMs : 0 }
@@ -407,6 +415,9 @@ export class ChannelSendGuard {
     rec.attempts += 1
     rec.ts = this.now()
     rec.error = error === undefined ? rec.error : error instanceof Error ? error.message : String(error)
+    // 【inc-293】重投失败升级为永久事实(只升不降): 本次错误命中永久模式 → 标记入记,
+    // 自动重投自此失去资格; 未命中不动既有标记(历史证明不被单次结果抹除)。
+    if (isPermanentDeliveryError(error)) rec.permanentError = true
     this.persistLedger()
     return true
   }

@@ -301,3 +301,35 @@ describe('inc-291: sentChunkIds 快照保真与磁盘投毒', () => {
     expect(reloaded[0]?.sentChunkIds).toEqual(['111.222'])
   })
 })
+
+describe('inc-293: permanentError 快照保真与磁盘投毒', () => {
+  it('save-load 往返保真(permanentError=true 条目)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-ledger-inc293-'))
+    const store = new SendFailureLedgerStore(path.join(dir, 'ledger.json'))
+    const record = rec('inc293-1', NOW, { permanentError: true })
+    store.save([record])
+    const loaded = store.load(NOW)
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0]?.permanentError).toBe(true)
+  })
+
+  it('磁盘投毒: 非 true 值一律缺位(磁盘是不可信输入纪律)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-ledger-inc293b-'))
+    const file = path.join(dir, 'ledger.json')
+    const base = rec('inc293-2', NOW)
+    // 直接落盘含非法 permanentError 的原始条目(绕过内存校验路径)
+    const payload = {
+      schemaVersion: 1,
+      entries: [
+        { ...base, permanentError: 'yes' },
+        { ...base, id: 'inc293-3', permanentError: 1 },
+      ],
+    }
+    fs.writeFileSync(file, JSON.stringify(payload))
+    const store = new SendFailureLedgerStore(file)
+    const loaded = store.load(NOW)
+    expect(loaded).toHaveLength(2)
+    expect(loaded[0]?.permanentError).toBeUndefined()
+    expect(loaded[1]?.permanentError).toBeUndefined()
+  })
+})

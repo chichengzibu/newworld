@@ -821,3 +821,44 @@ describe('inc-292: resendFailed 逐块断点续投(部分失败证据消费)', (
     expect(received?.resumeAfterChunks).toBeUndefined()
   })
 })
+
+describe('inc-293: 失败事件携带永久错误标记', () => {
+  beforeEach(() => {
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  it('平台明确拒绝错误 → im:channel:send:fail 事件携带 permanent=true', async () => {
+    const router = ChannelRouter.getInstance()
+    const events: Array<Record<string, unknown>> = []
+    EventBus.getInstance().subscribe('im:channel:send:fail', (payload: unknown) => { events.push(payload as Record<string, unknown>) })
+    router.register(
+      makeStubChannel('im-tg', async () => {
+        throw new Error('Telegram sendMessage: API 400 Bad Request: chat not found')
+      }),
+      makeMeta('im-tg', 'im-telegram'),
+    )
+    const r = await router.send('im-tg', { to: 'u1', text: 'hi' })
+    expect(r.ok).toBe(false)
+    const ev = events.find((e) => e.channelId === 'im-tg')
+    expect(ev?.permanent).toBe(true)
+    // 台账同步入记永久标记(UI 死信面板消费面)
+    const entry = router.sendGuard.ledger().find((rec) => rec.channelId === 'im-tg')
+    expect(entry?.permanentError).toBe(true)
+  })
+
+  it('瞬态错误 → 事件不携带 permanent 字段(诚实缺位)', async () => {
+    const router = ChannelRouter.getInstance()
+    const events: Array<Record<string, unknown>> = []
+    EventBus.getInstance().subscribe('im:channel:send:fail', (payload: unknown) => { events.push(payload as Record<string, unknown>) })
+    router.register(
+      makeStubChannel('im-tg', async () => {
+        throw new Error('HTTP 502 boom')
+      }),
+      makeMeta('im-tg', 'im-telegram'),
+    )
+    await router.send('im-tg', { to: 'u1', text: 'hi' })
+    const ev = events.find((e) => e.channelId === 'im-tg')
+    expect(ev?.permanent).toBeUndefined()
+  })
+})

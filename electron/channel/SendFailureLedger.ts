@@ -108,6 +108,8 @@ function coerceLedgerRecord(raw: unknown): SendFailureRecord | undefined {
     ...(typeof raw.deliveryIdentity === 'string' && raw.deliveryIdentity ? { deliveryIdentity: raw.deliveryIdentity } : {}),
     // inc-270: 调度终端核算逐条校验(磁盘数据不可信同纪律; 非法终端丢弃 = 旧记录无核算语义)
     ...(isDispatchTerminal(raw.dispatch) ? { dispatch: raw.dispatch } : {}),
+    // 【inc-293】永久错误标记逐条校验(磁盘是不可信输入同纪律: 非 true 一律缺位 = 旧记录无判定语义)
+    ...(raw.permanentError === true ? { permanentError: true } : {}),
     ...(payload ? { payload } : {}),
   }
 }
@@ -172,6 +174,7 @@ export class SendFailureLedgerStore {
           ...(r.certainty ? { certainty: r.certainty } : {}),
           ...(r.deliveryIdentity ? { deliveryIdentity: r.deliveryIdentity } : {}),
           ...(r.dispatch ? { dispatch: r.dispatch } : {}),
+          ...(r.permanentError ? { permanentError: true } : {}),
           ...(r.payload
             ? { payload: { to: r.payload.to, ...(r.payload.from !== undefined ? { from: r.payload.from } : {}), text: r.payload.text, ...(r.payload.threadId !== undefined ? { threadId: r.payload.threadId } : {}) } }
             : {}),
