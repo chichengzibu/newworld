@@ -215,6 +215,16 @@ function imFeishuConfig(patch: Partial<IMConfig>): IMConfig {
   }
 }
 
+/** inc-251: im-lark 配置形态 —— 回调端点按 channelKind 读各自配置, Lark 族复用同一解析器 */
+function imLarkConfig(patch: Partial<IMConfig>): IMConfig {
+  return {
+    channelKind: 'im-lark',
+    enabled: true,
+    updatedAt: Date.now(),
+    ...patch,
+  }
+}
+
 describe('resolveFeishuCallbackConfig —— 启动门槛', () => {
   it('未启用返回 undefined', () => {
     expect(resolveFeishuCallbackConfig(imFeishuConfig({
@@ -927,6 +937,44 @@ describe('inc-250: 飞书群会话回复目标', () => {
     expect(res.status).toBe(200)
     expect(harness.pushed[0]).toMatchObject({
       to: 'ou_sender_1',
+      conversationType: 'group',
+    })
+  })
+})
+
+describe('inc-251: Lark 族入站(同类端点, im-lark 配置源)', () => {
+  it('resolveFeishuCallbackConfig 对 im-lark 配置同样成立(解析器不按 channelKind 门控)', () => {
+    expect(resolveFeishuCallbackConfig(imLarkConfig({
+      callbackToken: VERIFICATION_TOKEN,
+    }))).toEqual({ verificationToken: VERIFICATION_TOKEN })
+    expect(resolveFeishuCallbackConfig(imLarkConfig({}))).toBeUndefined()
+    expect(resolveFeishuCallbackConfig(imLarkConfig({
+      enabled: false,
+      callbackToken: VERIFICATION_TOKEN,
+    }))).toBeUndefined()
+  })
+
+  it('im-lark IMConfig 经解析器喂给端点实例: v2 群事件照常映射推送(to = chat_id)', async () => {
+    const pushed: ChannelMessage[] = []
+    const server = new FeishuCallbackServer({
+      getConfig: () => resolveFeishuCallbackConfig(imLarkConfig({ callbackToken: VERIFICATION_TOKEN })),
+      pushMessage: (message) => { pushed.push(message) },
+      host: '127.0.0.1',
+      port: 0,
+    })
+    const result = await server.start()
+    if (!result.ok) throw new Error('harness start failed: ' + result.error)
+    activeServer = server
+    activePort = server.getStatus().port
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(pushed[0]).toMatchObject({
+      to: 'oc_1',
       conversationType: 'group',
     })
   })

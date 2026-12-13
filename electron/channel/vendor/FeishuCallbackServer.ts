@@ -4,6 +4,13 @@
  * 飞书事件订阅回调端点:URL 验证(POST 挑战)+ 事件接收(POST 事件)。
  * crypto 内核为 FeishuCallbackCrypto(官方文档示例 KAT 逐字节验证)。
  *
+ * 【inc-251】飞书/Lark 族双实例: 本类同时服务 Lark 域(open.larksuite.com) ——
+ * openclaw 单一 feishu 扩展双域证据(client.ts resolveSdkDomain: domain 'lark' →
+ * Lark.Domain.Lark, 官方 @larksuiteoapi/node-sdk 同服两域): Lark 与飞书事件 schema/
+ * 验签/加密机制同构, 仅 API 域不同。bootstrap 为 im-lark 实例化第二个实例,
+ * getConfig 显式注入 im-lark 配置源(每请求活读); wire 路径沿用族约定
+ * /feishu/callback(独立端口, 状态面板如实展示各自地址)。
+ *
  * 协议(官方文档《步骤三:接收事件》《将事件发送至开发者服务器》):
  *   POST body={"encrypt":"<base64>"}(配置 Encrypt Key 时,带签名请求头)
  *     → X-Lark-Signature 验签(sha256(timestamp+nonce+encryptKey+原始 body),

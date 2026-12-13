@@ -391,10 +391,10 @@
           <el-form-item v-if="formData.kind === 'im-lark'" label="API Base URL">
             <el-input v-model="formData.apiBaseUrl" placeholder="https://open.larksuite.com（可选）" />
           </el-form-item>
-          <!-- inc-29：飞书回调字段 —— 回调端点只读 im-feishu 配置，Lark 不展示 -->
-          <template v-if="formData.kind === 'im-feishu'">
-            <el-form-item label="Verification Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与飞书开放平台「事件与回调」的 Verification Token 一致" /></el-form-item>
-            <el-form-item label="Encrypt Key"><el-input v-model="formData.callbackEncryptKey" type="password" show-password placeholder="明文模式可留空;加密模式与飞书后台 Encrypt Key 一致" /></el-form-item>
+          <!-- inc-251：飞书/Lark 回调字段 —— 回调端点按 channelKind 读各自配置（inc-29 时 Lark 入站未接线故不展示；本轮 Lark 入站接线后两族各自展示） -->
+          <template v-if="formData.kind === 'im-feishu' || formData.kind === 'im-lark'">
+            <el-form-item label="Verification Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与飞书/Lark 开放平台「事件与回调」的 Verification Token 一致" /></el-form-item>
+            <el-form-item label="Encrypt Key"><el-input v-model="formData.callbackEncryptKey" type="password" show-password placeholder="明文模式可留空;加密模式与飞书/Lark 后台 Encrypt Key 一致" /></el-form-item>
             <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
           </template>
         </template>
@@ -772,7 +772,7 @@ type InboundCallbackStatus = {
   lastError?: string
   lastAcceptedAt?: number
 }
-/** 主进程返回的原始状态：{ 'im-telegram': { running, messages } }；企业微信/飞书/钉钉/微信公众号/WhatsApp 回调配置齐备时另含 callback */
+/** 主进程返回的原始状态：{ 'im-telegram': { running, messages } }；企业微信/飞书/Lark/钉钉/微信公众号/WhatsApp 回调配置齐备时另含 callback */
 type InboundStatusEntry = {
   running: boolean
   messages: number
@@ -790,6 +790,9 @@ const wecomCallbackActive = computed(() => Boolean(inboundRaw.value['im-wechat-w
 /** inc-29：飞书回调配置齐备后不再是「仅出站」—— 主进程仅在配置齐备且启用时报告该条目 */
 const feishuCallbackActive = computed(() => Boolean(inboundRaw.value['im-feishu']))
 
+/** inc-251：Lark 回调配置齐备后不再是「仅出站」—— 主进程仅在配置齐备且启用时报告该条目 */
+const larkCallbackActive = computed(() => Boolean(inboundRaw.value['im-lark']))
+
 /** inc-31：钉钉回调配置齐备后不再是「仅出站」—— 主进程仅在配置齐备且启用时报告该条目 */
 const dingtalkCallbackActive = computed(() => Boolean(inboundRaw.value['im-dingtalk']))
 
@@ -806,6 +809,7 @@ const outboundOnlyLabels = computed(() => {
       present.has(k) &&
       !(k === 'im-wechat-work' && wecomCallbackActive.value) &&
       !(k === 'im-feishu' && feishuCallbackActive.value) &&
+      !(k === 'im-lark' && larkCallbackActive.value) &&
       !(k === 'im-dingtalk' && dingtalkCallbackActive.value) &&
       !(k === 'im-wechat' && wechatMpCallbackActive.value) &&
       !(k === 'im-whatsapp' && whatsappCallbackActive.value),
@@ -815,12 +819,13 @@ const outboundOnlyLabels = computed(() => {
   return labels.length > 0 ? labels.join('、') : '（未配置其它通道）'
 })
 
-/** 4 个可入站通道里是否已配置任意一个（企业微信 / 飞书 / 钉钉 / 微信公众号 / WhatsApp 回调配置齐备也算）—— 都没配时给引导提示 */
+/** 4 个可入站通道里是否已配置任意一个（企业微信 / 飞书 / Lark / 钉钉 / 微信公众号 / WhatsApp 回调配置齐备也算）—— 都没配时给引导提示 */
 const hasAnyInboundConfigured = computed(
   () =>
     INBOUND_CAPABLE.some((cap) => enabledKindSet.value.has(cap.kind)) ||
     wecomCallbackActive.value ||
     feishuCallbackActive.value ||
+    larkCallbackActive.value ||
     dingtalkCallbackActive.value ||
     wechatMpCallbackActive.value ||
     whatsappCallbackActive.value,
@@ -901,6 +906,18 @@ const inboundRows = computed(() => {
       buildInboundRow(
         { kind: 'im-feishu', label: '飞书', mechanism: '厂商回调（需公网暴露）' },
         feishuSt,
+        true,
+      ),
+    )
+  }
+  // 【inc-251】Lark 回调：与飞书同一条件卡片语义（族端点, im-lark 配置源）—— 主进程仅在配置齐备且启用时报告，
+  // 出现即追加一张「厂商回调」卡片，如实展示回调地址与收/拒计数。
+  const larkSt = inboundRaw.value['im-lark']
+  if (larkSt) {
+    rows.push(
+      buildInboundRow(
+        { kind: 'im-lark', label: 'Lark', mechanism: '厂商回调（需公网暴露）' },
+        larkSt,
         true,
       ),
     )

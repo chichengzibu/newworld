@@ -5,6 +5,7 @@
  * 鉴权: appId + appSecret → tenant_access_token
  * 发消息: {base}/open-apis/im/v1/messages
  * 发送目标(inc-250): receive_id_type 自目标推断(与飞书同族纪律) —— oc_ → chat_id, 其余 → open_id
+ * 入站(inc-251): 飞书/Lark 族回调端点(bootstrap startLarkCallback, 同类 FeishuCallbackServer + im-lark 配置源)经 __pushIncoming 注入标准入站管线 —— Lark 不再是只出站。
  * 配置: IMConfigStore['im-lark'].appId / appSecret / apiBaseUrl(可选)
  */
 

@@ -644,6 +644,7 @@ describe('inc-25: 入站面板企业微信回调', () => {
  * inc-29：飞书回调 UI 配置闭环 —— 入站面板条件卡片 + 通道对话框回调字段。
  * 主进程仅在回调配置齐备且启用时报告 im-feishu 条目；
  * 出现即追加一张「厂商回调」卡片，飞书移出「仅出站」。
+ * inc-251 更新：Lark 入站接线后，回调字段与条件卡片对 Lark 族开放（族端点同类, im-lark 配置源）。
  */
 describe('inc-29: 入站面板飞书回调', () => {
   function mockInbound(data: Record<string, any>): void {
@@ -733,7 +734,7 @@ describe('inc-29: 入站面板飞书回调', () => {
     wrapper.unmount()
   })
 
-  it('通道对话框：im-feishu 展示回调字段，im-lark 不展示', async () => {
+  it('通道对话框：im-feishu 与 im-lark 均展示回调字段（inc-251 族字段对 Lark 开放）', async () => {
     const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
     await flushPromises()
     const vm = wrapper.vm as any
@@ -744,7 +745,43 @@ describe('inc-29: 入站面板飞书回调', () => {
     expect(wrapper.text()).toContain('Encrypt Key')
     vm.formData.kind = 'im-lark'
     await nextTick()
-    expect(wrapper.text()).not.toContain('Verification Token')
+    expect(wrapper.text()).toContain('Verification Token')
+    expect(wrapper.text()).toContain('Encrypt Key')
+    wrapper.unmount()
+  })
+
+  it('inc-251：Lark 回调条目出现 → 追加 Lark 厂商回调卡片，Lark 移出「仅出站」', async () => {
+    mockInbound({
+      'im-lark': {
+        running: true,
+        messages: 2,
+        callback: {
+          running: true,
+          host: '127.0.0.1',
+          port: 39223,
+          path: '/feishu/callback',
+          accepted: 2,
+          rejected: 0,
+        },
+      },
+    })
+    ;(window as any).electronAPI.channelConfig.get = vi.fn().mockResolvedValue({
+      success: true,
+      data: [
+        ...mockChannelConfigs,
+        { channelKind: 'im-lark', appId: 'cli_yyy', enabled: true, updatedAt: Date.now() },
+      ],
+    })
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const row = vm.inboundRows.find((r: any) => r.kind === 'im-lark')
+    expect(row).toBeDefined()
+    expect(row.mechanism).toContain('厂商回调')
+    expect(row.stateText).toBe('入站运行中')
+    expect(row.messages).toBe(2)
+    expect(row.detail).toContain('http://127.0.0.1:39223/feishu/callback')
+    expect(vm.outboundOnlyLabels).not.toContain('Lark(海外飞书)')
     wrapper.unmount()
   })
 })
