@@ -37,6 +37,7 @@ import { readVersionedJson, writeVersionedJson, isPlainRecord } from '../core/pe
 import { getHost } from '../platform/runtime'
 import type { SendFailureRecord } from './ChannelSendGuard'
 import { isDeliveryCertainty } from './DeliveryCertainty'
+import { isDispatchTerminal } from './DispatchAccounting'
 
 /** 台账文件 schema 版本(readVersionedJson/writeVersionedJson 口径) */
 export const SEND_FAILURE_LEDGER_SCHEMA_VERSION = 1
@@ -96,6 +97,8 @@ function coerceLedgerRecord(raw: unknown): SendFailureRecord | undefined {
       : 0,
     attempts,
     ...(isDeliveryCertainty(raw.certainty) ? { certainty: raw.certainty } : {}),
+    // inc-270: 调度终端核算逐条校验(磁盘数据不可信同纪律; 非法终端丢弃 = 旧记录无核算语义)
+    ...(isDispatchTerminal(raw.dispatch) ? { dispatch: raw.dispatch } : {}),
     ...(payload ? { payload } : {}),
   }
 }
@@ -157,6 +160,7 @@ export class SendFailureLedgerStore {
           cooldownRemainingMs: r.cooldownRemainingMs,
           attempts: r.attempts,
           ...(r.certainty ? { certainty: r.certainty } : {}),
+          ...(r.dispatch ? { dispatch: r.dispatch } : {}),
           ...(r.payload
             ? { payload: { to: r.payload.to, ...(r.payload.from !== undefined ? { from: r.payload.from } : {}), text: r.payload.text } }
             : {}),

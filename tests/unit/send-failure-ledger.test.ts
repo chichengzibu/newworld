@@ -178,3 +178,47 @@ describe('inc-241: certainty 字段快照保真与非法值丢弃', () => {
     }
   })
 })
+
+describe('inc-270: dispatch 终端核算持久化', () => {
+  let dir: string
+  let file: string
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nwh-ledger270-'))
+    file = path.join(dir, 'send-failure-ledger.json')
+  })
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('dispatch 字段随快照往返(save → load 保真)', () => {
+    const store = new SendFailureLedgerStore(file)
+    const records = [
+      rec('d1', NOW, { dispatch: { outcome: 'failed', stage: 'queue', sentBeforeError: false } }),
+      rec('d2', NOW, { dispatch: { outcome: 'suppressed', reason: 'cooldown-gate' } }),
+      rec('d3', NOW, { dispatch: { outcome: 'unknown', stage: 'platform_send', sentBeforeError: true } }),
+    ]
+    store.save(records)
+    const loaded = store.load(NOW)
+    expect(loaded).toHaveLength(3)
+    expect(loaded.map((r) => r.dispatch)).toEqual(records.map((r) => r.dispatch))
+  })
+
+  it('磁盘投毒 dispatch → 载入丢弃该字段(条目保留 —— 磁盘是不可信输入纪律)', () => {
+    const store = new SendFailureLedgerStore(file)
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [{ ...rec('p', NOW), dispatch: { outcome: 'sent-ish' } }] }), 'utf-8')
+    const reloaded = store.load(NOW)
+    expect(reloaded).toHaveLength(1)
+    expect(reloaded[0]?.dispatch).toBeUndefined()
+  })
+
+  it('旧版快照(无 dispatch 字段)载入行为不变(附加字段向后兼容)', () => {
+    const store = new SendFailureLedgerStore(file)
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [rec('old', NOW)] }), 'utf-8')
+    const reloaded = store.load(NOW)
+    expect(reloaded).toHaveLength(1)
+    expect(reloaded[0]?.dispatch).toBeUndefined()
+    expect(reloaded[0]?.id).toBe('old')
+  })
+})

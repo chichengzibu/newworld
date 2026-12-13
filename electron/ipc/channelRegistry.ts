@@ -46,6 +46,7 @@ import type { SkillAcceptance } from '../learning/AcceptanceLog'
 import type { SkillProposal } from '../learning/SelfLearner'
 import type { RouteRule, ChannelKind } from '../channel/ChannelTypes'
 import type { DeliveryCertainty } from '../channel/DeliveryCertainty'
+import type { DispatchTerminal } from '../channel/DispatchAccounting'
 import type { CrashReportData } from '../insight/CrashReport'
 import type { GatewayStatus } from '../openclaw/OpenClawGateway'
 import type { OpenClawAuditLogEntry } from '../types/openclaw'
@@ -1778,6 +1779,8 @@ export type SendFailureRecordView = {
   attempts: number
   /** inc-241: 投递确定性(传输层判定; 旧版快照记录可缺位) */
   certainty?: DeliveryCertainty
+  /** inc-270: 调度终端核算(openclaw OutboundAuditTerminal 等价; 缺位 = 旧版快照记录无核算) */
+  dispatch?: DispatchTerminal
   payload?: { to: string; from?: string; text: string }
 }
 

@@ -1019,6 +1019,8 @@ export interface NWElectronAPI {
       attempts: number
       /** inc-241: 投递确定性(传输层判定; 旧版快照记录可缺位) */
       certainty?: 'definitely-not-delivered' | 'possibly-delivered' | 'unknown'
+      /** inc-270: 调度终端核算(缺位 = 旧版快照记录无核算) */
+      dispatch?: { outcome: 'sent' } | { outcome: 'suppressed'; reason: 'cooldown-gate' | 'channel-missing' } | { outcome: 'failed' | 'unknown'; stage: 'platform_send' | 'queue' | 'unknown'; sentBeforeError: boolean }
       payload?: { to: string; from?: string; text: string }
     }>>>
     /** inc-239: 死信重投 —— 按原目标原文本重发一次 */

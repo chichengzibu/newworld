@@ -58,6 +58,8 @@ import {
 
 } from '../../electron/channel/MessageChunker'
 
+import { PlatformMessageNotDispatchedError } from '../../electron/channel/DispatchAccounting'
+
 import { ChannelRouter } from '../../electron/channel/ChannelRouter'
 
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
@@ -1076,5 +1078,48 @@ describe('inc-261: 配置化失败治理(每通道策略 + normalizeSendGovernan
     guard.reset()
     expect(guard.getEffectivePolicy('im-a')).toEqual({ failureThreshold: 3, cooldownMs: 60_000 })
     expect(guard.getCooldownState('im-a').consecutiveFailures).toBe(0)
+  })
+})
+
+describe('inc-270: 调度终端核算接线(dispatch accounting wiring)', () => {
+  it('recordFailure: 4xx 失败 → dispatch failed/platform_send(与确定性协同)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-a', new Error('SlackChannel: HTTP 401 rejected'))
+    const entry = guard.ledger()[0]
+    expect(entry?.certainty).toBe('definitely-not-delivered')
+    expect(entry?.dispatch).toEqual({ outcome: 'failed', stage: 'platform_send', sentBeforeError: false })
+  })
+
+  it('recordFailure: 分块部分投递 → dispatch sentBeforeError true(本端事实)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-b', new ChunkSendError('partial fail', 1, 2))
+    expect(guard.ledger()[0]?.dispatch).toEqual({ outcome: 'unknown', stage: 'platform_send', sentBeforeError: true })
+  })
+
+  it('recordFailure: preflight 失败 → dispatch failed/queue(请求从未离开本机)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-c', new Error('DingTalkChannel: 通道未启用或未配置'))
+    expect(guard.ledger()[0]?.dispatch).toEqual({ outcome: 'failed', stage: 'queue', sentBeforeError: false })
+  })
+
+  it('recordCooldownRejection: 冷却门拒绝 → dispatch suppressed/cooldown-gate', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordCooldownRejection('im-d', 5000)
+    const entry = guard.ledger()[0]
+    expect(entry?.rejectedByCooldown).toBe(true)
+    expect(entry?.dispatch).toEqual({ outcome: 'suppressed', reason: 'cooldown-gate' })
+  })
+
+  it('recordNotDispatched: 未派发终端入台账; 不臂冷却; 载荷保留可重投', () => {
+    const guard = new ChannelSendGuard({ failureThreshold: 1 })
+    const err = new PlatformMessageNotDispatchedError('channel im-e not found before dispatch')
+    guard.recordNotDispatched('im-e', err, { to: 'u1', text: 'hi' })
+    const entry = guard.ledger()[0]
+    expect(entry?.certainty).toBe('definitely-not-delivered')
+    expect(entry?.dispatch).toEqual({ outcome: 'failed', stage: 'queue', sentBeforeError: false })
+    expect(entry?.payload).toEqual({ to: 'u1', text: 'hi' })
+    // 不臂冷却: 无真实通道可保护(与 recordFailure 阈值语义区分)
+    expect(guard.getCooldownState('im-e').consecutiveFailures).toBe(0)
+    expect(guard.canAttempt('im-e').allowed).toBe(true)
   })
 })

@@ -46,6 +46,8 @@ import { randomUUID } from 'node:crypto'
 import { isChunkSendError } from './MessageChunker'
 import { classifyDeliveryCertainty } from './DeliveryCertainty'
 import type { DeliveryCertainty } from './DeliveryCertainty'
+import { classifyDispatchTerminal } from './DispatchAccounting'
+import type { DispatchTerminal } from './DispatchAccounting'
 
 /** 死信重投载荷（inc-239）：重投 = 按原目标原文本重发一次 */
 export interface FailedMessagePayload {
@@ -92,6 +94,8 @@ export interface SendFailureRecord {
   payload?: FailedMessagePayload
   /** 投递确定性（inc-241；传输层判定 —— 确定未投递可安全重投，可能已投递/不确定有重复风险；可选 = 旧版快照记录无判定） */
   certainty?: DeliveryCertainty
+  /** 调度终端核算（inc-270；openclaw OutboundAuditTerminal 等价 —— sent/suppressed/failed/unknown 四终端；可选 = 旧版快照记录无核算） */
+  dispatch?: DispatchTerminal
 }
 
 export interface SendGateState {
@@ -257,6 +261,8 @@ export class ChannelSendGuard {
       rejectedByCooldown: false,
       cooldownRemainingMs: armed ? policy.cooldownMs : 0,
       certainty: classifyDeliveryCertainty(error).certainty,
+      // inc-270: 调度终端核算 —— 分块部分投递等本端事实参与分类(纯函数无新 IO)
+      dispatch: classifyDispatchTerminal(error, isChunkSendError(error) ? { sentChunks: error.sentChunks } : {}),
       ...(payload ? { payload } : {}),
     })
     return { cooldownArmed: armed, retryAfterMs: armed ? policy.cooldownMs : 0 }
@@ -273,9 +279,30 @@ export class ChannelSendGuard {
       cooldownRemainingMs: retryAfterMs,
       // inc-241: 冷却门 fail-fast 拒绝 —— 发送请求从未发出, 确定未投递
       certainty: 'definitely-not-delivered',
+      // inc-270: 冷却门 fail-fast = suppressed 终端(0 请求, 本端有意抑制)
+      dispatch: { outcome: 'suppressed', reason: 'cooldown-gate' },
     })
   }
 
+  /**
+   * inc-270: 派发前拒绝核算(通道缺位等) —— 未派发终端入台账(openclaw PlatformMessageNotDispatchedError 等价)。
+   * 不臂冷却(无真实通道可保护), 载荷保留供通道重注册后重投; 终端按方法语义恒为 failed/queue。
+   */
+  recordNotDispatched(channelId: string, error: unknown, payload?: FailedMessagePayload): void {
+    this.pushLedger({
+      channelId,
+      error: error === undefined ? 'unknown error' : error instanceof Error ? error.message : String(error),
+      partial: false,
+      cooldownArmed: false,
+      rejectedByCooldown: false,
+      cooldownRemainingMs: 0,
+      // 派发前拒绝: 发送请求从未发出, 确定未投递
+      certainty: 'definitely-not-delivered',
+      // inc-270: 方法语义即未派发 —— 终端恒 failed/queue(不依赖错误文本分类)
+      dispatch: { outcome: 'failed', stage: 'queue', sentBeforeError: false },
+      ...(payload ? { payload } : {}),
+    })
+  }
   /** 当前冷却状态（健康检查 / UI 检视用） */
   getCooldownState(channelId: string): CooldownState {
     const st = this.states.get(channelId)
