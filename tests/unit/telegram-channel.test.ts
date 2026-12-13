@@ -243,3 +243,71 @@ describe('TG-5: inc-255 引用回复参数', () => {
     expect(seen[1].body).not.toHaveProperty('reply_to_message_id')
   })
 })
+
+describe('TG-6: inc-279 原生引用面(reply_parameters + 引用拒绝回落)', () => {
+  it('引用文本存在 → reply_parameters 携带(message_id + quote + allow_sending_without_reply)', async () => {
+    await new TelegramChannel('tg-test').send({
+      to: 'chat-777', text: 'hi', from: 'user-1', replyToMessageId: '123', replyQuoteText: '被引用的消息',
+    })
+    expect(seen).toHaveLength(1)
+    expect(seen[0].body).toMatchObject({
+      chat_id: 'chat-777',
+      text: 'hi',
+      reply_parameters: { message_id: 123, quote: '被引用的消息', allow_sending_without_reply: true },
+    })
+    expect(seen[0].body).not.toHaveProperty('reply_to_message_id')
+  })
+
+  it('replyToMessageId 非法 → 引用与参照一并诚实丢弃', async () => {
+    await new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'hi', replyToMessageId: 'abc', replyQuoteText: 'q' })
+    expect(seen[0].body).not.toHaveProperty('reply_parameters')
+    expect(seen[0].body).not.toHaveProperty('reply_to_message_id')
+  })
+
+  it('引用被拒(quote not found) → 回落 legacy 参照重试, 发送成功', async () => {
+    let calls = 0
+    responder = (path) => {
+      if (path.includes('/sendMessage')) {
+        calls++
+        if (calls === 1) return { payload: { ok: false, error_code: 400, description: 'Bad Request: quote not found' } }
+      }
+      return defaultResponder(path)
+    }
+    await new TelegramChannel('tg-test').send({
+      to: 'chat-777', text: 'hi', replyToMessageId: '123', replyQuoteText: '被引用的消息',
+    })
+    const sends = seen.filter((s) => s.url.includes('/sendMessage'))
+    expect(sends).toHaveLength(2)
+    expect(sends[0].body).toMatchObject({ reply_parameters: { message_id: 123, quote: '被引用的消息' } })
+    expect(sends[1].body).toMatchObject({ reply_to_message_id: 123, allow_sending_without_reply: true })
+    expect(sends[1].body).not.toHaveProperty('reply_parameters')
+  })
+
+  it('引用路径非引用错误 → 原样抛出不重试', async () => {
+    responder = () => ({ payload: { ok: false, error_code: 400, description: 'Bad Request: chat not found' } })
+    await expect(
+      new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'hi', replyToMessageId: '123', replyQuoteText: 'q' }),
+    ).rejects.toThrow(/chat not found/)
+    expect(seen.filter((s) => s.url.includes('/sendMessage'))).toHaveLength(1)
+  })
+
+  it('多块文本 + 引用 → 仅首块携带 reply_parameters(first-chunk-only)', async () => {
+    await new TelegramChannel('tg-test').send({
+      to: 'chat-777',
+      text: 'x'.repeat(TELEGRAM_TEXT_CHUNK_LIMIT + 1),
+      replyToMessageId: '456',
+      replyQuoteText: 'q',
+    })
+    expect(seen).toHaveLength(2)
+    expect(seen[0].body).toHaveProperty('reply_parameters')
+    expect(seen[1].body).not.toHaveProperty('reply_parameters')
+    expect(seen[1].body).not.toHaveProperty('reply_to_message_id')
+  })
+
+  it('replyQuotePosition 有限数 → quote_position trunc 携带', async () => {
+    await new TelegramChannel('tg-test').send({
+      to: 'chat-777', text: 'hi', replyToMessageId: '123', replyQuoteText: 'q', replyQuotePosition: 7.9,
+    })
+    expect((seen[0].body.reply_parameters as { quote_position?: number }).quote_position).toBe(7)
+  })
+})

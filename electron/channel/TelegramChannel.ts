@@ -21,6 +21,7 @@ import type { IMConfig } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { chunkForChannelLimit, sendChunksSequentially, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import { normalizeTelegramReplyToMessageId } from './ReplyReference'
+import { buildTelegramReplyParameters, withTelegramNativeQuoteFallback } from './TelegramNativeQuote'
 import type {
   Channel,
   ChannelMessage,
@@ -162,17 +163,34 @@ export class TelegramChannel implements Channel {
     // replyToMessageId 严格归一(非法值诚实丢弃 → 正常发送); 回复参照仅挂首块
     // (first-chunk-only 纪律, Discord sendDiscordChunks 直接证据); allow_sending_without_reply=true =
     // Telegram 原生撤回回落(与飞书族撤回 → 直发回落纪律同构, 取证见 ReplyReference)。
+    // 【inc-279】原生引用面(openclaw native-quote.ts + reply-parameters.ts 等价):
+    // 引用文本存在 → reply_parameters(message_id + quote + quote_position + allow_sending_without_reply);
+    // 无引用 → legacy 参照(纪律不变); 引用被拒(quote not found / QUOTE_TEXT_INVALID)→
+    // 回落 legacy 参照重试一次, 回复目标不因引用被拒而丢弃(withTelegramNativeQuoteFallback 等价)。
     const replyToId = normalizeTelegramReplyToMessageId(msg.replyToMessageId)
     await sendChunksSequentially(chunks, async (chunk, index) => {
-      await callTelegramApi(apiBase, botToken, 'sendMessage', {
-        body: {
-          chat_id: msg.to,
-          text: chunk,
-          ...(index === 0 && replyToId != null
-            ? { reply_to_message_id: replyToId, allow_sending_without_reply: true }
-            : {}),
-        },
-      })
+      const body: Record<string, unknown> = { chat_id: msg.to, text: chunk }
+      if (index === 0 && replyToId != null) {
+        Object.assign(
+          body,
+          buildTelegramReplyParameters({
+            replyToMessageId: replyToId,
+            replyQuoteText: msg.replyQuoteText,
+            replyQuotePosition: msg.replyQuotePosition,
+          }),
+        )
+      }
+      if (body.reply_parameters != null) {
+        await withTelegramNativeQuoteFallback({
+          label: 'telegram sendMessage',
+          requestParams: body,
+          request: (params) => callTelegramApi(apiBase, botToken, 'sendMessage', { body: params }),
+          onFallback: (err) =>
+            this.log.warn('TelegramChannel: 原生引用被拒, 回落 legacy 回复参照重试: ' + String(err)),
+        })
+        return
+      }
+      await callTelegramApi(apiBase, botToken, 'sendMessage', { body })
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'TelegramChannel')
     this.log.info(`TelegramChannel: 消息已发送到 ${msg.to}`)

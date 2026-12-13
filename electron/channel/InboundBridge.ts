@@ -39,6 +39,7 @@ import { normalizeGroupRequireMention, normalizeRequireMentionInBotThreads, reso
 import { resolvePromptHistoryLimit, recordGroupHistoryEntry, buildGroupHistoryContext, readGroupHistory } from './ChannelHistoryWindow'
 import { isBotThreadOwned } from './BotThreadOwnership'
 import { resolveReplyToMode } from './ReplyToMode'
+import { buildTelegramNativeQuoteCandidate } from './TelegramNativeQuote'
 import {
   FailureNoticeGuard,
   makeFailureNoticeScopeKey,
@@ -376,6 +377,15 @@ export class InboundBridge {
       if (resolveReplyToMode(channelConfig, ev.message.conversationType) !== 'off') {
         if (ev.message.providerMessageId) {
           outbound.replyToMessageId = ev.message.providerMessageId
+          // 【inc-279】原生引用(openclaw native-quote.ts buildTelegramNativeQuoteCandidate 等价):
+          // 入站原文前缀截断 1024 UTF-16 码元 + position 0(前缀引用纪律); 仅 Telegram 消费
+          // (sendMessage reply_parameters.quote), 其余平台如实忽略; 引用被拒时发送端
+          // 回落 legacy 参照重试一次(withTelegramNativeQuoteFallback 等价), 回复目标不丢。
+          const quote = buildTelegramNativeQuoteCandidate({ text: ev.message.text })
+          if (quote) {
+            outbound.replyQuoteText = quote.text
+            outbound.replyQuotePosition = quote.position
+          }
         }
         if (ev.message.threadId) {
           outbound.threadId = ev.message.threadId
