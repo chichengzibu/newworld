@@ -12,8 +12,9 @@
  *  - 持久化: persistedJson 版本化原子快照(与 InboundReactionLedgerStore/SendFailureLedger 同引擎族),
  *    每通道独立文件 userData/feishu-bot-identity-<channelId>.json; appId 随记录保存 —— 应用变更后旧身份不消费
  *    (openclaw cached.appId !== account.appId 忽略等价);
- *  - 退避重试族不融合(openclaw 5 段定时器为多账号长驻进程设计; 本项目单进程通道生命周期短,
- *    bootstrap 注册后单次探测 + 配置热重载再探测已覆盖主场景, 挂账如实声明)。
+ *  - 退避重试族【inc-319 已融合】(BotIdentityRetry.ts, openclaw monitor.bot-identity.ts 等价):
+ *    bootstrap 初次探测失败 → 后台五段退避 [60s,120s,300s,600s,900s], 每次经 router.get 重解析
+ *    通道实例, 同通道活跃链去重(无 AbortSignal —— 有界链自终止, 偏离如实声明)。
  */
 
 import * as path from 'node:path'

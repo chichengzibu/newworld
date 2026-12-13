@@ -26,6 +26,7 @@ import { TelegramChannel } from './TelegramChannel'
 import { TelegramPoller } from './TelegramPoller'
 import { DiscordGatewayReceiver } from './DiscordGatewayReceiver'
 import { SlackSocketReceiver } from './SlackSocketReceiver'
+import { scheduleBotIdentityRetry } from './BotIdentityRetry'
 import { RocketChatPoller } from './RocketChatPoller'
 import { QQGatewayReceiver } from './QQGatewayReceiver'
 import { InboundBridge } from './InboundBridge'
@@ -417,18 +418,32 @@ async function stopWechatWorkCallback(): Promise<void> {
  * callbackPort 沿用 inc-26 固定端口语义(0/缺省 = 每次启动自动分配)。
  */
 /**
- * 【inc-313】飞书/Lark 族 bot 身份后台探测(openclaw startBotIdentityRecovery 简化版):
- * 通道注册后 fire-and-forget 探测 im-feishu/im-lark bot open_id —— 不阻塞启动, 失败非致命(保留既有身份)。
- * 退避重试族不融合(单进程通道生命周期短, 详见 FeishuBotIdentity.ts 头注释, 挂账如实声明)。
+ * 【inc-313 → inc-319】飞书/Lark 族 bot 身份后台探测(openclaw startBotIdentityRecovery 融合等价):
+ * 通道注册后 fire-and-forget 探测 im-feishu/im-lark bot open_id —— 不阻塞启动, 失败非致命(保留既有身份);
+ * 初次探测失败 → 后台五段退避重试链 [60s,120s,300s,600s,900s](openclaw monitor.bot-identity.ts 等价,
+ * inc-319 融合): 每次探测经 router.get 重解析通道实例(配置热重载后探测最新实例),
+ * 同通道活跃链在时跳过(防双链并发探测, 本项目多触发源如实声明)。
  */
 function refreshFeishuFamilyBotIdentities(): void {
   const router = ChannelRouter.getInstance()
   for (const channelId of ['im-feishu', 'im-lark']) {
     const ch = router.get(channelId) as { refreshBotIdentity?: () => Promise<boolean> } | undefined
     if (!ch || typeof ch.refreshBotIdentity !== 'function') continue
-    void ch.refreshBotIdentity().catch((error) => {
-      LogManager.getInstance().warn('[bootstrap] bot identity refresh failed: ' + channelId, error)
-    })
+    void ch.refreshBotIdentity()
+      .then((ok) => {
+        if (ok) return
+        scheduleBotIdentityRetry({
+          channelId,
+          probe: async () => {
+            const cur = router.get(channelId) as { refreshBotIdentity?: () => Promise<boolean> } | undefined
+            if (!cur || typeof cur.refreshBotIdentity !== 'function') return false
+            return cur.refreshBotIdentity()
+          },
+        })
+      })
+      .catch((error) => {
+        LogManager.getInstance().warn('[bootstrap] bot identity refresh failed: ' + channelId, error)
+      })
   }
 }
 
