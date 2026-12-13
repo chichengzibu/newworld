@@ -209,7 +209,9 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   const conversationType = resolveFeishuConversationType(chatType)
   // 【inc-256】线程锚点(openclaw monitor.message-handler.ts 等价: root_id?.trim() || thread_id?.trim()):
   // 话题/线程事件携带 root_id 或 thread_id —— root_id 优先(openclaw 优先序), 仅收非空字符串;
-  // 缺位 → undefined(非话题消息诚实缺位, 出站线程纪律不触发)。
+  // 缺位 → undefined(非话题消息诚实缺位, 出站线程纪律不触发);
+  // 【inc-257】root_id 另独立捕获 rootMessageId(openclaw reply-dispatcher.ts rootId 等价 —— 话题根锚点,
+  // 区别于 thread_id 兜底; 直发话题钉住与线程回复撤回话题锚定回落的数据源)。
   const rootIdRaw = typeof message.root_id === 'string' ? message.root_id.trim() : ''
   const threadIdRaw = typeof message.thread_id === 'string' ? message.thread_id.trim() : ''
   const threadAnchor = rootIdRaw || threadIdRaw || undefined
@@ -225,6 +227,7 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
       receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts),
       ...(messageId ? { providerMessageId: messageId } : {}),
       ...(threadAnchor ? { threadId: threadAnchor } : {}),
+      ...(rootIdRaw ? { rootMessageId: rootIdRaw } : {}),
       conversationType,
       canDetectMention: conversationType === 'group',
       wasMentioned: mentionCount > 0,

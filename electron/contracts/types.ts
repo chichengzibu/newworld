@@ -182,6 +182,8 @@ export interface ChannelMessage {
   replyToMessageId?: string
   /** 线程锚点(inc-256, openclaw monitor.message-handler.ts root_id/thread_id 等价) —— 入站可产出(飞书话题/线程事件: root_id 优先 thread_id 兜底); 出站可携带(飞书族 reply_in_thread 钉住 + 线程回复不回落顶层); 其余平台暂不产出/不消费(如实) */
   threadId?: string
+  /** 话题根锚点(inc-257, openclaw message-send.ts create 分支 root_id + reply-dispatcher.ts rootId 等价) —— 入站可产出(飞书话题事件 root_id, 原生 om_ id, 区别于 threadId 之 thread_id 兜底); 出站可携带(飞书族直发话题钉住 root_id + 线程回复撤回话题锚定回落); 其余平台暂不产出/不消费(如实) */
+  rootMessageId?: string
   /** 会话类型(inc-244; Telegram chat.type private→direct, group/supergroup/channel→group; Discord guild_id 有→group, 无/null→direct) —— ack 反应门控元数据; 出站消息不携带 */
   conversationType?: 'direct' | 'group'
   /** mention 事实(inc-245; openclaw InboundMentionFacts 等价) —— wasMentioned: 平台证据表明本消息 @ 了本 bot(Discord 含 @everyone, 作者非 bot 由接收端过滤保证); 出站消息不携带 */
