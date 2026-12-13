@@ -1416,3 +1416,94 @@ describe('inc-248: 群聊隐式提及开关(ImManagement)', () => {
     expect(wrapper.text()).not.toContain('回复 bot 即确认')
   })
 })
+
+describe('inc-259: 群聊提及门控 + 回复引用 UI 开关面', () => {
+  it('群聊提及门控全平台对话框均展示(im-feishu / im-telegram / im-rocket)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    for (const kind of ['im-feishu', 'im-telegram', 'im-rocket']) {
+      vm.openEditDialog({ kind, displayName: kind, enabled: true, config: {} })
+      await nextTick()
+      expect(wrapper.text()).toContain('群聊提及门控')
+    }
+    wrapper.unmount()
+  })
+
+  it('setRequireMention 写显式布尔(缺位 = false 语义如实保留)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.setRequireMention(true)
+    expect(vm.formData.requireMention).toBe(true)
+    vm.setRequireMention(false)
+    expect(vm.formData.requireMention).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('回复引用治理仅消费回复元数据的平台展示(飞书/Telegram 可见; Rocket/钉钉诚实不展示)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-feishu', displayName: 'FS', enabled: true, config: {} })
+    await nextTick()
+    expect(wrapper.text()).toContain('回复引用')
+    expect(wrapper.text()).toContain('私聊引用覆盖')
+    expect(wrapper.text()).toContain('群聊引用覆盖')
+    vm.openEditDialog({ kind: 'im-telegram', displayName: 'TG', enabled: true, config: {} })
+    await nextTick()
+    expect(wrapper.text()).toContain('回复引用')
+    vm.openEditDialog({ kind: 'im-rocket', displayName: 'RK', enabled: true, config: {} })
+    await nextTick()
+    expect(wrapper.text()).not.toContain('回复引用')
+    vm.openEditDialog({ kind: 'im-dingtalk', displayName: 'DD', enabled: true, config: {} })
+    await nextTick()
+    expect(wrapper.text()).not.toContain('回复引用')
+    wrapper.unmount()
+  })
+
+  it('setReplyToMode 归一收 off/all(非法值诚实回落 all)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.setReplyToMode('off')
+    expect(vm.formData.replyToMode).toBe('off')
+    vm.setReplyToMode('bogus')
+    expect(vm.formData.replyToMode).toBe('all')
+    wrapper.unmount()
+  })
+
+  it('setReplyToModeByChatType 跟随(空值) = 删除键(缺位保留通道级语义)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.setReplyToModeByChatType('group', 'off')
+    expect(vm.formData.replyToModeByChatType).toEqual({ group: 'off' })
+    vm.setReplyToModeByChatType('direct', 'all')
+    expect(vm.formData.replyToModeByChatType).toEqual({ group: 'off', direct: 'all' })
+    vm.setReplyToModeByChatType('group', '')
+    expect(vm.formData.replyToModeByChatType).toEqual({ direct: 'all' })
+    wrapper.unmount()
+  })
+
+  it('handleSave 携带新字段入 payload(requireMention/replyToMode/replyToModeByChatType)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-feishu', displayName: 'FS', enabled: true, config: {} })
+    await nextTick()
+    vm.setRequireMention(true)
+    vm.setReplyToMode('off')
+    vm.setReplyToModeByChatType('group', 'off')
+    const save = (window as any).electronAPI.channelConfig.save
+    save.mockClear()
+    await vm.handleSave()
+    expect(save).toHaveBeenCalledOnce()
+    const payload = save.mock.calls[0][0]
+    expect(payload.platform).toBe('im-feishu')
+    expect(payload.config.requireMention).toBe(true)
+    expect(payload.config.replyToMode).toBe('off')
+    expect(payload.config.replyToModeByChatType).toEqual({ group: 'off' })
+    wrapper.unmount()
+  })
+})
