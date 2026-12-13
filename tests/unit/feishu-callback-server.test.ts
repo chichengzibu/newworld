@@ -65,6 +65,10 @@ function v2TextEvent(overrides: {
   text?: string
   messageType?: string
   content?: string
+  chatType?: string
+  mentions?: unknown[]
+  /** null = 消息体不含 message_id 键(inc-249 事实测试) */
+  messageId?: string | null
 } = {}): Record<string, unknown> {
   return {
     schema: '2.0',
@@ -79,11 +83,12 @@ function v2TextEvent(overrides: {
     event: {
       sender: { sender_id: { open_id: overrides.openId ?? 'ou_sender_1', union_id: 'on_1' }, sender_type: 'user' },
       message: {
-        message_id: 'om_1',
+        message_id: overrides.messageId === null ? undefined : (overrides.messageId ?? 'om_1'),
         chat_id: 'oc_1',
-        chat_type: 'p2p',
+        chat_type: overrides.chatType ?? 'p2p',
         message_type: overrides.messageType ?? 'text',
         content: overrides.content ?? JSON.stringify({ text: overrides.text ?? 'hello feishu' }),
+        ...(overrides.mentions !== undefined ? { mentions: overrides.mentions } : {}),
       },
     },
   }
@@ -396,7 +401,17 @@ describe('事件接收 —— 映射、幂等与注入', () => {
     expect(res.text).toBe('{}')
     // 【inc-231】provider 原生时间: v2 header.create_time(毫秒字符串)进 receivedAt
     expect(harness.pushed).toEqual([
-      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'hello feishu', receivedAt: 1700000000000 },
+      {
+        to: 'ou_sender_1',
+        from: 'ou_sender_1',
+        text: 'hello feishu',
+        receivedAt: 1700000000000,
+        // 【inc-249】活性事实: message_id → providerMessageId; p2p → direct + canDetectMention false
+        providerMessageId: 'om_1',
+        conversationType: 'direct',
+        canDetectMention: false,
+        wasMentioned: false,
+      },
     ])
     expect(harness.server.getStatus().accepted).toBe(1)
   })
@@ -412,7 +427,17 @@ describe('事件接收 —— 映射、幂等与注入', () => {
     expect(res.status).toBe(200)
     // 【inc-231】provider 原生时间: v1 顶层 ts(秒级字符串, 含小数点视为秒)进 receivedAt
     expect(harness.pushed).toEqual([
-      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'hello v1 event', receivedAt: 1700000000000 },
+      {
+        to: 'ou_sender_1',
+        from: 'ou_sender_1',
+        text: 'hello v1 event',
+        receivedAt: 1700000000000,
+        // 【inc-249】v1 schema 无 chat_type → direct + canDetectMention false(如实收口)
+        providerMessageId: 'om_1',
+        conversationType: 'direct',
+        canDetectMention: false,
+        wasMentioned: false,
+      },
     ])
   })
 
@@ -429,7 +454,16 @@ describe('事件接收 —— 映射、幂等与注入', () => {
     })
     expect(res.status).toBe(200)
     expect(harness.pushed).toEqual([
-      { to: 'ou_sender_1', from: 'ou_sender_1', text: 'encrypted hello', receivedAt: 1700000000000 },
+      {
+        to: 'ou_sender_1',
+        from: 'ou_sender_1',
+        text: 'encrypted hello',
+        receivedAt: 1700000000000,
+        providerMessageId: 'om_1',
+        conversationType: 'direct',
+        canDetectMention: false,
+        wasMentioned: false,
+      },
     ])
   })
 
@@ -744,5 +778,107 @@ describe('请求边界与状态', () => {
     })
     expect(rebound.port).toBe(fixedPort)
     expect(rebound.server.getStatus().portSource).toBe('configured')
+  })
+})
+
+describe('inc-249: 飞书活性事实映射', () => {
+  it('v2 p2p 文本事件: providerMessageId + conversationType direct + canDetectMention false', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      providerMessageId: 'om_1',
+      conversationType: 'direct',
+      canDetectMention: false,
+      wasMentioned: false,
+    })
+  })
+
+  it('v2 群事件含 mentions: conversationType group + canDetectMention true + wasMentioned true', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        chatType: 'group',
+        mentions: [{ key: '@_user_1', id: { open_id: 'ou_user_x' }, name: 'x' }],
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      conversationType: 'group',
+      canDetectMention: true,
+      wasMentioned: true,
+      providerMessageId: 'om_1',
+    })
+  })
+
+  it('v2 群事件无 mentions: canDetectMention true + wasMentioned false', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      conversationType: 'group',
+      canDetectMention: true,
+      wasMentioned: false,
+    })
+  })
+
+  it('@all 提及计入 wasMentioned true(ack 语义: @all 包含机器人)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        chatType: 'group',
+        mentions: [{ key: '@_all', id: { open_id: 'all' }, name: '@all' }],
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      conversationType: 'group',
+      wasMentioned: true,
+    })
+  })
+
+  it('v1 事件(无 chat_type): 收口 direct + canDetectMention false(如实声明)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v1TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      providerMessageId: 'om_1',
+      conversationType: 'direct',
+      canDetectMention: false,
+      wasMentioned: false,
+    })
+  })
+
+  it('message_id 缺失: providerMessageId 缺位(ack 不具备资格)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ messageId: null })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].providerMessageId).toBeUndefined()
   })
 })

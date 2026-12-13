@@ -23,7 +23,7 @@ import { LogManager } from '../core/LogManager'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { ChannelRouter } from './ChannelRouter'
 import { formatInboundEnvelope } from './InboundEnvelope'
-import { createTypingController } from './TypingIndicator'
+import { createTypingController, TYPING_INDICATOR_MAX_AGE_MS } from './TypingIndicator'
 import type { TypingController } from './TypingIndicator'
 import {
   createAckReactionHandle,
@@ -158,12 +158,22 @@ export class InboundBridge {
     const channel = this.router.get(ev.channelId)
     const typingFn = channel?.typing ? channel.typing.bind(channel) : undefined
     let typing: TypingController | null = null
-    if (typingFn && ev.message.to) {
+    // 【inc-249】新鲜度门(openclaw extensions/feishu reply-dispatcher.ts TYPING_INDICATOR_MAX_AGE_MS = 2min 等价):
+    // 陈旧重放(投递积压/压缩后重放)不复活活性信号; openclaw 仅对飞书适用(飞书 reaction typing
+    // 持久 + 每次附加推送才有泛洪危害), 本项目泛化到全部通道 —— 更严格的重放卫生,
+    // 无 receivedAt 的消息不受影响。
+    const typingTargetFresh =
+      ev.message.receivedAt === undefined ||
+      !Number.isFinite(ev.message.receivedAt) ||
+      Date.now() - ev.message.receivedAt <= TYPING_INDICATOR_MAX_AGE_MS
+    if (typingFn && ev.message.to && typingTargetFresh) {
       const typingRef = ev.message.to
       typing = createTypingController({
-        start: () => typingFn('start', typingRef),
+        // 【inc-249】msgRef 透传 —— 飞书 typing = 给入站消息加 "Typing" 反应, 需消息级参照
+        // (openclaw typingTargetMessageId 等价); 不需消息参照的平台忽略之(Telegram/Discord 作用于会话)。
+        start: () => typingFn('start', typingRef, ev.message.providerMessageId),
         // inc-243: stop 原语透传 —— 无停止原语的平台(Telegram/Discord)实现为 no-op, 有实现的平台如实被调用
-        stop: () => typingFn('stop', typingRef),
+        stop: () => typingFn('stop', typingRef, ev.message.providerMessageId),
         onStartError: (err) =>
           this.log.warn('InboundBridge: typing 指示器启动失败(非致命): ' + (err instanceof Error ? err.message : String(err))),
       })
