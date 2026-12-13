@@ -7,6 +7,7 @@
  * 发送目标(inc-250): receive_id_type 自目标推断(与飞书同族纪律) —— oc_ → chat_id, 其余 → open_id
  * 入站(inc-251): 飞书/Lark 族回调端点(bootstrap startLarkCallback, 同类 FeishuCallbackServer + im-lark 配置源)经 __pushIncoming 注入标准入站管线 —— Lark 不再是只出站。
  * 活性原语(inc-252): reaction/typing 与飞书共享 FeishuFamilyLiveness(openclaw 单实现双域等价) —— Typing 反应/GLANCE ack 纪律同构
+ * 发送编排(inc-253): send 迁移至 FeishuFamilySend —— 与飞书同一实现, 直发/引用回复/撤回回落共享, envelope 诚实纪律
  * 配置: IMConfigStore['im-lark'].appId / appSecret / apiBaseUrl(可选)
  */
 
@@ -21,7 +22,7 @@ import type {
   ChannelHealth,
   ChannelReactionRef,
 } from '../contracts/types'
-import { resolveFeishuReceiveIdType } from './FeishuLiveness'
+import { FeishuFamilySend } from './FeishuFamilySend'
 import { FeishuFamilyLiveness } from './FeishuFamilyLiveness'
 
 export class LarkChannel implements Channel {
@@ -40,6 +41,16 @@ export class LarkChannel implements Channel {
     getAccessToken: () => this.getAccessToken(),
     logWarn: (message) => this.log.warn(message),
   })
+  /** inc-253: 飞书/Lark 族发送编排共享(openclaw sendReplyOrFallbackDirect 等价) —— 直发/引用回复/撤回回落单一实现; Lark 域 = baseUrl()。 */
+  private readonly familySend = new FeishuFamilySend({
+    channelLabel: 'LarkChannel',
+    getBaseUrl: () => this.baseUrl(),
+    getConfig: () => this.configStore.get('im-lark'),
+    getAccessToken: () => this.getAccessToken(),
+    logInfo: (message) => this.log.info(message),
+    logWarn: (message) => this.log.warn(message),
+    publishSendOk: (msgTo) => void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo }, 'LarkChannel'),
+  })
 
   constructor(id: string = 'lark-main') {
     this.id = id
@@ -49,25 +60,12 @@ export class LarkChannel implements Channel {
     return (this.configStore.get('im-lark')?.apiBaseUrl || 'https://open.larksuite.com').replace(/\/$/, '')
   }
 
+  /**
+   * 发送消息(inc-253: 编排迁移至 FeishuFamilySend —— openclaw sendReplyOrFallbackDirect 等价, 与 FeishuChannel 共享)。
+   * 直发(receive_id_type 自目标推断, inc-250) + 引用回复(replyToMessageId) + 撤回回落(230011/231003) + envelope 诚实纪律。
+   */
   async send(msg: ChannelMessage): Promise<void> {
-    const config = this.configStore.get('im-lark')
-    if (!config?.enabled) throw new Error('LarkChannel: 通道未启用或未配置')
-    const token = await this.getAccessToken()
-    if (!token) throw new Error('LarkChannel: accessToken 获取失败')
-    // 【inc-250】族纪律(openclaw send-target.ts 同服 feishu:/lark: 前缀): Lark 与飞书同构 ——
-    // receive_id_type 自目标前缀推断(oc_ → chat_id, 其余 → open_id)。
-    const receiveIdType = resolveFeishuReceiveIdType(msg.to)
-    const res = await fetch(this.baseUrl() + '/open-apis/im/v1/messages?receive_id_type=' + receiveIdType, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ receive_id: msg.to, msg_type: msg.text ? 'text' : 'post', content: JSON.stringify({ text: msg.text ?? '' }) }),
-    })
-    if (!res.ok) {
-      const errText = await res.text()
-      throw new Error(`LarkChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
-    }
-    void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'LarkChannel')
-    this.log.info(`LarkChannel: 消息已发送到 ${msg.to}`)
+    return this.familySend.send(msg)
   }
 
   /** 消息反应原语(inc-252, 与 FeishuChannel 共享 FeishuFamilyLiveness —— openclaw 单实现双域等价)。 */

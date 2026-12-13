@@ -219,3 +219,28 @@ describe('IB-3: 拒绝 / 失败 / 边界', () => {
     expect(sendFailSpy).toHaveBeenCalled()
   }, 20_000)
 })
+
+describe('IB-4: 引用回复目标(inc-253)', () => {
+  it('入站带 providerMessageId → outbound replyToMessageId 携带入站消息 id(同通道回复)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(
+      inbound({ message: { to: 'chat-777', from: 'user-555', text: 'hi', providerMessageId: 'msg-42' } }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0]).toMatchObject({
+      to: 'chat-777',
+      replyToMessageId: 'msg-42',
+    })
+  })
+
+  it('入站无 providerMessageId → outbound 不携带 replyToMessageId(诚实缺位)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(inbound())
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].replyToMessageId).toBeUndefined()
+  })
+})

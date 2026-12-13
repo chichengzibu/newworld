@@ -98,3 +98,15 @@ export function resolveFeishuReceiveIdType(target: string): FeishuReceiveIdType 
   if (trimmed.startsWith('oc_')) return 'chat_id'
   return 'open_id'
 }
+
+/**
+ * 飞书 chat_type → 会话类型归一(inc-253, openclaw chat-type.ts normalizeFeishuChatType 等价):
+ * group/topic_group → group; p2p/undefined(v1 旧 schema 无 chat_type) → direct。
+ * 话题群(chat_type topic_group)不得误判为单聊 —— 误判 direct 会丢失群语义
+ * (回复目标/ack 门控/mention 检测全错)。openclaw 证据: 原生话题会话以 chat_type group 到达,
+ * topic_group 为 im.chat.get/旧形态值(bot-topic-context.ts 注释取证);
+ * 本项目无 im.chat.get chat_mode 检测(话题线程回复留 backlog), 归一即止。
+ */
+export function resolveFeishuConversationType(chatType: unknown): 'group' | 'direct' {
+  return chatType === 'group' || chatType === 'topic_group' ? 'group' : 'direct'
+}

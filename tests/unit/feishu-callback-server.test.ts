@@ -979,3 +979,38 @@ describe('inc-251: Lark 族入站(同类端点, im-lark 配置源)', () => {
     })
   })
 })
+
+describe('inc-253: chat_type 归一(topic_group 群语义)', () => {
+  it('v2 topic_group 事件: conversationType group + to = chat_id(openclaw chat-type.ts 归一等价)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'topic_group' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      to: 'oc_1',
+      conversationType: 'group',
+      canDetectMention: true,
+      providerMessageId: 'om_1',
+    })
+  })
+
+  it('v2 p2p 事件回归: to = 发送者 open_id + conversationType direct(inc-253 归一不改既有约定)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent()),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0]).toMatchObject({
+      to: 'ou_sender_1',
+      conversationType: 'direct',
+      canDetectMention: false,
+    })
+  })
+})
