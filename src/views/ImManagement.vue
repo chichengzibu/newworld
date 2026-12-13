@@ -170,6 +170,8 @@
                 带载荷的条目可按原目标原文本重投；无载荷（如冷却拒绝）不可重投。
                 投递确定性为传输层判定：4xx 拒绝/连接未建立 = 确定未投递（可安全重投）；
                 5xx/部分块已投递 = 可能已投递；平台业务错误 = 不确定（重投前会先请你确认，防重复）。
+                调度终端标注消息停在调度链路的哪一段（inc-270 核算）：本端抑制/通道缺位/未派发 = 请求未到达平台；
+                派发失败 = 平台侧确定失败；投递不明 = 可能已被平台处理（重投有重复风险）。旧记录无核算显示 —。
                 确定未投递的条目会在 3 次以内自动重投（每分钟一轮，有界）；其余条目需手动重投。
               </p>
             </div>
@@ -200,6 +202,12 @@
             <el-tag v-if="row.certainty === 'definitely-not-delivered'" type="success" size="small" disable-transitions>确定未投递</el-tag>
             <el-tag v-else-if="row.certainty === 'possibly-delivered'" type="warning" size="small" disable-transitions>可能已投递</el-tag>
             <el-tag v-else type="info" size="small" disable-transitions>不确定</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="调度终端" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="describeDispatchTerminal(row.dispatch)" :type="describeDispatchTerminal(row.dispatch)!.type" size="small" disable-transitions>{{ describeDispatchTerminal(row.dispatch)!.label }}</el-tag>
+            <span v-else>—</span>
           </template>
         </el-table-column>
             <el-table-column label="操作" width="90">
@@ -757,6 +765,7 @@ import { Plus, Warning, ChatDotRound, Delete } from '@element-plus/icons-vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import IMWebhookPanel from '@/components/channel/IMWebhookPanel.vue'
+import { describeDispatchTerminal } from '@/utils/dispatchTerminalDisplay'
 
 /**
  * v4.9：内嵌进「设置 → 配置中心」右侧面板时传 embedded=true，
