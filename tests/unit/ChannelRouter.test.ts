@@ -75,6 +75,18 @@ describe('P2-01: ChannelRouter.send IM 消息快捷回复', () => {
     expect(result.ok).toBe(false)
     expect(result.error).toContain('not found')
   })
+  it('inc-270: send 不存在的 channel → 未派发终端入台账(载荷保留可重投, 不臂冷却)', async () => {
+    const router = ChannelRouter.getInstance()
+    const result = await router.send('im-ghost-270', { to: 'u9', text: 'hello' })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('not found')
+    const entry = router.sendGuard.ledger().find((x) => x.channelId === 'im-ghost-270')
+    expect(entry).toBeDefined()
+    expect(entry?.certainty).toBe('definitely-not-delivered')
+    expect(entry?.dispatch).toEqual({ outcome: 'failed', stage: 'queue', sentBeforeError: false })
+    expect(entry?.payload).toEqual({ to: 'u9', text: 'hello' })
+    expect(router.sendGuard.getCooldownState('im-ghost-270').consecutiveFailures).toBe(0)
+  })
 
   it('send 成功 → 调 channel.send 并发布 im:channel:send:ok 事件', async () => {
     const sendSpy = vi.fn(async () => {})

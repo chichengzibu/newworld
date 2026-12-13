@@ -24,6 +24,7 @@ import { RetryPolicy } from '../agent/RetryPolicy'
 import { ChannelSendGuard, normalizeSendGovernance } from './ChannelSendGuard'
 import { IMConfigStore } from './IMConfigStore'
 import { isChunkSendError } from './MessageChunker'
+import { PlatformMessageNotDispatchedError } from './DispatchAccounting'
 import type {
   Channel,
   ChannelMessage,
@@ -122,7 +123,14 @@ export class ChannelRouter {
   /** 通过 channelId 发送消息 */
   async send(channelId: string, message: ChannelMessage): Promise<{ ok: boolean; error?: string; rejectedByCooldown?: boolean }> {
     const channel = this.channels.get(channelId)
-    if (!channel) return { ok: false, error: `channel ${channelId} not found` }
+    if (!channel) {
+      // inc-270: 调度核算 —— 通道缺位 = 请求从未派发, 未派发终端入台账(openclaw
+      // PlatformMessageNotDispatchedError 等价); 不臂冷却(无真实通道可保护),
+      // 载荷保留供通道重注册后重投(resendFailed 复用)。
+      const notDispatched = new PlatformMessageNotDispatchedError(`channel ${channelId} not found before dispatch`, { retryable: true })
+      this.sendGuard.recordNotDispatched(channelId, notDispatched, { to: message.to, ...(message.from ? { from: message.from } : {}), text: message.text ?? '' })
+      return { ok: false, error: notDispatched.message }
+    }
     // inc-236: 冷却窗 fail-fast —— 连续失败达阈值后, 冷却窗内直接拒绝(0 请求, 诚实错误),
     // 防 InboundBridge 自动回复风暴猛敲已坏通道(openclaw 冷却族纪律, 详见 ChannelSendGuard)。
     const gate = this.sendGuard.canAttempt(channelId)
