@@ -656,4 +656,25 @@ describe('inc-316: Slack 入站置顶事件(pin_added/pin_removed 融合等价)'
     expect(ch.recentPinEvents()).toHaveLength(2)
     expect(ch.recentPinEvents(1)[0].messageRef).toBe('2.000000')
   })
+
+  it('inc-317: pinned_info.pinned_ts 优先为置顶时刻(官方 SDK 类型一等字段), 缺位回落 event_ts', () => {
+    const ev = mapSlackPinEvent('pin_added', {
+      user: 'U777',
+      event_ts: '1733999999.000200',
+      channel_id: 'C555',
+      pinned_info: { channel: 'C555', pinned_by: 'U777', pinned_ts: 1733999995 },
+      item: { type: 'message', message: { ts: '1733999998.000100' } },
+    })
+    expect(ev!.atMs).toBe(1733999995000)
+    const ev2 = mapSlackPinEvent('pin_removed', {
+      user: 'U777',
+      event_ts: '1733999999.000200',
+      channel_id: 'C555',
+      pinned_info: { channel: 'C555', pinned_by: 'U777', pinned_ts: 'not-a-number' },
+      item: { type: 'message', message: { ts: '1733999998.000100' } },
+    })
+    expect(ev2!.atMs).toBe(1733999999000)
+    const ev3 = mapSlackPinEvent('pin_added', { channel_id: 'C555', item: { type: 'message', message: { ts: '1.000000' } } })
+    expect('atMs' in ev3!).toBe(false)
+  })
 })

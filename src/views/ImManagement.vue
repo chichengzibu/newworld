@@ -466,6 +466,14 @@
               {{ reactionEventLabel(row) }}
             </span>
           </div>
+          <!-- 【inc-316 → inc-317】入站置顶事件留痕(openclaw pin_added/pin_removed 融合消费面) —— 显式触发; 持久化快照台账 -->
+          <div class="reaction-audit">
+            <el-button size="small" :loading="pinEventLoading" @click="loadPinEvents">读取置顶事件</el-button>
+            <span v-if="pinEventNote" class="reaction-audit-note">{{ pinEventNote }}</span>
+            <span v-for="(row, idx) in pinEventRows" :key="idx" class="reaction-audit-item" :title="pinEventTitle(row)">
+              {{ pinEventLabel(row) }}
+            </span>
+          </div>
         </div>
 
         <!-- 快速回复面板 (P2-01) -->
@@ -1253,6 +1261,57 @@ async function loadReactionEvents(): Promise<void> {
   }
 }
 
+// 【inc-316 → inc-317】入站置顶事件留痕 —— 显式触发低频(与反应事件同纪律); 台账为持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)
+type PinEventRow = { chatRef: string; messageRef: string; operatorId?: string; action: 'pinned' | 'unpinned'; itemType?: string; atMs?: number }
+const pinEventLoading = ref(false)
+const pinEventNote = ref('')
+const pinEventRows = ref<PinEventRow[]>([])
+
+function pinEventTitle(row: PinEventRow): string {
+  const parts = [row.messageRef, row.action === 'pinned' ? '置顶' : '取消置顶']
+  if (row.operatorId) parts.push('操作者 ' + row.operatorId)
+  if (row.itemType) parts.push('类型 ' + row.itemType)
+  if (row.atMs !== undefined) parts.push(new Date(row.atMs).toLocaleString())
+  return parts.join(' | ')
+}
+
+function pinEventLabel(row: PinEventRow): string {
+  const mark = row.action === 'pinned' ? '+置顶' : '-取消置顶'
+  return shortReceiptId(row.messageRef) + ' ' + mark
+}
+
+function clearPinEventList(): void {
+  pinEventLoading.value = false
+  pinEventNote.value = ''
+  pinEventRows.value = []
+}
+
+async function loadPinEvents(): Promise<void> {
+  const row = selectedMessage.value
+  if (!row) return
+  pinEventLoading.value = true
+  pinEventNote.value = ''
+  pinEventRows.value = []
+  try {
+    const res = await window.electronAPI.channel.pinEvents({ channelId: row.channelId, limit: 50 })
+    if (res?.success && res.data?.supported) {
+      // 会话对齐过滤(与反应/审计同源纪律: 只看选中消息所在会话的事件; 会话参照缺位不过滤, 诚实呈现全量)
+      const chatRef = String(row.message?.to || row.to || row.sender || '')
+      const all = res.data.events ?? []
+      pinEventRows.value = chatRef ? all.filter((x) => x.chatRef === chatRef) : all
+      pinEventNote.value = pinEventRows.value.length ? '' : '该会话暂无置顶事件(诚实空集)'
+    } else if (res?.success) {
+      pinEventNote.value = '该通道无入站置顶事件流'
+    } else {
+      pinEventNote.value = '读取失败: ' + (res?.error ?? '未知错误')
+    }
+  } catch (err) {
+    pinEventNote.value = '读取失败: ' + String(err)
+  } finally {
+    pinEventLoading.value = false
+  }
+}
+
 async function loadPinnedMessages(): Promise<void> {
   const row = selectedMessage.value
   if (!row) return
@@ -1294,6 +1353,7 @@ function clearReactionAudit(): void {
   reactionAuditRows.value = []
   clearPinnedList() // inc-306: 选中切换/清除时置顶盘点态同清(防残留读数错位)
   clearReactionEventList() // inc-307: 选中切换/清除时反应事件留痕态同清(防残留读数错位)
+  clearPinEventList() // inc-317: 选中切换/清除时置顶事件留痕态同清(防残留读数错位)
 }
 
 async function loadMessageReactions(): Promise<void> {

@@ -1991,3 +1991,104 @@ describe('inc-276: 每群 bot 线程提及继承 UI', () => {
     wrapper.unmount()
   })
 })
+
+describe('inc-317: ImManagement 入站置顶事件消费面', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(window as any).electronAPI.channel.pinEvents = vi.fn()
+  })
+
+  function mkPinRow(overrides: Record<string, any> = {}) {
+    return {
+      id: 'm1',
+      channelId: 'sl-main',
+      channel: 'im-slack',
+      sender: 'C555',
+      content: 'hi',
+      message: { to: 'C555', providerMessageId: '1733999998.000100' },
+      ...overrides,
+    }
+  }
+
+  it('loadPinEvents supported → 会话对齐过滤 + limit 50 + 标签映射', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const pinEvents = (window as any).electronAPI.channel.pinEvents
+    pinEvents.mockResolvedValue({
+      success: true,
+      data: {
+        supported: true,
+        events: [
+          { chatRef: 'C555', messageRef: '1.000000', operatorId: 'U777', action: 'pinned', itemType: 'message', atMs: 1733999999000 },
+          { chatRef: 'C999', messageRef: '2.000000', action: 'unpinned' },
+        ],
+      },
+    })
+    vm.selectMessageForReply(mkPinRow())
+    await vm.loadPinEvents()
+    expect(pinEvents).toHaveBeenCalledWith({ channelId: 'sl-main', limit: 50 })
+    expect(vm.pinEventRows).toHaveLength(1)
+    expect(vm.pinEventRows[0].messageRef).toBe('1.000000')
+    expect(vm.pinEventNote).toBe('')
+    expect(vm.pinEventLabel(vm.pinEventRows[0])).toContain('+置顶')
+    expect(vm.pinEventTitle(vm.pinEventRows[0])).toContain('操作者 U777')
+  })
+
+  it('supported=false → 诚实缺位提示(不制造假成功)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    ;(window as any).electronAPI.channel.pinEvents.mockResolvedValue({ success: true, data: { supported: false } })
+    vm.selectMessageForReply(mkPinRow())
+    await vm.loadPinEvents()
+    expect(vm.pinEventRows).toHaveLength(0)
+    expect(vm.pinEventNote).toBe('该通道无入站置顶事件流')
+  })
+
+  it('supported 空集 → 诚实空集提示; 取消置顶标签映射', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    ;(window as any).electronAPI.channel.pinEvents.mockResolvedValue({ success: true, data: { supported: true, events: [] } })
+    vm.selectMessageForReply(mkPinRow())
+    await vm.loadPinEvents()
+    expect(vm.pinEventNote).toBe('该会话暂无置顶事件(诚实空集)')
+    expect(vm.pinEventLabel({ chatRef: 'C555', messageRef: '9.000000', action: 'unpinned' })).toContain('-取消置顶')
+  })
+
+  it('会话参照缺位 → 不过滤诚实呈现全量', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    ;(window as any).electronAPI.channel.pinEvents.mockResolvedValue({
+      success: true,
+      data: {
+        supported: true,
+        events: [
+          { chatRef: 'C555', messageRef: '1.000000', action: 'pinned' },
+          { chatRef: 'C999', messageRef: '2.000000', action: 'unpinned' },
+        ],
+      },
+    })
+    vm.selectMessageForReply(mkPinRow({ sender: '', message: { providerMessageId: '1.000000' } }))
+    await vm.loadPinEvents()
+    expect(vm.pinEventRows).toHaveLength(2)
+  })
+
+  it('选中清除 → 置顶事件态同清(防残留读数错位)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    ;(window as any).electronAPI.channel.pinEvents.mockResolvedValue({
+      success: true,
+      data: { supported: true, events: [{ chatRef: 'C555', messageRef: '1.000000', action: 'pinned' }] },
+    })
+    vm.selectMessageForReply(mkPinRow())
+    await vm.loadPinEvents()
+    expect(vm.pinEventRows).toHaveLength(1)
+    vm.clearMessageSelection()
+    expect(vm.pinEventRows).toHaveLength(0)
+    expect(vm.pinEventNote).toBe('')
+  })
+})

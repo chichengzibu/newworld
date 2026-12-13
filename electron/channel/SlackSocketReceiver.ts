@@ -99,7 +99,9 @@ export function mapSlackReactionEvent(
  *   · itemType = item.type 原样(message/file 等平台回报即事实, 不筛型 —— openclaw 通知面 label 用);
  *   · operatorId = user(缺位不编造); 本 bot 自置顶不过滤(审计语义全量留痕, 与反应面 botUserId 过滤
  *     有意差异 —— 置顶是治理事实, openclaw 亦不滤);
- *   · event_ts(秒级浮点) → 毫秒(取整为表出选择, 与反应面同口径); 缺位/非法 → atMs 缺位不编造。
+ *   · 置顶时刻取数(inc-317 官方类型取证融合): pinned_info.pinned_ts(Slack 官方 node-slack-sdk
+ *     PinAddedEvent/PinRemovedEvent 一等字段, 秒级数值)优先; 缺位回落 event_ts(秒级浮点);
+ *     毫秒取整为表出选择(与反应面同口径); 两者皆缺位/非法 → atMs 缺位不编造。
  * 返回 null 表示忽略。
  */
 export function mapSlackPinEvent(
@@ -111,6 +113,7 @@ export function mapSlackPinEvent(
     channel_id?: unknown
     user?: unknown
     event_ts?: unknown
+    pinned_info?: { pinned_ts?: unknown }
     item?: { type?: unknown; message?: unknown }
   }
   const chatRef = typeof e.channel_id === 'string' ? e.channel_id.trim() : ''
@@ -128,7 +131,13 @@ export function mapSlackPinEvent(
   if (userId) ev.operatorId = userId
   const itemType = item && typeof item.type === 'string' ? item.type.trim() : ''
   if (itemType) ev.itemType = itemType
-  const tsSec = typeof e.event_ts === 'string' || typeof e.event_ts === 'number' ? Number(e.event_ts) : NaN
+  // 【inc-317】置顶时刻取数: 官方 pinned_info.pinned_ts 优先(置顶事实时刻), event_ts 回落(事件发出时刻)
+  const pinnedInfo = e.pinned_info && typeof e.pinned_info === 'object' ? (e.pinned_info as { pinned_ts?: unknown }) : undefined
+  const pinnedTsRaw = pinnedInfo && (typeof pinnedInfo.pinned_ts === 'number' || typeof pinnedInfo.pinned_ts === 'string') ? Number(pinnedInfo.pinned_ts) : NaN
+  let tsSec = Number.isFinite(pinnedTsRaw) && pinnedTsRaw > 0 ? pinnedTsRaw : NaN
+  if (!Number.isFinite(tsSec)) {
+    tsSec = typeof e.event_ts === 'string' || typeof e.event_ts === 'number' ? Number(e.event_ts) : NaN
+  }
   if (Number.isFinite(tsSec) && tsSec > 0) ev.atMs = Math.round(tsSec * 1000)
   return ev
 }
