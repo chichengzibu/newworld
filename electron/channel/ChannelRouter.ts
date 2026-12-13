@@ -164,7 +164,7 @@ export class ChannelRouter {
     } catch (e) {
       // inc-236: 失败计数 + 台账入记; ChunkSendError 携带分块部分失败信息(已投递至第 N 块)
       // inc-239: 失败记录携带待重投载荷(openclaw 死信保留载荷等价 —— 无载荷不可重投)
-      const fail = this.sendGuard.recordFailure(channelId, e, { to: message.to, ...(message.from ? { from: message.from } : {}), text: message.text ?? '' })
+      const fail = this.sendGuard.recordFailure(channelId, e, { to: message.to, ...(message.from ? { from: message.from } : {}), text: message.text ?? '', ...(message.threadId ? { threadId: message.threadId } : {}) })
       const partial = isChunkSendError(e)
         ? { sentChunks: e.sentChunks, totalChunks: e.totalChunks }
         : undefined
@@ -182,17 +182,43 @@ export class ChannelRouter {
   /**
    * 死信重投(inc-239, openclaw dead-letters resubmit 等价): 按台账条目的原目标原文本重发一次。
    * 成功 → 移出台账(已投递不再是死信); 失败 → 原条目尝试计数 +1(常规失败路径同时入记一条带载荷的新条目, 每次尝试留痕)。
-   * kind: resubmitted(已按载荷尝试发送) / failed(尝试后发送失败) / not-found(条目不存在) / unrecoverable(无保留载荷不可重投)。
+   * 【inc-282】重投前对账门(openclaw delivery-queue-recovery 等价): 条目带投递身份且非确定未投递 → 先对账,
+   * 证明已发即终结条目不重投(kind=reconciled)。
+   * kind: reconciled(跨尝试对账证明原消息已投递, 条目终结移除) / resubmitted(已按载荷尝试发送) / failed(尝试后发送失败) / not-found(条目不存在) / unrecoverable(无保留载荷不可重投)。
    */
-  async resendFailed(id: string): Promise<{ ok: boolean; kind: 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string }> {
+  async resendFailed(id: string): Promise<{ ok: boolean; kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string }> {
     const entry = this.sendGuard.ledger().find((r) => r.id === id)
     if (!entry) return { ok: false, kind: 'not-found' }
     if (!entry.payload) return { ok: false, kind: 'unrecoverable' }
     const payload = entry.payload
+    // 【inc-282】跨尝试身份对账(openclaw delivery-queue-recovery 重投前对账门等价):
+    // 条目带本次尝试投递身份且确定性非 definitely-not-delivered → 先问通道原消息是否已投递;
+    // 证明已发 → 条目终结(移出台账, 不再派发, 不发投递事件 —— 事实已在平台, 不制造新投递);
+    // 未决 / 对账异常 → 非致命, 按原失败路径继续重投。
+    const reconcileChannel = this.channels.get(entry.channelId)
+    if (reconcileChannel?.reconcileUnknownSend && entry.deliveryIdentity && entry.certainty !== 'definitely-not-delivered') {
+      try {
+        const verdict = await reconcileChannel.reconcileUnknownSend({
+          deliveryIdentity: entry.deliveryIdentity,
+          channelId: entry.channelId,
+          ...(payload.threadId ? { threadTs: payload.threadId } : {}),
+          sentAt: entry.ts,
+        })
+        if (verdict.status === 'sent') {
+          this.sendGuard.removeLedgerEntry(id)
+          this.log.warn(`ChannelRouter: ${entry.channelId} 跨尝试对账证明原消息已投递, 条目移出台账不再重投: ${verdict.messageId}`)
+          return { ok: true, kind: 'reconciled' }
+        }
+        this.log.warn(`ChannelRouter: ${entry.channelId} 跨尝试对账未决, 按原失败路径继续重投`)
+      } catch (e) {
+        this.log.warn(`ChannelRouter: ${entry.channelId} 跨尝试对账异常(非致命, 按原失败路径继续重投)`, e)
+      }
+    }
     const result = await this.send(entry.channelId, {
       to: payload.to,
       ...(payload.from !== undefined ? { from: payload.from } : {}),
       text: payload.text,
+      ...(payload.threadId ? { threadId: payload.threadId } : {}),
     })
     if (result.ok) {
       this.sendGuard.removeLedgerEntry(id)

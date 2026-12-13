@@ -80,6 +80,7 @@ function coerceLedgerRecord(raw: unknown): SendFailureRecord | undefined {
         to: raw.payload.to,
         ...(typeof raw.payload.from === 'string' ? { from: raw.payload.from } : {}),
         text: raw.payload.text,
+        ...(typeof raw.payload.threadId === 'string' ? { threadId: raw.payload.threadId } : {}),
       }
     : undefined
   return {
@@ -97,6 +98,8 @@ function coerceLedgerRecord(raw: unknown): SendFailureRecord | undefined {
       : 0,
     attempts,
     ...(isDeliveryCertainty(raw.certainty) ? { certainty: raw.certainty } : {}),
+    // inc-282: 投递身份逐条校验(磁盘是不可信输入同纪律; 非法 → 缺位 = 旧记录无身份语义)
+    ...(typeof raw.deliveryIdentity === 'string' && raw.deliveryIdentity ? { deliveryIdentity: raw.deliveryIdentity } : {}),
     // inc-270: 调度终端核算逐条校验(磁盘数据不可信同纪律; 非法终端丢弃 = 旧记录无核算语义)
     ...(isDispatchTerminal(raw.dispatch) ? { dispatch: raw.dispatch } : {}),
     ...(payload ? { payload } : {}),
@@ -160,9 +163,10 @@ export class SendFailureLedgerStore {
           cooldownRemainingMs: r.cooldownRemainingMs,
           attempts: r.attempts,
           ...(r.certainty ? { certainty: r.certainty } : {}),
+          ...(r.deliveryIdentity ? { deliveryIdentity: r.deliveryIdentity } : {}),
           ...(r.dispatch ? { dispatch: r.dispatch } : {}),
           ...(r.payload
-            ? { payload: { to: r.payload.to, ...(r.payload.from !== undefined ? { from: r.payload.from } : {}), text: r.payload.text } }
+            ? { payload: { to: r.payload.to, ...(r.payload.from !== undefined ? { from: r.payload.from } : {}), text: r.payload.text, ...(r.payload.threadId !== undefined ? { threadId: r.payload.threadId } : {}) } }
             : {}),
         })),
       })

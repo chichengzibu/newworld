@@ -103,6 +103,20 @@ export interface Channel {
    *  'remove' 移除(Telegram 无逐 emoji 移除原语 → 空列表整体清除, 语义差异如实; Discord DELETE 该 emoji 自己的反应)。
    *  失败经调用方治理(ack 句柄 Promise<boolean> + 非致命纪律), 本原语失败抛错。 */
   reaction?(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void>
+  /** 未知发送对账（inc-282, openclaw delivery-queue-recovery 重投前对账门等价）—— 可选能力: 无法自证投递的平台不实现。
+   *  对账语义: 上一次发送尝试留下投递身份且确定性非 definitely-not-delivered 时, 人工重投前先问本钩子
+   *  原消息是否已实际到达平台; sent + messageId = 证明已投递(调用方终结条目不再重投);
+   *  unresolved = 无法判定(调用方按原失败路径继续重投)。对账异常抛错, 调用方非致命治理。 */
+  reconcileUnknownSend?(params: {
+    deliveryIdentity: string
+    channelId: string
+    threadTs?: string
+    /** 原发送失败时刻（ms）—— 对账历史扫描窗锚点 */
+    sentAt: number
+  }): Promise<
+    | { status: 'sent'; messageId: string }
+    | { status: 'unresolved'; error: string }
+  >
 }
 
 /** 消息反应参照(inc-244) */

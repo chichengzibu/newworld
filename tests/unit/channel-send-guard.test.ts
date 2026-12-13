@@ -1123,3 +1123,30 @@ describe('inc-270: 调度终端核算接线(dispatch accounting wiring)', () => 
     expect(guard.canAttempt('im-e').allowed).toBe(true)
   })
 })
+
+describe('inc-282: recordFailure deliveryIdentity 附挂 + payload threadId 透传', () => {
+  it('错误对象携带 deliveryIdentity → 台账记录携带(跨尝试对账门数据源)', () => {
+    const guard = new ChannelSendGuard()
+    const err = Object.assign(new Error('HTTP 500: oops'), { deliveryIdentity: 'inc282-identity-1' })
+    guard.recordFailure('im-x', err)
+    expect(guard.ledger()[0]?.deliveryIdentity).toBe('inc282-identity-1')
+  })
+
+  it('错误无 deliveryIdentity → 字段缺位(旧语义不变)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-y', new Error('HTTP 500: oops'))
+    expect(guard.ledger()[0]?.deliveryIdentity).toBeUndefined()
+  })
+
+  it('recordFailure 无错误参数 → 不崩溃且无身份(防御)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-y2')
+    expect(guard.ledger()[0]?.deliveryIdentity).toBeUndefined()
+  })
+
+  it('payload threadId 透传(重投保留原线程锚点)', () => {
+    const guard = new ChannelSendGuard()
+    guard.recordFailure('im-z', new Error('HTTP 500: oops'), { to: 'C1', text: 'hi', threadId: '100.1' })
+    expect(guard.ledger()[0]?.payload).toEqual({ to: 'C1', text: 'hi', threadId: '100.1' })
+  })
+})

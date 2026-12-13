@@ -403,3 +403,181 @@ describe('inc-261: register 应用每通道失败治理策略(IMConfig.sendGover
     expect(router.sendGuard.getEffectivePolicy('gov-d')).toEqual({ failureThreshold: 3, cooldownMs: 60_000 })
   })
 })
+
+describe('inc-282: resendFailed 重投前对账门（跨尝试身份对账）', () => {
+  beforeEach(() => {
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  function failure(message: string, identity?: string): Error {
+    const err = new Error(message)
+    if (identity) (err as { deliveryIdentity?: string }).deliveryIdentity = identity
+    return err
+  }
+
+  function makeReconcilableChannel(
+    id: string,
+    sendImpl: (msg: ChannelMessage) => Promise<void>,
+    reconcileImpl: NonNullable<Channel['reconcileUnknownSend']>,
+  ): Channel {
+    return {
+      ...makeStubChannel(id, sendImpl),
+      reconcileUnknownSend: reconcileImpl,
+    }
+  }
+
+  it('能力 + 台账身份 + 非确定未投递 + 对账证明已发 → kind=reconciled(条目移除, 不再派发, 不发投递事件)', async () => {
+    const router = ChannelRouter.getInstance()
+    let sendCalls = 0
+    let reconcileArgs: { deliveryIdentity: string; channelId: string; threadTs?: string; sentAt: number } | undefined
+    const reconcileSpy = vi.fn(async (params: { deliveryIdentity: string; channelId: string; threadTs?: string; sentAt: number }) => {
+      reconcileArgs = params
+      return { status: 'sent' as const, messageId: '111.222' }
+    })
+    router.register(
+      makeReconcilableChannel('im-slack-x', async () => {
+        sendCalls += 1
+        throw failure('平台业务错误: 无码级证据', 'inc282-router-identity')
+      }, reconcileSpy),
+      makeMeta('im-slack-x', 'im-slack'),
+    )
+    const okSpy = vi.fn()
+    EventBus.getInstance().subscribe('im:channel:send:ok', okSpy)
+    const first = await router.send('im-slack-x', { to: 'C1', text: 'hi', threadId: '100.1' })
+    expect(first.ok).toBe(false)
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.deliveryIdentity).toBe('inc282-router-identity')
+    expect(entry?.certainty).toBe('unknown')
+    expect(entry?.payload).toEqual({ to: 'C1', text: 'hi', threadId: '100.1' })
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(true)
+    expect(res.kind).toBe('reconciled')
+    expect(router.sendGuard.ledger()).toHaveLength(0)
+    expect(sendCalls).toBe(1)
+    expect(okSpy).not.toHaveBeenCalled()
+    expect(reconcileSpy).toHaveBeenCalledTimes(1)
+    expect(reconcileArgs?.deliveryIdentity).toBe('inc282-router-identity')
+    expect(reconcileArgs?.channelId).toBe('im-slack-x')
+    expect(reconcileArgs?.threadTs).toBe('100.1')
+    expect(reconcileArgs?.sentAt).toBe(entry?.ts)
+  })
+
+  it('对账未决 → 按原失败路径继续重投(attempts 计数纪律不变)', async () => {
+    const router = ChannelRouter.getInstance()
+    const reconcileSpy = vi.fn(async () => ({ status: 'unresolved' as const, error: 'no exact marker' }))
+    router.register(
+      makeReconcilableChannel('im-slack-y', async () => {
+        throw failure('平台业务错误: 无码级证据', 'inc282-router-identity-2')
+      }, reconcileSpy),
+      makeMeta('im-slack-y', 'im-slack'),
+    )
+    await router.send('im-slack-y', { to: 'C1', text: 'hi' })
+    const entry = router.sendGuard.ledger()[0]
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(false)
+    expect(res.kind).toBe('failed')
+    expect(reconcileSpy).toHaveBeenCalledTimes(1)
+    const original = router.sendGuard.ledger().find((r) => r.id === entry?.id)
+    expect(original?.attempts).toBe(2)
+  })
+
+  it('对账抛错 → 非致命, 按原失败路径继续重投', async () => {
+    const router = ChannelRouter.getInstance()
+    const reconcileSpy = vi.fn(async () => {
+      throw new Error('reconcile down')
+    })
+    router.register(
+      makeReconcilableChannel('im-slack-z', async () => {
+        throw failure('平台业务错误: 无码级证据', 'inc282-router-identity-3')
+      }, reconcileSpy),
+      makeMeta('im-slack-z', 'im-slack'),
+    )
+    await router.send('im-slack-z', { to: 'C1', text: 'hi' })
+    const entry = router.sendGuard.ledger()[0]
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(false)
+    expect(res.kind).toBe('failed')
+    expect(reconcileSpy).toHaveBeenCalledTimes(1)
+    const original = router.sendGuard.ledger().find((r) => r.id === entry?.id)
+    expect(original?.attempts).toBe(2)
+  })
+
+  it('确定未投递(HTTP 404) → 不对账, 直接按原路径重投(安全重投语义不变)', async () => {
+    const router = ChannelRouter.getInstance()
+    const reconcileSpy = vi.fn(async () => ({ status: 'sent' as const, messageId: '111.222' }))
+    router.register(
+      makeReconcilableChannel('im-slack-w', async () => {
+        throw failure('HTTP 404: channel_not_found', 'inc282-router-identity-4')
+      }, reconcileSpy),
+      makeMeta('im-slack-w', 'im-slack'),
+    )
+    await router.send('im-slack-w', { to: 'C1', text: 'hi' })
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.certainty).toBe('definitely-not-delivered')
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.kind).toBe('failed')
+    expect(reconcileSpy).not.toHaveBeenCalled()
+    const original = router.sendGuard.ledger().find((r) => r.id === entry?.id)
+    expect(original?.attempts).toBe(2)
+  })
+
+  it('无投递身份 → 不对账(旧语义: 直接重投)', async () => {
+    const router = ChannelRouter.getInstance()
+    const reconcileSpy = vi.fn(async () => ({ status: 'sent' as const, messageId: '111.222' }))
+    router.register(
+      makeReconcilableChannel('im-slack-v', async () => {
+        throw failure('平台业务错误: 无码级证据')
+      }, reconcileSpy),
+      makeMeta('im-slack-v', 'im-slack'),
+    )
+    await router.send('im-slack-v', { to: 'C1', text: 'hi' })
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.deliveryIdentity).toBeUndefined()
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.kind).toBe('failed')
+    expect(reconcileSpy).not.toHaveBeenCalled()
+  })
+
+  it('通道无对账能力 → 不对账(即使台账带身份 —— 可选能力纪律)', async () => {
+    const router = ChannelRouter.getInstance()
+    router.register(
+      makeStubChannel('im-slack-u', async () => {
+        throw failure('平台业务错误: 无码级证据', 'inc282-router-identity-6')
+      }),
+      makeMeta('im-slack-u', 'im-slack'),
+    )
+    await router.send('im-slack-u', { to: 'C1', text: 'hi' })
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.deliveryIdentity).toBe('inc282-router-identity-6')
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.kind).toBe('failed')
+    const original = router.sendGuard.ledger().find((r) => r.id === entry?.id)
+    expect(original?.attempts).toBe(2)
+  })
+
+  it('重投回放携带 threadId(原线程锚点保留, 对账 threadTs 同源)', async () => {
+    const router = ChannelRouter.getInstance()
+    const seen: Array<ChannelMessage | undefined> = []
+    let reconcileThreadTs: string | undefined
+    const reconcileSpy = vi.fn(async (params: { threadTs?: string }) => {
+      reconcileThreadTs = params.threadTs
+      return { status: 'unresolved' as const, error: 'no exact marker' }
+    })
+    router.register(
+      makeReconcilableChannel('im-slack-t', async (msg) => {
+        seen.push(msg)
+        throw failure('平台业务错误: 无码级证据', 'inc282-router-identity-7')
+      }, reconcileSpy),
+      makeMeta('im-slack-t', 'im-slack'),
+    )
+    await router.send('im-slack-t', { to: 'C1', text: 'hi', threadId: '100.1' })
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.payload).toEqual({ to: 'C1', text: 'hi', threadId: '100.1' })
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.kind).toBe('failed')
+    expect(seen).toHaveLength(2)
+    expect(seen[1]?.threadId).toBe('100.1')
+    expect(reconcileThreadTs).toBe('100.1')
+  })
+})

@@ -54,6 +54,8 @@ export interface FailedMessagePayload {
   to: string
   from?: string
   text: string
+  /** 线程锚点（inc-282）: 重投保留原线程 + 跨尝试对账 threadTs(可选 = 旧版快照记录无线程) */
+  threadId?: string
 }
 
 /** 台账持久层挂接点（inc-239，SendFailureLedgerStore 实现；快照整表落盘） */
@@ -94,6 +96,9 @@ export interface SendFailureRecord {
   payload?: FailedMessagePayload
   /** 投递确定性（inc-241；传输层判定 —— 确定未投递可安全重投，可能已投递/不确定有重复风险；可选 = 旧版快照记录无判定） */
   certainty?: DeliveryCertainty
+  /** 投递身份（inc-282；跨尝试对账的台账携带身份 —— 错误对象携带本次尝试身份随台账入记,
+   *  重投前对账门以此询问通道原消息是否已投递。可选 = 旧版快照记录无身份） */
+  deliveryIdentity?: string
   /** 调度终端核算（inc-270；openclaw OutboundAuditTerminal 等价 —— sent/suppressed/failed/unknown 四终端；可选 = 旧版快照记录无核算） */
   dispatch?: DispatchTerminal
 }
@@ -261,6 +266,10 @@ export class ChannelSendGuard {
       rejectedByCooldown: false,
       cooldownRemainingMs: armed ? policy.cooldownMs : 0,
       certainty: classifyDeliveryCertainty(error).certainty,
+      // inc-282: 错误对象携带本次尝试投递身份(SlackChannel catch 附挂) → 台账入记, 跨尝试对账门查询用
+      ...(typeof (error as { deliveryIdentity?: unknown } | undefined)?.deliveryIdentity === 'string'
+        ? { deliveryIdentity: (error as { deliveryIdentity: string }).deliveryIdentity }
+        : {}),
       // inc-270: 调度终端核算 —— 分块部分投递等本端事实参与分类(纯函数无新 IO)
       dispatch: classifyDispatchTerminal(error, isChunkSendError(error) ? { sentChunks: error.sentChunks } : {}),
       ...(payload ? { payload } : {}),
