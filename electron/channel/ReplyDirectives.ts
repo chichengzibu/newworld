@@ -16,11 +16,13 @@
  *   - 剥离后间隙闭合: 独立标签行退化为空行(保留段落结构, 尾随换行上限两个);
  *     有标签时对消息边界做修剪(前导空行/尾随空白)。
  *
- * 诚实偏离(v1):
+ * 代码区域纪律(v2, openclaw markdown-code-regions 融合):
  *   - openclaw 以 micromark 全量 CommonMark 解析(codeText/codeFenced/codeIndented)
  *     判定代码区域; 此处为轻量扫描器: 围栏块(``` / ~~~, 未闭合围栏视为代码至文末)
- *     + 等长反引号内联代码段; 缩进代码(4 空格)不判定(backlog)。
- *   - 消息头部不完整标签(openclaw allowLeadingMalformed)v1 不消费, 原样保留。
+ *     + 缩进代码块(4 空格缩进或制表符, 不可打断段落, 空行不终结块, 尾随空行不入块)
+ *     + 等长反引号内联代码段; 快速路径与 openclaw 对齐(反引号/波浪号/制表符/4 空格)。
+ *   - 诚实近似: 缩进代码判定不解析 setext 标题/列表续行等边缘, 可能与 micromark 有差异。
+ *   - 消息头部不完整标签(openclaw allowLeadingMalformed)v2 不消费, 原样保留。
  */
 
 /** 指令 id 长度上限(openclaw MAX_REPLY_DIRECTIVE_ID_LENGTH 等价) */
@@ -137,18 +139,19 @@ function readReplyTag(text: string, marker: number): ReplyTagMatch | null {
 }
 
 /**
- * 代码区域扫描(openclaw markdown-code-regions 等价, 轻量 v1):
+ * 代码区域扫描(openclaw markdown-code-regions 等价, 轻量 v2):
  * 围栏块(``` / ~~~, 允许至多 3 前导空格, 未闭合围栏视为代码至文末)
+ * + 缩进代码块(4 空格缩进或制表符, 不可打断段落, 空行不终结, 尾随空行不入块)
  * + 等长反引号内联代码段(CommonMark: 恰好等长才闭合)。
- * 缩进代码不判定(诚实偏离, 见文件头)。
  */
 function findCodeRegions(text: string): CodeRegion[] {
-  // 快速路径(openclaw fast-path 等价): 无反引号/波浪号 → 无代码区域
-  if (!text.includes('`') && !text.includes('~')) {
+  // 快速路径(openclaw fast-path 等价): 无反引号/波浪号/制表符/4 空格缩进 → 无代码区域
+  if (!/[`~\t]| {4}/u.test(text)) {
     return []
   }
   const regions: CodeRegion[] = []
   const len = text.length
+  let unclosed = false
   // 第一遍: 围栏块
   let lineStart = 0
   while (lineStart < len) {
@@ -167,7 +170,7 @@ function findCodeRegions(text: string): CodeRegion[] {
       lineStart = lineEnd + 1
       continue
     }
-    const closeRe = new RegExp('^ {0,3}' + fenceChar + '{' + fenceMarker.length + ',}[ \\t]*$')
+    const closeRe = new RegExp('^ {0,3}' + fenceChar + '{' + fenceMarker.length + ',}[ \\t]*\\r?$')
     let cursor = lineEnd + 1
     let closedEnd = -1
     while (cursor < len) {
@@ -180,17 +183,82 @@ function findCodeRegions(text: string): CodeRegion[] {
       cursor = nextNl < 0 ? len : nextNl + 1
     }
     if (closedEnd < 0) {
-      // 未闭合围栏: 代码区域延伸至文末(CommonMark 纪律)
+      // 未闭合围栏: 代码区域延伸至文末(CommonMark 纪律); 其后无区域可再判定
       regions.push({ start: lineStart, end: len })
-      return collectInlineCodeRegions(text, regions)
+      unclosed = true
+      break
     }
     regions.push({ start: lineStart, end: closedEnd })
     lineStart = closedEnd + 1
   }
+  if (!unclosed) {
+    // 第二遍: 缩进代码块(未闭合围栏已覆盖至文末, 无需再判定)
+    collectIndentedCodeRegions(text, regions)
+  }
+  // 第三遍: 内联代码段
   return collectInlineCodeRegions(text, regions)
 }
 
-/** 第二遍: 内联代码段(openclaw codeText 等价, 轻量版): 等长反引号 run 配对, 跳过围栏区域 */
+/**
+ * 第二遍: 缩进代码块(openclaw codeIndented 等价, 轻量版):
+ * 4 空格以上前导缩进(制表符视同)的行构成缩进代码块; 不可打断段落 ——
+ * 紧跟非空段落行之后的缩进行为 lazy continuation, 不是代码;
+ * 空行不终结块(块内空行属于块), 尾随空行不入块;
+ * 首个非空且非缩进行终结块。围栏区域内的行不参与判定。
+ * 诚实近似: 不解析 setext 标题/列表续行等边缘(见文件头)。
+ */
+function collectIndentedCodeRegions(text: string, regions: CodeRegion[]): void {
+  const len = text.length
+  const insideRegion = (pos: number): boolean =>
+    regions.some((region) => pos >= region.start && pos < region.end)
+  let lineStart = 0
+  let regionStart = -1
+  let regionEnd = -1
+  let prevWasParagraph = false
+  while (lineStart < len) {
+    const nl = text.indexOf('\n', lineStart)
+    const lineEnd = nl < 0 ? len : nl
+    const line = text.slice(lineStart, lineEnd)
+    const inFence = insideRegion(lineStart)
+    const lineBody = line.endsWith('\r') ? line.slice(0, -1) : line
+    const isBlank = /^[ \t]*$/.test(lineBody)
+    const isIndented = !isBlank && /^(?: {4}|\t)/.test(lineBody)
+    if (inFence) {
+      // 围栏区域内的行: 不参与缩进代码判定
+      prevWasParagraph = false
+      lineStart = nl < 0 ? len : nl + 1
+      continue
+    }
+    if (isIndented) {
+      if (regionStart < 0 && !prevWasParagraph) {
+        // 文首/空行/围栏之后: 缩进代码块可以开始
+        regionStart = lineStart
+        regionEnd = lineEnd
+        prevWasParagraph = false
+      } else if (regionStart >= 0) {
+        regionEnd = lineEnd
+      }
+      // 其余: 段落 lazy continuation —— 属于段落, 非代码
+    } else if (isBlank) {
+      // 空行不终结缩进代码块(尾随空行不入块)
+      prevWasParagraph = false
+    } else {
+      // 非空且非缩进行: 终结当前块(尾随空行已排除), 本行属于段落
+      if (regionStart >= 0) {
+        regions.push({ start: regionStart, end: regionEnd })
+        regionStart = -1
+        regionEnd = -1
+      }
+      prevWasParagraph = true
+    }
+    lineStart = nl < 0 ? len : nl + 1
+  }
+  if (regionStart >= 0) {
+    regions.push({ start: regionStart, end: regionEnd })
+  }
+}
+
+/** 第三遍: 内联代码段(openclaw codeText 等价, 轻量版): 等长反引号 run 配对, 跳过围栏与缩进区域 */
 function collectInlineCodeRegions(text: string, regions: CodeRegion[]): CodeRegion[] {
   const len = text.length
   const insideRegion = (pos: number): boolean =>
@@ -322,8 +390,9 @@ function closeRemovedDirectiveGaps(text: string, marker: string): string {
   }
 }
 
-/** 消息边界修剪(openclaw trimDirectiveMessageBoundaries trim 模式等价) */
-function trimMessageBoundaries(text: string, regions: CodeRegion[]): string {
+/** 消息边界修剪(openclaw trimDirectiveMessageBoundaries trim 模式等价): regions 基于传入文本自算(openclaw 惰性重算等价) */
+function trimMessageBoundaries(text: string): string {
+  const regions = findCodeRegions(text)
   const inCode = (offset: number): boolean =>
     regions.some((region) => region.start <= offset && offset < region.end)
   let start = /^(?:\r?\n)*/u.exec(text)?.[0].length ?? 0
@@ -401,10 +470,10 @@ export function parseReplyDirectives(text: string): ReplyDirectiveParseResult {
   }
   stripped += text.slice(cursor)
 
-  // 间隙闭合 + 消息边界修剪
+  // 间隙闭合 + 消息边界修剪(修剪区域基于剥离后文本重算, 避免陈旧偏移)
   const closed = closeRemovedDirectiveGaps(stripped, markerChar)
   return {
-    text: trimMessageBoundaries(closed, regions),
+    text: trimMessageBoundaries(closed),
     replyToCurrent: sawCurrent,
     ...(lastExplicitId !== undefined ? { replyToExplicitId: lastExplicitId } : {}),
     hasReplyTag: true,

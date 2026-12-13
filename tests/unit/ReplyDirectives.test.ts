@@ -170,3 +170,78 @@ describe('RD-5: id 消毒', () => {
     expect(result.replyToExplicitId?.length).toBe(256)
   })
 })
+
+describe('RD-6: 缩进代码块(inc-289 v2)', () => {
+  it('空行后 4 空格缩进 → 原样保留', () => {
+    const raw = '正文\n\n    [[reply_to_current]]\n'
+    const result = parseReplyDirectives(raw)
+    expect(result.hasReplyTag).toBe(false)
+    expect(result.text).toBe(raw)
+  })
+
+  it('文首缩进 → 原样保留', () => {
+    const raw = '    [[reply_to:abc]]\n'
+    const result = parseReplyDirectives(raw)
+    expect(result.hasReplyTag).toBe(false)
+    expect(result.text).toBe(raw)
+  })
+
+  it('制表符缩进 → 原样保留', () => {
+    const raw = '正文\n\n\t[[reply_to_current]]\n'
+    expect(parseReplyDirectives(raw).hasReplyTag).toBe(false)
+  })
+
+  it('1-3 空格缩进不足 → 标签仍被消费', () => {
+    const result = parseReplyDirectives('正文\n\n   [[reply_to_current]]')
+    expect(result.replyToCurrent).toBe(true)
+  })
+
+  it('段落 lazy continuation → 缩进行非代码, 标签被消费', () => {
+    const result = parseReplyDirectives('para\n    x [[reply_to_current]] y')
+    expect(result.replyToCurrent).toBe(true)
+    expect(result.text).toBe('para\n    x y')
+  })
+
+  it('尾随空行不入块 → 块内标签保留', () => {
+    const raw = '正文\n\n    [[reply_to_current]]\n\n\n'
+    expect(parseReplyDirectives(raw).hasReplyTag).toBe(false)
+  })
+
+  it('块内空行不终结块 → 多段缩进均保留', () => {
+    const raw = '正文\n\n    a [[reply_to_current]]\n\n    b [[reply_to:abc]]\n'
+    expect(parseReplyDirectives(raw).hasReplyTag).toBe(false)
+  })
+
+  it('围栏内缩进行不重复判定 → 原样保留', () => {
+    const raw = '```\n    [[reply_to_current]]\n```\n'
+    expect(parseReplyDirectives(raw).hasReplyTag).toBe(false)
+  })
+
+  it('围栏闭合后缩进块 → 标签保留', () => {
+    const raw = '```\ncode\n```\n\n    [[reply_to_current]]\n'
+    expect(parseReplyDirectives(raw).hasReplyTag).toBe(false)
+  })
+
+  it('缩进块外标签仍被消费', () => {
+    const result = parseReplyDirectives('    [[reply_to_current]]\n\n正文 [[reply_to_current]]')
+    expect(result.replyToCurrent).toBe(true)
+    expect(result.text).toContain('    [[reply_to_current]]')
+  })
+
+  it('缩进块拥有尾部 → 边界修剪不吞尾部', () => {
+    const result = parseReplyDirectives('x [[reply_to_current]]\n\n    code   ')
+    expect(result.replyToCurrent).toBe(true)
+    expect(result.text).toBe('x\n\n    code   ')
+  })
+
+  it('CRLF 闭合围栏 → 围栏外标签被消费(inc-289 附带修复)', () => {
+    const result = parseReplyDirectives('```\r\ncode\r\n```\r\n[[reply_to_current]]')
+    expect(result.replyToCurrent).toBe(true)
+    expect(result.text).toBe('```\r\ncode\r\n```')
+  })
+
+  it('快速路径: 仅 4 空格缩进(无反引号/波浪号)仍判定', () => {
+    const raw = 'a\n\n    [[reply_to:abc]]'
+    expect(parseReplyDirectives(raw).hasReplyTag).toBe(false)
+  })
+})
