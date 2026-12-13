@@ -85,6 +85,12 @@ export interface FeishuCallbackServerOptions {
   pushMessage?: (message: ChannelMessage) => void | Promise<void>
   /** 【inc-310】入站反应事件注入点;一般为已注册 FeishuChannel 的 __pushReactionEvent;缺位 = 无事件路径(200 应答不注入) */
   pushReactionEvent?: (ev: ChannelInboundReactionEvent) => void
+  /**
+   * 【inc-314】bot open_id 身份提供者;一般为已注册 FeishuChannel 的 botOpenId()(inc-313 身份面)。
+   * 已知 → wasMentioned 精确核对(mentions 含 bot open_id 或广播提及);
+   * 缺位/未解析 → 存在性启发回落(inc-249 原语义, 不倒退不编造)。
+   */
+  getBotOpenId?: () => string | undefined
   host?: string
   port?: number
   maxBodyBytes?: number
@@ -157,6 +163,36 @@ function extractToken(payload: FeishuPayload): string | undefined {
   return undefined
 }
 
+/**
+ * 【inc-314】openclaw mention.ts isFeishuBroadcastMention 等价: key @all/@_all 或 id 三元任意为 all ——
+ * 广播提及(ack 语义包含机器人)。
+ */
+function isFeishuBroadcastMention(mention: FeishuPayload): boolean {
+  const key = typeof mention.key === 'string' ? mention.key.trim().toLowerCase() : ''
+  if (key === '@all' || key === '@_all') return true
+  const id = asPlainRecord(mention.id)
+  return [id?.open_id, id?.user_id, id?.union_id].some(
+    (v) => typeof v === 'string' && v.trim().toLowerCase() === 'all',
+  )
+}
+
+/**
+ * 【inc-314】wasMentioned 判定(openclaw mention.ts bot open_id 校验等价):
+ * 身份已知 → 精确核对(mentions 含 bot open_id 或广播提及);
+ * 身份未知 → 存在性启发(inc-249 原语义 —— bot open_id 未解析前不倒退不编造)。
+ */
+function resolveFeishuWasMentioned(mentions: unknown, botOpenId: string | undefined): boolean {
+  if (!Array.isArray(mentions)) return false
+  if (!botOpenId) return mentions.length > 0
+  return mentions.some((item) => {
+    const m = asPlainRecord(item)
+    if (!m) return false
+    if (isFeishuBroadcastMention(m)) return true
+    const id = asPlainRecord(m.id)
+    return typeof id?.open_id === 'string' && id.open_id.trim() === botOpenId
+  })
+}
+
 type FeishuEventParseResult =
   | { kind: 'text'; message: ChannelMessage }
   | { kind: 'reaction'; event: ChannelInboundReactionEvent }
@@ -171,7 +207,7 @@ type FeishuEventParseResult =
  * 【inc-249】另输出活性事实: providerMessageId / conversationType / canDetectMention / wasMentioned
  * (v1 schema 无 chat_type → 收口 direct + canDetectMention false, 如实声明)。
  */
-function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult {
+function parseFeishuEventPayload(payload: FeishuPayload, botOpenId?: string): FeishuEventParseResult {
   const event = asPlainRecord(payload.event)
   if (!event) return { kind: 'ignored' }
   const message = asPlainRecord(event.message)
@@ -201,14 +237,15 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   // providerMessageId = reaction/typing 消息级参照(缺位 → ack 不具备资格, 如实);
   // conversationType/canDetectMention = chat_type 归一(inc-253, openclaw chat-type.ts 等价 —— topic_group 亦为群;
   // v1 schema 无 chat_type → direct + false);
-  // wasMentioned = mentions 数组非空的存在性启发 —— openclaw 按 bot open_id 校验后声明
-  // (open_id 按应用隔离), 本项目无 bot open_id 来源, 以存在性语义替代;
-  // 飞书群消息默认仅在 @ 机器人时推送, 存在性 ≈ 机器人被提及; @all 计入
-  // (openclaw 将 @all 排除出渲染校验提及, 但 ack 语义上 @all 包含机器人)。
+  // wasMentioned(【inc-314】openclaw mention.ts bot open_id 校验等价):
+  // 身份已知(getBotOpenId 注入) → 精确核对: mentions 含 bot open_id 或广播提及
+  // (@all —— ack 语义包含机器人; openclaw 将 @all 排除出渲染校验提及, 此处沿 inc-249 ack 口径);
+  // 身份未知 → 存在性启发(inc-249 原语义 —— bot open_id 未解析前不倒退不编造;
+  // 飞书群消息默认仅在 @ 机器人时推送, 存在性 ≈ 机器人被提及)。
   const messageId = typeof message.message_id === 'string' && message.message_id.length > 0 ? message.message_id : undefined
   const chatId = typeof message.chat_id === 'string' && message.chat_id.length > 0 ? message.chat_id : undefined
   const chatType = message.chat_type
-  const mentionCount = Array.isArray(message.mentions) ? message.mentions.length : 0
+  const mentions = Array.isArray(message.mentions) ? message.mentions : undefined
   // 【inc-253】chat_type 归一(openclaw chat-type.ts normalizeFeishuChatType 等价): topic_group 亦为群 ——
   // 误判 direct 会令话题群消息丢失群语义(回复目标/ack 门控/mention 检测全错)。
   const conversationType = resolveFeishuConversationType(chatType)
@@ -235,7 +272,7 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
       ...(rootIdRaw ? { rootMessageId: rootIdRaw } : {}),
       conversationType,
       canDetectMention: conversationType === 'group',
-      wasMentioned: mentionCount > 0,
+      wasMentioned: resolveFeishuWasMentioned(mentions, botOpenId),
     },
   }
 }
@@ -305,6 +342,7 @@ export class FeishuCallbackServer {
   private readonly getConfig: NonNullable<FeishuCallbackServerOptions['getConfig']>
   private readonly pushMessage?: FeishuCallbackServerOptions['pushMessage']
   private readonly pushReactionEvent?: FeishuCallbackServerOptions['pushReactionEvent']
+  private readonly getBotOpenId?: FeishuCallbackServerOptions['getBotOpenId']
   private readonly host: string
   private readonly port: number
   private readonly maxBodyBytes: number
@@ -321,6 +359,7 @@ export class FeishuCallbackServer {
     this.getConfig = options.getConfig ?? defaultGetConfig
     this.pushMessage = options.pushMessage
     this.pushReactionEvent = options.pushReactionEvent
+    this.getBotOpenId = options.getBotOpenId
     this.host = options.host ?? '127.0.0.1'
     this.port = normalizeCallbackPort(options.port)
     this.maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES
@@ -545,7 +584,7 @@ export class FeishuCallbackServer {
       this.reject(res, 403, 'TOKEN_MISMATCH')
       return
     }
-    const parsed = parseFeishuEventPayload(payload)
+    const parsed = parseFeishuEventPayload(payload, this.getBotOpenId?.())
     if (parsed.kind === 'malformed') {
       this.reject(res, 400, 'INVALID_EVENT')
       return

@@ -460,6 +460,11 @@ async function startFeishuCallback(): Promise<void> {
       const ch = router.get('im-feishu') as { __pushReactionEvent?: (e: ChannelInboundReactionEvent) => void } | undefined
       if (ch && typeof ch.__pushReactionEvent === 'function') ch.__pushReactionEvent(ev)
     },
+    // 【inc-314】bot 身份提供者(inc-313 身份面) —— wasMentioned 精确核对; 未解析 → 存在性启发回落
+    getBotOpenId: () => {
+      const ch = router.get('im-feishu') as { botOpenId?: () => string | undefined } | undefined
+      return ch && typeof ch.botOpenId === 'function' ? ch.botOpenId() : undefined
+    },
     port: listenPort,
   })
   feishuCallbackServer = server
@@ -521,6 +526,11 @@ async function startLarkCallback(): Promise<void> {
     pushReactionEvent: (ev) => {
       const ch = router.get('im-lark') as { __pushReactionEvent?: (e: ChannelInboundReactionEvent) => void } | undefined
       if (ch && typeof ch.__pushReactionEvent === 'function') ch.__pushReactionEvent(ev)
+    },
+    // 【inc-314】bot 身份提供者(Lark 域同构) —— wasMentioned 精确核对; 未解析 → 存在性启发回落
+    getBotOpenId: () => {
+      const ch = router.get('im-lark') as { botOpenId?: () => string | undefined } | undefined
+      return ch && typeof ch.botOpenId === 'function' ? ch.botOpenId() : undefined
     },
     port: listenPort,
   })

@@ -137,6 +137,8 @@ interface HarnessOptions {
   /** null = getConfig 返回 undefined(未配置/请求时已移除) */
   config?: { encryptKey?: string; verificationToken?: string } | null
   push?: (message: ChannelMessage) => void | Promise<void>
+  /** 【inc-314】bot open_id 身份提供者(精确核对用例); 缺位 = 存在性启发回落 */
+  botOpenId?: string
   /** true = 不提供注入点(503 路径) */
   noPush?: boolean
   maxBodyBytes?: number
@@ -157,6 +159,7 @@ async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
     ...(options.noPush
       ? {}
       : { pushMessage: options.push ?? ((message: ChannelMessage) => { pushed.push(message) }) }),
+    ...(options.botOpenId !== undefined ? { getBotOpenId: () => options.botOpenId } : {}),
     host: '127.0.0.1',
     port: options.port ?? 0,
     ...(options.maxBodyBytes !== undefined ? { maxBodyBytes: options.maxBodyBytes } : {}),
@@ -1097,6 +1100,74 @@ describe('inc-257: 话题根锚点独立捕获(rootMessageId)', () => {
     })
     expect(res.status).toBe(200)
     expect(harness.pushed[0].rootMessageId).toBeUndefined()
+  })
+})
+
+describe('inc-314: wasMentioned 精确核对(getBotOpenId 注入; openclaw mention.ts 校验等价)', () => {
+  it('身份已知: mentions 含 bot open_id → wasMentioned true', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN }, botOpenId: 'ou_bot_1' })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group', mentions: [{ key: '@_user_1', id: { open_id: 'ou_bot_1' }, name: 'bot' }] })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].wasMentioned).toBe(true)
+  })
+
+  it('身份已知: mentions 仅他人 → wasMentioned false(精确核对排除, 存在性启发不再误判)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN }, botOpenId: 'ou_bot_1' })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group', mentions: [{ key: '@_user_1', id: { open_id: 'ou_other' }, name: 'x' }] })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].wasMentioned).toBe(false)
+  })
+
+  it('身份已知: 广播提及(@all key 与 id all 两形态)→ wasMentioned true(ack 语义)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN }, botOpenId: 'ou_bot_1' })
+    expect(await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group', mentions: [{ key: '@_all', id: { open_id: 'ou_x' }, name: '@all' }] })),
+      headers: { 'content-type': 'application/json' },
+    })).toMatchObject({ status: 200 })
+    expect(harness.pushed[0].wasMentioned).toBe(true)
+    expect(await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ eventId: 'evt-bc-2', chatType: 'group', mentions: [{ key: '@_user_9', id: { open_id: 'all' }, name: '@all' }] })),
+      headers: { 'content-type': 'application/json' },
+    })).toMatchObject({ status: 200 })
+    expect(harness.pushed[1].wasMentioned).toBe(true)
+  })
+
+  it('身份已知: 无 mentions → wasMentioned false(精确核对不放行)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN }, botOpenId: 'ou_bot_1' })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].wasMentioned).toBe(false)
+  })
+
+  it('身份未知: 存在性启发回落(inc-249 原语义, 不倒退)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ chatType: 'group', mentions: [{ key: '@_user_1', id: { open_id: 'ou_other' }, name: 'x' }] })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].wasMentioned).toBe(true)
   })
 })
 
