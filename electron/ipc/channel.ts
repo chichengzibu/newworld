@@ -243,6 +243,25 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-301】移除本 bot 全部反应(组合原语, openclaw removeOwnReactionsDiscord 消费面等价):
+    //  无组合原语通道(Telegram 语义已覆盖 reaction remove / Slack 飞书无原语)诚实 supported=false; 平台错误如实透传。
+    ipcMain.handle(channelChannels.reactionRemoveOwn, async (_event, req: unknown) => {
+      try {
+        const r = req as { channelId?: unknown; chatRef?: unknown; messageRef?: unknown } | undefined
+        const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
+        const chatRef = typeof r?.chatRef === 'string' ? r.chatRef.trim() : ''
+        const messageRef = typeof r?.messageRef === 'string' ? r.messageRef.trim() : ''
+        if (!channelId || !chatRef || !messageRef) return { success: false, error: 'channelId/chatRef/messageRef required' }
+        const channel = ChannelRouter.getInstance().get(channelId)
+        if (!channel) return { success: true, data: { ok: true, supported: false } }
+        if (typeof channel.removeOwnMessageReactions !== 'function') return { success: true, data: { ok: true, supported: false } }
+        const removed = await channel.removeOwnMessageReactions({ chatRef, messageRef })
+        return { success: true, data: { ok: true, supported: true, removed: [...removed] } }
+      } catch (error) {
+        return { success: false, error: String(error) }
+      }
+    });
+
     // 【inc-240】失败冷却态可见(openclaw channels-status-issues 退化可见纪律等价:
     //  冷却/连续失败数直接暴露, 不藏在「状态可能过期」后面; handler 合并登记表 displayName)
     ipcMain.handle(channelChannels.sendGuardState, async () => {

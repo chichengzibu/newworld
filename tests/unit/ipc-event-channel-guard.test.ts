@@ -267,9 +267,9 @@ describe('IPC 事件面桥接守卫', () => {
     const overlap = [...eventWires].filter((wire) => registryWires.has(wire)).sort()
     expect(overlap, `事件与 handler 共用 wire:${overlap.join(', ')}`).toEqual([])
     // registry 通道总数金丝雀:301→299(inc-159 收口决策队列 #3,移除 task:executeTool/
-    // task:confirm-preview 两个损坏死通道)→287(inc-162 零消费者审计,移除 12 个零消费通道)→288(inc-165 新增 file:extract-office,office 附件内容提取,有真实渲染端消费者)→290(inc-169 新增 app:isAutoLaunch/app:setAutoLaunch,开机自启开关接线,有真实渲染端消费者)→292(inc-239 新增 channel:send-failure-ledger/channel:send-failure-resend,死信台账检视/重投,有真实渲染端消费者)→293(inc-240 新增 channel:send-guard-state,失败冷却态可视化,有真实渲染端消费者)→294(inc-287 新增 channel:thread-ownership-list,bot 线程所有权展示面,有真实渲染端消费者)→295(inc-294 新增 channel:message-react,消息反应操作面,有真实渲染端消费者)→296(inc-295 新增 channel:allowed-reactions,会话允许反应预取,有真实渲染端消费者)→297(inc-299 新增 channel:message-reactions,消息反应读取面,有真实渲染端消费者)。
+    // task:confirm-preview 两个损坏死通道)→287(inc-162 零消费者审计,移除 12 个零消费通道)→288(inc-165 新增 file:extract-office,office 附件内容提取,有真实渲染端消费者)→290(inc-169 新增 app:isAutoLaunch/app:setAutoLaunch,开机自启开关接线,有真实渲染端消费者)→292(inc-239 新增 channel:send-failure-ledger/channel:send-failure-resend,死信台账检视/重投,有真实渲染端消费者)→293(inc-240 新增 channel:send-guard-state,失败冷却态可视化,有真实渲染端消费者)→294(inc-287 新增 channel:thread-ownership-list,bot 线程所有权展示面,有真实渲染端消费者)→295(inc-294 新增 channel:message-react,消息反应操作面,有真实渲染端消费者)→296(inc-295 新增 channel:allowed-reactions,会话允许反应预取,有真实渲染端消费者)→297(inc-299 新增 channel:message-reactions,消息反应读取面,有真实渲染端消费者)→298(inc-301 新增 channel:reaction-remove-own,移除本 bot 全部反应,有真实渲染端消费者)。
     // 通道集变化时须在此同步确认,防无声漂移。
-    expect(registryWires.size).toBe(297)
+    expect(registryWires.size).toBe(298)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

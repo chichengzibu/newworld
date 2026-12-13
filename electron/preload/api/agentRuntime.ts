@@ -67,6 +67,10 @@ export const channel = {
     messageReactions: (req: { channelId: string; chatRef: string; messageRef: string; includeOperators?: boolean }): Promise<IpcResponse<{ ok: boolean; supported: boolean; reactions?: Array<{ emoji: string; count: number; operators?: Array<{ id: string; kind: 'app' | 'user' | 'unknown'; name?: string }> }>; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_REACTIONS, req),
 
+    // 【inc-301】移除本 bot 全部反应(组合原语) —— 无原语通道诚实 supported=false(Telegram 语义已覆盖 reaction remove)
+    reactionRemoveOwn: (req: { channelId: string; chatRef: string; messageRef: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; removed?: string[]; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_REACTION_REMOVE_OWN, req),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),

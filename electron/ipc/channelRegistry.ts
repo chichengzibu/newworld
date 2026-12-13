@@ -1731,6 +1731,7 @@ export const channelChannels = {
   messageReact: 'channel:message-react',
   allowedReactions: 'channel:allowed-reactions',
   messageReactions: 'channel:message-reactions',
+  reactionRemoveOwn: 'channel:reaction-remove-own',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1838,6 +1839,22 @@ export type MessageReactionSummaryView = {
   count: number
   /** inc-300: name = 操作者显示名(平台可回报者, 缺位不编造) */
   operators?: Array<{ id: string; kind: 'app' | 'user' | 'unknown'; name?: string }>
+}
+
+/** 【inc-301】移除本 bot 全部反应请求(openclaw removeOwnReactionsDiscord 消费面) */
+export type ReactionRemoveOwnRequest = {
+  channelId: string
+  chatRef: string
+  messageRef: string
+}
+
+/** 【inc-301】移除结果视图 —— supported=false = 通道无组合原语(诚实缺位);
+ *  removed = 已移除标识符数组(平台原生形态; 空数组 = 本 bot 无反应, 诚实空集) */
+export type ReactionRemoveOwnView = {
+  ok: boolean
+  supported: boolean
+  removed?: string[]
+  error?: string
 }
 
 /** 【inc-299】消息反应读取结果 —— supported=false = 通道无读取原语(诚实缺位);
@@ -1948,6 +1965,10 @@ export interface ChannelChannelSchemas {
   messageReactions: {
     request: MessageReactionsRequest
     response: MessageReactionsView
+  }
+  reactionRemoveOwn: {
+    request: ReactionRemoveOwnRequest
+    response: ReactionRemoveOwnView
   }
 }
 

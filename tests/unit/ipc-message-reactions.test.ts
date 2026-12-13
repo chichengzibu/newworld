@@ -139,3 +139,66 @@ describe('inc-299 message-reactions handler', () => {
     expect('name' in rows[1].operators[0]).toBe(false)
   })
 })
+
+describe('inc-301 reaction-remove-own handler', () => {
+  const removeSpy = vi.fn()
+  function invokeRemoveOwn(req: unknown): Promise<unknown> {
+    const call = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === channelChannels.reactionRemoveOwn)
+    if (!call) throw new Error('missing IPC handler: channel:reaction-remove-own')
+    return (call[1] as (event: unknown, req: unknown) => Promise<unknown>)({}, req)
+  }
+
+  beforeEach(() => {
+    fakeChannel = {
+      id: 'dc-main',
+      removeOwnMessageReactions: removeSpy,
+      send: vi.fn(),
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async () => ({ healthy: true }),
+    }
+    registerChannelIpc({ log } as never)
+  })
+
+  it('A 通道有原语 → removed 拷贝透传', async () => {
+    removeSpy.mockResolvedValue(['👀', 'party:1'])
+    const res = await invokeRemoveOwn({ channelId: 'dc-main', chatRef: 'ch-42', messageRef: 'msg-7' }) as { success: boolean; data?: { supported: boolean; removed?: unknown } }
+    expect(res.success).toBe(true)
+    expect(res.data?.supported).toBe(true)
+    expect(res.data?.removed).toEqual(['👀', 'party:1'])
+    expect(removeSpy).toHaveBeenCalledWith({ chatRef: 'ch-42', messageRef: 'msg-7' })
+  })
+
+  it('A2 原语回报空数组 → supported=true + removed=[](诚实空集)', async () => {
+    removeSpy.mockResolvedValue([])
+    const res = await invokeRemoveOwn({ channelId: 'dc-main', chatRef: 'ch-42', messageRef: 'msg-7' }) as { data?: { supported: boolean; removed?: unknown[] } }
+    expect(res.data?.supported).toBe(true)
+    expect(res.data?.removed).toEqual([])
+  })
+
+  it('B 通道无组合原语 → supported=false(诚实缺位); B2 通道缺位同', async () => {
+    delete fakeChannel!.removeOwnMessageReactions
+    const res1 = await invokeRemoveOwn({ channelId: 'dc-main', chatRef: 'ch-42', messageRef: 'msg-7' }) as { success: boolean; data?: { supported: boolean } }
+    expect(res1.success).toBe(true)
+    expect(res1.data?.supported).toBe(false)
+    fakeChannel = undefined
+    const res2 = await invokeRemoveOwn({ channelId: 'dc-main', chatRef: 'ch-42', messageRef: 'msg-7' }) as { success: boolean; data?: { supported: boolean } }
+    expect(res2.success).toBe(true)
+    expect(res2.data?.supported).toBe(false)
+  })
+
+  it('C 参照缺位 → 诚实拒绝; C2 trim 归一', async () => {
+    const res = await invokeRemoveOwn({ channelId: 'dc-main', chatRef: ' ', messageRef: 'msg-7' }) as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('required')
+    removeSpy.mockResolvedValue([])
+    await invokeRemoveOwn({ channelId: ' dc-main ', chatRef: ' ch-42 ', messageRef: ' msg-7 ' })
+    expect(removeSpy).toHaveBeenCalledWith({ chatRef: 'ch-42', messageRef: 'msg-7' })
+  })
+
+  it('D 原语抛错 → 平台事实错误透传', async () => {
+    removeSpy.mockRejectedValue(new Error('HTTP 500'))
+    const res = await invokeRemoveOwn({ channelId: 'dc-main', chatRef: 'ch-42', messageRef: 'msg-7' }) as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('HTTP 500')
+  })
+})

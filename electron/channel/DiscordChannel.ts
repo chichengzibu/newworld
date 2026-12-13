@@ -210,6 +210,53 @@ export class DiscordChannel implements Channel {
     }
     return out
   }
+  /**
+   * 移除本 bot 全部反应(inc-301, openclaw removeOwnReactionsDiscord 融合等价, send.reactions.ts 取证):
+   * GET 消息 → reactions[] 中 me 标志为真的反应 → 标识符构造(name:id / name, 空标识跳过, 与 listMessageReactions 同源)
+   * → 逐个 DELETE reactions/{emoji}/@me(本 bot 自己的反应)。
+   * 偏离声明: openclaw Promise.all 并行删除, 我们顺序删除(无重试治理面下限流更稳, 如实声明);
+   * 无 me 反应 → [](诚实空集, 不发 DELETE); HTTP 非 2xx 抛错透传(平台事实)。
+   */
+  async removeOwnMessageReactions(params: { chatRef: string; messageRef: string }): Promise<readonly string[]> {
+    const config = this.configStore.get('im-discord')
+    if (!config?.enabled) throw new Error('DiscordChannel: 通道未启用或未配置')
+    if (!config.botToken) throw new Error('DiscordChannel: 缺少 botToken')
+    const res = await fetch('https://discord.com/api/v10/channels/' + params.chatRef + '/messages/' + params.messageRef, {
+      headers: { Authorization: 'Bot ' + config.botToken },
+    })
+    if (!res.ok) {
+      const errText = await res.text()
+      throw new Error('DiscordChannel: HTTP ' + res.status + ' ' + errText.slice(0, 200))
+    }
+    const data = (await res.json().catch(() => ({}))) as { reactions?: unknown }
+    if (!Array.isArray(data.reactions)) return []
+    const identifiers: string[] = []
+    for (const reaction of data.reactions) {
+      if (reaction === null || typeof reaction !== 'object') continue
+      const r = reaction as { me?: unknown; emoji?: unknown }
+      if (r.me !== true) continue
+      const emoji = (typeof r.emoji === 'object' && r.emoji !== null ? r.emoji : {}) as { id?: unknown; name?: unknown }
+      const name = typeof emoji.name === 'string' ? emoji.name : ''
+      const id = typeof emoji.id === 'string' ? emoji.id : ''
+      const identifier = name && id ? name + ':' + id : name
+      if (!identifier || identifiers.includes(identifier)) continue
+      identifiers.push(identifier)
+    }
+    if (identifiers.length === 0) return []
+    const removed: string[] = []
+    for (const identifier of identifiers) {
+      const del = await fetch('https://discord.com/api/v10/channels/' + params.chatRef + '/messages/' + params.messageRef + '/reactions/' + encodeURIComponent(identifier) + '/@me', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bot ' + config.botToken },
+      })
+      if (!del.ok) {
+        const errText = await del.text()
+        throw new Error('DiscordChannel: HTTP ' + del.status + ' ' + errText.slice(0, 200))
+      }
+      removed.push(identifier)
+    }
+    return removed
+  }
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)
     return { dispose: () => { const i = this.handlers.indexOf(handler); if (i >= 0) this.handlers.splice(i, 1) } }

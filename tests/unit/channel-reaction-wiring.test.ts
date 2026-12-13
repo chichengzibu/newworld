@@ -259,6 +259,63 @@ describe('inc-244: DiscordChannel.reaction 原生原语', () => {
     expect(rows[0].operators).toBeUndefined()
   })
 
+  it('inc-301 removeOwnMessageReactions → me 过滤逐 emoji DELETE(顺序), 回报移除清单', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'msg-7', reactions: [
+        { me: true, count: 1, emoji: { id: null, name: '👀' } },
+        { me: false, count: 2, emoji: { id: null, name: '🎉' } },
+        { me: true, count: 1, emoji: { id: '123456789', name: 'party' } },
+      ] }) })
+      .mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    const ch = new DiscordChannel('im-discord')
+    const removed = await ch.removeOwnMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })
+    expect(removed).toEqual(['👀', 'party:123456789'])
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    const del1 = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(del1[1].method).toBe('DELETE')
+    expect(String(del1[0])).toContain('/reactions/%F0%9F%91%80/@me')
+    const del2 = mockFetch.mock.calls[2] as [string, RequestInit]
+    expect(String(del2[0])).toContain('/reactions/party%3A123456789/@me')
+  })
+
+  it('inc-301 无 me 反应 → [](诚实空集, 不发 DELETE); reactions 缺位同', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ id: 'msg-7', reactions: [{ me: false, count: 2, emoji: { id: null, name: '🎉' } }] }) })
+    const ch = new DiscordChannel('im-discord')
+    expect(await ch.removeOwnMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })).toEqual([])
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ id: 'msg-7' }) })
+    expect(await ch.removeOwnMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })).toEqual([])
+    IMConfigStore.getInstance().set('im-discord', { enabled: false, botToken: '' })
+    await expect(ch.removeOwnMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })).rejects.toThrow()
+  })
+
+  it('inc-301 DELETE 非 2xx → 抛错透传(平台事实); 未配置 → 抛错不发请求', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'msg-7', reactions: [{ me: true, count: 1, emoji: { id: null, name: '👀' } }] }) })
+      .mockResolvedValueOnce({ ok: false, status: 500, text: async () => 'oops' })
+    const ch = new DiscordChannel('im-discord')
+    await expect(ch.removeOwnMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })).rejects.toThrow('HTTP 500')
+    IMConfigStore.getInstance().set('im-discord', { enabled: false, botToken: '' })
+    await expect(ch.removeOwnMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })).rejects.toThrow()
+  })
+
+  it('inc-301 重复 me 标识符去重(同标识只删一次)', async () => {
+    IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'msg-7', reactions: [
+        { me: true, count: 1, emoji: { id: '111', name: 'party' } },
+        { me: true, count: 1, emoji: { id: '111', name: 'party' } },
+      ] }) })
+      .mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    const ch = new DiscordChannel('im-discord')
+    const removed = await ch.removeOwnMessageReactions({ chatRef: 'ch-42', messageRef: 'msg-7' })
+    expect(removed).toEqual(['party:111'])
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
   it('HTTP 非 2xx → 抛错; 未配置 → 抛错', async () => {
     IMConfigStore.getInstance().set('im-discord', { enabled: true, botToken: 'tok-1' })
     mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => 'Forbidden' })

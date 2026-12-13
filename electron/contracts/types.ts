@@ -150,6 +150,12 @@ export interface Channel {
    *  Telegram Bot API 无反应枚举原语 / Slack 无 get-reactions 端点(反应随消息体携带) → 不实现, IPC 诚实 supported=false。
    *  返回数组(空数组 = 平台明确回报无反应, 诚实空集); 抛错 = 平台事实(调用方诚实透传)。 */
   listMessageReactions?(params: { chatRef: string; messageRef: string; includeOperators?: boolean }): Promise<readonly ChannelReactionSummary[]>
+  /** 【inc-301】移除本 bot 全部反应(组合原语, openclaw removeOwnReactionsDiscord 融合等价) —— 可选能力: 无枚举或逐 emoji 移除原语的平台不实现。
+   *  语义: 移除该消息上由本 bot 附加的全部反应(平台原生形态标识符数组回报移除清单)。
+   *  Telegram 不实现 —— reaction('remove') 原语本身即整体清除(reaction:[] 空列表), 语义已覆盖(如实声明);
+   *  Slack/飞书族无对应组合原语(未取证/无枚举) → 不实现, IPC 诚实 supported=false。
+   *  抛错 = 平台事实(调用方诚实透传)。 */
+  removeOwnMessageReactions?(params: { chatRef: string; messageRef: string }): Promise<readonly string[]>
 }
 
 /** 消息反应参照(inc-244) */

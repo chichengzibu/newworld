@@ -431,6 +431,7 @@
           <div class="reaction-audit">
             <el-button size="small" :loading="reactionAuditLoading" @click="loadMessageReactions">读取反应</el-button>
             <el-checkbox v-model="reactionAuditIncludeOperators" size="small">含操作者明细</el-checkbox>
+            <el-button size="small" :loading="reactionRemoveOwnLoading" @click="removeOwnReactions">清除我的反应</el-button>
             <span v-if="reactionAuditNote" class="reaction-audit-note">{{ reactionAuditNote }}</span>
             <span v-for="(row, idx) in reactionAuditRows" :key="idx" class="reaction-audit-item" :title="reactionAuditTitle(row)">
               {{ row.emoji }} ×{{ row.count }}
@@ -1148,6 +1149,8 @@ type ReactionAuditRow = { emoji: string; count: number; operators?: Array<{ id: 
 const reactionAuditLoading = ref(false)
 // 【inc-300】操作者明细 opt-in(openclaw listMessageReactionUsers 融合等价, Discord 用户列表 N+1 封顶消费)
 const reactionAuditIncludeOperators = ref(false)
+// 【inc-301】移除本 bot 全部反应(组合原语, openclaw removeOwnReactionsDiscord 融合等价) —— 破坏性动作, 确认对话框门禁
+const reactionRemoveOwnLoading = ref(false)
 const reactionAuditNote = ref('')
 const reactionAuditRows = ref<ReactionAuditRow[]>([])
 
@@ -1194,6 +1197,43 @@ async function loadMessageReactions(): Promise<void> {
     reactionAuditNote.value = '读取失败: ' + String(err)
   } finally {
     reactionAuditLoading.value = false
+  }
+}
+
+// 【inc-301】清除本 bot 在该消息上的全部反应 —— 确认门禁 + 无原语诚实提示(破坏性动作, 显式触发)
+async function removeOwnReactions(): Promise<void> {
+  const row = selectedMessage.value
+  if (!row) return
+  const platformId = row.message?.providerMessageId
+  if (typeof platformId !== 'string' || !platformId) {
+    ElMessage.warning('该消息无平台 id, 无法清除反应')
+    return
+  }
+  try {
+    await ElMessageBox.confirm('清除本 bot 在该消息上的全部反应? 此操作不可撤销。', '确认', { type: 'warning' })
+  } catch {
+    return
+  }
+  reactionRemoveOwnLoading.value = true
+  try {
+    const res = await window.electronAPI.channel.reactionRemoveOwn({
+      channelId: row.channelId,
+      chatRef: String(row.message?.to || row.to || row.sender || ''),
+      messageRef: platformId,
+    })
+    if (res?.success && res.data?.supported) {
+      const removed = res.data.removed ?? []
+      ElMessage.success(removed.length ? '已清除 ' + String(removed.length) + ' 个反应' : '本 bot 无反应(诚实空集)')
+      clearReactionAudit()
+    } else if (res?.success) {
+      ElMessage.info('该通道无移除全部反应原语(Telegram 平台原语为整体清除, 请用移除按钮)')
+    } else {
+      ElMessage.error('清除失败: ' + (res?.error ?? '未知错误'))
+    }
+  } catch (err) {
+    ElMessage.error('清除失败: ' + String(err))
+  } finally {
+    reactionRemoveOwnLoading.value = false
   }
 }
 
