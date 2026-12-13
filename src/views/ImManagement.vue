@@ -627,6 +627,51 @@
           <span class="muted">连续失败达此次数才通知(openclaw after 等价; 缺省 1 = 即通知)</span>
         </el-form-item>
 
+        <!-- 【inc-268】每会话失败通知覆盖(openclaw telegram groups 精确/"*" 层级纪律等价) ——
+             级联 = 精确会话键 > "*" 通配 > 通道级 > 缺省; 空会话 ID = 不写(跟随上级级联)。 -->
+        <el-form-item label="每会话覆盖">
+          <div class="override-list">
+            <div v-for="(row, idx) in overrideRows" :key="row.id" class="override-row">
+              <el-input
+                v-model="row.to"
+                class="override-to"
+                placeholder="会话 ID,* = 全部"
+                maxlength="200"
+                @update:model-value="syncOverrideRows"
+              />
+              <el-select v-model="row.policy" class="override-policy" @update:model-value="syncOverrideRows">
+                <el-option label="跟随" value="" />
+                <el-option label="always" value="always" />
+                <el-option label="once" value="once" />
+                <el-option label="silent" value="silent" />
+              </el-select>
+              <el-input-number
+                v-model="row.cooldownSeconds"
+                class="override-num"
+                :min="0"
+                :max="604800"
+                :controls="false"
+                placeholder="冷却 3600"
+                @update:model-value="syncOverrideRows"
+              />
+              <el-input-number
+                v-model="row.afterFailures"
+                class="override-num"
+                :min="1"
+                :max="100"
+                :controls="false"
+                placeholder="阈值 1"
+                @update:model-value="syncOverrideRows"
+              />
+              <el-button class="override-del" :icon="Delete" circle size="small" title="删除此覆盖" @click="removeOverrideRow(idx)" />
+            </div>
+            <div class="override-actions">
+              <el-button size="small" :icon="Plus" @click="addOverrideRow">添加覆盖</el-button>
+              <span class="muted">每会话覆盖优先于通道级策略; '*' = 未精确命中会话的回落(openclaw groups "*" 通配等价)</span>
+            </div>
+          </div>
+        </el-form-item>
+
         <el-form-item label="启用">
           <el-switch v-model="formData.enabled" />
         </el-form-item>
@@ -708,7 +753,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index"
-import { Plus, Warning, ChatDotRound } from '@element-plus/icons-vue'
+import { Plus, Warning, ChatDotRound, Delete } from '@element-plus/icons-vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import IMWebhookPanel from '@/components/channel/IMWebhookPanel.vue'
@@ -1322,6 +1367,7 @@ async function loadChannels(): Promise<void> {
 function openAddDialog(): void {
   editingChannel.value = null
   Object.keys(formData).forEach((k) => delete formData[k])
+  initOverrideRows()
   dialogVisible.value = true
 }
 
@@ -1329,6 +1375,7 @@ function openEditDialog(ch: ChannelInfo): void {
   editingChannel.value = ch
   Object.keys(formData).forEach((k) => delete formData[k])
   Object.assign(formData, ch.config || {}, { kind: ch.kind, displayName: ch.displayName, enabled: ch.enabled })
+  initOverrideRows()
   dialogVisible.value = true
 }
 
@@ -1388,8 +1435,62 @@ function setFailureNoticeGovernance(key: 'policy' | 'cooldownSeconds' | 'afterFa
   } else {
     next.afterFailures = Math.round(Number(value))
   }
-  if (next.policy === undefined && next.cooldownMs === undefined && next.afterFailures === undefined) delete formData.failureNoticeGovernance
+  if (next.policy === undefined && next.cooldownMs === undefined && next.afterFailures === undefined && next.overrides === undefined) delete formData.failureNoticeGovernance
   else formData.failureNoticeGovernance = next
+}
+
+/** 【inc-268】每会话覆盖行(openclaw telegram groups 精确/'*' 层级纪律等价) —— UI 行 → overrides 记录写回;
+ * 空会话 ID / 全空字段条目不写(跟随上级级联, 与 unset 语义一致)。 */
+interface OverrideRow {
+  id: number
+  to: string
+  policy: string
+  cooldownSeconds: number | null
+  afterFailures: number | null
+}
+
+const overrideRows = ref<OverrideRow[]>([])
+let overrideRowSeq = 1
+
+function initOverrideRows(): void {
+  const overrides = (formData.failureNoticeGovernance?.overrides ?? {}) as Record<string, any>
+  overrideRows.value = Object.entries(overrides).map(([to, entry]) => ({
+    id: overrideRowSeq++,
+    to,
+    policy: typeof entry?.policy === 'string' ? entry.policy : '',
+    cooldownSeconds: typeof entry?.cooldownMs === 'number' ? entry.cooldownMs / 1000 : null,
+    afterFailures: typeof entry?.afterFailures === 'number' ? entry.afterFailures : null,
+  }))
+}
+
+/** UI 行 → formData 写回: 空会话 ID / 全空字段条目不写; 全空 = 删除 overrides 键。 */
+function syncOverrideRows(): void {
+  const overrides: Record<string, { policy?: 'always' | 'once' | 'silent'; cooldownMs?: number; afterFailures?: number }> = {}
+  for (const row of overrideRows.value) {
+    const key = row.to.trim()
+    if (!key) continue
+    const entry: { policy?: 'always' | 'once' | 'silent'; cooldownMs?: number; afterFailures?: number } = {}
+    if (row.policy === 'always' || row.policy === 'once' || row.policy === 'silent') entry.policy = row.policy
+    if (row.cooldownSeconds !== null && row.cooldownSeconds !== undefined) entry.cooldownMs = Math.round(Number(row.cooldownSeconds)) * 1000
+    if (row.afterFailures !== null && row.afterFailures !== undefined) entry.afterFailures = Math.round(Number(row.afterFailures))
+    if (entry.policy === undefined && entry.cooldownMs === undefined && entry.afterFailures === undefined) continue
+    overrides[key] = entry
+  }
+  const next = { ...(formData.failureNoticeGovernance || {}) }
+  if (Object.keys(overrides).length === 0) delete next.overrides
+  else next.overrides = overrides
+  if (next.policy === undefined && next.cooldownMs === undefined && next.afterFailures === undefined && next.overrides === undefined) delete formData.failureNoticeGovernance
+  else formData.failureNoticeGovernance = next
+}
+
+function addOverrideRow(): void {
+  overrideRows.value.push({ id: overrideRowSeq++, to: '', policy: '', cooldownSeconds: null, afterFailures: null })
+  syncOverrideRows()
+}
+
+function removeOverrideRow(idx: number): void {
+  overrideRows.value.splice(idx, 1)
+  syncOverrideRows()
 }
 
 async function handleSave(): Promise<void> {
@@ -1719,6 +1820,36 @@ onMounted(async () => {
 }
 .page-header {
   margin-bottom: 16px;
+}
+/* 【inc-268】每会话覆盖编辑器(行级固定宽度, 输入不引起布局移位) */
+.override-list {
+  width: 100%;
+}
+.override-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.override-to {
+  width: 180px;
+  flex: none;
+}
+.override-policy {
+  width: 110px;
+  flex: none;
+}
+.override-num {
+  width: 100px;
+  flex: none;
+}
+.override-del {
+  flex: none;
+}
+.override-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 .config-header,
 .status-summary,

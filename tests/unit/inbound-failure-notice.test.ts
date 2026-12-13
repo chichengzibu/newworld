@@ -1,8 +1,8 @@
 /**
  * InboundBridge 失败通知治理集成测试(inc-263)
  *
- * 覆盖: 生成失败回执的去重 / 恢复重置 / silent / afterFailures 阈值 /
- * 发送失败诚实回执尝试与窗内抑制。发送失败用例经 vi.spyOn(router, 'send') 控制结果,
+ * 覆盖: 生成失败回执的去重 / 恢复重置 / silent / afterFailures 阈值 / 发送失败诚实回执尝试与窗内 /
+ * 每会话覆盖(inc-268, openclaw errorPolicy 层叠等价)。发送失败用例经 vi.spyOn(router, 'send') 控制结果,
  * 避开 RetryPolicy 真实退避等待(1s/2s/4s)。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -236,5 +236,63 @@ describe('IFN-4: 未送达回执追踪(inc-267, openclaw delivery trace 等价)'
     expect(bridge.noticeReceiptTraces()).toHaveLength(1)
     await bridge.handle(inbound())
     expect(bridge.noticeReceiptTraces()).toHaveLength(0)
+  })
+})
+
+describe('IFN-5: 每会话覆盖(inc-268, openclaw errorPolicy 层叠等价)', () => {
+  it('每会话 silent 覆盖: 覆盖会话抑制(事件携 silent), 非覆盖会话照常通知', async () => {
+    IMConfigStore.getInstance().set('im-telegram', {
+      failureNoticeGovernance: { overrides: { 'chat-888': { policy: 'silent' } } },
+    })
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { throw new Error('模型未配置') },
+    })
+    await bridge.handle(inbound({ message: { to: 'chat-888', from: 'user-555', text: 'hi' } }))
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(events).toHaveLength(1)
+    expect(events[0].noticeSuppressed).toBe('silent')
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].text).toContain('模型未配置')
+    expect(events[1].noticeSuppressed).toBeUndefined()
+  })
+
+  it('"*" 通配 silent + 精确 always: 精确会话照常通知, 通配会话抑制', async () => {
+    IMConfigStore.getInstance().set('im-telegram', {
+      failureNoticeGovernance: { overrides: { '*': { policy: 'silent' }, 'chat-777': { policy: 'always' } } },
+    })
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { throw new Error('模型未配置') },
+    })
+    await bridge.handle(inbound({ message: { to: 'chat-999', from: 'user-555', text: 'hi' } }))
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(events[0].noticeSuppressed).toBe('silent')
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(events[1].noticeSuppressed).toBeUndefined()
+  })
+
+  it('每会话 afterFailures=2: 首次 below-threshold, 第二次通知', async () => {
+    IMConfigStore.getInstance().set('im-telegram', {
+      failureNoticeGovernance: { overrides: { 'chat-777': { afterFailures: 2 } } },
+    })
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { throw new Error('模型未配置') },
+    })
+    await bridge.handle(inbound())
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(events[0].noticeSuppressed).toBe('below-threshold')
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(events[1].noticeSuppressed).toBeUndefined()
   })
 })

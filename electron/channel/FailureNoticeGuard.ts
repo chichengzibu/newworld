@@ -21,6 +21,15 @@
  *   - scope 键 = channelId + 会话(to) + 线程(threadId 可选); openclaw accountId/teamId 层
  *     本项目无对应物(单账号通道)。
  *
+ * 【inc-268】每会话覆盖(openclaw telegram errorPolicy 层叠纪律等价): failureNoticeGovernance.overrides 为
+ * 「会话 → 覆盖项」映射, 解析级联 = 精确会话键 > '*' 会话通配 > 通道级字段 > 缺省值(字段级级联, ?? nullish 安全);
+ * 取证(活体实取): openclaw extensions/telegram error-policy.ts resolveTelegramErrorPolicy(topic > group > account >
+ * 'always' 字段级联, cooldown 为固定常量 DEFAULT_ERROR_COOLDOWN_MS 不可每群配 —— 与 inc261 归档逐字节一致,
+ * 上游改名 telegram-error-policy.ts → error-policy.ts 如实记录) + group-config-helpers.ts
+ * resolveTelegramScopedGroupConfig(群组级 [chatId, '*'] 整条目选取 + 话题级 { ...default, ...exact } 字段合并)
+ * + feishu policy.ts resolveFeishuGroupConfig(精确 → 大小写不敏感回落 → '*')。
+ * 偏离如实声明: v1 会话级(话题级 topics 留 backlog), 键仅精确匹配不做大小写不敏感回落(provider 原生 ID,
+ * 避免歧义碰撞), 有界 100 条目/键长 200, 原型链键拒收; 账户层本项目无对应物(单账号通道, inc-263 已声明)。
  * 消费方: InboundBridge 生成失败 / 发送失败回执路径; 策略面经 IMConfig.failureNoticeGovernance。
  */
 
@@ -32,12 +41,24 @@ import { failureNoticeSignature } from './FailureCauseClassifier'
  *   always = 照常通知(指纹去重 + 冷却窗); once = 每 scope 窗内至多一条; silent = 永不通知(事件照常发布)。 */
 export type FailureNoticePolicyMode = 'always' | 'once' | 'silent'
 
+/** 【inc-268】每会话覆盖项(openclaw telegram groups 精确/'*' 层级选取纪律等价) —— 字段级联:
+ * 覆盖字段 ?? 通道级字段 ?? 缺省; 键 = 会话目标(to), '*' = 会话通配回落。 */
+export interface FailureNoticeGovernanceOverride {
+  policy?: FailureNoticePolicyMode
+  cooldownMs?: number
+  afterFailures?: number
+}
+
 export interface FailureNoticeGovernancePolicy {
   policy?: FailureNoticePolicyMode
   /** 同 scope + 同指纹静默窗下限 ms(实际窗 = max(24h, 本值), inc-266; 缺省 3_600_000 = 1h) */
   cooldownMs?: number
   /** 连续失败达此次数才通知(缺省 1 = 即通知, openclaw after 等价) */
   afterFailures?: number
+  /** 【inc-268】每会话覆盖(openclaw telegram errorPolicy 层叠等价, 群组级 + '*' 通配): 键 = 会话目标(to,
+   * trim 非空且 ≤ 200, 原型链键拒收), 值 = 覆盖项(三字段与通道级同一校验器); 解析级联见
+   * resolveFailureNoticeGovernanceFor。有界 100 条目。 */
+  overrides?: Record<string, FailureNoticeGovernanceOverride>
 }
 
 export interface ResolvedFailureNoticeGovernance {
@@ -53,6 +74,9 @@ export interface ResolvedFailureNoticeGovernance {
 export const FAILURE_NOTICE_BOUNDS = {
   cooldownMs: { min: 0, max: 604_800_000 },
   afterFailures: { min: 1, max: 100 },
+  /** 【inc-268】每会话覆盖有界(配置面有界纪律): 条目上限 100(超限按插入序保留前 100, 其余丢弃),
+   * 键长上限 200(会话 ID 量级充足; 非法键逐项丢弃)。 */
+  overrides: { maxEntries: 100, maxKeyLength: 200 },
 } as const
 
 /** inc-266: openclaw SAME_FAILURE_REMINDER_MS 等价 —— 同一未解决失败至多每 24h 提醒一次;
@@ -75,12 +99,10 @@ export function makeFailureNoticeScopeKey(channelId: string, to: string, threadI
   return threadId ? `${base}|thread|${threadId}` : base
 }
 
-/** 配置归一 —— 非法字段逐项丢弃回落缺省(inc-261 normalizeSendGovernance 纪律等价);
- * 全部非法/非对象 → undefined(= 跟随缺省)。纯函数无 IO, 配置读侧与 UI 侧共用。 */
-export function normalizeFailureNoticeGovernance(raw: unknown): FailureNoticeGovernancePolicy | undefined {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const rec = raw as Record<string, unknown>
-  const out: FailureNoticeGovernancePolicy = {}
+/** 【inc-268】三治理字段共用校验(通道级与每会话覆盖项同一校验器 —— 有界纪律单点): policy 仅三值收,
+ * cooldownMs/afterFailures 整数 + 界内收; 非法字段逐项丢弃。 */
+function pickGovernanceFields(rec: Record<string, unknown>): FailureNoticeGovernanceOverride {
+  const out: FailureNoticeGovernanceOverride = {}
   const p = rec.policy
   if (p === 'always' || p === 'once' || p === 'silent') out.policy = p
   const cd = rec.cooldownMs
@@ -97,16 +119,65 @@ export function normalizeFailureNoticeGovernance(raw: unknown): FailureNoticeGov
   ) {
     out.afterFailures = af
   }
-  return out.policy === undefined && out.cooldownMs === undefined && out.afterFailures === undefined ? undefined : out
+  return out
 }
 
-/** 解析(归一 + 填缺省) —— 消费侧单一入口; 非法/缺位字段回落 always / 1h / 1。 */
+/** 配置归一 —— 非法字段逐项丢弃回落缺省(inc-261 normalizeSendGovernance 纪律等价);
+ * 全部非法/非对象 → undefined(= 跟随缺省)。纯函数无 IO, 配置读侧与 UI 侧共用。
+ * 【inc-268】overrides 逐项归一: 键 trim 非空且 ≤ maxKeyLength(原型链键 __proto__/constructor/prototype 拒收 ——
+ * 配置为用户可写面, 防御性丢弃), 值同一校验器, 全字段非法条目丢弃, 有效条目按插入序至多 maxEntries。 */
+export function normalizeFailureNoticeGovernance(raw: unknown): FailureNoticeGovernancePolicy | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const rec = raw as Record<string, unknown>
+  const out: FailureNoticeGovernancePolicy = pickGovernanceFields(rec)
+  const ov = rec.overrides
+  if (ov !== null && typeof ov === 'object' && !Array.isArray(ov)) {
+    const entries: Record<string, FailureNoticeGovernanceOverride> = {}
+    let count = 0
+    for (const [rawKey, rawVal] of Object.entries(ov)) {
+      if (count >= FAILURE_NOTICE_BOUNDS.overrides.maxEntries) break
+      const key = rawKey.trim()
+      if (!key || key.length > FAILURE_NOTICE_BOUNDS.overrides.maxKeyLength) continue
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+      if (rawVal === null || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue
+      const entry = pickGovernanceFields(rawVal as Record<string, unknown>)
+      if (entry.policy === undefined && entry.cooldownMs === undefined && entry.afterFailures === undefined) continue
+      entries[key] = entry
+      count += 1
+    }
+    if (count > 0) out.overrides = entries
+  }
+  return out.policy === undefined && out.cooldownMs === undefined && out.afterFailures === undefined && out.overrides === undefined
+    ? undefined
+    : out
+}
+
+/** 解析(归一 + 填缺省) —— 通道级单一入口; 非法/缺位字段回落 always / 1h / 1。
+ * 【inc-268】不消费 overrides(通道级视图); 每会话级联见 resolveFailureNoticeGovernanceFor。 */
 export function resolveFailureNoticeGovernance(raw: unknown): ResolvedFailureNoticeGovernance {
   const p = normalizeFailureNoticeGovernance(raw)
   return {
     mode: p?.policy ?? DEFAULT_MODE,
     cooldownMs: p?.cooldownMs ?? DEFAULT_COOLDOWN_MS,
     afterFailures: p?.afterFailures ?? DEFAULT_AFTER_FAILURES,
+  }
+}
+
+/** 【inc-268】每会话解析(openclaw resolveTelegramErrorPolicy 字段级联 + resolveTelegramScopedGroupConfig
+ * 群组级 [chatId, '*'] 选取纪律等价): 级联 = 精确会话键 > '*' 会话通配 > 通道级字段 > 缺省值。
+ * ?? nullish 安全 —— cooldownMs 0 为合法值不得穿底回落; 无覆盖命中时等价 resolveFailureNoticeGovernance。 */
+export function resolveFailureNoticeGovernanceFor(raw: unknown, to: string): ResolvedFailureNoticeGovernance {
+  const p = normalizeFailureNoticeGovernance(raw)
+  let entry: FailureNoticeGovernanceOverride | undefined
+  if (p?.overrides) {
+    const key = to.trim()
+    if (key && Object.hasOwn(p.overrides, key)) entry = p.overrides[key]
+    else if (Object.hasOwn(p.overrides, '*')) entry = p.overrides['*']
+  }
+  return {
+    mode: entry?.policy ?? p?.policy ?? DEFAULT_MODE,
+    cooldownMs: entry?.cooldownMs ?? p?.cooldownMs ?? DEFAULT_COOLDOWN_MS,
+    afterFailures: entry?.afterFailures ?? p?.afterFailures ?? DEFAULT_AFTER_FAILURES,
   }
 }
 
