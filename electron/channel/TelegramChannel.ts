@@ -20,6 +20,7 @@ import { IMConfigStore } from './IMConfigStore'
 import type { IMConfig } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { chunkForChannelLimit, sendChunksSequentially, normalizeResumeAfterChunks, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
+import { extractTelegramAllowedReactionEmoji } from './TelegramReactionEmoji'
 import { normalizeTelegramReplyToMessageId } from './ReplyReference'
 import { buildTelegramReplyParameters, withTelegramNativeQuoteFallback } from './TelegramNativeQuote'
 import type {
@@ -249,6 +250,18 @@ export class TelegramChannel implements Channel {
     await callTelegramApi(apiBase, botToken, 'setMessageReaction', {
       body: { chat_id: ref.chatRef, message_id: ref.messageRef, reaction },
     })
+  }
+  /**
+   * 会话允许反应预取(inc-295, openclaw resolveTelegramAllowedReactions getChat 回落路径等价):
+   * getChat(chat_id) → available_reactions 逐项归一(TelegramReactionEmoji 73 枚支持表 + 变体选择符剥离)。
+   * 平台未回报 available_reactions → undefined(未知不编造); getChat 失败抛错(平台事实如实透传)。
+   */
+  async allowedReactions(chatRef: string): Promise<readonly string[] | undefined> {
+    const { apiBase, botToken } = this.requireConfig()
+    const chat = await callTelegramApi<Record<string, unknown>>(apiBase, botToken, 'getChat', {
+      body: { chat_id: chatRef },
+    })
+    return extractTelegramAllowedReactionEmoji(chat)
   }
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)

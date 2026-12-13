@@ -379,3 +379,33 @@ describe('inc-292: 逐块断点续投 resumeAfterChunks(Telegram)', () => {
     expect(receipt).toEqual({ platformMessageIds: ['42', '42'] })
   })
 })
+
+describe('inc-295: allowedReactions 会话允许反应预取(Telegram getChat 真往返)', () => {
+  it('getChat 回报 available_reactions → 归一后允许集(表外丢弃/变体选择符归一/去重)', async () => {
+    responder = (path) => {
+      if (path.includes('/getChat')) {
+        return { payload: { ok: true, result: { id: 777, type: 'private', available_reactions: [{ type: 'emoji', emoji: '👍\uFE0F' }, { type: 'emoji', emoji: '🎉' }, { type: 'emoji', emoji: '🚀' }] } } }
+      }
+      return defaultResponder(path)
+    }
+    const allowed = await new TelegramChannel('tg-test').allowedReactions('777')
+    expect(allowed).toEqual(['👍', '🎉'])
+  })
+
+  it('平台未回报 available_reactions → undefined(未知不编造)', async () => {
+    responder = (path) => {
+      if (path.includes('/getChat')) return { payload: { ok: true, result: { id: 777, type: 'private' } } }
+      return defaultResponder(path)
+    }
+    const allowed = await new TelegramChannel('tg-test').allowedReactions('777')
+    expect(allowed).toBeUndefined()
+  })
+
+  it('getChat 失败 → 平台事实错误抛出(调用方诚实透传)', async () => {
+    responder = (path) => {
+      if (path.includes('/getChat')) return { payload: { ok: false, error_code: 400, description: 'Bad Request: chat not found' } }
+      return defaultResponder(path)
+    }
+    await expect(new TelegramChannel('tg-test').allowedReactions('999')).rejects.toThrow(/chat not found/)
+  })
+})

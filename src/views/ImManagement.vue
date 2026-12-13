@@ -387,6 +387,8 @@
               :key="e"
               size="small"
               :loading="reactingKey === 'add:' + e"
+              :disabled="isReactionDisallowed(e)"
+              :title="isReactionDisallowed(e) ? '该会话不允许此反应' : undefined"
               @click="applyReaction(e, 'add')"
             >
 {{ e }}
@@ -401,7 +403,7 @@
             />
             <el-button size="small" :loading="reactingKey === 'add:__custom'" @click="applyReaction(customReactionEmoji, 'add')">附加</el-button>
             <el-select v-model="removeReactionEmoji" placeholder="移除哪个" size="small" style="width: 110px">
-              <el-option v-for="e in REACTION_PRESET_EMOJIS" :key="e" :label="e" :value="e" />
+              <el-option v-for="e in removeReactionOptions" :key="e" :label="e" :value="e" />
             </el-select>
             <el-button size="small" :loading="reactingKey === 'remove:' + removeReactionEmoji" @click="applyReaction(removeReactionEmoji, 'remove')">移除</el-button>
           </div>
@@ -1031,11 +1033,14 @@ const replySending = ref(false)
 function selectMessageForReply(row: any): void {
   selectedMessage.value = row
   replyText.value = ''
+  // 【inc-295】选中即预取会话允许反应(反应面板显隐依赖平台 id, 预取独立于面板显隐 —— 失败静默退化)
+  void prefetchAllowedReactions(row)
 }
 
 function clearMessageSelection(): void {
   selectedMessage.value = null
   replyText.value = ''
+  allowedReactionEmoji.value = null
 }
 
 /** inc-290: 回执 id 截断展示(完整 id 见回执详情; 原生 title 提供全值) */
@@ -1065,6 +1070,34 @@ function canReactMessage(row: any): boolean {
   if (typeof platformId !== 'string' || !platformId) return false
   const ch = channels.value.find((c) => c.instanceId === row.channelId)
   return ch?.canReact === true
+}
+
+// 【inc-295】会话允许反应预取 —— 反应操作前知悉会话允许集(openclaw resolveTelegramAllowedReactions 消费面);
+// null = 未知/通道无预取原语/预取失败 → 不过滤(诚实退化, 平台仍会在反应时拒绝非法字形并如实透传)。
+const allowedReactionEmoji = ref<string[] | null>(null)
+
+function isReactionDisallowed(emoji: string): boolean {
+  return allowedReactionEmoji.value !== null && !allowedReactionEmoji.value.includes(emoji)
+}
+
+/** 移除下拉只列本会话允许的预设(不允许的移除无意义) */
+const removeReactionOptions = computed(() => REACTION_PRESET_EMOJIS.filter((e) => !isReactionDisallowed(e)))
+
+async function prefetchAllowedReactions(row: any): Promise<void> {
+  allowedReactionEmoji.value = null
+  if (!row) return
+  try {
+    const res = await window.electronAPI.channel.allowedReactions({
+      channelId: row.channelId,
+      // 会话参照与快速回复/反应操作同源纪律(to = 原会话 chat_id, 非发送者)
+      chatRef: String(row.message?.to || row.to || row.sender || ''),
+    })
+    if (res?.success && res.data?.supported && Array.isArray(res.data.allowed)) {
+      allowedReactionEmoji.value = res.data.allowed
+    }
+  } catch {
+    // 预取失败退化为不过滤(诚实退化)
+  }
 }
 
 async function applyReaction(emoji: string, action: 'add' | 'remove'): Promise<void> {

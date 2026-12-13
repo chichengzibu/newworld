@@ -1045,6 +1045,8 @@ export interface NWElectronAPI {
     }>>
     /** 【inc-294】消息反应操作面 —— 锚定平台消息 id 调通道 reaction 原语(add/remove; 无原语通道诚实拒绝) */
     messageReact: (req: { channelId: string; chatRef: string; messageRef: string; emoji: string; action?: 'add' | 'remove' }) => Promise<IpcResponse<{ ok: boolean; error?: string }>>
+    /** 【inc-295】会话允许反应预取 —— 反应操作前知悉会话允许集(supported=false = 通道无预取原语; allowed 缺位 = 平台未回报) */
+    allowedReactions: (req: { channelId: string; chatRef: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; allowed?: string[]; error?: string }>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{
       id: string

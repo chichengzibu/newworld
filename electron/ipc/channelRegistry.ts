@@ -1729,6 +1729,7 @@ export const channelChannels = {
   sendGuardState: 'channel:send-guard-state',
   threadOwnershipList: 'channel:thread-ownership-list',
   messageReact: 'channel:message-react',
+  allowedReactions: 'channel:allowed-reactions',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1803,6 +1804,21 @@ export type MessageReactRequest = {
 /** 【inc-294】消息反应操作结果 */
 export type MessageReactView = {
   ok: boolean
+  error?: string
+}
+
+/** 【inc-295】会话允许反应预取请求(openclaw resolveTelegramAllowedReactions 消费面) */
+export type AllowedReactionsRequest = {
+  channelId: string
+  chatRef: string
+}
+
+/** 【inc-295】会话允许反应预取结果 —— supported=false = 通道无预取原语(诚实缺位);
+ *  allowed 缺位 = 平台未回报(未知, 不编造); allowed 数组 = 归一后允许 emoji 全集(可为空数组 = 平台明确空集) */
+export type AllowedReactionsView = {
+  ok: boolean
+  supported: boolean
+  allowed?: string[]
   error?: string
 }
 
@@ -1897,6 +1913,10 @@ export interface ChannelChannelSchemas {
   messageReact: {
     request: MessageReactRequest
     response: MessageReactView
+  }
+  allowedReactions: {
+    request: AllowedReactionsRequest
+    response: AllowedReactionsView
   }
 }
 

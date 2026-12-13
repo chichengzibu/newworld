@@ -59,6 +59,10 @@ export const channel = {
     messageReact: (req: { channelId: string; chatRef: string; messageRef: string; emoji: string; action?: 'add' | 'remove' }): Promise<IpcResponse<{ ok: boolean; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_REACT, req),
 
+    // 【inc-295】会话允许反应预取 —— 反应操作前知悉会话允许集(supported=false = 通道无预取原语)
+    allowedReactions: (req: { channelId: string; chatRef: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; allowed?: string[]; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_ALLOWED_REACTIONS, req),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),

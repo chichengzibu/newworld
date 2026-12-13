@@ -336,6 +336,7 @@ export const IpcChannels = {
   CHANNEL_SEND_GUARD_STATE: 'channel:send-guard-state',
   CHANNEL_THREAD_OWNERSHIP_LIST: 'channel:thread-ownership-list',
   CHANNEL_MESSAGE_REACT: 'channel:message-react',
+  CHANNEL_ALLOWED_REACTIONS: 'channel:allowed-reactions',
 
   // 路由规则
   ROUTING_LIST: 'routing:list',

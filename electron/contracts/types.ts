@@ -131,6 +131,11 @@ export interface Channel {
     | { status: 'sent'; messageId: string; duplicated?: boolean }
     | { status: 'unresolved'; error: string }
   >
+  /** 会话允许反应预取（inc-295, openclaw resolveTelegramAllowedReactions 融合等价）—— 可选能力: 无预取原语的平台不实现。
+   *  返回该会话当前允许的反应 emoji 全集(归一后字符串, 去重保序); undefined = 平台未回报(未知, 不编造);
+   *  抛错 = 平台事实(调用方诚实透传)。消费面: 反应操作前过滤不可用 emoji(点击前已知, 而非点了才被拒)。
+   *  v1 仅 Telegram 实现(getChat available_reactions); custom_emoji 不消费(留 backlog)。 */
+  allowedReactions?(chatRef: string): Promise<readonly string[] | undefined>
   /** 【inc-292】逐块断点续投能力 —— 可选声明: 出站文本经确定性分块(MessageChunker)的通道声明 true。
    *  重投面以台账部分失败证据(sentChunks 计数)携带 ChannelMessage.resumeAfterChunks 跳过已投递前缀块,
    *  不重复投递已到达平台的块(超越 openclaw final-text-replay 全量回放面)。

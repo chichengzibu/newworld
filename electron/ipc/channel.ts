@@ -199,6 +199,25 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-295】会话允许反应预取(openclaw resolveTelegramAllowedReactions 消费面等价):
+    //  反应操作前知悉会话允许集(点击前已知, 而非点了才被平台拒); 无预取原语通道诚实 supported=false;
+    //  平台未回报 allowed 缺位(未知不编造); 平台错误如实透传。
+    ipcMain.handle(channelChannels.allowedReactions, async (_event, req: unknown) => {
+      try {
+        const r = req as { channelId?: unknown; chatRef?: unknown } | undefined
+        const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
+        const chatRef = typeof r?.chatRef === 'string' ? r.chatRef.trim() : ''
+        if (!channelId || !chatRef) return { success: false, error: 'channelId/chatRef required' }
+        const channel = ChannelRouter.getInstance().get(channelId)
+        if (!channel) return { success: true, data: { ok: true, supported: false } }
+        if (typeof channel.allowedReactions !== 'function') return { success: true, data: { ok: true, supported: false } }
+        const allowed = await channel.allowedReactions(chatRef)
+        return { success: true, data: allowed === undefined ? { ok: true, supported: true } : { ok: true, supported: true, allowed: [...allowed] } }
+      } catch (error) {
+        return { success: false, error: String(error) }
+      }
+    });
+
     // 【inc-240】失败冷却态可见(openclaw channels-status-issues 退化可见纪律等价:
     //  冷却/连续失败数直接暴露, 不藏在「状态可能过期」后面; handler 合并登记表 displayName)
     ipcMain.handle(channelChannels.sendGuardState, async () => {
