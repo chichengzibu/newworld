@@ -330,3 +330,67 @@ describe('FN-6: 每会话覆盖(inc-268, openclaw errorPolicy 层叠等价)', ()
       .toEqual({ mode: 'silent', cooldownMs: 3_600_000, afterFailures: 2 })
   })
 })
+
+describe('FN-7: 话题级覆盖(inc-272, openclaw topics 字段合并纪律等价)', () => {
+  it('话题精确 policy 优先于会话条目字段', () => {
+    const raw = { overrides: { 'chat-1': { policy: 'once', topics: { '42': { policy: 'silent' } } } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '42')).toEqual({ mode: 'silent', cooldownMs: 3_600_000, afterFailures: 1 })
+  })
+
+  it('话题通配回落: 无精确话题命中时用 topics['*'] —— openclaw { ...default, ...exact } 单一命中侧等价', () => {
+    const raw = { overrides: { 'chat-1': { topics: { '*': { policy: 'silent' } } } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '99')).toEqual({ mode: 'silent', cooldownMs: 3_600_000, afterFailures: 1 })
+  })
+
+  it('话题字段合并: 通配 cooldownMs + 精确 policy 各取所长', () => {
+    const raw = { overrides: { 'chat-1': { topics: { '*': { cooldownMs: 7200_000 }, '42': { policy: 'silent' } } } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '42')).toEqual({ mode: 'silent', cooldownMs: 7200_000, afterFailures: 1 })
+  })
+
+  it('合并时精确逐字段优先: policy 取精确, 未设字段保留通配', () => {
+    const raw = { overrides: { 'chat-1': { topics: { '*': { policy: 'once', cooldownMs: 7200_000 }, '42': { policy: 'silent' } } } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '42')).toEqual({ mode: 'silent', cooldownMs: 7200_000, afterFailures: 1 })
+  })
+
+  it('threadId 缺位 → 会话级行为不变(向后兼容)', () => {
+    const raw = { overrides: { 'chat-1': { policy: 'once', topics: { '42': { policy: 'silent' } } } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1')).toEqual({ mode: 'once', cooldownMs: 3_600_000, afterFailures: 1 })
+  })
+
+  it('threadId 有值但条目无 topics → 会话级', () => {
+    const raw = { overrides: { 'chat-1': { policy: 'once' } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '42')).toEqual({ mode: 'once', cooldownMs: 3_600_000, afterFailures: 1 })
+  })
+
+  it('话题 cooldownMs 0 nullish 安全不穿底', () => {
+    const raw = { cooldownMs: 7200_000, overrides: { 'chat-1': { topics: { '42': { cooldownMs: 0 } } } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '42').cooldownMs).toBe(0)
+  })
+
+  it('话题原型链键拒收: __proto__ 话题键丢弃回落会话级', () => {
+    const raw = JSON.parse('{"overrides": {"chat-1": {"policy": "once", "topics": {"__proto__": {"policy": "silent"}}}}}')
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '__proto__')).toEqual({ mode: 'once', cooldownMs: 3_600_000, afterFailures: 1 })
+  })
+
+  it('话题条目全非法字段丢弃回落会话级', () => {
+    const raw = { overrides: { 'chat-1': { policy: 'once', topics: { '42': { policy: 'bogus' } } } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '42')).toEqual({ mode: 'once', cooldownMs: 3_600_000, afterFailures: 1 })
+  })
+
+  it('话题子表有界: 每会话条目至多 50 条(超限按插入序截断)', () => {
+    const topics: Record<string, { policy: 'silent' }> = {}
+    for (let i = 1; i <= 51; i += 1) topics[String(i)] = { policy: 'silent' }
+    const out = normalizeFailureNoticeGovernance({ overrides: { 'chat-1': { topics } } })
+    expect(Object.keys(out?.overrides?.['chat-1']?.topics ?? {})).toHaveLength(50)
+    const raw = { overrides: { 'chat-1': { policy: 'once', topics } } };
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '50').mode).toBe('silent')
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '51').mode).toBe('once')
+  })
+
+  it('仅携带 topics 的会话条目保留(无直接治理字段不丢弃); 话题层嵌套 topics 剥离', () => {
+    const raw = { overrides: { 'chat-1': { topics: { '*': { policy: 'silent', topics: { 'x': { policy: 'once' } } } } } } };
+    const out = normalizeFailureNoticeGovernance(raw)
+    expect(out?.overrides?.['chat-1']?.topics?.['*']).toEqual({ policy: 'silent' })
+    expect(resolveFailureNoticeGovernanceFor(raw, 'chat-1', '7')).toEqual({ mode: 'silent', cooldownMs: 3_600_000, afterFailures: 1 })
+  })
+})

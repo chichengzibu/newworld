@@ -296,3 +296,42 @@ describe('IFN-5: 每会话覆盖(inc-268, openclaw errorPolicy 层叠等价)', (
     expect(events[1].noticeSuppressed).toBeUndefined()
   })
 })
+
+describe('IFN-6: 话题级覆盖(inc-272, openclaw topics 字段合并纪律等价)', () => {
+  it('话题级 silent: 带 threadId 的覆盖话题抑制, 同会话无话题照常通知', async () => {
+    IMConfigStore.getInstance().set('im-telegram', {
+      failureNoticeGovernance: { overrides: { 'chat-777': { topics: { '42': { policy: 'silent' } } } } },
+    })
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { throw new Error('模型未配置') },
+    })
+    await bridge.handle(inbound({ message: { to: 'chat-777', from: 'user-555', text: 'hi', threadId: '42' } }))
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(events).toHaveLength(1)
+    expect(events[0].noticeSuppressed).toBe('silent')
+    await bridge.handle(inbound({ message: { to: 'chat-777', from: 'user-555', text: 'hi' } }))
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(events[1].noticeSuppressed).toBeUndefined()
+  })
+
+  it('话题通配 silent: '*' 话题键对带 threadId 的消息生效, 无 threadId 不受影响', async () => {
+    IMConfigStore.getInstance().set('im-telegram', {
+      failureNoticeGovernance: { overrides: { 'chat-777': { topics: { '*': { policy: 'silent' } } } } },
+    })
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const events = failedEvents()
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => { throw new Error('模型未配置') },
+    })
+    await bridge.handle(inbound({ message: { to: 'chat-777', from: 'user-555', text: 'hi', threadId: '7' } }))
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(events[0].noticeSuppressed).toBe('silent')
+    await bridge.handle(inbound({ message: { to: 'chat-777', from: 'user-555', text: 'hi' } }))
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(events[1].noticeSuppressed).toBeUndefined()
+  })
+})
