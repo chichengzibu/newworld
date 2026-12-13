@@ -15,6 +15,7 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelSendReceipt,
 } from '../contracts/types'
 
 export class DingTalkChannel implements Channel {
@@ -30,7 +31,7 @@ export class DingTalkChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const config = this.configStore.get('im-dingtalk')
     if (!config?.enabled) {
       throw new Error('DingTalkChannel: 通道未启用或未配置')

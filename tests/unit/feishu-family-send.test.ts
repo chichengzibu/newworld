@@ -292,13 +292,13 @@ describe('inc-257: 话题根锚点(root_id 钉住 + 话题锚定回落)', () => 
   })
 })
 
-describe('inc-285: 平台回执面(send 回报主平台消息 id)', () => {
-  it('直发成功 → 回报 data.message_id(openclaw primaryPlatformMessageId 等价)', async () => {
+describe('inc-288: 平台回执面(send 回报单消息回执全集)', () => {
+  it('直发成功 → 回报 data.message_id 单消息回执(openclaw platformMessageIds 等价)', async () => {
     const ch = enabledFeishu()
     mockToken()
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { message_id: 'om_direct_1' } }), text: async () => '' })
     const receipt = await ch.send({ to: 'oc_group_1', text: 'hi' })
-    expect(receipt).toBe('om_direct_1')
+    expect(receipt).toEqual({ platformMessageIds: ['om_direct_1'] })
   })
 
   it('引用回复成功 → 回报 reply 端点 data.message_id', async () => {
@@ -306,7 +306,7 @@ describe('inc-285: 平台回执面(send 回报主平台消息 id)', () => {
     mockToken()
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { message_id: 'om_reply_9' } }), text: async () => '' })
     const receipt = await ch.send({ to: 'oc_group_1', text: 'hi', replyToMessageId: 'om_target_1' })
-    expect(receipt).toBe('om_reply_9')
+    expect(receipt).toEqual({ platformMessageIds: ['om_reply_9'] })
   })
 
   it('响应缺 data.message_id → 如实返回 undefined(无身份不回执)', async () => {
@@ -323,6 +323,6 @@ describe('inc-285: 平台回执面(send 回报主平台消息 id)', () => {
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 230011, msg: 'message withdrawn' }), text: async () => '' })
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 0, data: { message_id: 'om_fallback_3' } }), text: async () => '' })
     const receipt = await ch.send({ to: 'oc_1', text: 'hi', replyToMessageId: 'om_1' })
-    expect(receipt).toBe('om_fallback_3')
+    expect(receipt).toEqual({ platformMessageIds: ['om_fallback_3'] })
   })
 })

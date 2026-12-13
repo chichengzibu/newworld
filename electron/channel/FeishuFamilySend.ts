@@ -35,7 +35,7 @@
  *    allowTopLevelReplyFallback 等价), 否则如实抛错。
  */
 import { randomUUID } from 'node:crypto'
-import type { ChannelMessage } from '../contracts/types'
+import type { ChannelMessage, ChannelSendReceipt } from '../contracts/types'
 import type { IMConfig } from './IMConfigStore'
 import { resolveFeishuReceiveIdType, isFeishuNativeMessageId } from './FeishuLiveness'
 
@@ -78,7 +78,7 @@ export class FeishuFamilySend {
    * (线程上下文 reply_in_thread 钉住; 撤回 → 直发回落, 线程上下文话题锚定回落 inc-257);
    * 无 → 直发(receive_id_type 自目标推断 inc-250 + 话题钉住 root_id inc-257)。envelope code!==0 两路如实抛错。
    */
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const config = this.deps.getConfig()
     if (!config?.enabled) {
       throw new Error(this.deps.channelLabel + ': 通道未启用或未配置')
@@ -106,8 +106,8 @@ export class FeishuFamilySend {
       const verdict = await this.tryReply(token, replyAnchor, msgType, content, inThread)
       if (verdict.status === 'replied') {
         this.succeed(msg)
-        // 【inc-285】回执: reply 端点 data.message_id(缺位 → 如实 undefined)。
-        return verdict.messageId
+        // 【inc-288】回执: reply 端点 data.message_id 单消息回执(缺位 → 如实 undefined, 无身份不回执)。
+        return verdict.messageId ? { platformMessageIds: [verdict.messageId] } : undefined
       }
       if (inThread) {
         // 【inc-257】openclaw reply-dispatcher.ts allowTopLevelReplyFallback 等价:
@@ -122,10 +122,10 @@ export class FeishuFamilySend {
         this.deps.logWarn(this.deps.channelLabel + ': 引用回复目标不可用(已撤回/删除), 回落直发: ' + replyAnchor)
       }
     }
-    // 【inc-285】回执: 直发 data.message_id(缺位 → 如实 undefined)。
+    // 【inc-288】回执: 直发 data.message_id 单消息回执(缺位 → 如实 undefined, 无身份不回执)。
     const directMessageId = await this.sendDirect(token, msg, msgType, content)
     this.succeed(msg)
-    return directMessageId
+    return directMessageId ? { platformMessageIds: [directMessageId] } : undefined
   }
 
   private succeed(msg: ChannelMessage): void {

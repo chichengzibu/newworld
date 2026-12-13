@@ -19,6 +19,7 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelSendReceipt,
 } from '../contracts/types'
 
 /** 群聊目标前缀 —— send 依此把回复路由到群聊端点（无前缀 = 单聊，语义不变） */
@@ -37,7 +38,7 @@ export class QQChannel implements Channel {
     this.id = id
   }
 
-  async send(msg: ChannelMessage): Promise<string | undefined> {
+  async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
     const config = this.configStore.get('im-qq')
     if (!config?.enabled) throw new Error('QQChannel: 通道未启用或未配置')
     const token = await this.getAccessToken()
