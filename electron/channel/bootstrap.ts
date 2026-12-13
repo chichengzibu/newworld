@@ -153,6 +153,8 @@ function startPoller(): void {
   }
   poller = new TelegramPoller({
     onMessage: (msg) => channel.__pushIncoming(msg),
+    // 【inc-297】消息上下文快照种子 —— 平台回报 available_reactions 时直接入通道缓存, 后续预取免 getChat
+    onChatSnapshot: (chatRef, chat) => channel.seedAllowedReactionsFromChat(chatRef, chat),
   })
   poller.start()
 }

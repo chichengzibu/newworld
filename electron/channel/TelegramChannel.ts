@@ -21,6 +21,7 @@ import type { IMConfig } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { chunkForChannelLimit, sendChunksSequentially, normalizeResumeAfterChunks, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import { extractTelegramAllowedReactionEmoji } from './TelegramReactionEmoji'
+import { TelegramAllowedReactionCache } from './TelegramAllowedReactionCache'
 import { normalizeTelegramReplyToMessageId } from './ReplyReference'
 import { buildTelegramReplyParameters, withTelegramNativeQuoteFallback } from './TelegramNativeQuote'
 import type {
@@ -131,6 +132,16 @@ export async function callTelegramApi<T>(
   }
 }
 
+/**
+ * TelegramChannel 构造选项(inc-297) —— 缺省即生产口径; 测试可注入小 TTL/小上限验证缓存边界。
+ */
+export interface TelegramChannelOptions {
+  /** 允许集缓存 TTL(ms), 缺省 5 分钟 */
+  allowedReactionsCacheTtlMs?: number
+  /** 允许集缓存条目上限(会话数), 缺省 64 */
+  allowedReactionsCacheLimit?: number
+}
+
 export class TelegramChannel implements Channel {
   public readonly id: string
   /** 【inc-292】逐块断点续投 —— chunkForChannelLimit 为确定性输出, 同文重分块块边界一致, 跳过位置可信 */
@@ -140,8 +151,14 @@ export class TelegramChannel implements Channel {
   private bus = EventBus.getInstance()
   private handlers: MessageHandler[] = []
 
-  constructor(id: string = 'telegram-main') {
+  private allowedReactionCache: TelegramAllowedReactionCache
+
+  constructor(id: string = 'telegram-main', opts: TelegramChannelOptions = {}) {
     this.id = id
+    this.allowedReactionCache = new TelegramAllowedReactionCache(
+      opts.allowedReactionsCacheTtlMs,
+      opts.allowedReactionsCacheLimit,
+    )
   }
 
   /** 当前生效的 API 根地址（Poller 与 UI 测试可读取） */
@@ -256,16 +273,34 @@ export class TelegramChannel implements Channel {
     })
   }
   /**
-   * 会话允许反应预取(inc-295, openclaw resolveTelegramAllowedReactions getChat 回落路径等价):
-   * getChat(chat_id) → available_reactions 逐项归一(TelegramReactionEmoji 73 枚支持表 + 变体选择符剥离)。
+   * 会话允许反应预取(inc-295 → inc-297, openclaw resolveTelegramAllowedReactions 融合等价:
+   * 消息上下文快照优先(见 seedAllowedReactionsFromChat) + getChat 回落 + 跨消息有界 TTL 缓存):
+   * 先查本进程缓存(命中即免平台往返); 未命中 getChat(chat_id) → available_reactions 逐项归一
+   * (TelegramReactionEmoji 73 枚支持表 + 变体选择符剥离)后入缓存。
+   * 缓存纪律(inc-297): 平台回报与平台未回报(undefined = 未知)均入缓存(TTL 内无谓重试无意义);
+   * getChat 抛错不入缓存(平台事实如实透传, 下次调用重试); TTL 缺省 5 分钟(会话管理员配置变更陈旧度上界)。
    * 平台未回报 available_reactions → undefined(未知不编造); getChat 失败抛错(平台事实如实透传)。
    */
   async allowedReactions(chatRef: string): Promise<readonly string[] | undefined> {
+    const cached = this.allowedReactionCache.get(chatRef)
+    if (cached) return cached.allowed
     const { apiBase, botToken } = this.requireConfig()
     const chat = await callTelegramApi<Record<string, unknown>>(apiBase, botToken, 'getChat', {
       body: { chat_id: chatRef },
     })
-    return extractTelegramAllowedReactionEmoji(chat)
+    const allowed = extractTelegramAllowedReactionEmoji(chat)
+    this.allowedReactionCache.put(chatRef, allowed)
+    return allowed
+  }
+  /**
+   * 消息上下文快照种子(inc-297, openclaw resolveTelegramAllowedReactions chat 参数消息上下文优先路径等价):
+   * 入站消息 chat 对象若平台回报 available_reactions → 直接入缓存, 后续该会话预取免 getChat。
+   * 平台未回报(extract undefined) → 跳过(不编造); 种子为机会路径 —— 消息上下文 chat 字段缺位是常态,
+   * getChat 回落即事实来源(与 openclaw 双路径纪律一致)。
+   */
+  seedAllowedReactionsFromChat(chatRef: string, chat: unknown): void {
+    const allowed = extractTelegramAllowedReactionEmoji(chat)
+    if (allowed !== undefined) this.allowedReactionCache.put(chatRef, allowed)
   }
   onMessage(handler: MessageHandler): Disposable {
     this.handlers.push(handler)

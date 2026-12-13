@@ -420,3 +420,87 @@ describe('inc-295: allowedReactions 会话允许反应预取(Telegram getChat �
     await expect(new TelegramChannel('tg-test').allowedReactions('999')).rejects.toThrow(/chat not found/)
   })
 })
+describe('inc-297: allowedReactions 进程内缓存与消息上下文快照(真往返)', () => {
+  const chatWithReactions: Responder = (p) => {
+    if (p.includes('/getChat')) {
+      return { payload: { ok: true, result: { id: 777, type: 'private', available_reactions: [{ type: 'emoji', emoji: '👍' }, { type: 'custom_emoji', custom_emoji_id: '5368324173794760822' }] } } }
+    }
+    return defaultResponder(p)
+  }
+
+  it('同一会话重复预取 → getChat 仅一次(缓存命中, 不反复打平台)', async () => {
+    responder = chatWithReactions
+    const ch = new TelegramChannel('tg-test')
+    const first = await ch.allowedReactions('777')
+    const second = await ch.allowedReactions('777')
+    expect(first).toEqual(['👍', 'custom:5368324173794760822'])
+    expect(second).toEqual(first)
+    expect(seen.filter((s) => s.url.includes('/getChat'))).toHaveLength(1)
+  })
+
+  it('平台未回报 available_reactions → 未知同样缓存(TTL 内无谓重试无意义)', async () => {
+    responder = (p) => {
+      if (p.includes('/getChat')) return { payload: { ok: true, result: { id: 777, type: 'private' } } }
+      return defaultResponder(p)
+    }
+    const ch = new TelegramChannel('tg-test')
+    expect(await ch.allowedReactions('777')).toBeUndefined()
+    expect(await ch.allowedReactions('777')).toBeUndefined()
+    expect(seen.filter((s) => s.url.includes('/getChat'))).toHaveLength(1)
+  })
+
+  it('getChat 失败 → 不缓存(平台事实如实透传, 下次调用重试)', async () => {
+    responder = (p) => {
+      if (p.includes('/getChat')) return { payload: { ok: false, error_code: 400, description: 'Bad Request: chat not found' } }
+      return defaultResponder(p)
+    }
+    const ch = new TelegramChannel('tg-test')
+    await expect(ch.allowedReactions('999')).rejects.toThrow(/chat not found/)
+    await expect(ch.allowedReactions('999')).rejects.toThrow(/chat not found/)
+    expect(seen.filter((s) => s.url.includes('/getChat'))).toHaveLength(2)
+  })
+
+  it('消息上下文快照种子 → 预取直返免 getChat(openclaw 消息上下文优先路径等价)', async () => {
+    responder = (p) => {
+      if (p.includes('/getChat')) return { payload: { ok: false, error_code: 400, description: 'should not be called' } }
+      return defaultResponder(p)
+    }
+    const ch = new TelegramChannel('tg-test')
+    ch.seedAllowedReactionsFromChat('777', { available_reactions: [{ type: 'emoji', emoji: '👍️' }, { type: 'custom_emoji', custom_emoji_id: '5368324173794760822' }] })
+    const allowed = await ch.allowedReactions('777')
+    expect(allowed).toEqual(['👍', 'custom:5368324173794760822'])
+    expect(seen.filter((s) => s.url.includes('/getChat'))).toHaveLength(0)
+  })
+
+  it('快照种子平台未回报的 chat → 跳过(不编造), 预取回落 getChat', async () => {
+    responder = (p) => {
+      if (p.includes('/getChat')) {
+        return { payload: { ok: true, result: { id: 777, type: 'private', available_reactions: [{ type: 'emoji', emoji: '👍' }] } } }
+      }
+      return defaultResponder(p)
+    }
+    const ch = new TelegramChannel('tg-test')
+    ch.seedAllowedReactionsFromChat('777', { id: 777 }) // 无 available_reactions → 跳过
+    const allowed = await ch.allowedReactions('777')
+    expect(allowed).toEqual(['👍'])
+    expect(seen.filter((s) => s.url.includes('/getChat'))).toHaveLength(1)
+  })
+
+  it('TTL 过期 → 重新拉取(陈旧度有界, 会话管理员配置变更可见)', async () => {
+    responder = chatWithReactions
+    const ch = new TelegramChannel('tg-test', { allowedReactionsCacheTtlMs: 40 })
+    await ch.allowedReactions('777')
+    await new Promise((r) => setTimeout(r, 60))
+    await ch.allowedReactions('777')
+    expect(seen.filter((s) => s.url.includes('/getChat'))).toHaveLength(2)
+  })
+
+  it('缓存上限逐出 → 被逐会话重新拉取(内存有界)', async () => {
+    responder = chatWithReactions
+    const ch = new TelegramChannel('tg-test', { allowedReactionsCacheLimit: 1 })
+    await ch.allowedReactions('chat-a')
+    await ch.allowedReactions('chat-b') // 上限 1 → chat-a 被逐出
+    await ch.allowedReactions('chat-a') // 重新拉取
+    expect(seen.filter((s) => s.url.includes('/getChat'))).toHaveLength(3)
+  })
+})

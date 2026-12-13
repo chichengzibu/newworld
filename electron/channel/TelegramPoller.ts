@@ -37,7 +37,9 @@ export interface TelegramUpdate {
   message?: {
     message_id: number
     from?: { id: number; is_bot?: boolean; first_name?: string; username?: string }
-    chat: { id: number | string; type?: string }
+    /** inc-297: available_reactions —— 消息上下文快照种子源(平台回报即直接入允许集缓存, 免 getChat);
+     *  消息上下文此字段常态缺位(getChat 才是事实来源), 仅机会性消费不编造 */
+    chat: { id: number | string; type?: string; available_reactions?: unknown }
     date?: number
     text?: string
     caption?: string
@@ -60,6 +62,10 @@ export interface TelegramUpdate {
 export interface TelegramPollerOptions {
   /** 入站回调：生产接 TelegramChannel.__pushIncoming，测试可注入 spy */
   onMessage: (msg: ChannelMessage) => void | Promise<void>
+  /** inc-297: 消息上下文快照 sink —— 入站消息 chat 回报 available_reactions 时接线
+   *  TelegramChannel.seedAllowedReactionsFromChat(种子先于消息过滤: chat 上下文独立于消息体是否被消费);
+   *  缺位 = 无快照路径(纯入站); sink 错误非致命(不阻断入站分发) */
+  onChatSnapshot?: (chatRef: string, chat: unknown) => void
   /** 覆盖 API 根地址（本机 mock server / 自托管） */
   apiBaseUrl?: string
   /** 覆盖 botToken（测试） */
@@ -215,6 +221,16 @@ export class TelegramPoller {
       // nextOffset 按「最后处理 update_id + 1」推进，即使该 update 被过滤也不回退
       if (Number.isInteger(update.update_id)) {
         this.nextOffset = Math.max(this.nextOffset, update.update_id + 1)
+      }
+      // 【inc-297】消息上下文快照种子 —— 平台回报 available_reactions 才调 sink(不编造);
+      // 种子先于消息过滤(chat 上下文独立于消息体是否被消费); sink 错误非致命(不阻断入站分发)。
+      const chatCtx = update?.message?.chat
+      if (chatCtx && chatCtx.available_reactions !== undefined && this.opts.onChatSnapshot) {
+        try {
+          this.opts.onChatSnapshot(String(chatCtx.id), chatCtx)
+        } catch {
+          // 非致命: 快照失败不影响入站分发
+        }
       }
       const msg = this.toChannelMessage(update)
       if (!msg) continue

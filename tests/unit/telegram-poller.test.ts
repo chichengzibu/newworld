@@ -337,3 +337,46 @@ describe('inc-247: reply_to_bot 隐式提及事实(openclaw bot-message-context.
     expect(received[0].canDetectMention).toBe(false)
   })
 })
+describe('inc-297: TelegramPoller 消息上下文快照种子(onChatSnapshot)', () => {
+  it('chat 回报 available_reactions → sink 收到会话参照与 chat 对象', async () => {
+    const snapshots: Array<{ chatRef: string; chat: unknown }> = []
+    updates = [makeUpdate(9001, 'hello')]
+    ;(updates[0] as any).message.chat.available_reactions = [{ type: 'emoji', emoji: '👍' }]
+    const poller = new TelegramPoller({
+      onMessage: () => {},
+      onChatSnapshot: (chatRef, chat) => { snapshots.push({ chatRef, chat }) },
+      offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true,
+    })
+    const handled = await poller.pollOnce()
+    expect(handled).toBe(1)
+    expect(snapshots).toHaveLength(1)
+    expect(snapshots[0].chatRef).toBe(String(-100123))
+    expect((snapshots[0].chat as any).available_reactions).toEqual([{ type: 'emoji', emoji: '👍' }])
+  })
+
+  it('chat 未回报 available_reactions → sink 不调用(不编造)', async () => {
+    const snapshots: unknown[] = []
+    updates = [makeUpdate(9002, 'hello')]
+    const poller = new TelegramPoller({
+      onMessage: () => {},
+      onChatSnapshot: (chatRef, chat) => { snapshots.push(chat) },
+      offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true,
+    })
+    await poller.pollOnce()
+    expect(snapshots).toHaveLength(0)
+  })
+
+  it('被过滤消息(bot 消息)同样种子 → 快照先于消息过滤(chat 上下文独立于消息体消费)', async () => {
+    const snapshots: unknown[] = []
+    updates = [makeUpdate(9003, 'hello', { isBot: true })]
+    ;(updates[0] as any).message.chat.available_reactions = [{ type: 'emoji', emoji: '👀' }]
+    const poller = new TelegramPoller({
+      onMessage: () => {},
+      onChatSnapshot: (chatRef, chat) => { snapshots.push(chat) },
+      offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true,
+    })
+    const handled = await poller.pollOnce()
+    expect(handled).toBe(0)
+    expect(snapshots).toHaveLength(1)
+  })
+})
