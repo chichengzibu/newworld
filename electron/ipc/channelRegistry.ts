@@ -1784,11 +1784,13 @@ export type SendFailureRecordView = {
   payload?: { to: string; from?: string; text: string }
 }
 
-/** inc-239: 死信重投结果(openclaw resubmit kind 语义 + failed 尝试态); inc-282: reconciled = 跨尝试对账证明原消息已投递 */
+/** inc-239: 死信重投结果(openclaw resubmit kind 语义 + failed 尝试态); inc-282: reconciled = 跨尝试对账证明原消息已投递; inc-283: duplicated = 重复投递透传 */
 export type SendFailureResendView = {
   ok: boolean
   kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'
   error?: string
+  /** inc-283: 对账证明已投递且存在同身份重复投递(多次尝试各自发帖, 投递事实成立) */
+  duplicated?: boolean
 }
 
 /**

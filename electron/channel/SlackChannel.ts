@@ -154,7 +154,11 @@ export class SlackChannel implements Channel {
     // 【inc-280】投递身份(openclaw queueId 等价 —— 本项目单进程直接发送模型:
     // 每次 send() 内 randomUUID(), 通道内部事实不入 ChannelMessage 契约;
     // 对账标记 = sha256(identity) 公开, 签名密钥 = 原始 identity 秘密(openclaw 同构分离)。
-    const identity = randomUUID()
+    // 【inc-283】跨尝试身份复用(openclaw deliveryIntentId/queueId 稳定复用 + reusePendingDeliveryIntent 等价):
+    // 重投回放携带台账投递身份(ChannelMessage.deliveryIdentity, opt-in 消费) → 复用为本次尝试身份,
+    // 多次尝试的标记同身份可被扫描侧合并对账; 空白/缺位 → 诚实回落本次随机身份。
+    const reusedIdentity = typeof msg.deliveryIdentity === 'string' ? msg.deliveryIdentity.trim() : ''
+    const identity = reusedIdentity || randomUUID()
     const sentAt = Date.now()
     try {
       await sendChunksSequentially(chunks, async (chunk, index) => {
@@ -233,7 +237,7 @@ export class SlackChannel implements Channel {
     channelId: string
     threadTs?: string
     sentAt: number
-  }): Promise<{ status: 'sent'; messageId: string } | { status: 'unresolved'; error: string }> {
+  }): Promise<{ status: 'sent'; messageId: string; duplicated?: boolean } | { status: 'unresolved'; error: string }> {
     const config = this.configStore.get('im-slack')
     if (!config?.botToken) {
       return { status: 'unresolved', error: 'SlackChannel: 缺少 botToken, 无法对账' }

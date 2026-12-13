@@ -186,7 +186,7 @@ export class ChannelRouter {
    * 证明已发即终结条目不重投(kind=reconciled)。
    * kind: reconciled(跨尝试对账证明原消息已投递, 条目终结移除) / resubmitted(已按载荷尝试发送) / failed(尝试后发送失败) / not-found(条目不存在) / unrecoverable(无保留载荷不可重投)。
    */
-  async resendFailed(id: string): Promise<{ ok: boolean; kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string }> {
+  async resendFailed(id: string): Promise<{ ok: boolean; kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string; duplicated?: boolean }> {
     const entry = this.sendGuard.ledger().find((r) => r.id === id)
     if (!entry) return { ok: false, kind: 'not-found' }
     if (!entry.payload) return { ok: false, kind: 'unrecoverable' }
@@ -206,8 +206,9 @@ export class ChannelRouter {
         })
         if (verdict.status === 'sent') {
           this.sendGuard.removeLedgerEntry(id)
-          this.log.warn(`ChannelRouter: ${entry.channelId} 跨尝试对账证明原消息已投递, 条目移出台账不再重投: ${verdict.messageId}`)
-          return { ok: true, kind: 'reconciled' }
+          this.log.warn(`ChannelRouter: ${entry.channelId} 跨尝试对账证明原消息已投递, 条目移出台账不再重投: ${verdict.messageId}${verdict.duplicated ? '(同身份重复投递, 可能重复消息, 请人工核对)' : ''}`)
+          // inc-283: 重复投递结论透传 UI(如实声明, 不阻断条目终结)
+          return verdict.duplicated ? { ok: true, kind: 'reconciled', duplicated: true } : { ok: true, kind: 'reconciled' }
         }
         this.log.warn(`ChannelRouter: ${entry.channelId} 跨尝试对账未决, 按原失败路径继续重投`)
       } catch (e) {
@@ -219,6 +220,9 @@ export class ChannelRouter {
       ...(payload.from !== undefined ? { from: payload.from } : {}),
       text: payload.text,
       ...(payload.threadId ? { threadId: payload.threadId } : {}),
+      // 【inc-283】跨尝试身份复用(openclaw queueId 稳定复用等价): 重投回放携带台账投递身份,
+      // 多次尝试标记同身份可被扫描侧合并对账(不具备该能力的通道如实忽略)。
+      ...(entry.deliveryIdentity ? { deliveryIdentity: entry.deliveryIdentity } : {}),
     })
     if (result.ok) {
       this.sendGuard.removeLedgerEntry(id)
