@@ -20,7 +20,7 @@ import {
   resolveTelegramApiBase,
   TELEGRAM_DEFAULT_API_BASE,
 } from '../../electron/channel/TelegramChannel'
-import { TELEGRAM_TEXT_CHUNK_LIMIT } from '../../electron/channel/MessageChunker'
+import { TELEGRAM_TEXT_CHUNK_LIMIT, isChunkSendError } from '../../electron/channel/MessageChunker'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
 
 interface Seen {
@@ -339,5 +339,27 @@ describe('inc-288: 平台回执全集面(send 回报逐块平台消息 id)', () 
     const receipt = await new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'hi', replyToMessageId: '123', replyQuoteText: '被引用的消息' })
     expect(seen.filter((s) => s.url.includes('/sendMessage'))).toHaveLength(2)
     expect(receipt).toEqual({ platformMessageIds: ['42'] }) // defaultResponder sendMessage result.message_id = 42
+  })
+})
+
+describe('inc-291: 部分失败证据 sentChunkIds(已投递块 id 全集)', () => {
+  it('多块文本首块成功后块失败 → ChunkSendError 携带首块平台 id', async () => {
+    let calls = 0
+    responder = (path) => {
+      if (path.includes('/sendMessage')) {
+        calls++
+        if (calls === 1) return { payload: { ok: true, result: { message_id: 111 } } }
+        return { payload: { ok: false, error_code: 500, description: 'Internal Server Error' } }
+      }
+      return defaultResponder(path)
+    }
+    const err = await new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'x'.repeat(TELEGRAM_TEXT_CHUNK_LIMIT + 1) }).catch((e: unknown) => e)
+    expect(isChunkSendError(err)).toBe(true)
+    if (isChunkSendError(err)) {
+      expect(err.sentChunks).toBe(1)
+      expect(err.totalChunks).toBe(2)
+      expect(err.sentChunkIds).toEqual(['111'])
+    }
+    expect(seen.filter((s) => s.url.includes('/sendMessage'))).toHaveLength(2)
   })
 })

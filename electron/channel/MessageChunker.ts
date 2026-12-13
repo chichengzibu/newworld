@@ -336,22 +336,28 @@ export function chunkForChannelLimit(
  * （OutboundDeliveryError 携带 results / payloadOutcomes / sentBeforeError）。
  * 块级等价：部分块已投递成功、后续块失败时，错误携带 sentChunks / totalChunks，
  * 上层可如实记录「已投递至第 N 块」而非整条按全败处理。
+ * [inc-291] 对标 openclaw OutboundDeliveryError partial-results 证据：sentChunkIds 携带
+ * 失败前已实际投递块的平台 id（sentBeforeError 的 id 全集），供上层持久保留证据,
+ * 为重投/对账提供依据（空数组 = 通道无法回报 id, 诚实缺位）。
  * message 恒含原始错误文本（保全既有测试的子串匹配纪律）。
  */
 export class ChunkSendError extends Error {
   readonly sentChunks: number
   readonly totalChunks: number
+  /** [inc-291] 失败前已成功投递块的平台 id 全集（空数组 = 通道无法回报 id, 诚实缺位） */
+  readonly sentChunkIds: string[]
 
   constructor(
     message: string,
     sentChunks: number,
     totalChunks: number,
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; sentChunkIds?: string[] },
   ) {
     super(message, options)
     this.name = 'ChunkSendError'
     this.sentChunks = sentChunks
     this.totalChunks = totalChunks
+    this.sentChunkIds = [...(options?.sentChunkIds ?? [])]
   }
 }
 
@@ -364,14 +370,19 @@ export function isChunkSendError(e: unknown): e is ChunkSendError {
  * 顺序分块发送（inc-236）：逐块 await；任一块失败抛出携带已发块数的 ChunkSendError
  * （openclaw sentBeforeError 部分失败语义的块级等价）。sendOne 自身抛 ChunkSendError
  * 时原样重抛（保留已构造的部分信息）。空数组 → 0 次调用。
+ * [inc-291] sendOne 可返回该块平台 id（Promise<string | void>）：返回的 id 收集入
+ * 错误 sentChunkIds（trim 非空）—— sentBeforeError 的块级证据面；
+ * void 返回 = 通道无法回报 id（诚实缺位, sentChunkIds 为空数组）。
  */
 export async function sendChunksSequentially(
   chunks: readonly string[],
-  sendOne: (chunk: string, index: number) => Promise<void>,
+  sendOne: (chunk: string, index: number) => Promise<string | void>,
 ): Promise<void> {
+  const sentIds: string[] = []
   for (let i = 0; i < chunks.length; i++) {
     try {
-      await sendOne(chunks[i], i)
+      const returnedId = await sendOne(chunks[i], i)
+      if (typeof returnedId === 'string' && returnedId.trim() !== '') sentIds.push(returnedId.trim())
     } catch (e) {
       if (isChunkSendError(e)) throw e
       const msg = e instanceof Error ? e.message : String(e)
@@ -379,7 +390,7 @@ export async function sendChunksSequentially(
         `ChunkSendError: ${i}/${chunks.length} chunks sent before failure: ${msg}`,
         i,
         chunks.length,
-        { cause: e },
+        { cause: e, sentChunkIds: sentIds },
       )
     }
   }

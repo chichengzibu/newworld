@@ -16,7 +16,7 @@ vi.mock('electron-log', () => ({
 
 import { DiscordChannel } from '../../electron/channel/DiscordChannel'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
-import { DISCORD_TEXT_CHUNK_LIMIT, DISCORD_SOFT_MAX_LINES } from '../../electron/channel/MessageChunker'
+import { DISCORD_TEXT_CHUNK_LIMIT, DISCORD_SOFT_MAX_LINES, isChunkSendError } from '../../electron/channel/MessageChunker'
 
 let mockFetch: any
 
@@ -249,5 +249,22 @@ describe('inc-288: 平台回执全集面(send 回报逐块消息 id)', () => {
     mockFetch.mockResolvedValueOnce(mockJsonResponse({}))
     const receipt = await channel.send({ id: 'm1', text: 'hello', channel: 'discord', from: 'nw', to: 'ch-1', ts: Date.now() } as any)
     expect(receipt).toBeUndefined()
+  })
+})
+
+describe('inc-291: 部分失败证据 sentChunkIds(已投递块 id 全集)', () => {
+  it('多块文本首块成功后块 HTTP 500 → ChunkSendError 携带首块 id', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({ id: '111', channel_id: 'ch-1' }))
+      .mockResolvedValueOnce(mockJsonResponse({}, 500))
+    const err = await channel.send({ id: 'm1', text: 'x'.repeat(DISCORD_TEXT_CHUNK_LIMIT + 1), channel: 'discord', from: 'nw', to: 'ch-1', ts: Date.now() } as any).catch((e: unknown) => e)
+    expect(isChunkSendError(err)).toBe(true)
+    if (isChunkSendError(err)) {
+      expect(err.sentChunks).toBe(1)
+      expect(err.sentChunkIds).toEqual(['111'])
+    }
+    expect(mockFetch).toHaveBeenCalledTimes(2)
   })
 })

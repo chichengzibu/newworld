@@ -76,8 +76,14 @@ export class DiscordChannel implements Channel {
         throw new Error(`DiscordChannel: HTTP ${res.status} ${errText.slice(0, 200)}`)
       }
       // 【inc-288】回执捕获: 成功响应体即消息 JSON(openclaw result.id 等价); 解析失败非致命(回执面不重于投递事实)。
+      // 【inc-291】返回捕获 id → 部分失败错误携带 sentChunkIds(块级证据)。
       const data = (await res.json().catch(() => ({}))) as { id?: unknown }
-      if (typeof data.id === 'string' && data.id.trim()) chunkMessageIds[index] = data.id.trim()
+      if (typeof data.id === 'string' && data.id.trim()) {
+        const sentId = data.id.trim()
+        chunkMessageIds[index] = sentId
+        return sentId
+      }
+      return
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'DiscordChannel')
     this.log.info(`DiscordChannel: 消息已发送到 ${msg.to}`)

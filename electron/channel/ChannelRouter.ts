@@ -174,8 +174,10 @@ export class ChannelRouter {
       // inc-236: 失败计数 + 台账入记; ChunkSendError 携带分块部分失败信息(已投递至第 N 块)
       // inc-239: 失败记录携带待重投载荷(openclaw 死信保留载荷等价 —— 无载荷不可重投)
       const fail = this.sendGuard.recordFailure(channelId, e, { to: message.to, ...(message.from ? { from: message.from } : {}), text: message.text ?? '', ...(message.threadId ? { threadId: message.threadId } : {}) })
+      // 【inc-291】部分失败证据全集: sentChunkIds 携带已实际投递块的平台 id
+      // (sentBeforeError id 全集, 随总线事件携带; 通道无法回报 id → 字段缺位 = 诚实缺位)。
       const partial = isChunkSendError(e)
-        ? { sentChunks: e.sentChunks, totalChunks: e.totalChunks }
+        ? { sentChunks: e.sentChunks, totalChunks: e.totalChunks, ...(e.sentChunkIds.length > 0 ? { sentChunkIds: e.sentChunkIds } : {}) }
         : undefined
       void this.bus.publish('im:channel:send:fail', {
         channelId,

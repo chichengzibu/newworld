@@ -23,7 +23,7 @@ vi.mock('node:crypto', async (importOriginal) => {
 
 import { SlackChannel } from '../../electron/channel/SlackChannel'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
-import { SLACK_TEXT_CHUNK_LIMIT } from '../../electron/channel/MessageChunker'
+import { SLACK_TEXT_CHUNK_LIMIT, isChunkSendError } from '../../electron/channel/MessageChunker'
 import { hasSlackThreadParticipation, clearSlackThreadParticipationCache, slackThreadParticipationSize } from '../../electron/channel/SlackThreadParticipation'
 import { createHash } from 'node:crypto'
 import { createSlackDeliveryIdentity, createSlackDeliverySignature } from '../../electron/channel/SlackDeliveryReconcile'
@@ -378,5 +378,25 @@ describe('SI-10: inc-288 平台回执全集面(send 回报逐块平台消息 id)
       }))
     const receipt = await channel.send({ id: 'm', text: 'hi', channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any)
     expect(receipt).toEqual({ platformMessageIds: ['999.888'] })
+  })
+})
+
+describe('SI-11: inc-291 部分失败证据 sentChunkIds(已投递块 ts 全集)', () => {
+  it('多块首块成功后块失败 + 对账未决 → ChunkSendError 携带首块 ts', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '111.222' }))
+      .mockResolvedValueOnce(mockJsonResponse({}, 500))
+      .mockResolvedValueOnce(mockJsonResponse({ ok: true, has_more: false, messages: [] }))
+    const err = await channel.send({ id: 'm', text: 'x'.repeat(SLACK_TEXT_CHUNK_LIMIT + 1), channel: 'im-slack', from: 'nw', to: 'C1', ts: 0 } as any).catch((e: unknown) => e)
+    expect(isChunkSendError(err)).toBe(true)
+    if (isChunkSendError(err)) {
+      expect(err.sentChunks).toBe(1)
+      expect(err.sentChunkIds).toEqual(['111.222'])
+      // inc-282 投递身份照常附挂(证据与身份为独立事实)
+      expect((err as { deliveryIdentity?: string }).deliveryIdentity).toBe(SI_IDENTITY)
+    }
+    expect(mockFetch).toHaveBeenCalledTimes(3)
   })
 })
