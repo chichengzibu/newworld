@@ -59,7 +59,7 @@ import {
   type WhatsAppCallbackServerStatus,
 } from './vendor/WhatsAppCallbackServer'
 import type { ChannelKind } from './ChannelTypes'
-import type { ChannelMessage, ChannelInboundReactionEvent } from '../contracts/types'
+import type { ChannelMessage, ChannelInboundReactionEvent, ChannelInboundPinEvent } from '../contracts/types'
 
 /** 通道里支持"免公网真入站"的接收器 */
 interface InboundReceiver {
@@ -236,6 +236,11 @@ function startInboundReceivers(): void {
           onReactionEvent: (ev) => {
             const ch = router.get('im-slack') as { __pushReactionEvent?: (e: ChannelInboundReactionEvent) => void } | undefined
             if (ch && typeof ch.__pushReactionEvent === 'function') ch.__pushReactionEvent(ev)
+          },
+          // 【inc-316】入站置顶事件 —— pin_added/pin_removed 映射后入通道订阅链 + 有界留痕
+          onPinEvent: (ev) => {
+            const ch = router.get('im-slack') as { __pushPinEvent?: (e: ChannelInboundPinEvent) => void } | undefined
+            if (ch && typeof ch.__pushPinEvent === 'function') ch.__pushPinEvent(ev)
           },
           ...(cfg.apiBaseUrl ? { apiBaseUrl: cfg.apiBaseUrl } : {}),
         })

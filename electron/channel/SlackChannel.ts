@@ -33,9 +33,12 @@ import type {
   ChannelSendReceipt,
   ChannelPinnedMessage,
   ChannelInboundReactionEvent,
+  ChannelInboundPinEvent,
 } from '../contracts/types'
 import { InboundReactionLedger } from './InboundReactionLedger'
 import { InboundReactionLedgerStore } from './InboundReactionLedgerStore'
+import { InboundPinLedger } from './InboundPinLedger'
+import { InboundPinLedgerStore } from './InboundPinLedgerStore'
 
 /**
  * 【inc-246】Slack emoji shortcode 映射(openclaw extensions/slack/src/actions.ts SLACK_EMOJI_SHORTNAME_BY_GLYPH 等价)。
@@ -139,12 +142,18 @@ export class SlackChannel implements Channel {
   private handlers: MessageHandler[] = []
   /** 【inc-309 → inc-311】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger + 持久化快照, 通道专属文件) */
   private reactionLedgerBox: InboundReactionLedger
+  /** 【inc-316】入站置顶事件订阅链 + 有界留痕台账(共享 InboundPinLedger + 持久化快照, 通道专属文件) */
+  private pinLedgerBox: InboundPinLedger
 
   constructor(id: string = 'slack-main') {
     this.id = id
     // 【inc-311】留痕持久化接线(通道专属文件; store 内部已收口失败非致命)
     this.reactionLedgerBox = new InboundReactionLedger({
       store: new InboundReactionLedgerStore(InboundReactionLedgerStore.defaultPath(id)),
+    })
+    // 【inc-316】置顶事件留痕持久化接线(通道专属文件; store 内部已收口失败非致命)
+    this.pinLedgerBox = new InboundPinLedger({
+      store: new InboundPinLedgerStore(InboundPinLedgerStore.defaultPath(id)),
     })
   }
 
@@ -407,6 +416,21 @@ export class SlackChannel implements Channel {
   /** 【inc-309 → inc-311】近期入站反应事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)。 */
   recentReactionEvents(limit?: number): readonly ChannelInboundReactionEvent[] {
     return this.reactionLedgerBox.recent(limit)
+  }
+
+  /** 【inc-316】入站置顶事件订阅(openclaw pin_added/pin_removed 消费面等价; 共享台账) */
+  onInboundPinEvent(handler: (ev: ChannelInboundPinEvent) => void): Disposable {
+    return this.pinLedgerBox.subscribe(handler)
+  }
+
+  /** 【inc-316】入站注入点: SlackSocketReceiver 将 pin_added/pin_removed 映射后走这里 → 订阅链 + 有界留痕。 */
+  __pushPinEvent(ev: ChannelInboundPinEvent): void {
+    this.pinLedgerBox.push(ev)
+  }
+
+  /** 【inc-316】近期入站置顶事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)。 */
+  recentPinEvents(limit?: number): readonly ChannelInboundPinEvent[] {
+    return this.pinLedgerBox.recent(limit)
   }
 
   async healthCheck(): Promise<ChannelHealth> {

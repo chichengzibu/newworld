@@ -1735,6 +1735,7 @@ export const channelChannels = {
   messageAction: 'channel:message-action',
   pinnedMessages: 'channel:pinned-messages',
   reactionEvents: 'channel:reaction-events',
+  pinEvents: 'channel:pin-events',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1918,6 +1919,32 @@ export type ReactionEventsView = {
   error?: string
 }
 
+/** 【inc-316】入站置顶事件留痕读取请求 */
+export type PinEventsRequest = {
+  channelId: string
+  /** 最近 N 条(正整数; 缺省全量 ≤ 台账上限 200) */
+  limit?: number
+}
+
+/** 【inc-316】入站置顶事件视图 —— 与契约 ChannelInboundPinEvent 同构(registry 纯视图层) */
+export type PinEventView = {
+  chatRef: string
+  messageRef: string
+  operatorId?: string
+  action: 'pinned' | 'unpinned'
+  itemType?: string
+  atMs?: number
+}
+
+/** 【inc-316】入站置顶事件留痕结果 —— supported=false = 通道无置顶事件流(诚实缺位, 现仅 Slack 有);
+ *  events = 留痕条目数组(空数组 = 尚未收到置顶事件, 诚实空集; 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)) */
+export type PinEventsView = {
+  ok: boolean
+  supported: boolean
+  events?: PinEventView[]
+  error?: string
+}
+
 /** 【inc-302】消息动作结果视图 —— supported=false = 通道无对应原语(诚实缺位) */
 export type MessageActionView = {
   ok: boolean
@@ -2049,6 +2076,10 @@ export interface ChannelChannelSchemas {
   reactionEvents: {
     request: ReactionEventsRequest
     response: ReactionEventsView
+  }
+  pinEvents: {
+    request: PinEventsRequest
+    response: PinEventsView
   }
 }
 

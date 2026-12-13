@@ -342,6 +342,7 @@ export const IpcChannels = {
   CHANNEL_MESSAGE_ACTION: 'channel:message-action',
   CHANNEL_PINNED_MESSAGES: 'channel:pinned-messages',
   CHANNEL_REACTION_EVENTS: 'channel:reaction-events',
+  CHANNEL_PIN_EVENTS: 'channel:pin-events',
 
   // 路由规则
   ROUTING_LIST: 'routing:list',

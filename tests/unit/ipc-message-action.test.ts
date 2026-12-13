@@ -249,3 +249,65 @@ describe('inc-307 reaction-events handler', () => {
     expect(res.error).toContain('ledger boom')
   })
 })
+
+describe('inc-316 pin-events handler', () => {
+  const eventsSpy = vi.fn()
+  function invokePinEvents(req: unknown): Promise<unknown> {
+    const call = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === channelChannels.pinEvents)
+    if (!call) throw new Error('missing IPC handler: channel:pin-events')
+    return (call[1] as (event: unknown, req: unknown) => Promise<unknown>)({}, req)
+  }
+
+  beforeEach(() => {
+    fakeChannel = {
+      id: 'sl-main',
+      recentPinEvents: eventsSpy,
+      send: vi.fn(),
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async () => ({ healthy: true }),
+    }
+    registerChannelIpc({ log } as never)
+  })
+
+  it('A 有原语 → events 拷贝透传(缺位字段不造键) + limit 透传', async () => {
+    eventsSpy.mockReturnValue([
+      { chatRef: 'C555', messageRef: '1733999998.000100', operatorId: 'U777', action: 'pinned', itemType: 'message', atMs: 1733999999000 },
+      { chatRef: 'C555', messageRef: '1733999997.000100', action: 'unpinned' },
+    ])
+    const res = await invokePinEvents({ channelId: ' sl-main ', limit: 5 }) as { success: boolean; data?: { supported: boolean; events?: unknown[] } }
+    expect(res.success).toBe(true)
+    expect(res.data?.supported).toBe(true)
+    expect(eventsSpy).toHaveBeenCalledWith(5)
+    const rows = res.data?.events as Array<Record<string, unknown>>
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toEqual({ chatRef: 'C555', messageRef: '1733999998.000100', operatorId: 'U777', action: 'pinned', itemType: 'message', atMs: 1733999999000 })
+    expect('operatorId' in rows[1]).toBe(false)
+    expect('itemType' in rows[1]).toBe(false)
+    expect('atMs' in rows[1]).toBe(false)
+  })
+
+  it('B 通道无原语 → supported=false(诚实缺位); 通道缺位同', async () => {
+    delete fakeChannel!.recentPinEvents
+    const res1 = await invokePinEvents({ channelId: 'sl-main' }) as { success: boolean; data?: { supported: boolean } }
+    expect(res1.success).toBe(true)
+    expect(res1.data?.supported).toBe(false)
+    fakeChannel = undefined
+    const res2 = await invokePinEvents({ channelId: 'sl-main' }) as { success: boolean; data?: { supported: false } }
+    expect(res2.success).toBe(true)
+    expect(res2.data?.supported).toBe(false)
+  })
+
+  it('C channelId 缺位/空白 → 诚实拒绝(不制造假成功)', async () => {
+    const res = await invokePinEvents({ channelId: '  ' }) as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('required')
+    expect(eventsSpy).not.toHaveBeenCalled()
+  })
+
+  it('D 原语抛错 → 平台事实错误透传', async () => {
+    eventsSpy.mockImplementation(() => { throw new Error('pin ledger boom') })
+    const res = await invokePinEvents({ channelId: 'sl-main' }) as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('pin ledger boom')
+  })
+})

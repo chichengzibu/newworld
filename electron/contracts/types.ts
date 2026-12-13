@@ -178,6 +178,12 @@ export interface Channel {
   /** 【inc-307 → inc-311】近期入站反应事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200);
    *  limit 正整数取最近 N 条(缺省全量 ≤ 台账上限 200)。 */
   recentReactionEvents?(limit?: number): readonly ChannelInboundReactionEvent[]
+  /** 【inc-316】入站置顶事件订阅(openclaw monitor/events.ts pin_added/pin_removed 订阅等价) —— 现仅 Slack 取证达成;
+   *  Slack 需 App 订阅 pin_added/pin_removed 用户事件; 其它平台无对应入站事件(诚实缺位)。 */
+  onInboundPinEvent?(handler: (ev: ChannelInboundPinEvent) => void): Disposable
+  /** 【inc-316】近期入站置顶事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200);
+   *  limit 正整数取最近 N 条(缺省全量 ≤ 台账上限 200)。 */
+  recentPinEvents?(limit?: number): readonly ChannelInboundPinEvent[]
 }
 
 /** 消息反应参照(inc-244) */
@@ -229,6 +235,22 @@ export interface ChannelInboundReactionEvent {
   /** 本次移除的反应键(同键口径) */
   removed: readonly string[]
   /** 平台事件时间(Unix 秒 ×1000) —— 缺位/非法如实缺位 */
+  atMs?: number
+}
+
+/** 【inc-316】入站置顶事件(Slack pin_added/pin_removed 融合等价; 审计语义留痕) —— 平台不回报者不编造 */
+export interface ChannelInboundPinEvent {
+  /** 会话参照(平台原生形态: Slack channel_id) */
+  chatRef: string
+  /** 被置顶/取消置顶的消息 id(平台原生形态: Slack message ts) */
+  messageRef: string
+  /** 操作者(平台侧 id; 缺位 = 平台未回报, 不编造) */
+  operatorId?: string
+  /** 方向(pinned = pin_added / unpinned = pin_removed) */
+  action: 'pinned' | 'unpinned'
+  /** 条目类型(平台原生形态: Slack item.type message/file 等; 缺位不编造) */
+  itemType?: string
+  /** 平台事件时间(Slack event_ts 秒 ×1000) —— 缺位/非法如实缺位 */
   atMs?: number
 }
 

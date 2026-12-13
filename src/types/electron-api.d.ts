@@ -1053,6 +1053,8 @@ export interface NWElectronAPI {
     pinnedMessages: (req: { channelId: string; chatRef: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; pinned?: Array<{ messageRef: string; pinnedBy?: string; pinnedAtMs?: number }>; error?: string }>>
     /** 【inc-307 → inc-311】入站反应事件留痕(持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)) */
     reactionEvents: (req: { channelId: string; limit?: number }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; events?: Array<{ chatRef: string; messageRef: string; operatorId?: string; added: string[]; removed: string[]; atMs?: number }>; error?: string }>>
+    /** 【inc-316】入站置顶事件留痕(持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)) */
+    pinEvents: (req: { channelId: string; limit?: number }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; events?: Array<{ chatRef: string; messageRef: string; operatorId?: string; action: 'pinned' | 'unpinned'; itemType?: string; atMs?: number }>; error?: string }>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{
       id: string

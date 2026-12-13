@@ -22,7 +22,7 @@ vi.mock('node:crypto', async (importOriginal) => {
 })
 
 import { SlackChannel } from '../../electron/channel/SlackChannel'
-import { mapSlackReactionEvent } from '../../electron/channel/SlackSocketReceiver'
+import { mapSlackReactionEvent, mapSlackPinEvent } from '../../electron/channel/SlackSocketReceiver'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { SLACK_TEXT_CHUNK_LIMIT, isChunkSendError } from '../../electron/channel/MessageChunker'
 import { hasSlackThreadParticipation, clearSlackThreadParticipationCache, slackThreadParticipationSize } from '../../electron/channel/SlackThreadParticipation'
@@ -574,5 +574,86 @@ describe('inc-309: Slack 入站反应事件(reaction_added/removed 融合等价)
     expect(seen2).toHaveLength(2)
     expect(ch.recentReactionEvents()).toHaveLength(2)
     expect(ch.recentReactionEvents(1)[0].messageRef).toBe('2.000000')
+  })
+})
+
+describe('inc-316: Slack 入站置顶事件(pin_added/pin_removed 融合等价)', () => {
+  it('pin_added → pinned + operatorId + itemType + event_ts 毫秒取整', () => {
+    const ev = mapSlackPinEvent('pin_added', {
+      user: 'U777',
+      event_ts: '1733999999.000200',
+      channel_id: 'C555',
+      item: { type: 'message', message: { ts: '1733999998.000100' } },
+    })
+    expect(ev).not.toBeNull()
+    expect(ev!.chatRef).toBe('C555')
+    expect(ev!.messageRef).toBe('1733999998.000100')
+    expect(ev!.operatorId).toBe('U777')
+    expect(ev!.action).toBe('pinned')
+    expect(ev!.itemType).toBe('message')
+    expect(ev!.atMs).toBe(1733999999000)
+  })
+
+  it('pin_removed → unpinned(方向映射; event_ts 缺位 → atMs 缺位)', () => {
+    const ev = mapSlackPinEvent('pin_removed', {
+      user: 'U777',
+      channel_id: 'C555',
+      item: { type: 'message', message: { ts: '1733999998.000100' } },
+    })
+    expect(ev!.action).toBe('unpinned')
+    expect('atMs' in ev!).toBe(false)
+  })
+
+  it('messageRef 必备: item.message.ts 缺位 → null(event_ts 回落不融合, 不编造)', () => {
+    expect(mapSlackPinEvent('pin_added', {
+      user: 'U777', event_ts: '1733999999.000200', channel_id: 'C555', item: { type: 'message' },
+    })).toBeNull()
+    expect(mapSlackPinEvent('pin_added', { user: 'U777', channel_id: 'C555' })).toBeNull()
+    expect(mapSlackPinEvent('pin_added', null)).toBeNull()
+  })
+
+  it('channel_id 缺位/空白 → null(必备参照缺位诚实跳过)', () => {
+    expect(mapSlackPinEvent('pin_added', {
+      user: 'U777', item: { type: 'message', message: { ts: '1.000000' } },
+    })).toBeNull()
+    expect(mapSlackPinEvent('pin_added', { channel_id: '  ', item: { type: 'message', message: { ts: '1.000000' } } })).toBeNull()
+  })
+
+  it('itemType 不筛型(file 原样留痕) + operatorId 缺位不造键 + event_ts 非法 → atMs 缺位', () => {
+    const ev = mapSlackPinEvent('pin_added', { channel_id: 'C555', item: { type: 'file', message: { ts: 'F1' } } })
+    expect(ev).not.toBeNull()
+    expect(ev!.itemType).toBe('file')
+    expect('operatorId' in ev!).toBe(false)
+    expect('atMs' in ev!).toBe(false)
+    const ev2 = mapSlackPinEvent('pin_added', { channel_id: 'C555', event_ts: 'not-a-number', item: { type: 'message', message: { ts: '1.000000' } } })
+    expect('atMs' in ev2!).toBe(false)
+  })
+
+  it('本 bot 自置顶不过滤(审计语义全量留痕, 与反应面有意差异)', () => {
+    const ev = mapSlackPinEvent('pin_added', {
+      user: 'UBOT', channel_id: 'C555', item: { type: 'message', message: { ts: '1.000000' } },
+    })
+    expect(ev).not.toBeNull()
+    expect(ev!.operatorId).toBe('UBOT')
+  })
+
+  it('SlackChannel 订阅面 + 有界留痕(共享 InboundPinLedger 语义)', () => {
+    const ch = new SlackChannel('sl-pin')
+    const seen1: unknown[] = []
+    const seen2: unknown[] = []
+    const d1 = ch.onInboundPinEvent((ev) => { seen1.push(ev) })
+    ch.onInboundPinEvent((ev) => { seen2.push(ev) })
+    const ev = mapSlackPinEvent('pin_added', {
+      user: 'U777', channel_id: 'C555', item: { type: 'message', message: { ts: '1.000000' } },
+    })!
+    ch.__pushPinEvent(ev)
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(1)
+    d1.dispose()
+    ch.__pushPinEvent({ chatRef: 'C555', messageRef: '2.000000', action: 'unpinned' })
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(2)
+    expect(ch.recentPinEvents()).toHaveLength(2)
+    expect(ch.recentPinEvents(1)[0].messageRef).toBe('2.000000')
   })
 })

@@ -342,6 +342,32 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-316】入站置顶事件留痕读取(openclaw pin_added/pin_removed 消费面等价):
+    //  无事件流通道(飞书/Discord/企微/QQ 未取证)诚实 supported=false; 台账为持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)。
+    ipcMain.handle(channelChannels.pinEvents, async (_event, req: unknown) => {
+      try {
+        const r = req as { channelId?: unknown; limit?: unknown } | undefined
+        const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
+        if (!channelId) return { success: false, error: 'channelId required' }
+        const channel = ChannelRouter.getInstance().get(channelId)
+        if (!channel) return { success: true, data: { ok: true, supported: false } }
+        if (typeof channel.recentPinEvents !== 'function') return { success: true, data: { ok: true, supported: false } }
+        const limit = typeof r?.limit === 'number' && Number.isInteger(r.limit) && r.limit > 0 ? r.limit : undefined
+        const events = channel.recentPinEvents(limit)
+        const view = events.map((x) => ({
+          chatRef: x.chatRef,
+          messageRef: x.messageRef,
+          ...(x.operatorId !== undefined ? { operatorId: x.operatorId } : {}),
+          action: x.action,
+          ...(x.itemType !== undefined ? { itemType: x.itemType } : {}),
+          ...(x.atMs !== undefined ? { atMs: x.atMs } : {}),
+        }))
+        return { success: true, data: { ok: true, supported: true, events: view } }
+      } catch (error) {
+        return { success: false, error: String(error) }
+      }
+    });
+
     // 【inc-240】失败冷却态可见(openclaw channels-status-issues 退化可见纪律等价:
     //  冷却/连续失败数直接暴露, 不藏在「状态可能过期」后面; handler 合并登记表 displayName)
     ipcMain.handle(channelChannels.sendGuardState, async () => {

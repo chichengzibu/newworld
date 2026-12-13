@@ -83,6 +83,10 @@ export const channel = {
     reactionEvents: (req: { channelId: string; limit?: number }): Promise<IpcResponse<{ ok: boolean; supported: boolean; events?: Array<{ chatRef: string; messageRef: string; operatorId?: string; added: string[]; removed: string[]; atMs?: number }>; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_REACTION_EVENTS, req),
 
+    // 【inc-316】入站置顶事件留痕 —— 无事件流通道诚实 supported=false(仅 Slack 已取证)
+    pinEvents: (req: { channelId: string; limit?: number }): Promise<IpcResponse<{ ok: boolean; supported: boolean; events?: Array<{ chatRef: string; messageRef: string; operatorId?: string; action: 'pinned' | 'unpinned'; itemType?: string; atMs?: number }>; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_PIN_EVENTS, req),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),

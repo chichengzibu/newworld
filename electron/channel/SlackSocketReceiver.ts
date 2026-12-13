@@ -28,7 +28,7 @@
  */
 
 import { LogManager } from '../core/LogManager'
-import type { ChannelMessage, ChannelInboundReactionEvent } from '../contracts/types'
+import type { ChannelMessage, ChannelInboundReactionEvent, ChannelInboundPinEvent } from '../contracts/types'
 import { normalizeProviderTimestamp } from './InboundEnvelope'
 import { hasSlackBotMention } from './MentionDetection'
 import { normalizeSlackThreadTs } from './ReplyReference'
@@ -43,6 +43,8 @@ export interface SlackReceiverOptions {
   onMessage: (msg: ChannelMessage) => void
   /** 【inc-309】入站反应事件回调(reaction_added/reaction_removed 映射后); 缺位 = 无事件路径; sink 错误非致命 */
   onReactionEvent?: (ev: ChannelInboundReactionEvent) => void
+  /** 【inc-316】入站置顶事件回调(pin_added/pin_removed 映射后); 缺位 = 无事件路径; sink 错误非致命 */
+  onPinEvent?: (ev: ChannelInboundPinEvent) => void
   /** 测试可注入 */
   apiBaseUrl?: string
 }
@@ -84,6 +86,48 @@ export function mapSlackReactionEvent(
     removed: t === 'reaction_removed' ? [name] : [],
   }
   ev.operatorId = userId
+  const tsSec = typeof e.event_ts === 'string' || typeof e.event_ts === 'number' ? Number(e.event_ts) : NaN
+  if (Number.isFinite(tsSec) && tsSec > 0) ev.atMs = Math.round(tsSec * 1000)
+  return ev
+}
+
+/**
+ * 【inc-316】Slack pin_added/pin_removed 事件 → ChannelInboundPinEvent 纯映射(测试接缝)。
+ * openclaw monitor/events.ts pin 事件订阅融合等价(审计语义):
+ *   · chatRef = channel_id(必备); messageRef = item.message.ts(必备 —— openclaw 系统事件便利的
+ *     event_ts 回落不融合: event_ts 非消息参照, 缺位如实跳过不编造);
+ *   · itemType = item.type 原样(message/file 等平台回报即事实, 不筛型 —— openclaw 通知面 label 用);
+ *   · operatorId = user(缺位不编造); 本 bot 自置顶不过滤(审计语义全量留痕, 与反应面 botUserId 过滤
+ *     有意差异 —— 置顶是治理事实, openclaw 亦不滤);
+ *   · event_ts(秒级浮点) → 毫秒(取整为表出选择, 与反应面同口径); 缺位/非法 → atMs 缺位不编造。
+ * 返回 null 表示忽略。
+ */
+export function mapSlackPinEvent(
+  t: 'pin_added' | 'pin_removed',
+  event: unknown,
+): ChannelInboundPinEvent | null {
+  if (!event || typeof event !== 'object') return null
+  const e = event as {
+    channel_id?: unknown
+    user?: unknown
+    event_ts?: unknown
+    item?: { type?: unknown; message?: unknown }
+  }
+  const chatRef = typeof e.channel_id === 'string' ? e.channel_id.trim() : ''
+  if (!chatRef) return null
+  const item = e.item && typeof e.item === 'object' ? e.item : undefined
+  const message = item && item.message && typeof item.message === 'object' ? (item.message as { ts?: unknown }) : undefined
+  const messageRef = message && typeof message.ts === 'string' ? message.ts.trim() : ''
+  if (!messageRef) return null
+  const ev: ChannelInboundPinEvent = {
+    chatRef,
+    messageRef,
+    action: t === 'pin_added' ? 'pinned' : 'unpinned',
+  }
+  const userId = typeof e.user === 'string' ? e.user.trim() : ''
+  if (userId) ev.operatorId = userId
+  const itemType = item && typeof item.type === 'string' ? item.type.trim() : ''
+  if (itemType) ev.itemType = itemType
   const tsSec = typeof e.event_ts === 'string' || typeof e.event_ts === 'number' ? Number(e.event_ts) : NaN
   if (Number.isFinite(tsSec) && tsSec > 0) ev.atMs = Math.round(tsSec * 1000)
   return ev
@@ -230,6 +274,20 @@ export class SlackSocketReceiver {
           if (ev) this.opts.onReactionEvent(ev)
         } catch {
           // 非致命: 单条反应事件失败不影响后续分发
+        }
+      }
+      return
+    }
+
+    // 【inc-316】入站置顶事件 —— pin_added/pin_removed 映射后交 sink(sink 错误非致命, 不阻断入站分发;
+    // ack 已在上方无条件回投, 置顶事件不重投)
+    if (event.type === 'pin_added' || event.type === 'pin_removed') {
+      if (this.opts.onPinEvent) {
+        try {
+          const ev = mapSlackPinEvent(event.type, event)
+          if (ev) this.opts.onPinEvent(ev)
+        } catch {
+          // 非致命: 单条置顶事件失败不影响后续分发
         }
       }
       return
