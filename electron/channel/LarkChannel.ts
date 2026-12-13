@@ -6,6 +6,7 @@
  * 发消息: {base}/open-apis/im/v1/messages
  * 发送目标(inc-250): receive_id_type 自目标推断(与飞书同族纪律) —— oc_ → chat_id, 其余 → open_id
  * 入站(inc-251): 飞书/Lark 族回调端点(bootstrap startLarkCallback, 同类 FeishuCallbackServer + im-lark 配置源)经 __pushIncoming 注入标准入站管线 —— Lark 不再是只出站。
+ * 活性原语(inc-252): reaction/typing 与飞书共享 FeishuFamilyLiveness(openclaw 单实现双域等价) —— Typing 反应/GLANCE ack 纪律同构
  * 配置: IMConfigStore['im-lark'].appId / appSecret / apiBaseUrl(可选)
  */
 
@@ -18,8 +19,10 @@ import type {
   MessageHandler,
   Disposable,
   ChannelHealth,
+  ChannelReactionRef,
 } from '../contracts/types'
 import { resolveFeishuReceiveIdType } from './FeishuLiveness'
+import { FeishuFamilyLiveness } from './FeishuFamilyLiveness'
 
 export class LarkChannel implements Channel {
   public readonly id: string
@@ -29,6 +32,14 @@ export class LarkChannel implements Channel {
   private accessToken: string | null = null
   private accessTokenExpiresAt = 0
   private handlers: MessageHandler[] = []
+  /** inc-252: 飞书/Lark 族活性原语共享状态机(openclaw 单实现双域等价) —— Lark 域 = baseUrl()(apiBaseUrl 或 open.larksuite.com)。 */
+  private readonly liveness = new FeishuFamilyLiveness({
+    channelLabel: 'LarkChannel',
+    getBaseUrl: () => this.baseUrl(),
+    getConfig: () => this.configStore.get('im-lark'),
+    getAccessToken: () => this.getAccessToken(),
+    logWarn: (message) => this.log.warn(message),
+  })
 
   constructor(id: string = 'lark-main') {
     this.id = id
@@ -57,6 +68,16 @@ export class LarkChannel implements Channel {
     }
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'LarkChannel')
     this.log.info(`LarkChannel: 消息已发送到 ${msg.to}`)
+  }
+
+  /** 消息反应原语(inc-252, 与 FeishuChannel 共享 FeishuFamilyLiveness —— openclaw 单实现双域等价)。 */
+  async reaction(action: 'add' | 'remove', ref: ChannelReactionRef): Promise<void> {
+    return this.liveness.reaction(action, ref)
+  }
+
+  /** typing 指示器原语(inc-252, 与 FeishuChannel 共享 FeishuFamilyLiveness —— "Typing" 反应与 backoff 跳闸纪律同构)。 */
+  async typing(action: 'start' | 'stop', ref: string, msgRef?: string): Promise<void> {
+    return this.liveness.typing(action, ref, msgRef)
   }
 
   onMessage(handler: MessageHandler): Disposable {
