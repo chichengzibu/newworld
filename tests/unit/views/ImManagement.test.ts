@@ -1616,3 +1616,102 @@ describe('inc-261: 发送失败治理配置面(ImManagement)', () => {
     wrapper.unmount()
   })
 })
+
+/**
+ * inc-273: 话题级覆盖 UI 行编辑(openclaw telegram topics 字段合并纪律等价的编辑面)。
+ * 扁平 UI 行 ↔ 嵌套配置映射: 话题 ID 非空的行写入该会话条目的 topics 子表;
+ * 会话 ID 为空的行不写(话题行必须挂在会话下); 同会话多行合并为一条目。
+ */
+describe('inc-273: 话题级覆盖 UI 行编辑', () => {
+  it('水合: 会话级行 + topics 子表逐键展开; 仅携带 topics 的条目只展开话题行', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.failureNoticeGovernance = {
+      overrides: {
+        'chat-1': { policy: 'silent', cooldownMs: 7200000, topics: { '42': { policy: 'once' } } },
+        'chat-2': { topics: { '*': { afterFailures: 2 } } },
+      },
+    }
+    vm.initOverrideRows()
+    const rows = vm.overrideRows
+    expect(rows).toHaveLength(3)
+    const convRow = rows.find((r: any) => r.to === 'chat-1' && r.topic === '')
+    expect(convRow.policy).toBe('silent')
+    expect(convRow.cooldownSeconds).toBe(7200)
+    const topicRow = rows.find((r: any) => r.to === 'chat-1' && r.topic === '42')
+    expect(topicRow.policy).toBe('once')
+    const wildcardRow = rows.find((r: any) => r.to === 'chat-2' && r.topic === '*')
+    expect(wildcardRow.afterFailures).toBe(2)
+    expect(rows.some((r: any) => r.to === 'chat-2' && r.topic === '')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('话题行写回: 冷却秒 → ms 入 topics 子表(会话条目无直接字段)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.failureNoticeGovernance = undefined
+    vm.overrideRows = [{ id: 900, to: 'chat-7', topic: '42', policy: 'silent', cooldownSeconds: 100, afterFailures: null }]
+    vm.syncOverrideRows()
+    expect(vm.formData.failureNoticeGovernance.overrides).toEqual({
+      'chat-7': { topics: { '42': { policy: 'silent', cooldownMs: 100000 } } },
+    })
+    wrapper.unmount()
+  })
+
+  it('会话 ID 为空的行不写(话题行必须挂在会话下)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.failureNoticeGovernance = undefined
+    vm.overrideRows = [{ id: 901, to: '', topic: '42', policy: 'silent', cooldownSeconds: null, afterFailures: null }]
+    vm.syncOverrideRows()
+    expect(vm.formData.failureNoticeGovernance).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('同会话多行合并为一条目: 会话级行直接字段 + 话题行 topics 子表', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.failureNoticeGovernance = undefined
+    vm.overrideRows = [
+      { id: 902, to: 'chat-9', topic: '', policy: 'once', cooldownSeconds: null, afterFailures: null },
+      { id: 903, to: 'chat-9', topic: '7', policy: 'silent', cooldownSeconds: null, afterFailures: 3 },
+    ]
+    vm.syncOverrideRows()
+    expect(vm.formData.failureNoticeGovernance.overrides).toEqual({
+      'chat-9': { policy: 'once', topics: { '7': { policy: 'silent', afterFailures: 3 } } },
+    })
+    wrapper.unmount()
+  })
+
+  it('同话题键重复行: 后者覆盖前者(Map 语义)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.formData.failureNoticeGovernance = undefined
+    vm.overrideRows = [
+      { id: 904, to: 'chat-a', topic: '7', policy: 'once', cooldownSeconds: null, afterFailures: null },
+      { id: 905, to: 'chat-a', topic: '7', policy: 'silent', cooldownSeconds: null, afterFailures: null },
+    ]
+    vm.syncOverrideRows()
+    expect(vm.formData.failureNoticeGovernance.overrides).toEqual({
+      'chat-a': { topics: { '7': { policy: 'silent' } } },
+    })
+    wrapper.unmount()
+  })
+
+  it('往返保真: 水合后未改动同步, 结构与原配置一致', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const gov = { overrides: { 'chat-5': { policy: 'silent', topics: { '42': { cooldownMs: 7200000 }, '*': { afterFailures: 2 } } } } }
+    vm.formData.failureNoticeGovernance = gov
+    vm.initOverrideRows()
+    vm.syncOverrideRows()
+    expect(vm.formData.failureNoticeGovernance.overrides).toEqual(gov.overrides)
+    wrapper.unmount()
+  })
+})

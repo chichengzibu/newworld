@@ -390,7 +390,7 @@
     </el-tabs>
 
     <!-- 添加 / 编辑通道 弹窗 -->
-    <el-dialog v-model="dialogVisible" :title="editingChannel ? '编辑通道' : '添加通道'" width="600px">
+    <el-dialog v-model="dialogVisible" :title="editingChannel ? '编辑通道' : '添加通道'" width="780px">
       <el-form :model="formData" label-width="120px">
         <el-form-item label="平台类型" required>
           <el-select v-model="formData.kind" :disabled="!!editingChannel" placeholder="选择 IM 平台">
@@ -636,7 +636,9 @@
         </el-form-item>
 
         <!-- 【inc-268】每会话失败通知覆盖(openclaw telegram groups 精确/"*" 层级纪律等价) ——
-             级联 = 精确会话键 > "*" 通配 > 通道级 > 缺省; 空会话 ID = 不写(跟随上级级联)。 -->
+             级联 = 精确会话键 > "*" 通配 > 通道级 > 缺省; 空会话 ID = 不写(跟随上级级联)。
+             【inc-273】话题行编辑: 话题 ID 非空的行写入该会话条目的 topics 子表
+             (openclaw telegram topics 字段合并纪律等价, threadId 命中时话题字段优先)。 -->
         <el-form-item label="每会话覆盖">
           <div class="override-list">
             <div v-for="(row, idx) in overrideRows" :key="row.id" class="override-row">
@@ -644,6 +646,13 @@
                 v-model="row.to"
                 class="override-to"
                 placeholder="会话 ID,* = 全部"
+                maxlength="200"
+                @update:model-value="syncOverrideRows"
+              />
+              <el-input
+                v-model="row.topic"
+                class="override-topic"
+                placeholder="话题 ID, 空 = 会话级"
                 maxlength="200"
                 @update:model-value="syncOverrideRows"
               />
@@ -675,7 +684,7 @@
             </div>
             <div class="override-actions">
               <el-button size="small" :icon="Plus" @click="addOverrideRow">添加覆盖</el-button>
-              <span class="muted">每会话覆盖优先于通道级策略; '*' = 未精确命中会话的回落(openclaw groups "*" 通配等价)</span>
+              <span class="muted">会话/话题覆盖优先于通道级策略; '*' = 通配回落; 话题 ID 非空 = 话题级行(openclaw topics 字段合并等价, 线程消息优先命中话题字段)</span>
             </div>
           </div>
         </el-form-item>
@@ -1449,10 +1458,13 @@ function setFailureNoticeGovernance(key: 'policy' | 'cooldownSeconds' | 'afterFa
 }
 
 /** 【inc-268】每会话覆盖行(openclaw telegram groups 精确/'*' 层级纪律等价) —— UI 行 → overrides 记录写回;
- * 空会话 ID / 全空字段条目不写(跟随上级级联, 与 unset 语义一致)。 */
+ * 空会话 ID / 全空字段条目不写(跟随上级级联, 与 unset 语义一致)。
+ * 【inc-273】话题行: topic 非空的行写入该会话条目的 topics 子表(扁平 UI 行 ↔ 嵌套配置映射)。 */
 interface OverrideRow {
   id: number
   to: string
+  /** 【inc-273】话题 ID(线程 ID 或 '*'); 空 = 会话级行(写入条目直接字段) */
+  topic: string
   policy: string
   cooldownSeconds: number | null
   afterFailures: number | null
@@ -1463,26 +1475,66 @@ let overrideRowSeq = 1
 
 function initOverrideRows(): void {
   const overrides = (formData.failureNoticeGovernance?.overrides ?? {}) as Record<string, any>
-  overrideRows.value = Object.entries(overrides).map(([to, entry]) => ({
-    id: overrideRowSeq++,
-    to,
-    policy: typeof entry?.policy === 'string' ? entry.policy : '',
-    cooldownSeconds: typeof entry?.cooldownMs === 'number' ? entry.cooldownMs / 1000 : null,
-    afterFailures: typeof entry?.afterFailures === 'number' ? entry.afterFailures : null,
-  }))
+  const rows: OverrideRow[] = []
+  for (const [to, entry] of Object.entries(overrides)) {
+    // 【inc-273】会话级行: 条目携带任一直接治理字段时展开
+    if (
+      typeof entry?.policy === 'string' ||
+      typeof entry?.cooldownMs === 'number' ||
+      typeof entry?.afterFailures === 'number'
+    ) {
+      rows.push({
+        id: overrideRowSeq++,
+        to,
+        topic: '',
+        policy: typeof entry?.policy === 'string' ? entry.policy : '',
+        cooldownSeconds: typeof entry?.cooldownMs === 'number' ? entry.cooldownMs / 1000 : null,
+        afterFailures: typeof entry?.afterFailures === 'number' ? entry.afterFailures : null,
+      })
+    }
+    // 【inc-273】话题行: topics 子表逐键展开(仅携带 topics 的条目也展开为话题行)
+    const topics = entry?.topics
+    if (topics !== null && typeof topics === 'object' && !Array.isArray(topics)) {
+      for (const [topic, tEntry] of Object.entries(topics as Record<string, any>)) {
+        rows.push({
+          id: overrideRowSeq++,
+          to,
+          topic,
+          policy: typeof tEntry?.policy === 'string' ? tEntry.policy : '',
+          cooldownSeconds: typeof tEntry?.cooldownMs === 'number' ? tEntry.cooldownMs / 1000 : null,
+          afterFailures: typeof tEntry?.afterFailures === 'number' ? tEntry.afterFailures : null,
+        })
+      }
+    }
+  }
+  overrideRows.value = rows
 }
 
-/** UI 行 → formData 写回: 空会话 ID / 全空字段条目不写; 全空 = 删除 overrides 键。 */
+/** UI 行 → formData 写回: 空会话 ID / 全空字段条目不写; 全空 = 删除 overrides 键。
+ * 【inc-273】话题行写入同会话条目的 topics 子表(openclaw topics 字段合并纪律的编辑面):
+ * 同会话多行合并为一条目(会话级行写直接字段, 话题行写 topics[话题键]); 同话题键重复行后者覆盖前者(Map 语义);
+ * 话题行必须挂在非空会话 ID 下(会话 ID 为空的行不写 —— 嵌套结构无对应面)。 */
 function syncOverrideRows(): void {
-  const overrides: Record<string, { policy?: 'always' | 'once' | 'silent'; cooldownMs?: number; afterFailures?: number }> = {}
+  type GovEntry = { policy?: 'always' | 'once' | 'silent'; cooldownMs?: number; afterFailures?: number }
+  const byConv = new Map<string, { direct?: GovEntry; topics: Record<string, GovEntry> }>()
   for (const row of overrideRows.value) {
     const key = row.to.trim()
     if (!key) continue
-    const entry: { policy?: 'always' | 'once' | 'silent'; cooldownMs?: number; afterFailures?: number } = {}
+    const entry: GovEntry = {}
     if (row.policy === 'always' || row.policy === 'once' || row.policy === 'silent') entry.policy = row.policy
     if (row.cooldownSeconds !== null && row.cooldownSeconds !== undefined) entry.cooldownMs = Math.round(Number(row.cooldownSeconds)) * 1000
     if (row.afterFailures !== null && row.afterFailures !== undefined) entry.afterFailures = Math.round(Number(row.afterFailures))
     if (entry.policy === undefined && entry.cooldownMs === undefined && entry.afterFailures === undefined) continue
+    const conv = byConv.get(key) ?? { topics: {} }
+    byConv.set(key, conv)
+    const topicKey = row.topic.trim()
+    if (topicKey) conv.topics[topicKey] = entry
+    else conv.direct = entry
+  }
+  const overrides: Record<string, GovEntry & { topics?: Record<string, GovEntry> }> = {}
+  for (const [key, conv] of byConv) {
+    const entry: GovEntry & { topics?: Record<string, GovEntry> } = { ...conv.direct }
+    if (Object.keys(conv.topics).length > 0) entry.topics = conv.topics
     overrides[key] = entry
   }
   const next = { ...(formData.failureNoticeGovernance || {}) }
@@ -1493,7 +1545,7 @@ function syncOverrideRows(): void {
 }
 
 function addOverrideRow(): void {
-  overrideRows.value.push({ id: overrideRowSeq++, to: '', policy: '', cooldownSeconds: null, afterFailures: null })
+  overrideRows.value.push({ id: overrideRowSeq++, to: '', topic: '', policy: '', cooldownSeconds: null, afterFailures: null })
   syncOverrideRows()
 }
 
@@ -1830,26 +1882,32 @@ onMounted(async () => {
 .page-header {
   margin-bottom: 16px;
 }
-/* 【inc-268】每会话覆盖编辑器(行级固定宽度, 输入不引起布局移位) */
+/* 【inc-268】每会话覆盖编辑器(行级固定宽度, 输入不引起布局移位);
+   【inc-273】话题列新增 + 对话框加宽 780px + 行允许换行(小窗兜底, 输入不引起布局移位纪律不变)。 */
 .override-list {
   width: 100%;
 }
 .override-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
 }
 .override-to {
-  width: 180px;
+  width: 150px;
+  flex: none;
+}
+.override-topic {
+  width: 120px;
   flex: none;
 }
 .override-policy {
-  width: 110px;
+  width: 96px;
   flex: none;
 }
 .override-num {
-  width: 100px;
+  width: 90px;
   flex: none;
 }
 .override-del {
