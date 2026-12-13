@@ -60,6 +60,7 @@ import { normalizeCallbackPort } from './CallbackPort'
 import { normalizeProviderTimestamp } from '../InboundEnvelope'
 import { resolveFeishuConversationType } from '../FeishuLiveness'
 import { isFeishuBroadcastMention, normalizeFeishuMentionText } from '../FeishuMention'
+import { parseFeishuPostContent } from '../FeishuPostContent'
 import {
   decryptFeishuEvent,
   verifyFeishuSignature,
@@ -190,7 +191,8 @@ type FeishuEventParseResult =
   | { kind: 'malformed' }
 
 /**
- * 事件 payload → ChannelMessage(v1 只映射文本消息)。
+ * 事件 payload → ChannelMessage(【inc-320】text + post 富文本映射; image/file/audio/media 等
+ * 其余类型诚实不覆盖 —— 无媒体管道, 挂账如实声明)。
  * to = 回复目标(【inc-250】): 群会话 = chat_id(oc_, 回复落群 —— openclaw bot.ts
  * feishuTo = isGroup ? chat:chatId : user:openId 等价); 单聊 = 发送者 open_id(既有约定不变;
  * 飞书发送接口按目标前缀推断 receive_id_type, 两者必须一致 —— FeishuLiveness.resolveFeishuReceiveIdType)。
@@ -203,16 +205,23 @@ function parseFeishuEventPayload(payload: FeishuPayload, botOpenId?: string): Fe
   const message = asPlainRecord(event.message)
   // 【inc-310】无 message 体 → 尝试反应事件解析(非反应事件仍 ignored)
   if (!message) return parseFeishuReactionEvent(payload, event)
-  if (message.message_type !== 'text') return { kind: 'ignored' }
+  const messageType = message.message_type
+  // 【inc-320】text + post 双类型映射(openclaw parsePostContent 融合等价); 其余类型诚实不覆盖
+  if (messageType !== 'text' && messageType !== 'post') return { kind: 'ignored' }
   const content = message.content
   if (typeof content !== 'string' || content.length === 0 || content.length > MAX_TEXT_LENGTH) {
     return { kind: 'malformed' }
   }
   let text: unknown
-  try {
-    text = asPlainRecord(JSON.parse(content))?.text
-  } catch {
-    return { kind: 'malformed' }
+  if (messageType === 'text') {
+    try {
+      text = asPlainRecord(JSON.parse(content))?.text
+    } catch {
+      return { kind: 'malformed' }
+    }
+  } else {
+    // 【inc-320】post 富文本渲染(title + 段落 + 行内元素); 解析失败/空 → 回落字面量(openclaw 等价)
+    text = parseFeishuPostContent(content).text
   }
   if (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT_LENGTH) {
     return { kind: 'malformed' }

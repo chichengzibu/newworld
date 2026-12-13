@@ -6,6 +6,7 @@ import {
   FeishuCallbackServer,
   resolveFeishuCallbackConfig,
 } from '../../electron/channel/vendor/FeishuCallbackServer'
+import { FEISHU_POST_FALLBACK_TEXT } from '../../electron/channel/FeishuPostContent'
 import type { IMConfig } from '../../electron/channel/IMConfigStore'
 import type { ChannelMessage } from '../../electron/contracts/types'
 
@@ -1382,5 +1383,68 @@ describe('inc-318: 入站提及渲染归一(normalizeFeishuMentionSource 融合�
     })
     expect(res.status).toBe(200)
     expect(harness.pushed[0].text).toBe('@_user_1 在吗')
+  })
+})
+
+describe('inc-320: post 富文本入站(parseFeishuPostContent 融合等价)', () => {
+  it('post 富文本(title + 段落 + 行内元素) → 渲染文本入站(群回复目标 = chat_id)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const post = {
+      title: '周报',
+      content: [
+        [{ tag: 'text', text: '已完成' }, { tag: 'br' }, { tag: 'text', text: '评审', style: ['bold'] }],
+        [{ tag: 'at', user_name: '张三' }],
+      ],
+    }
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        chatType: 'group',
+        messageType: 'post',
+        content: JSON.stringify(post),
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].text).toBe('周报\n\n已完成\n**评审**\n@张三')
+    expect(harness.pushed[0].to).toBe('oc_1')
+    expect(harness.pushed[0].from).toBe('ou_sender_1')
+  })
+
+  it('post JSON 解析失败 → 回落字面量入站(非 malformed; openclaw 等价)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ messageType: 'post', content: '{broken' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].text).toBe(FEISHU_POST_FALLBACK_TEXT)
+  })
+
+  it('post 空渲染 → 回落字面量入站', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ messageType: 'post', content: JSON.stringify({ title: '', content: [[]] }) })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed[0].text).toBe(FEISHU_POST_FALLBACK_TEXT)
+  })
+
+  it('image 类型仍 ignored(inc-320 不扩面 —— 无媒体管道, 诚实缺位)', async () => {
+    const harness = await startHarness({ config: { verificationToken: VERIFICATION_TOKEN } })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ messageType: 'image', content: JSON.stringify({ image_key: 'img_1' }) })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(0)
   })
 })
