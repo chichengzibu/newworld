@@ -197,11 +197,18 @@ export class ChannelRouter {
    * 证明已发即终结条目不重投(kind=reconciled)。
    * kind: reconciled(跨尝试对账证明原消息已投递, 条目终结移除) / resubmitted(已按载荷尝试发送) / failed(尝试后发送失败) / not-found(条目不存在) / unrecoverable(无保留载荷不可重投)。
    */
-  async resendFailed(id: string): Promise<{ ok: boolean; kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string; duplicated?: boolean }> {
+  async resendFailed(id: string): Promise<{ ok: boolean; kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string; duplicated?: boolean; resumedChunks?: number }> {
     const entry = this.sendGuard.ledger().find((r) => r.id === id)
     if (!entry) return { ok: false, kind: 'not-found' }
     if (!entry.payload) return { ok: false, kind: 'unrecoverable' }
     const payload = entry.payload
+    // 【inc-292】逐块断点续投(超越 openclaw final-text-replay 全量回放面): 台账部分失败证据
+    // (sentChunks 计数 = 失败前已投递前缀块数) 且通道声明断点续投能力 → 携带 resumeAfterChunks
+    // 跳过已投递块(不重复投递); 无证据/未声明能力 → 诚实回落全量回放(旧行为不变)。
+    const resumeAfterChunks =
+      entry.partial && typeof entry.sentChunks === 'number' && entry.sentChunks > 0 && this.channels.get(entry.channelId)?.supportsChunkResume === true
+        ? entry.sentChunks
+        : undefined
     // 【inc-282】跨尝试身份对账(openclaw delivery-queue-recovery 重投前对账门等价):
     // 条目带本次尝试投递身份且确定性非 definitely-not-delivered → 先问通道原消息是否已投递;
     // 证明已发 → 条目终结(移出台账, 不再派发, 不发投递事件 —— 事实已在平台, 不制造新投递);
@@ -234,10 +241,11 @@ export class ChannelRouter {
       // 【inc-283】跨尝试身份复用(openclaw queueId 稳定复用等价): 重投回放携带台账投递身份,
       // 多次尝试标记同身份可被扫描侧合并对账(不具备该能力的通道如实忽略)。
       ...(entry.deliveryIdentity ? { deliveryIdentity: entry.deliveryIdentity } : {}),
+      ...(resumeAfterChunks !== undefined ? { resumeAfterChunks } : {}),
     })
     if (result.ok) {
       this.sendGuard.removeLedgerEntry(id)
-      return { ok: true, kind: 'resubmitted' }
+      return { ok: true, kind: 'resubmitted', ...(resumeAfterChunks !== undefined ? { resumedChunks: resumeAfterChunks } : {}) }
     }
     // inc-242: 冷却门拒绝不构成真实投递尝试 —— 不消耗尝试计数(attempts 只在请求到达平台时递增,
     // openclaw attempts 纪律); 拒绝已另行入记台账(recordCooldownRejection, 无载荷不可重投)。

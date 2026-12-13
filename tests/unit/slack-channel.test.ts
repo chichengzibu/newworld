@@ -400,3 +400,21 @@ describe('SI-11: inc-291 部分失败证据 sentChunkIds(已投递块 ts 全集)
     expect(mockFetch).toHaveBeenCalledTimes(3)
   })
 })
+
+describe('SI-12: inc-292 逐块断点续投 resumeAfterChunks(Slack)', () => {
+  it('跳过前 1 块只发剩余块, 回执仅含本次发送块 ts', async () => {
+    configSlack()
+    const channel = new SlackChannel()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '222.333' }))
+      .mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: '333.444' }))
+    const receipt = await channel.send({ id: 'm', text: 'x'.repeat(SLACK_TEXT_CHUNK_LIMIT * 2 + 10), channel: 'im-slack', from: 'nw', to: 'C1', ts: 0, resumeAfterChunks: 1 } as any)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(receipt).toEqual({ platformMessageIds: ['222.333', '333.444'] })
+  })
+
+  it('supportsChunkResume 能力声明为 true(重投面消费依据)', () => {
+    configSlack()
+    expect(new SlackChannel().supportsChunkResume).toBe(true)
+  })
+})

@@ -735,3 +735,89 @@ describe('inc-291: 部分失败事件与台账携带 sentChunkIds', () => {
     expect(router.sendGuard.ledger()[0]?.sentChunkIds).toBeUndefined()
   })
 })
+
+describe('inc-292: resendFailed 逐块断点续投(部分失败证据消费)', () => {
+  beforeEach(() => {
+    ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
+    EventBus.getInstance().clear()
+  })
+
+  it('部分失败 + 通道声明断点能力 → 重投携带 resumeAfterChunks 且成功回报 resumedChunks', async () => {
+    const router = ChannelRouter.getInstance()
+    let first = true
+    let received: ChannelMessage | undefined
+    const channel: Channel = {
+      id: 'im-tg',
+      supportsChunkResume: true,
+      send: async (msg) => {
+        received = msg
+        if (first) {
+          first = false
+          throw new ChunkSendError('ChunkSendError: 2/5 chunks sent before failure: boom', 2, 5, { sentChunkIds: ['id-1', 'id-2'] })
+        }
+      },
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async () => ({ healthy: true }),
+    }
+    router.register(channel, makeMeta('im-tg', 'im-telegram'))
+    await router.send('im-tg', { to: 'u1', text: 'long text' })
+    const entry = router.sendGuard.ledger().find((r) => r.partial)
+    expect(entry?.sentChunks).toBe(2)
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(true)
+    expect(res.kind).toBe('resubmitted')
+    expect(res.resumedChunks).toBe(2)
+    expect(received?.resumeAfterChunks).toBe(2)
+    expect(router.sendGuard.ledger().find((r) => r.id === entry?.id)).toBeUndefined()
+  })
+
+  it('通道未声明断点能力 → 诚实回落全量回放(不携带 resumeAfterChunks)', async () => {
+    const router = ChannelRouter.getInstance()
+    let first = true
+    let received: ChannelMessage | undefined
+    const channel: Channel = {
+      id: 'im-tg',
+      send: async (msg) => {
+        received = msg
+        if (first) {
+          first = false
+          throw new ChunkSendError('ChunkSendError: 2/5 chunks sent before failure: boom', 2, 5, { sentChunkIds: ['id-1', 'id-2'] })
+        }
+      },
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async () => ({ healthy: true }),
+    }
+    router.register(channel, makeMeta('im-tg', 'im-telegram'))
+    await router.send('im-tg', { to: 'u1', text: 'long text' })
+    const entry = router.sendGuard.ledger().find((r) => r.partial)
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(true)
+    expect(res.resumedChunks).toBeUndefined()
+    expect(received?.resumeAfterChunks).toBeUndefined()
+  })
+
+  it('无部分失败证据(常规失败) → 全量回放', async () => {
+    const router = ChannelRouter.getInstance()
+    let received: ChannelMessage | undefined
+    let fail = true
+    const failing: Channel = {
+      id: 'im-tg',
+      supportsChunkResume: true,
+      send: async (msg) => {
+        if (fail) throw new Error('HTTP 500: boom')
+        received = msg
+      },
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async () => ({ healthy: true }),
+    }
+    router.register(failing, makeMeta('im-tg', 'im-telegram'))
+    await router.send('im-tg', { to: 'u1', text: 'text' })
+    const entry = router.sendGuard.ledger()[0]
+    expect(entry?.partial).toBe(false)
+    fail = false
+    const res = await router.resendFailed(entry?.id ?? '')
+    expect(res.ok).toBe(true)
+    expect(res.resumedChunks).toBeUndefined()
+    expect(received?.resumeAfterChunks).toBeUndefined()
+  })
+})

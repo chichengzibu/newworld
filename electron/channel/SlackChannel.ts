@@ -10,7 +10,7 @@
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
-import { chunkForChannelLimit, sendChunksSequentially, SLACK_TEXT_CHUNK_LIMIT } from './MessageChunker'
+import { chunkForChannelLimit, sendChunksSequentially, normalizeResumeAfterChunks, SLACK_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import { normalizeSlackThreadTs } from './ReplyReference'
 import { recordSlackThreadParticipation } from './SlackThreadParticipation'
 import { randomUUID } from 'node:crypto'
@@ -126,6 +126,8 @@ async function performSlackReconcileLookup(
 }
 
 export class SlackChannel implements Channel {
+  /** 【inc-292】逐块断点续投 —— chunkForChannelLimit 确定性输出, 同文重分块块边界一致 */
+  readonly supportsChunkResume = true
   public readonly id: string
   private log = LogManager.getInstance()
   private configStore = IMConfigStore.getInstance()
@@ -165,6 +167,9 @@ export class SlackChannel implements Channel {
     // Slack 消息 id 即 ts 本身; 多块发送回报全部块 id(主 id = platformMessageIds[0]);
     // 对账证明路径以表对账裁决 messageId 为准(平台事实); 响应缺 ts → 如实 undefined。
     const chunkTsList: (string | undefined)[] = []
+    // 【inc-292】逐块断点续投: 重投时前 N 块已证明投递 → 跳过不重发; thread_ts 首块纪律自然满足
+    // (线程锚已随首块投递, 续投块不再挂附)。partIndex/partCount 投递元数据仍按原始块位置(证据口径不变)。
+    const resumeFrom = normalizeResumeAfterChunks(msg.resumeAfterChunks)
     try {
       await sendChunksSequentially(chunks, async (chunk, index) => {
         const metadata = withSlackDeliveryMetadata(undefined, {
@@ -199,7 +204,7 @@ export class SlackChannel implements Channel {
           return sentTs
         }
         return
-      })
+      }, { resumeAfterChunks: resumeFrom })
     } catch (err) {
       // 【inc-282】台账携带投递身份: 本次尝试身份随错误对象抛出(openclaw queueId 跨重试稳定等价 ——
       // 单进程模型无队列层, 身份经台账失败记录携带跨尝试, 供重投前对账门查询)。Error 与 ChunkSendError 均适用。

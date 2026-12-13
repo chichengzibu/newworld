@@ -363,3 +363,19 @@ describe('inc-291: 部分失败证据 sentChunkIds(已投递块 id 全集)', () 
     expect(seen.filter((s) => s.url.includes('/sendMessage'))).toHaveLength(2)
   })
 })
+
+describe('inc-292: 逐块断点续投 resumeAfterChunks(Telegram)', () => {
+  it('跳过前 2 块只发剩余块, 回执仅含本次发送块 id', async () => {
+    const receipt = await new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'x'.repeat(TELEGRAM_TEXT_CHUNK_LIMIT * 2 + 10), resumeAfterChunks: 2 })
+    const sends = seen.filter((s) => s.url.includes('/sendMessage'))
+    expect(sends).toHaveLength(1)
+    expect(receipt).toEqual({ platformMessageIds: ['42'] })
+  })
+
+  it('非法 resumeAfterChunks → 归一 0 全量发送', async () => {
+    const receipt = await new TelegramChannel('tg-test').send({ to: 'chat-777', text: 'x'.repeat(TELEGRAM_TEXT_CHUNK_LIMIT + 1), resumeAfterChunks: -5 })
+    const sends = seen.filter((s) => s.url.includes('/sendMessage'))
+    expect(sends).toHaveLength(2)
+    expect(receipt).toEqual({ platformMessageIds: ['42', '42'] })
+  })
+})

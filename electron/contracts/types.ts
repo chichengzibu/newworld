@@ -131,6 +131,11 @@ export interface Channel {
     | { status: 'sent'; messageId: string; duplicated?: boolean }
     | { status: 'unresolved'; error: string }
   >
+  /** 【inc-292】逐块断点续投能力 —— 可选声明: 出站文本经确定性分块(MessageChunker)的通道声明 true。
+   *  重投面以台账部分失败证据(sentChunks 计数)携带 ChannelMessage.resumeAfterChunks 跳过已投递前缀块,
+   *  不重复投递已到达平台的块(超越 openclaw final-text-replay 全量回放面)。
+   *  未声明的通道不接收断点参数(调用方诚实回落全量回放, opt-in 消费纪律同 reaction/typing)。 */
+  readonly supportsChunkResume?: boolean
 }
 
 /** 消息反应参照(inc-244) */
@@ -228,6 +233,10 @@ export interface ChannelMessage {
    *  同身份可合并对账; 不具备该能力的通道如实忽略(opt-in 消费纪律, replyQuoteText 同构);
    *  常规发送不携带(通道内部自生身份)。 */
   deliveryIdentity?: string
+  /** 逐块断点续投序数（inc-292）—— 仅重投携带: 前 N 块已证明投递, 通道跳过前 N 块不再发送;
+   *  仅声明 supportsChunkResume 的通道消费(其余通道如实忽略, opt-in 消费纪律, deliveryIdentity 同构);
+   *  常规发送不携带。 */
+  resumeAfterChunks?: number
   /** 话题根锚点(inc-257, openclaw message-send.ts create 分支 root_id + reply-dispatcher.ts rootId 等价) —— 入站可产出(飞书话题事件 root_id, 原生 om_ id, 区别于 threadId 之 thread_id 兜底); 出站可携带(飞书族直发话题钉住 root_id + 线程回复撤回话题锚定回落); 其余平台暂不产出/不消费(如实) */
   rootMessageId?: string
   /** 会话类型(inc-244; Telegram chat.type private→direct, group/supergroup/channel→group; Discord guild_id 有→group, 无/null→direct) —— ack 反应门控元数据; 出站消息不携带 */

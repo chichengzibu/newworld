@@ -367,19 +367,35 @@ export function isChunkSendError(e: unknown): e is ChunkSendError {
 }
 
 /**
+ * [inc-292] 断点续投序数归一 —— 仅正整数可信; 其余(undefined/NaN/负数/小数/非数字)一律回落 0(全量发送)。
+ * 纯函数无 IO, 通道消费面与重投路径共用。
+ */
+export function normalizeResumeAfterChunks(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
+}
+
+/**
  * 顺序分块发送（inc-236）：逐块 await；任一块失败抛出携带已发块数的 ChunkSendError
  * （openclaw sentBeforeError 部分失败语义的块级等价）。sendOne 自身抛 ChunkSendError
  * 时原样重抛（保留已构造的部分信息）。空数组 → 0 次调用。
  * [inc-291] sendOne 可返回该块平台 id（Promise<string | void>）：返回的 id 收集入
  * 错误 sentChunkIds（trim 非空）—— sentBeforeError 的块级证据面；
  * void 返回 = 通道无法回报 id（诚实缺位, sentChunkIds 为空数组）。
+ * [inc-292] options.resumeAfterChunks —— 逐块断点续投: 台账部分失败证据证明前 N 块已投递时,
+ * 跳过前 N 块不调用 sendOne(不重复投递); 块序号与错误索引仍按原始位置(证据口径不变);
+ * N >= chunks.length → 零次调用(无剩余可发, 按成功返回); 非法 N 归一为 0(诚实回落全量发送)。
+ * 前提: 分块器输出是 (text, limit) 的确定函数 —— 重投以同一原文重分块, 块边界与原次一致,
+ * 跳过位置方可信(确定性分块纪律, 见文件头【算法】)。
  */
 export async function sendChunksSequentially(
   chunks: readonly string[],
   sendOne: (chunk: string, index: number) => Promise<string | void>,
+  options?: { resumeAfterChunks?: number },
 ): Promise<void> {
+  const resumeFrom = normalizeResumeAfterChunks(options?.resumeAfterChunks)
   const sentIds: string[] = []
   for (let i = 0; i < chunks.length; i++) {
+    if (i < resumeFrom) continue
     try {
       const returnedId = await sendOne(chunks[i], i)
       if (typeof returnedId === 'string' && returnedId.trim() !== '') sentIds.push(returnedId.trim())

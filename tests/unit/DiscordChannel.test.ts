@@ -268,3 +268,21 @@ describe('inc-291: 部分失败证据 sentChunkIds(已投递块 id 全集)', () 
     expect(mockFetch).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('inc-292: 逐块断点续投 resumeAfterChunks(Discord)', () => {
+  it('跳过前 1 块只发剩余块, 回执仅含本次发送块 id', async () => {
+    configDiscord()
+    const channel = new DiscordChannel()
+    mockFetch
+      .mockResolvedValueOnce(mockJsonResponse({ id: '222' }))
+      .mockResolvedValueOnce(mockJsonResponse({ id: '333' }))
+    const receipt = await channel.send({ to: 'ch-123', text: 'x'.repeat(DISCORD_TEXT_CHUNK_LIMIT * 2 + 10), resumeAfterChunks: 1 } as any)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(receipt).toEqual({ platformMessageIds: ['222', '333'] })
+  })
+
+  it('supportsChunkResume 能力声明为 true(重投面消费依据)', () => {
+    configDiscord()
+    expect(new DiscordChannel().supportsChunkResume).toBe(true)
+  })
+})

@@ -16,6 +16,9 @@ import {
   WHATSAPP_TEXT_CHUNK_LIMIT,
   WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES,
   WECHAT_MP_TEXT_CHUNK_LIMIT_BYTES,
+  sendChunksSequentially,
+  isChunkSendError,
+  normalizeResumeAfterChunks,
 } from '../../electron/channel/MessageChunker'
 
 const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/
@@ -219,5 +222,51 @@ describe('MC-6: UTF-8 字节模式（企微/公众号字节上限通道,inc-235�
     expect(WHATSAPP_TEXT_CHUNK_LIMIT).toBe(4000)
     expect(WECHAT_WORK_TEXT_CHUNK_LIMIT_BYTES).toBe(2048)
     expect(WECHAT_MP_TEXT_CHUNK_LIMIT_BYTES).toBe(2048)
+  })
+})
+
+describe('inc-292: 逐块断点续投 resumeAfterChunks', () => {
+  it('normalizeResumeAfterChunks 仅正整数可信, 其余归一 0', () => {
+    expect(normalizeResumeAfterChunks(3)).toBe(3)
+    expect(normalizeResumeAfterChunks(0)).toBe(0)
+    expect(normalizeResumeAfterChunks(-2)).toBe(0)
+    expect(normalizeResumeAfterChunks(1.5)).toBe(0)
+    expect(normalizeResumeAfterChunks(NaN)).toBe(0)
+    expect(normalizeResumeAfterChunks('2')).toBe(0)
+    expect(normalizeResumeAfterChunks(undefined)).toBe(0)
+  })
+
+  it('跳过前 N 块不调用 sendOne, 索引仍按原始位置', async () => {
+    const seen: Array<[string, number]> = []
+    await sendChunksSequentially(['a', 'b', 'c', 'd'], async (chunk, index) => { seen.push([chunk, index]) }, { resumeAfterChunks: 2 })
+    expect(seen).toEqual([['c', 2], ['d', 3]])
+  })
+
+  it('N >= 总块数 → 零次调用(无剩余可发, 按成功返回)', async () => {
+    let calls = 0
+    await sendChunksSequentially(['a', 'b'], async () => { calls += 1 }, { resumeAfterChunks: 5 })
+    expect(calls).toBe(0)
+  })
+
+  it('非法 N → 归一 0 全量发送(诚实回落)', async () => {
+    const seen: number[] = []
+    await sendChunksSequentially(['a', 'b'], async (_chunk, index) => { seen.push(index) }, { resumeAfterChunks: -1 })
+    expect(seen).toEqual([0, 1])
+  })
+
+  it('续投中途失败 → sentChunks 为绝对前缀位置(跳过块计入), sentChunkIds 仅含本次已发块', async () => {
+    // 前 1 块已由上次尝试投递(跳过); 本次 'b' 成功回报 id, 'c' 失败 ——
+    // sentChunks = 2(绝对位置: 跳过 1 + 本次成功 1), 下轮重投据此跳过前 2 块。
+    const err = await sendChunksSequentially(['a', 'b', 'c', 'd'], async (chunk) => {
+      if (chunk === 'c') throw new Error('boom')
+      return 'id-' + chunk
+    }, { resumeAfterChunks: 1 }).catch((e: unknown) => e)
+    expect(isChunkSendError(err)).toBe(true)
+    if (isChunkSendError(err)) {
+      expect(err.sentChunks).toBe(2)
+      expect(err.totalChunks).toBe(4)
+      expect(err.sentChunkIds).toEqual(['id-b'])
+      expect(err.message).toContain('2/4')
+    }
   })
 })

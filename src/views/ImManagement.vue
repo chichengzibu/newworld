@@ -222,7 +222,7 @@
                   type="warning"
                   plain
                   :loading="resendingId === row.id"
-                  @click="handleResend(row.id, row.certainty)"
+                  @click="handleResend(row.id, row.certainty, row)"
                 >
                   重投
                 </el-button>
@@ -1339,15 +1339,19 @@ async function refreshDeadLetters(): Promise<void> {
   }
 }
 
-async function handleResend(id: string, certainty?: string): Promise<void> {
+async function handleResend(id: string, certainty?: string, ledgerRow?: { partial?: boolean; sentChunks?: number }): Promise<void> {
+  // 【inc-292】逐块断点续投提示 —— 部分投递证据条目: 重投跳过已投递前缀块(不重复投递), 确认框如实说明。
+  const resumeNote = ledgerRow?.partial && typeof ledgerRow.sentChunks === 'number' && ledgerRow.sentChunks > 0
+    ? `上次已投递前 ${ledgerRow.sentChunks} 块, 重投将跳过它们只发送剩余块。`
+    : ''
   // inc-241: 重投重复风险分级确认 —— 确定未投递直接重投; 可能已投递/不确定先确认(防重复消息)。
   // 旧版快照记录无确定性判定(缺位)按不确定对待 —— 风险未知时保守。
   if (certainty !== 'definitely-not-delivered') {
     try {
       await ElMessageBox.confirm(
         certainty === 'possibly-delivered'
-          ? '上次失败可能已部分或全部投递，重投可能造成重复消息。确定继续重投？'
-          : '上次失败无法确定是否已投递（平台业务错误暂无码级证据），重投可能造成重复消息。确定继续重投？',
+          ? '上次失败可能已部分或全部投递，重投可能造成重复消息。' + resumeNote + '确定继续重投？'
+          : '上次失败无法确定是否已投递（平台业务错误暂无码级证据），重投可能造成重复消息。' + resumeNote + '确定继续重投？',
         '重投确认',
         { confirmButtonText: '继续重投', cancelButtonText: '取消', type: 'warning' },
       )
@@ -1358,7 +1362,7 @@ async function handleResend(id: string, certainty?: string): Promise<void> {
   resendingId.value = id
   try {
     const res = await window.electronAPI.channel.sendFailureResend(id)
-    const data = res?.data as { kind?: string; duplicated?: boolean } | undefined
+    const data = res?.data as { kind?: string; duplicated?: boolean; resumedChunks?: number } | undefined
     if (res?.success) {
       // inc-282: 跨尝试对账证明原消息已投递 → 条目已终结移除, 与实际重投区分提示
       if (data?.kind === 'reconciled') {
@@ -1366,6 +1370,9 @@ async function handleResend(id: string, certainty?: string): Promise<void> {
         ElMessage.success(data?.duplicated
           ? '对账证明原消息已投递（平台存在同身份重复投递，请人工核对），已从台账移除，无需重投'
           : '对账证明原消息已投递，已从台账移除，无需重投')
+      } else if (typeof data?.resumedChunks === 'number' && data.resumedChunks > 0) {
+        // 【inc-292】断点续投成功: 如实回报跳过块数(前 N 块已投递未重复)
+        ElMessage.success(`已从第 ${data.resumedChunks} 块断点续投（前 ${data.resumedChunks} 块已投递未重复），条目已移出台账`)
       } else {
         ElMessage.success('已按原目标原文本重投')
       }

@@ -15,6 +15,7 @@ import {
   sendChunksSequentially,
   DISCORD_TEXT_CHUNK_LIMIT,
   DISCORD_SOFT_MAX_LINES,
+  normalizeResumeAfterChunks,
 } from './MessageChunker'
 import { normalizeDiscordReplyMessageId } from './ReplyReference'
 import type {
@@ -28,6 +29,8 @@ import type {
 } from '../contracts/types'
 
 export class DiscordChannel implements Channel {
+  /** 【inc-292】逐块断点续投 —— chunkForChannelLimit 确定性输出, 同文重分块块边界一致 */
+  readonly supportsChunkResume = true
   public readonly id: string
   private log = LogManager.getInstance()
   private configStore = IMConfigStore.getInstance()
@@ -57,6 +60,8 @@ export class DiscordChannel implements Channel {
     // 【inc-288】平台回执全集(openclaw createDiscordSendResult result.id 等价): Discord 成功响应即消息 JSON(id snowflake),
     // 逐块捕获平台 id; 缺位 → 如实 undefined。
     const chunkMessageIds: (string | undefined)[] = []
+    // 【inc-292】逐块断点续投: 重投时前 N 块已证明投递 → 跳过不重发; message_reference 首块纪律自然满足。
+    const resumeFrom = normalizeResumeAfterChunks(msg.resumeAfterChunks)
     await sendChunksSequentially(chunks, async (chunk, index) => {
       const res = await fetch(url, {
         method: 'POST',
@@ -84,7 +89,7 @@ export class DiscordChannel implements Channel {
         return sentId
       }
       return
-    })
+    }, { resumeAfterChunks: resumeFrom })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'DiscordChannel')
     this.log.info(`DiscordChannel: 消息已发送到 ${msg.to}`)
     // 【inc-288】回执: 返回逐块捕获的平台 id 全集(全部缺位 → 如实 undefined, 无身份不回执)。

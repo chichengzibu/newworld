@@ -19,7 +19,7 @@ import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import type { IMConfig } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
-import { chunkForChannelLimit, sendChunksSequentially, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
+import { chunkForChannelLimit, sendChunksSequentially, normalizeResumeAfterChunks, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import { normalizeTelegramReplyToMessageId } from './ReplyReference'
 import { buildTelegramReplyParameters, withTelegramNativeQuoteFallback } from './TelegramNativeQuote'
 import type {
@@ -132,6 +132,8 @@ export async function callTelegramApi<T>(
 
 export class TelegramChannel implements Channel {
   public readonly id: string
+  /** 【inc-292】逐块断点续投 —— chunkForChannelLimit 为确定性输出, 同文重分块块边界一致, 跳过位置可信 */
+  readonly supportsChunkResume = true
   private log = LogManager.getInstance()
   private configStore = IMConfigStore.getInstance()
   private bus = EventBus.getInstance()
@@ -173,6 +175,9 @@ export class TelegramChannel implements Channel {
     // sendMessage 返回 Message 对象(message_id 数值), 回执面回报逐块 id(字符串形态);
     // 原生引用回落路径同样捕获(回执面与回复路径独立); 缺位 id 诚实过滤(无身份不编造)。
     const chunkMessageIds: (string | undefined)[] = []
+    // 【inc-292】逐块断点续投: 重投时前 N 块已证明投递 → 跳过不重发; 回复锚首块挂附纪律自然满足
+    // (锚已随首块投递, 续投块不再挂附, 不产生重复锚)。
+    const resumeFrom = normalizeResumeAfterChunks(msg.resumeAfterChunks)
     await sendChunksSequentially(chunks, async (chunk, index) => {
       const body: Record<string, unknown> = { chat_id: msg.to, text: chunk }
       if (index === 0 && replyToId != null) {
@@ -211,7 +216,7 @@ export class TelegramChannel implements Channel {
         return sentId
       }
       return
-    })
+    }, { resumeAfterChunks: resumeFrom })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'TelegramChannel')
     this.log.info(`TelegramChannel: 消息已发送到 ${msg.to}`)
     // 【inc-288】回执: 返回逐块捕获的平台 id 全集(全部缺位 → 如实 undefined, 无身份不回执)。
