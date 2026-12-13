@@ -20,6 +20,7 @@ import { IMConfigStore } from './IMConfigStore'
 import type { IMConfig } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { chunkForChannelLimit, sendChunksSequentially, TELEGRAM_TEXT_CHUNK_LIMIT } from './MessageChunker'
+import { normalizeTelegramReplyToMessageId } from './ReplyReference'
 import type {
   Channel,
   ChannelMessage,
@@ -157,9 +158,20 @@ export class TelegramChannel implements Channel {
   async send(msg: ChannelMessage): Promise<void> {
     const { apiBase, botToken } = this.requireConfig()
     const chunks = chunkForChannelLimit(msg.text ?? '', TELEGRAM_TEXT_CHUNK_LIMIT)
-    await sendChunksSequentially(chunks, async (chunk) => {
+    // 【inc-255】引用回复(openclaw buildTelegramThreadReplyParams legacy 路径等价):
+    // replyToMessageId 严格归一(非法值诚实丢弃 → 正常发送); 回复参照仅挂首块
+    // (first-chunk-only 纪律, Discord sendDiscordChunks 直接证据); allow_sending_without_reply=true =
+    // Telegram 原生撤回回落(与飞书族撤回 → 直发回落纪律同构, 取证见 ReplyReference)。
+    const replyToId = normalizeTelegramReplyToMessageId(msg.replyToMessageId)
+    await sendChunksSequentially(chunks, async (chunk, index) => {
       await callTelegramApi(apiBase, botToken, 'sendMessage', {
-        body: { chat_id: msg.to, text: chunk },
+        body: {
+          chat_id: msg.to,
+          text: chunk,
+          ...(index === 0 && replyToId != null
+            ? { reply_to_message_id: replyToId, allow_sending_without_reply: true }
+            : {}),
+        },
       })
     })
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'TelegramChannel')

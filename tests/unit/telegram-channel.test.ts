@@ -208,3 +208,38 @@ describe('TG-4: inc-234 长度限制分块发送', () => {
     expect(seen.filter((s) => s.url.includes('/sendMessage'))).toHaveLength(0)
   })
 })
+
+describe('TG-5: inc-255 引用回复参数', () => {
+  it('replyToMessageId 合法 → 携带 reply_to_message_id + allow_sending_without_reply', async () => {
+    const channel = new TelegramChannel('tg-test')
+    await channel.send({ to: 'chat-777', text: 'hi', from: 'user-1', replyToMessageId: '123' })
+    expect(seen).toHaveLength(1)
+    expect(seen[0].body).toMatchObject({
+      chat_id: 'chat-777',
+      text: 'hi',
+      reply_to_message_id: 123,
+      allow_sending_without_reply: true,
+    })
+  })
+
+  it('replyToMessageId 非法 → 诚实丢弃(正常发送不带参照)', async () => {
+    const channel = new TelegramChannel('tg-test')
+    await channel.send({ to: 'chat-777', text: 'hi', from: 'user-1', replyToMessageId: 'abc' })
+    expect(seen).toHaveLength(1)
+    expect(seen[0].body).not.toHaveProperty('reply_to_message_id')
+    expect(seen[0].body).not.toHaveProperty('allow_sending_without_reply')
+  })
+
+  it('多块文本 → 仅首块携带引用参照(first-chunk-only)', async () => {
+    const channel = new TelegramChannel('tg-test')
+    await channel.send({
+      to: 'chat-777',
+      text: 'x'.repeat(TELEGRAM_TEXT_CHUNK_LIMIT + 1),
+      from: 'user-1',
+      replyToMessageId: '456',
+    })
+    expect(seen).toHaveLength(2)
+    expect(seen[0].body).toMatchObject({ reply_to_message_id: 456, allow_sending_without_reply: true })
+    expect(seen[1].body).not.toHaveProperty('reply_to_message_id')
+  })
+})
