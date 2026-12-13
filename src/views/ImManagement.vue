@@ -578,10 +578,11 @@
           </div>
         </el-form-item>
 
-        <!-- 【inc-259】回复引用治理(openclaw replyToMode / replyToModeByChatType 等价) —— 仅消费
+        <!-- 【inc-259/inc-284】回复引用治理(openclaw replyToMode / replyToModeByChatType 等价) —— 仅消费
              回复元数据的平台展示(飞书/Lark 族 reply 端点 + 线程/话题纪律, Telegram/Slack/Discord
              inc-255 first-chunk 参照接线); 其余平台不消费回复元数据 —— 诚实不展示。
              off = 剥离回复元数据顶层发送(ack/typing 不受影响); 缺位 = all(既有行为);
+             first/batched = 单次使用模式(openclaw 全集; 本项目每事件单回复, 等价正常携带);
              每会话类型覆盖优先于通道级(openclaw replyToModeByChatType 等价)。 -->
         <template v-if="REPLY_METADATA_KINDS.includes(formData.kind)">
           <el-form-item label="回复引用">
@@ -590,9 +591,11 @@
               @update:model-value="setReplyToMode($event)"
             >
               <el-option label="正常携带(回复参照/线程)" value="all" />
+              <el-option label="仅首个回复线程化(first)" value="first" />
+              <el-option label="批量线程化(batched)" value="batched" />
               <el-option label="顶层发送(剥离回复参照)" value="off" />
             </el-select>
-            <span class="muted">回复是否携带平台原生参照/线程(openclaw replyToMode 等价; off 不影响 ack/typing)</span>
+            <span class="muted">回复是否携带平台原生参照/线程(openclaw replyToMode 等价; off 不影响 ack/typing; first/batched = 单次语义, 每事件单回复等价正常携带)</span>
           </el-form-item>
           <el-form-item label="私聊引用覆盖">
             <el-select
@@ -601,6 +604,8 @@
             >
               <el-option label="跟随通道级(缺位)" value="" />
               <el-option label="正常携带" value="all" />
+              <el-option label="仅首个回复线程化(first)" value="first" />
+              <el-option label="批量线程化(batched)" value="batched" />
               <el-option label="顶层发送" value="off" />
             </el-select>
             <span class="muted">覆盖优先于通道级(openclaw replyToModeByChatType 等价; 跟随 = 缺位不写)</span>
@@ -612,6 +617,8 @@
             >
               <el-option label="跟随通道级(缺位)" value="" />
               <el-option label="正常携带" value="all" />
+              <el-option label="仅首个回复线程化(first)" value="first" />
+              <el-option label="批量线程化(batched)" value="batched" />
               <el-option label="顶层发送" value="off" />
             </el-select>
             <span class="muted">群聊回复引用策略独立覆盖(如: 群聊顶层发送, 私聊正常携带)</span>
@@ -932,12 +939,16 @@ async function sendQuickReply(): Promise<void> {
   replySending.value = true
   try {
     const m = selectedMessage.value
+    // 【inc-284】回复参照 = 入站平台消息 id(providerMessageId) —— 此前误用本地存储内部
+    // UUID(m.id), 平台不可解析(各通道归一诚实丢弃)。出站消息无平台 id(send 不回报),
+    // providerMessageId 缺位 → 不携带参照(顶层发送, 如实); 主动发送受 replyToMode 治理
+    // (off 剥离, 主进程侧 IPC 消费)。
     const r = await (window as any).electronAPI.channel.send({
       channelId: m.channelId || m.channel,
       // 回复目标是原会话 chat_id(to)，不是发送者 —— 此前误用 sender 导致回复发错人
       to: m.to || m.sender,
       text: replyText.value.trim(),
-      replyToId: m.id,
+      replyToId: m.message?.providerMessageId || undefined,
     })
     if (r?.success) {
       ElMessage.success('已发送回复')
@@ -1476,15 +1487,17 @@ function setRequireMentionInBotThreads(value: string): void {
   else delete formData.requireMentionInBotThreads
 }
 
-/** 【inc-259】回复引用治理(通道级) —— 归一收显式 off/all(非法值诚实回落 all, resolveReplyToMode 同构) */
+/** 【inc-259/inc-284】回复引用治理(通道级) —— 归一收显式全集 off/first/all/batched
+ * (openclaw 文档全集等价; 非法值诚实回落 all, resolveReplyToMode 同构) */
 function setReplyToMode(value: string): void {
-  formData.replyToMode = value === 'off' ? 'off' : 'all'
+  formData.replyToMode =
+    value === 'off' || value === 'first' || value === 'all' || value === 'batched' ? value : 'all'
 }
 
-/** 【inc-259】每会话类型覆盖 —— 跟随(空值) = 删除键(缺位保留通道级语义, 与 openclaw unset 语义一致) */
+/** 【inc-259/inc-284】每会话类型覆盖 —— 跟随(空值) = 删除键(缺位保留通道级语义, 与 openclaw unset 语义一致) */
 function setReplyToModeByChatType(kind: 'direct' | 'group', value: string): void {
   const next = { ...(formData.replyToModeByChatType || {}) }
-  if (value === 'off' || value === 'all') next[kind] = value
+  if (value === 'off' || value === 'first' || value === 'all' || value === 'batched') next[kind] = value
   else delete next[kind]
   formData.replyToModeByChatType = next
 }

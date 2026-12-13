@@ -483,11 +483,17 @@ describe('P2-01: ImManagement 快速回复', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it('sendQuickReply 成功 → 调 channel.send + 清空', async () => {
+  it('sendQuickReply 成功 → 调 channel.send + 清空(inc-284: 参照 = 平台消息 id 非内部 UUID)', async () => {
     const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
     await flushPromises()
     const vm = wrapper.vm as any
-    vm.selectedMessage = { id: 'm1', channel: 'im-feishu', channelId: 'im-feishu-1', sender: 'u1' }
+    vm.selectedMessage = {
+      id: 'internal-uuid-1',
+      channel: 'im-feishu',
+      channelId: 'im-feishu-1',
+      sender: 'u1',
+      message: { providerMessageId: 'om_platform_9' },
+    }
     vm.replyText = '好的稍等'
     const spy = vi.fn().mockResolvedValue({ success: true, data: { messageId: 'msg-1' } })
     ;(window as any).electronAPI.channel.send = spy
@@ -496,10 +502,26 @@ describe('P2-01: ImManagement 快速回复', () => {
       channelId: 'im-feishu-1',
       to: 'u1',
       text: '好的稍等',
-      replyToId: 'm1',
+      replyToId: 'om_platform_9',
     })
     expect(vm.selectedMessage).toBeNull()
     expect(vm.replyText).toBe('')
+  })
+
+  it('inc-284: sendQuickReply providerMessageId 缺位 → replyToId undefined(顶层发送如实)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.selectedMessage = { id: 'internal-uuid-2', channel: 'im-feishu', channelId: 'im-feishu-1', to: 'oc_1', message: {} }
+    vm.replyText = 'hello'
+    const spy = vi.fn().mockResolvedValue({ success: true })
+    ;(window as any).electronAPI.channel.send = spy
+    await vm.sendQuickReply()
+    expect(spy).toHaveBeenCalledOnce()
+    const sent = spy.mock.calls[0][0]
+    expect(sent.to).toBe('oc_1')
+    expect(sent.text).toBe('hello')
+    expect(sent.replyToId).toBeUndefined()
   })
 
   it('sendQuickReply 失败 → 保留选中', async () => {
@@ -1462,18 +1484,24 @@ describe('inc-259: 群聊提及门控 + 回复引用 UI 开关面', () => {
     wrapper.unmount()
   })
 
-  it('setReplyToMode 归一收 off/all(非法值诚实回落 all)', async () => {
+  it('setReplyToMode 归一收全集 off/first/all/batched(inc-284; 非法值诚实回落 all)', async () => {
     const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
     await flushPromises()
     const vm = wrapper.vm as any
     vm.setReplyToMode('off')
     expect(vm.formData.replyToMode).toBe('off')
+    vm.setReplyToMode('first')
+    expect(vm.formData.replyToMode).toBe('first')
+    vm.setReplyToMode('batched')
+    expect(vm.formData.replyToMode).toBe('batched')
+    vm.setReplyToMode('all')
+    expect(vm.formData.replyToMode).toBe('all')
     vm.setReplyToMode('bogus')
     expect(vm.formData.replyToMode).toBe('all')
     wrapper.unmount()
   })
 
-  it('setReplyToModeByChatType 跟随(空值) = 删除键(缺位保留通道级语义)', async () => {
+  it('setReplyToModeByChatType 跟随(空值) = 删除键(inc-284: 全集接受; 缺位保留通道级语义)', async () => {
     const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
     await flushPromises()
     const vm = wrapper.vm as any
@@ -1481,8 +1509,12 @@ describe('inc-259: 群聊提及门控 + 回复引用 UI 开关面', () => {
     expect(vm.formData.replyToModeByChatType).toEqual({ group: 'off' })
     vm.setReplyToModeByChatType('direct', 'all')
     expect(vm.formData.replyToModeByChatType).toEqual({ group: 'off', direct: 'all' })
+    vm.setReplyToModeByChatType('group', 'first')
+    expect(vm.formData.replyToModeByChatType).toEqual({ group: 'first', direct: 'all' })
+    vm.setReplyToModeByChatType('direct', 'batched')
+    expect(vm.formData.replyToModeByChatType).toEqual({ group: 'first', direct: 'batched' })
     vm.setReplyToModeByChatType('group', '')
-    expect(vm.formData.replyToModeByChatType).toEqual({ direct: 'all' })
+    expect(vm.formData.replyToModeByChatType).toEqual({ direct: 'batched' })
     wrapper.unmount()
   })
 

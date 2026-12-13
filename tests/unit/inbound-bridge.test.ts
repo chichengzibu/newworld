@@ -452,6 +452,54 @@ describe('IB-9: replyToMode 治理(inc-258)', () => {
   })
 })
 
+describe('IB-9b: replyToMode 全集单次模式折叠(inc-284)', () => {
+  it('replyToMode=first → 出站照常携带回复参照(每回合唯一回复即首个回复, 单次折叠)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-feishu', sendSpy), meta('im-feishu', 'im-feishu'))
+    IMConfigStore.getInstance().set('im-feishu', { enabled: true, replyToMode: 'first', replyToModeByChatType: undefined })
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(
+      inbound({
+        channelId: 'im-feishu',
+        channelKind: 'im-feishu',
+        message: { to: 'oc_1', from: 'ou_1', text: 'hi', providerMessageId: 'om_9', threadId: 'omt_1' },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].replyToMessageId).toBe('om_9')
+    expect(sendSpy.mock.calls[0][0].threadId).toBe('omt_1')
+  })
+
+  it('replyToMode=batched → 出站照常携带(同上折叠)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-feishu', sendSpy), meta('im-feishu', 'im-feishu'))
+    IMConfigStore.getInstance().set('im-feishu', { enabled: true, replyToMode: 'batched', replyToModeByChatType: undefined })
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(
+      inbound({
+        channelId: 'im-feishu',
+        channelKind: 'im-feishu',
+        message: { to: 'oc_1', from: 'ou_1', text: 'hi', providerMessageId: 'om_9' },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].replyToMessageId).toBe('om_9')
+  })
+
+  it('replyToModeByChatType.group=first + 群会话 → 携带(全集覆盖生效)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-feishu', sendSpy), meta('im-feishu', 'im-feishu'))
+    IMConfigStore.getInstance().set('im-feishu', { enabled: true, replyToMode: undefined, replyToModeByChatType: { group: 'first' } })
+    await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(
+      inbound({
+        channelId: 'im-feishu',
+        channelKind: 'im-feishu',
+        message: { to: 'oc_1', from: 'ou_1', text: 'hi', providerMessageId: 'om_9', conversationType: 'group' },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].replyToMessageId).toBe('om_9')
+  })
+})
+
 describe('IB-10: bot 线程提及策略(inc-274, openclaw resolveBotThreadMentionPolicy 等价)', () => {
   it('免提及(false) + 本机发送过的线程 + 无提及 → 正常回复(覆盖放宽)', async () => {
     const sendSpy = vi.fn(async () => {})

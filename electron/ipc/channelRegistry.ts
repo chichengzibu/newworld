@@ -1812,8 +1812,9 @@ export type SendGuardStateView = {
 
 /**
  * 请求/响应 schema,口径同既有域(响应 = data 载荷)。list 的健康检查并行 +
- * 8s 截止(不可达端点不拖死 UI);send 的请求 replyToId 字段已声明但 handler
- * 不消费(如实记录),data 只回真实已发送的 channelId/to、不编造平台
+ * 8s 截止(不可达端点不拖死 UI);send 的请求 replyToId = 消息查看器快速回复携带的
+ * 入站平台消息 id, handler 经 replyToMode 治理消费(off 剥离, inc-284),
+ * data 只回真实已发送的 channelId/to、不编造平台
  * messageId;message-history 的 handler 只向 query 传 channelId/limit
  * (direction/sinceMs 不经边界)。
  */

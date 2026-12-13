@@ -17,10 +17,12 @@
 
 import { ipcMain } from 'electron'
 import { ChannelRouter } from '../channel/ChannelRouter'
+import { IMConfigStore } from '../channel/IMConfigStore'
 import { InboundBridge } from '../channel/InboundBridge'
 import { IMMessageStore } from '../channel/IMMessageStore'
 import { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import { IMPermissionManager } from '../channel/IMPermissionManager'
+import { resolveReplyToMode } from '../channel/ReplyToMode'
 import { channelChannels, imPermissionChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
@@ -107,9 +109,24 @@ export function registerChannelIpc(ctx: IpcContext): void {
           return { success: false, error: 'channelId 和 to 必填' }
         }
         const router = ChannelRouter.getInstance()
+        // 【inc-284】显式回复参照治理(openclaw off 亦禁用显式 [[reply_to_*]] 参照纪律等价):
+        // replyToId = 消息查看器快速回复携带的入站平台消息 id(providerMessageId);
+        // 目标通道 replyToMode=off → 剥离(顶层发送); 缺省携带。主动发送无 conversationType,
+        // 每 chat-type 覆盖不适用, 仅通道级 ?? 缺省 'all'(如实声明); 平台侧归一沿用各通道
+        // 既有纪律(Slack ts 模式 / Telegram 严格整数 / 飞书 reply 端点), 非法值诚实丢弃。
+        const replyToId = typeof msg.replyToId === 'string' ? msg.replyToId.trim() : ''
+        let carryReply = false
+        if (replyToId) {
+          const kind = router.getMetadata(msg.channelId)?.kind
+          carryReply = resolveReplyToMode(
+            kind ? IMConfigStore.getInstance().get(kind) : undefined,
+            undefined,
+          ) !== 'off'
+        }
         const result = await router.send(msg.channelId, {
           to: msg.to,
           text: msg.text || '',
+          ...(carryReply ? { replyToMessageId: replyToId } : {}),
         })
         if (!result.ok) {
           return { success: false, error: result.error || 'send failed' }
