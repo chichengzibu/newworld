@@ -554,6 +554,32 @@
           </el-form-item>
         </template>
 
+        <!-- 【inc-261】发送失败治理(每通道可配) —— 全平台展示: 连续失败阈值与冷却时长入配置面,
+             缺省 3 次 / 60 秒(ChannelSendGuard 缺省等价); 空 = 不写(跟随缺省, openclaw
+             circuitBreakerCooldownMs 有界配置纪律等价)。冷却窗内发送 fail-fast 防风暴猛敲坏通道。 -->
+        <el-form-item label="失败冷却阈值">
+          <el-input-number
+            :model-value="formData.sendGovernance?.failureThreshold"
+            :min="1"
+            :max="100"
+            :controls="false"
+            placeholder="默认 3"
+            @update:model-value="setSendGovernance('failureThreshold', $event)"
+          />
+          <span class="muted">连续发送失败达此次数后进入冷却(fail-fast 防风暴; 缺省 3 次)</span>
+        </el-form-item>
+        <el-form-item label="冷却时长(秒)">
+          <el-input-number
+            :model-value="formData.sendGovernance?.cooldownMs !== undefined ? formData.sendGovernance.cooldownMs / 1000 : undefined"
+            :min="0"
+            :max="3600"
+            :controls="false"
+            placeholder="默认 60"
+            @update:model-value="setSendGovernance('cooldownSeconds', $event)"
+          />
+          <span class="muted">冷却窗内直接拒绝发送(0 = 不冷却; 缺省 60 秒)</span>
+        </el-form-item>
+
         <el-form-item label="启用">
           <el-switch v-model="formData.enabled" />
         </el-form-item>
@@ -1275,6 +1301,21 @@ function setReplyToModeByChatType(kind: 'direct' | 'group', value: string): void
   if (value === 'off' || value === 'all') next[kind] = value
   else delete next[kind]
   formData.replyToModeByChatType = next
+}
+
+/** 【inc-261】发送失败治理参数写入 —— 空值 = 删除键(缺省 = ChannelSendGuard 缺省 3 次 / 60s 语义);
+ * 冷却以秒展示写回 ms(整数); 两键皆空 = 删除整个 sendGovernance(与 unset 语义一致)。 */
+function setSendGovernance(key: 'failureThreshold' | 'cooldownSeconds', value: number | null | undefined): void {
+  const next = { ...(formData.sendGovernance || {}) }
+  if (value === null || value === undefined) {
+    delete next[key === 'cooldownSeconds' ? 'cooldownMs' : key]
+  } else if (key === 'failureThreshold') {
+    next.failureThreshold = Math.round(value)
+  } else {
+    next.cooldownMs = Math.round(value) * 1000
+  }
+  if (next.failureThreshold === undefined && next.cooldownMs === undefined) delete formData.sendGovernance
+  else formData.sendGovernance = next
 }
 
 async function handleSave(): Promise<void> {

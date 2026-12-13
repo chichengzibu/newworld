@@ -42,7 +42,7 @@ vi.mock('electron-log', () => ({
 
  */
 
-import { ChannelSendGuard } from '../../electron/channel/ChannelSendGuard'
+import { ChannelSendGuard, normalizeSendGovernance } from '../../electron/channel/ChannelSendGuard'
 
 import type { SendFailureRecord } from '../../electron/channel/ChannelSendGuard'
 
@@ -994,5 +994,87 @@ describe('inc-241: 台账投递确定性接线', () => {
     guard.recordFailure('im-slack', new ChunkSendError('HTTP 401: x', 0, 2))
     expect(guard.ledger()[0]?.certainty).toBe('possibly-delivered')
     expect(guard.ledger()[1]?.certainty).toBe('definitely-not-delivered')
+  })
+})
+
+describe('inc-261: 配置化失败治理(每通道策略 + normalizeSendGovernance)', () => {
+  it('normalizeSendGovernance: 合法字段原样通过(边界值 1/100 与 0/3_600_000 含)', () => {
+    expect(normalizeSendGovernance({ failureThreshold: 5, cooldownMs: 30_000 })).toEqual({ failureThreshold: 5, cooldownMs: 30_000 })
+    expect(normalizeSendGovernance({ failureThreshold: 100, cooldownMs: 0 })).toEqual({ failureThreshold: 100, cooldownMs: 0 })
+  })
+
+  it('normalizeSendGovernance: 非法字段逐项丢弃(非整数/越界/非数字), 部分合法保留合法项', () => {
+    expect(normalizeSendGovernance({ failureThreshold: 1.5, cooldownMs: Number.NaN })).toBeUndefined()
+    expect(normalizeSendGovernance({ failureThreshold: 0, cooldownMs: -1 })).toBeUndefined()
+    expect(normalizeSendGovernance({ failureThreshold: 101 })).toBeUndefined()
+    expect(normalizeSendGovernance({ cooldownMs: 3_600_001 })).toBeUndefined()
+    expect(normalizeSendGovernance({ failureThreshold: 2, cooldownMs: '60000' })).toEqual({ failureThreshold: 2 })
+    expect(normalizeSendGovernance({})).toBeUndefined()
+  })
+
+  it('normalizeSendGovernance: 非对象输入诚实 undefined', () => {
+    expect(normalizeSendGovernance(null)).toBeUndefined()
+    expect(normalizeSendGovernance('sendGovernance')).toBeUndefined()
+    expect(normalizeSendGovernance([1, 2])).toBeUndefined()
+    expect(normalizeSendGovernance(42)).toBeUndefined()
+    expect(normalizeSendGovernance(undefined)).toBeUndefined()
+  })
+
+  it('每通道策略: 阈值覆盖只影响本通道(未配置通道保持缺省 3 次)', () => {
+    const t = 0
+    const guard = new ChannelSendGuard({ now: () => t })
+    guard.setChannelPolicy('im-a', { failureThreshold: 1 })
+    const a = guard.recordFailure('im-a', new Error('e1'))
+    expect(a.cooldownArmed).toBe(true)
+    expect(guard.getCooldownState('im-a').inCooldown).toBe(true)
+    const b = guard.recordFailure('im-b', new Error('e1'))
+    expect(b.cooldownArmed).toBe(false)
+    expect(guard.getCooldownState('im-b').inCooldown).toBe(false)
+  })
+
+  it('每通道策略: 冷却时长覆盖 + 期满放行探测(half-open)', () => {
+    let t = 1_000
+    const guard = new ChannelSendGuard({ now: () => t })
+    guard.setChannelPolicy('im-a', { failureThreshold: 1, cooldownMs: 500 })
+    guard.recordFailure('im-a', new Error('e1'))
+    expect(guard.canAttempt('im-a')).toEqual({ allowed: false, retryAfterMs: 500 })
+    t += 500
+    expect(guard.canAttempt('im-a').allowed).toBe(true)
+  })
+
+  it('clearChannelPolicy: 清除后回落缺省(3 次 / 60s)', () => {
+    const guard = new ChannelSendGuard()
+    guard.setChannelPolicy('im-a', { failureThreshold: 1, cooldownMs: 1_000 })
+    expect(guard.getEffectivePolicy('im-a')).toEqual({ failureThreshold: 1, cooldownMs: 1_000 })
+    guard.clearChannelPolicy('im-a')
+    expect(guard.getEffectivePolicy('im-a')).toEqual({ failureThreshold: 3, cooldownMs: 60_000 })
+    expect(guard.recordFailure('im-a', new Error('e')).cooldownArmed).toBe(false)
+    expect(guard.recordFailure('im-a', new Error('e')).cooldownArmed).toBe(false)
+    expect(guard.recordFailure('im-a', new Error('e')).cooldownArmed).toBe(true)
+  })
+
+  it('setChannelPolicy 严格校验: 非法值即抛(与构造器同纪律)', () => {
+    const guard = new ChannelSendGuard()
+    expect(() => guard.setChannelPolicy('im-a', { failureThreshold: 0 })).toThrow()
+    expect(() => guard.setChannelPolicy('im-a', { failureThreshold: 1.5 })).toThrow()
+    expect(() => guard.setChannelPolicy('im-a', { cooldownMs: -1 })).toThrow()
+    expect(() => guard.setChannelPolicy('im-a', { cooldownMs: Number.NaN })).toThrow()
+    expect(() => guard.setChannelPolicy('im-a', { failureThreshold: 5 })).not.toThrow()
+  })
+
+  it('getEffectivePolicy: 部分覆盖只改覆盖项(其余回落缺省)', () => {
+    const guard = new ChannelSendGuard()
+    expect(guard.getEffectivePolicy('im-x')).toEqual({ failureThreshold: 3, cooldownMs: 60_000 })
+    guard.setChannelPolicy('im-x', { cooldownMs: 5_000 })
+    expect(guard.getEffectivePolicy('im-x')).toEqual({ failureThreshold: 3, cooldownMs: 5_000 })
+  })
+
+  it('reset: 全量复位含策略覆盖(运行面策略随下次 register 重新应用)', () => {
+    const guard = new ChannelSendGuard()
+    guard.setChannelPolicy('im-a', { failureThreshold: 1 })
+    guard.recordFailure('im-a', new Error('e'))
+    guard.reset()
+    expect(guard.getEffectivePolicy('im-a')).toEqual({ failureThreshold: 3, cooldownMs: 60_000 })
+    expect(guard.getCooldownState('im-a').consecutiveFailures).toBe(0)
   })
 })

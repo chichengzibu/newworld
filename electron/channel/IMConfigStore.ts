@@ -23,6 +23,7 @@ import {
 } from '../core/persistedJson'
 import { migrateLegacyPlaintextFile } from '../core/legacyConfigMigration'
 import type { ImplicitMentionsConfig } from './MentionDetection'
+import type { SendGovernancePolicy } from './ChannelSendGuard'
 
 export interface IMConfig {
   channelKind: ChannelKind
@@ -125,6 +126,16 @@ export interface IMConfig {
    * replyToModeByChatType[chatType] ?? replyToMode ?? 'all'(每 chat-type 覆盖通道缺省)。
    */
   replyToModeByChatType?: { direct?: 'off' | 'all'; group?: 'off' | 'all' }
+  /**
+   * 【inc-261】发送失败治理参数(每通道可配, ChannelSendGuard 策略面消费)。
+   * failureThreshold = 连续失败达此次数后臂冷却(缺省 3); cooldownMs = 冷却时长 ms(缺省 60_000)。
+   * 消费方: ChannelRouter.register 经 normalizeSendGovernance 有界归一(阈值 1..100, 冷却 0..1h,
+   * 非法字段逐项丢弃回落缺省)后 setChannelPolicy; channel-config:save → refreshChannels 热更新跟随;
+   * unregister 清除策略(重注册按当时配置重新应用)。openclaw active-memory circuitBreakerCooldownMs
+   * resolveIntegerOption 有界配置纪律等价(偏离如实声明: openclaw 无每通道出站发送冷却可配项,
+   * 本面为出站发送路径自身的治理配置化; maxLedgerEntries 维持 guard 级常量, 台账全通道共享)。
+   */
+  sendGovernance?: SendGovernancePolicy
   /** 元信息 */
   enabled: boolean
   updatedAt: number

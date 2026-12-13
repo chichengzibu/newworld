@@ -33,6 +33,13 @@
  * 【与 openclaw 的偏离（如实声明）】openclaw 的冷却作用于入站运行时重启与 cron 失败告警，
  * 出站路径没有每通道发送冷却（其出站靠 durable 投递队列 + SQLite 死信，24h 保留）。
  * 本模块是出站发送路径自身的冷却治理；台账为内存轻量实现，持久化留 backlog。
+ *
+ * 【inc-261 配置化失败治理】failureThreshold/cooldownMs 经 IMConfig.sendGovernance 每通道可配:
+ * normalizeSendGovernance 有界归一(阈值 1..100, 冷却 0..3_600_000ms; 非法字段逐项丢弃回落缺省 ——
+ * openclaw active-memory circuitBreakerCooldownMs resolveIntegerOption 有界配置纪律等价),
+ * ChannelRouter.register 应用 / unregister 清除(channel-config:save → refreshChannels 热更新跟随)。
+ * 已臂冷却的 cooldownUntil 不追溯重算(新策略只影响后续臂冷却, 如实声明)。
+ * maxLedgerEntries 维持 guard 级常量: 台账为全通道共享 FIFO, 每通道化无意义(偏离如实声明)。
  */
 
 import { randomUUID } from 'node:crypto'
@@ -119,6 +126,44 @@ const DEFAULT_FAILURE_THRESHOLD = 3
 const DEFAULT_COOLDOWN_MS = 60_000
 const DEFAULT_MAX_LEDGER_ENTRIES = 200
 
+/** inc-261: 每通道失败治理策略(IMConfig.sendGovernance 消费面; 缺位字段 = guard 缺省) */
+export interface SendGovernancePolicy {
+  /** 连续发送失败达此次数后臂冷却(缺省 DEFAULT_FAILURE_THRESHOLD = 3) */
+  failureThreshold?: number
+  /** 冷却时长 ms(缺省 DEFAULT_COOLDOWN_MS = 60_000) */
+  cooldownMs?: number
+}
+
+/** inc-261: 配置边界(openclaw active-memory resolveIntegerOption 有界纪律等价 ——
+ * circuitBreakerCooldownMs min 5000 max 600_000 同族做法; 阈值 1..100, 冷却 0..1h) */
+export const SEND_GOVERNANCE_BOUNDS = {
+  failureThreshold: { min: 1, max: 100 },
+  cooldownMs: { min: 0, max: 3_600_000 },
+} as const
+
+/** inc-261: 配置归一 —— 非法字段逐项丢弃回落缺省(诚实回落, openclaw parseOptionalPositiveInt 纪律等价);
+ * 全部非法/非对象 → undefined(= 跟随 guard 缺省, 不写策略)。纯函数无 IO, 配置读侧与 UI 侧共用。 */
+export function normalizeSendGovernance(raw: unknown): SendGovernancePolicy | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const rec = raw as Record<string, unknown>
+  const out: SendGovernancePolicy = {}
+  const th = rec.failureThreshold
+  if (
+    typeof th === 'number' && Number.isInteger(th) &&
+    th >= SEND_GOVERNANCE_BOUNDS.failureThreshold.min && th <= SEND_GOVERNANCE_BOUNDS.failureThreshold.max
+  ) {
+    out.failureThreshold = th
+  }
+  const cd = rec.cooldownMs
+  if (
+    typeof cd === 'number' && Number.isInteger(cd) &&
+    cd >= SEND_GOVERNANCE_BOUNDS.cooldownMs.min && cd <= SEND_GOVERNANCE_BOUNDS.cooldownMs.max
+  ) {
+    out.cooldownMs = cd
+  }
+  return out.failureThreshold === undefined && out.cooldownMs === undefined ? undefined : out
+}
+
 /**
  * ChannelSendGuard：每通道失败冷却状态机 + 发送失败台账。
  * 由 ChannelRouter 持有（每 router 实例独立），测试可注入时钟与阈值。
@@ -132,6 +177,8 @@ export class ChannelSendGuard {
   private ledgerEntries: SendFailureRecord[] = []
   /** inc-239: 持久层挂接点（缺位 = 纯内存台账，既有测试口径不变） */
   private ledgerSink?: LedgerSink
+  /** inc-261: 每通道策略覆盖(IMConfig.sendGovernance; 缺位 = guard 缺省) */
+  private channelPolicies = new Map<string, SendGovernancePolicy>()
 
   constructor(opts: SendGuardOptions = {}) {
     this.failureThreshold = opts.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD
@@ -143,6 +190,36 @@ export class ChannelSendGuard {
     if (this.maxLedgerEntries < 1) throw new Error('ChannelSendGuard: maxLedgerEntries must be >= 1')
   }
 
+  /** inc-261: 设置每通道策略覆盖 —— 严格校验(与构造器同纪律, 非法即抛); 配置读侧已先经
+   * normalizeSendGovernance 有界归一, 此处为运行面最后防线。只影响后续臂冷却,
+   * 已臂冷却的 cooldownUntil 不追溯重算(如实声明)。 */
+  setChannelPolicy(channelId: string, policy: SendGovernancePolicy): void {
+    if (policy.failureThreshold !== undefined) {
+      if (!Number.isInteger(policy.failureThreshold) || policy.failureThreshold < 1) {
+        throw new Error('ChannelSendGuard: failureThreshold must be an integer >= 1')
+      }
+    }
+    if (policy.cooldownMs !== undefined) {
+      if (!Number.isInteger(policy.cooldownMs) || policy.cooldownMs < 0) {
+        throw new Error('ChannelSendGuard: cooldownMs must be an integer >= 0')
+      }
+    }
+    this.channelPolicies.set(channelId, { ...policy })
+  }
+
+  /** inc-261: 清除每通道策略覆盖(通道注销 / 全量重置) */
+  clearChannelPolicy(channelId: string): void {
+    this.channelPolicies.delete(channelId)
+  }
+
+  /** inc-261: 生效策略(覆盖 ?? 缺省) —— 运行时判定与 UI 检视共用 */
+  getEffectivePolicy(channelId: string): { failureThreshold: number; cooldownMs: number } {
+    const p = this.channelPolicies.get(channelId)
+    return {
+      failureThreshold: p?.failureThreshold ?? this.failureThreshold,
+      cooldownMs: p?.cooldownMs ?? this.cooldownMs,
+    }
+  }
   /** 是否允许发送；冷却窗内返回 allowed=false + 剩余 ms（fail-fast 门） */
   canAttempt(channelId: string): SendGateState {
     const st = this.states.get(channelId)
@@ -160,11 +237,13 @@ export class ChannelSendGuard {
 
   /** 最终发送失败：计数、达阈值臂冷却、入台账；返回是否臂冷却与剩余 ms */
   recordFailure(channelId: string, error?: unknown, payload?: FailedMessagePayload): { cooldownArmed: boolean; retryAfterMs: number } {
+    // inc-261: 每通道策略覆盖参与判定(缺位 = 构造缺省, 行为与 inc-236 完全一致)
+    const policy = this.getEffectivePolicy(channelId)
     const st = this.states.get(channelId) ?? { consecutiveFailures: 0 }
     st.consecutiveFailures += 1
     let armed = false
-    if (st.consecutiveFailures >= this.failureThreshold) {
-      st.cooldownUntil = this.now() + this.cooldownMs
+    if (st.consecutiveFailures >= policy.failureThreshold) {
+      st.cooldownUntil = this.now() + policy.cooldownMs
       armed = true
     }
     this.states.set(channelId, st)
@@ -176,11 +255,11 @@ export class ChannelSendGuard {
       totalChunks: isChunkSendError(error) ? error.totalChunks : undefined,
       cooldownArmed: armed,
       rejectedByCooldown: false,
-      cooldownRemainingMs: armed ? this.cooldownMs : 0,
+      cooldownRemainingMs: armed ? policy.cooldownMs : 0,
       certainty: classifyDeliveryCertainty(error).certainty,
       ...(payload ? { payload } : {}),
     })
-    return { cooldownArmed: armed, retryAfterMs: armed ? this.cooldownMs : 0 }
+    return { cooldownArmed: armed, retryAfterMs: armed ? policy.cooldownMs : 0 }
   }
 
   /** 冷却窗内拒绝的发送：入台账可见（不延长冷却 —— 冷却由自身计时器有界） */
@@ -237,9 +316,11 @@ export class ChannelSendGuard {
     return this.ledgerEntries.filter((r) => r.channelId === channelId)
   }
 
-  /** 清空状态与台账（测试 / 手动重置用）；挂接持久层时同步清空快照 */
+  /** 清空状态与台账与策略覆盖（测试 / 手动重置用 —— 全量复位）；挂接持久层时同步清空快照。
+   * 运行面策略随下次 register 按配置重新应用, 复位不丢配置。 */
   reset(): void {
     this.states.clear()
+    this.channelPolicies.clear()
     this.ledgerEntries = []
     this.persistLedger()
   }

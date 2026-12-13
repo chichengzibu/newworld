@@ -1553,3 +1553,66 @@ describe('inc-260: Slack 线程参与开关(ImManagement)', () => {
     wrapper.unmount()
   })
 })
+
+describe('inc-261: 发送失败治理配置面(ImManagement)', () => {
+  it('全平台对话框展示失败冷却阈值/冷却时长(每通道出站路径均消费)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    for (const kind of ['im-feishu', 'im-telegram', 'im-rocket']) {
+      vm.openEditDialog({ kind, displayName: kind, enabled: true, config: {} })
+      await nextTick()
+      expect(wrapper.text()).toContain('失败冷却阈值')
+      expect(wrapper.text()).toContain('冷却时长')
+    }
+    wrapper.unmount()
+  })
+
+  it('setSendGovernance: 秒写回 ms / 空值删键 / 双键皆空删整个 sendGovernance', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.setSendGovernance('failureThreshold', 5)
+    expect(vm.formData.sendGovernance).toEqual({ failureThreshold: 5 })
+    vm.setSendGovernance('cooldownSeconds', 90)
+    expect(vm.formData.sendGovernance).toEqual({ failureThreshold: 5, cooldownMs: 90_000 })
+    vm.setSendGovernance('cooldownSeconds', null)
+    expect(vm.formData.sendGovernance).toEqual({ failureThreshold: 5 })
+    vm.setSendGovernance('failureThreshold', undefined)
+    expect(vm.formData.sendGovernance).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('handleSave 携带 sendGovernance 入 payload(阈值原样 + 冷却秒 → ms)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-telegram', displayName: 'TG', enabled: true, config: {} })
+    await nextTick()
+    vm.setSendGovernance('failureThreshold', 2)
+    vm.setSendGovernance('cooldownSeconds', 30)
+    const save = (window as any).electronAPI.channelConfig.save
+    save.mockClear()
+    await vm.handleSave()
+    expect(save).toHaveBeenCalledOnce()
+    const payload = save.mock.calls[0][0]
+    expect(payload.platform).toBe('im-telegram')
+    expect(payload.config.sendGovernance).toEqual({ failureThreshold: 2, cooldownMs: 30_000 })
+    wrapper.unmount()
+  })
+
+  it('未拨动: 保存不携带 sendGovernance(缺位 = guard 缺省 3 次 / 60s)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-feishu', displayName: 'FS', enabled: true, config: {} })
+    await nextTick()
+    const save = (window as any).electronAPI.channelConfig.save
+    save.mockClear()
+    await vm.handleSave()
+    expect(save).toHaveBeenCalledOnce()
+    const payload = save.mock.calls[0][0]
+    expect(payload.config.sendGovernance).toBeUndefined()
+    wrapper.unmount()
+  })
+})
