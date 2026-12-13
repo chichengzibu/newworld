@@ -35,6 +35,7 @@ import {
 import type { AckReactionHandle } from './AckReaction'
 import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig } from './MentionDetection'
 import { IMConfigStore } from './IMConfigStore'
+import { normalizeGroupRequireMention, resolveGroupReplyDecision } from './GroupReplyPolicy'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
 import type { ChannelMessage } from '../contracts/types'
@@ -152,6 +153,37 @@ export class InboundBridge {
       ...(ev.matchedRule ? { matchedRule: ev.matchedRule } : {}),
     }
 
+    // 【inc-254】隐式提及决策(策略层纯函数, 群回复门与 ack 门两处复用一次计算; 自原 ack 段前移)
+    // 【inc-248】策略输入读通道 implicitMentions 开关(openclaw resolveChannelImplicitMentions
+    // account → channel → defaults → shipped 解析本项目无对应物 —— 单账号通道只读本通道配置;
+    // 配置缺位 → 归一为空对象 → allowlist 全允许, 等价 shipped defaults)。
+    // normalizeImplicitMentionsConfig 为运行时归一层(只收显式布尔, 未知键/非布尔值丢弃)。
+    const channelConfig = IMConfigStore.getInstance().get(ev.channelKind)
+    const implicitMentionsConfig = normalizeImplicitMentionsConfig(channelConfig?.implicitMentions)
+    const mentionDecision = resolveImplicitMentionDecision({
+      facts: {
+        wasMentioned: ev.message.wasMentioned === true,
+        implicitMentionKinds: ev.message.implicitMentionKinds,
+      },
+      policy: { implicitMentions: implicitMentionsConfig },
+    })
+    // 【inc-254】群回复门控(openclaw resolveFeishuReplyPolicy + mentionedBot || !requireMention 分派纪律等价):
+    // 配置 requireMention=true 时群消息未检测提及 bot → 不生成不发送(静默日志回执),
+    // 避免群聊逐条刷屏; 直聊永不门控; 平台缺 mention 事实不静默(无法评估 → 保持可响应);
+    // 缺省 false = 保持既有逐条回复行为(显式 opt-in)。取证见 GroupReplyPolicy。
+    const groupReplyDecision = resolveGroupReplyDecision({
+      conversationType: ev.message.conversationType,
+      requireMention: normalizeGroupRequireMention(channelConfig),
+      canDetectMention: ev.message.canDetectMention === true,
+      effectiveWasMentioned: mentionDecision.effectiveWasMentioned,
+    })
+    if (!groupReplyDecision.dispatch) {
+      this.log.info(
+        'InboundBridge: 群消息回复门控静默(' + (groupReplyDecision.suppressReason ?? 'mention-required') + ', 通道=' + ev.channelId + ', 会话=' + (ev.message.to ?? 'unknown') + ')',
+      )
+      return
+    }
+
     // inc-243: typing 指示器生命周期 —— 仅实现了 typing 原语的平台启用(Telegram/Discord 原生,
     // 其余平台如实不启用); 生命周期失败一律非致命 —— typing 指示器是活性信号, 永不影响回复路径。
     // typing 发生在入站通道(用户在等待这个会话), 路由改道回复目标也不改变。
@@ -183,21 +215,8 @@ export class InboundBridge {
     // inc-244: ack 反应 —— 回复回合开始给入站消息加「已见」反应(openclaw ack-reactions 等价)。
     // 门控(shouldAckReaction, 【inc-245】scope 按会话类型解析): DM = direct, 群 = group-mentions;
     // 均需平台实现 reaction 原语 + 平台消息 id; 群消息另需平台 mention 事实(接收端接线, 缺位不 ack)。
-    // 【inc-247】隐式提及决策(策略层纯函数, 一次计算 ack 门复用)
-    // 【inc-248】策略输入读通道 implicitMentions 开关(openclaw resolveChannelImplicitMentions
-    // account → channel → defaults → shipped 解析本项目无对应物 —— 单账号通道只读本通道配置;
-    // 配置缺位 → 归一为空对象 → allowlist 全允许, 等价 shipped defaults)。
-    // normalizeImplicitMentionsConfig 为运行时归一层(只收显式布尔, 未知键/非布尔值丢弃)。
-    const implicitMentionsConfig = normalizeImplicitMentionsConfig(
-      IMConfigStore.getInstance().get(ev.channelKind)?.implicitMentions,
-    )
-    const mentionDecision = resolveImplicitMentionDecision({
-      facts: {
-        wasMentioned: ev.message.wasMentioned === true,
-        implicitMentionKinds: ev.message.implicitMentionKinds,
-      },
-      policy: { implicitMentions: implicitMentionsConfig },
-    })
+    // 【inc-254】隐式提及决策(mentionDecision)已前移至 typing 门之前 ——
+    // 群回复门与 ack 门两处复用一次计算(inc-247/248 归一纪律不变, 见前移位注释)。
     const reactionFn = channel?.reaction ? channel.reaction.bind(channel) : undefined
     let ackHandle: AckReactionHandle | null = null
     if (

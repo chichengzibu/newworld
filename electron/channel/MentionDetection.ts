@@ -161,7 +161,8 @@ export function allowedImplicitMentionKindsFromConfig(config: ImplicitMentionsCo
  *    shipped defaults replyToBot/quotedBot/threadParticipation 全 true 的行为);
  *  - effectiveWasMentioned = wasMentioned || implicitMention;
  *  - shouldBypassMention 不移植 —— 本项目 IM 入站无控制命令面(openclaw command bypass 无对应物);
- *  - shouldSkip 不产出 —— 本项目 IM 入站无唤醒门(放行的消息一律回复), 决策唯一消费者是 ack 门。
+ *  - shouldSkip 不产出 —— 本项目 IM 入站无唤醒门(放行的消息交由下游门处置:
+ *    ack 门 + 【inc-254】群回复门 resolveGroupReplyDecision, 决策两处复用)。
  */
 export function resolveImplicitMentionDecision(params: {
   facts: { wasMentioned: boolean; implicitMentionKinds?: readonly string[] }

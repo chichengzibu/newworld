@@ -102,6 +102,15 @@ export interface IMConfig {
    * 消费方: InboundBridge 经 resolveImplicitMentionDecision(运行时归一经 normalizeImplicitMentionsConfig)。
    */
   implicitMentions?: ImplicitMentionsConfig
+  /**
+   * 【inc-254】群回复门控开关(openclaw channels.<channel>.requireMention 等价)。
+   * true = 群消息检测到提及本 bot 才分派回复回合(直聊永不门控; 平台缺 mention 事实不静默);
+   * 缺位/false = 保持逐条回复行为(缺省)。
+   * 消费方: InboundBridge 经 resolveGroupReplyDecision(纯函数决策, 取证见 GroupReplyPolicy)。
+   * 偏离如实声明: openclaw 另有 account/groups.<chatId> 两层覆盖与缺省随 groupPolicy 准入策略,
+   * 本项目单账号通道 + 准入面独立, v1 仅通道级布尔; 每群覆盖留 backlog。
+   */
+  requireMention?: boolean
   /** 元信息 */
   enabled: boolean
   updatedAt: number

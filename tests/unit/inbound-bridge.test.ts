@@ -14,6 +14,7 @@ import { ChannelRouter } from '../../electron/channel/ChannelRouter'
 import { InboundBridge } from '../../electron/channel/InboundBridge'
 import type { InboundEvent } from '../../electron/channel/InboundBridge'
 import { IMMessageStore } from '../../electron/channel/IMMessageStore'
+import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
 import type { Channel, ChannelMessage, ChannelHealth } from '../../electron/contracts/types'
 import type { ChannelMetadata, ChannelKind } from '../../electron/channel/ChannelTypes'
@@ -44,6 +45,7 @@ function inbound(overrides: Partial<InboundEvent> = {}): InboundEvent {
 }
 
 beforeEach(() => {
+  ;(IMConfigStore as unknown as { instance: unknown }).instance = null
   ;(ChannelRouter as unknown as { instance: ChannelRouter | null }).instance = null
   InboundBridge.reset()
   EventBus.getInstance().clear()
@@ -242,5 +244,84 @@ describe('IB-4: 引用回复目标(inc-253)', () => {
     await InboundBridge.getInstance({ replyGenerator: async () => 'r' }).handle(inbound())
     expect(sendSpy).toHaveBeenCalledOnce()
     expect(sendSpy.mock.calls[0][0].replyToMessageId).toBeUndefined()
+  })
+})
+
+describe('IB-5: 群聊回复门控(inc-254)', () => {
+  it('requireMention=true + 群消息未提及 → 门控静默(不生成不发送)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true })
+    const generator = vi.fn(async () => '不应生成')
+    await InboundBridge.getInstance({ replyGenerator: generator }).handle(
+      inbound({
+        message: {
+          to: 'chat-group-1', from: 'user-1', text: '群里随便聊聊',
+          conversationType: 'group', canDetectMention: true, wasMentioned: false,
+        },
+      }),
+    )
+    expect(generator).not.toHaveBeenCalled()
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('requireMention=true + 群消息提及 → 正常回复(门控放行)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '提及了就答' }).handle(
+      inbound({
+        message: {
+          to: 'chat-group-1', from: 'user-1', text: '帮我总结',
+          conversationType: 'group', canDetectMention: true, wasMentioned: true,
+        },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].text).toBe('提及了就答')
+  })
+
+  it('配置缺位(缺省关) + 群消息未提及 → 正常回复(保持既有行为)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    await InboundBridge.getInstance({ replyGenerator: async () => '缺省回复' }).handle(
+      inbound({
+        message: {
+          to: 'chat-group-1', from: 'user-1', text: '群消息',
+          conversationType: 'group', canDetectMention: true, wasMentioned: false,
+        },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('requireMention=true + 直聊未提及 → 正常回复(直聊永不门控)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '直聊回复' }).handle(
+      inbound({
+        message: {
+          to: 'chat-dm-1', from: 'user-1', text: '私聊消息',
+          conversationType: 'direct', canDetectMention: true, wasMentioned: false,
+        },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('requireMention=true + 群消息但平台无法检测提及 → 不静默(保持可响应)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '仍然回复' }).handle(
+      inbound({
+        message: {
+          to: 'chat-group-1', from: 'user-1', text: '群消息',
+          conversationType: 'group', canDetectMention: false,
+        },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
   })
 })
