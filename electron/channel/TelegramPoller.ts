@@ -28,9 +28,26 @@ import {
   callTelegramApi,
   TELEGRAM_POLL_TIMEOUT_MS,
 } from './TelegramChannel'
-import type { ChannelMessage } from '../contracts/types'
+import type { ChannelMessage, ChannelInboundReactionEvent } from '../contracts/types'
 import { normalizeProviderTimestamp } from './InboundEnvelope'
 import { hasTelegramBotMention, isTelegramForumServiceMessage } from './MentionDetection'
+
+/** 【inc-307】反应清单 → 键集(emoji 原字面 / custom:<id>; openclaw reactionKey 融合等价)。
+ *  未知/缺位形态诚实过滤不编造; custom:<id> 前缀与 allowedReactions 口径一致(inc-296)。 */
+function telegramReactionKeys(list: unknown): Set<string> {
+  const keys = new Set<string>()
+  if (!Array.isArray(list)) return keys
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const r = item as { type?: unknown; emoji?: unknown; custom_emoji_id?: unknown }
+    if (r.type === 'emoji' && typeof r.emoji === 'string' && r.emoji) {
+      keys.add(r.emoji)
+    } else if (r.type === 'custom_emoji' && r.custom_emoji_id != null && String(r.custom_emoji_id)) {
+      keys.add('custom:' + String(r.custom_emoji_id))
+    }
+  }
+  return keys
+}
 
 export interface TelegramUpdate {
   update_id: number
@@ -57,6 +74,18 @@ export interface TelegramUpdate {
       general_forum_topic_unhidden?: unknown
     }
   }
+  /** 【inc-307】message_reaction 更新(Bot API 7.4+, openclaw allowed-updates.ts 融合等价) —— 入站反应事件源(用户反应 old/new 快照) */
+  message_reaction?: {
+    chat: { id: number | string }
+    message_id: number
+    user?: { id?: number; is_bot?: boolean }
+    /** 旧反应快照(ReactionType 数组; 形态归一在 telegramReactionKeys, 未知形态诚实过滤) */
+    old_reaction?: unknown[]
+    /** 新反应快照(同上) */
+    new_reaction?: unknown[]
+    /** 平台事件时间(Unix 秒; 缺位/非法 → undefined 如实缺位) */
+    date?: number
+  }
 }
 
 export interface TelegramPollerOptions {
@@ -66,6 +95,8 @@ export interface TelegramPollerOptions {
    *  TelegramChannel.seedAllowedReactionsFromChat(种子先于消息过滤: chat 上下文独立于消息体是否被消费);
    *  缺位 = 无快照路径(纯入站); sink 错误非致命(不阻断入站分发) */
   onChatSnapshot?: (chatRef: string, chat: unknown) => void
+  /** 【inc-307】入站反应事件 sink —— 生产接线 TelegramChannel.__pushReactionEvent; 缺位 = 无事件路径; sink 错误非致命 */
+  onInboundReaction?: (ev: ChannelInboundReactionEvent) => void
   /** 覆盖 API 根地址（本机 mock server / 自托管） */
   apiBaseUrl?: string
   /** 覆盖 botToken（测试） */
@@ -192,7 +223,7 @@ export class TelegramPoller {
     const body: Record<string, unknown> = {
       offset: this.nextOffset,
       timeout: pollTimeoutSec,
-      allowed_updates: ['message'],
+      allowed_updates: ['message', 'message_reaction'],
     }
     const updates = await callTelegramApi<TelegramUpdate[]>(
       creds.apiBase,
@@ -230,6 +261,17 @@ export class TelegramPoller {
           this.opts.onChatSnapshot(String(chatCtx.id), chatCtx)
         } catch {
           // 非致命: 快照失败不影响入站分发
+        }
+      }
+      // 【inc-307】message_reaction 入站反应事件 —— 映射后派发(sink 错误非致命, 不阻断消息分发;
+      // 反应更新不携带 message 字段, toChannelMessage 天然忽略, 两分支互斥)
+      const rx = update?.message_reaction
+      if (rx && this.opts.onInboundReaction) {
+        try {
+          const ev = this.toReactionEvent(rx)
+          if (ev) this.opts.onInboundReaction(ev)
+        } catch {
+          // 非致命: 单条反应事件失败不影响 offset 推进与消息分发
         }
       }
       const msg = this.toChannelMessage(update)
@@ -290,6 +332,27 @@ export class TelegramPoller {
       // 【inc-231】provider 原生时间: Telegram Message.date(Unix 秒); 非法 → undefined, 路由收口盖印到达时刻
       receivedAt: normalizeProviderTimestamp(m.date),
     }
+  }
+
+  /** 【inc-307】message_reaction 更新 → ChannelInboundReactionEvent。返回 null 表示忽略(bot 反应 / 无增删)。
+   *  openclaw bot-handlers.event-bindings.ts registerReaction 融合等价: 跳过 user.is_bot;
+   *  old/new 快照差分得 added/removed(reactionKey 同构: emoji 原字面 / custom:<id>)。 */
+  private toReactionEvent(rx: NonNullable<TelegramUpdate['message_reaction']>): ChannelInboundReactionEvent | null {
+    if (rx.user?.is_bot) return null
+    const oldKeys = telegramReactionKeys(rx.old_reaction)
+    const newKeys = telegramReactionKeys(rx.new_reaction)
+    const added = Array.from(newKeys).filter((k) => !oldKeys.has(k))
+    const removed = Array.from(oldKeys).filter((k) => !newKeys.has(k))
+    if (added.length === 0 && removed.length === 0) return null
+    const ev: ChannelInboundReactionEvent = {
+      chatRef: String(rx.chat.id),
+      messageRef: String(rx.message_id),
+      added,
+      removed,
+    }
+    if (rx.user?.id != null) ev.operatorId = String(rx.user.id)
+    if (typeof rx.date === 'number' && Number.isInteger(rx.date) && rx.date > 0) ev.atMs = rx.date * 1000
+    return ev
   }
 
   /** 启动后台长轮询循环（幂等） */

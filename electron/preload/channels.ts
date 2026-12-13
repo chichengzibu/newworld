@@ -341,6 +341,7 @@ export const IpcChannels = {
   CHANNEL_REACTION_REMOVE_OWN: 'channel:reaction-remove-own',
   CHANNEL_MESSAGE_ACTION: 'channel:message-action',
   CHANNEL_PINNED_MESSAGES: 'channel:pinned-messages',
+  CHANNEL_REACTION_EVENTS: 'channel:reaction-events',
 
   // 路由规则
   ROUTING_LIST: 'routing:list',

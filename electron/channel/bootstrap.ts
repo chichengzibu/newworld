@@ -155,6 +155,8 @@ function startPoller(): void {
     onMessage: (msg) => channel.__pushIncoming(msg),
     // 【inc-297】消息上下文快照种子 —— 平台回报 available_reactions 时直接入通道缓存, 后续预取免 getChat
     onChatSnapshot: (chatRef, chat) => channel.seedAllowedReactionsFromChat(chatRef, chat),
+    // 【inc-307】入站反应事件 —— message_reaction 更新映射后入通道订阅链 + 有界留痕
+    onInboundReaction: (ev) => channel.__pushReactionEvent(ev),
   })
   poller.start()
 }

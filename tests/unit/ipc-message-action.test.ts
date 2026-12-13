@@ -188,3 +188,64 @@ describe('inc-306 pinned-messages handler', () => {
     expect(pinnedSpy).toHaveBeenCalledWith({ chatRef: 'oc_1' })
   })
 })
+
+describe('inc-307 reaction-events handler', () => {
+  const eventsSpy = vi.fn()
+  function invokeEvents(req: unknown): Promise<unknown> {
+    const call = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === channelChannels.reactionEvents)
+    if (!call) throw new Error('missing IPC handler: channel:reaction-events')
+    return (call[1] as (event: unknown, req: unknown) => Promise<unknown>)({}, req)
+  }
+
+  beforeEach(() => {
+    fakeChannel = {
+      id: 'tg-main',
+      recentReactionEvents: eventsSpy,
+      send: vi.fn(),
+      onMessage: () => ({ dispose: () => {} }),
+      healthCheck: async () => ({ healthy: true }),
+    }
+    registerChannelIpc({ log } as never)
+  })
+
+  it('A 有原语 → events 拷贝透传(缺位字段不造键) + limit 透传', async () => {
+    eventsSpy.mockReturnValue([
+      { chatRef: '-100', messageRef: '42', operatorId: '777', added: ['\u{1F44D}'], removed: [], atMs: 1733999999000 },
+      { chatRef: '-100', messageRef: '43', added: [], removed: ['\u{2764}'] },
+    ])
+    const res = await invokeEvents({ channelId: ' tg-main ', limit: 5 }) as { success: boolean; data?: { supported: boolean; events?: unknown[] } }
+    expect(res.success).toBe(true)
+    expect(res.data?.supported).toBe(true)
+    expect(eventsSpy).toHaveBeenCalledWith(5)
+    const rows = res.data?.events as Array<Record<string, unknown>>
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toEqual({ chatRef: '-100', messageRef: '42', operatorId: '777', added: ['\u{1F44D}'], removed: [], atMs: 1733999999000 })
+    expect('operatorId' in rows[1]).toBe(false)
+    expect('atMs' in rows[1]).toBe(false)
+  })
+
+  it('B 通道无原语 → supported=false(诚实缺位); 通道缺位同', async () => {
+    delete fakeChannel!.recentReactionEvents
+    const res1 = await invokeEvents({ channelId: 'tg-main' }) as { success: boolean; data?: { supported: boolean } }
+    expect(res1.success).toBe(true)
+    expect(res1.data?.supported).toBe(false)
+    fakeChannel = undefined
+    const res2 = await invokeEvents({ channelId: 'tg-main' }) as { success: boolean; data?: { supported: false } }
+    expect(res2.success).toBe(true)
+    expect(res2.data?.supported).toBe(false)
+  })
+
+  it('C channelId 缺位/空白 → 诚实拒绝(不制造假成功)', async () => {
+    const res = await invokeEvents({ channelId: '  ' }) as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('required')
+    expect(eventsSpy).not.toHaveBeenCalled()
+  })
+
+  it('D 原语抛错 → 平台事实错误透传', async () => {
+    eventsSpy.mockImplementation(() => { throw new Error('ledger boom') })
+    const res = await invokeEvents({ channelId: 'tg-main' }) as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('ledger boom')
+  })
+})

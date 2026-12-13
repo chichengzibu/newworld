@@ -316,6 +316,32 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-307】入站反应事件留痕读取(openclaw message_reaction 事件绑定消费面等价):
+    //  无事件流通道(现除 Telegram 外)诚实 supported=false; 台账为进程内存(重启即失, 如实声明)。
+    ipcMain.handle(channelChannels.reactionEvents, async (_event, req: unknown) => {
+      try {
+        const r = req as { channelId?: unknown; limit?: unknown } | undefined
+        const channelId = typeof r?.channelId === 'string' ? r.channelId.trim() : ''
+        if (!channelId) return { success: false, error: 'channelId required' }
+        const channel = ChannelRouter.getInstance().get(channelId)
+        if (!channel) return { success: true, data: { ok: true, supported: false } }
+        if (typeof channel.recentReactionEvents !== 'function') return { success: true, data: { ok: true, supported: false } }
+        const limit = typeof r?.limit === 'number' && Number.isInteger(r.limit) && r.limit > 0 ? r.limit : undefined
+        const events = channel.recentReactionEvents(limit)
+        const view = events.map((x) => ({
+          chatRef: x.chatRef,
+          messageRef: x.messageRef,
+          ...(x.operatorId !== undefined ? { operatorId: x.operatorId } : {}),
+          added: [...x.added],
+          removed: [...x.removed],
+          ...(x.atMs !== undefined ? { atMs: x.atMs } : {}),
+        }))
+        return { success: true, data: { ok: true, supported: true, events: view } }
+      } catch (error) {
+        return { success: false, error: String(error) }
+      }
+    });
+
     // 【inc-240】失败冷却态可见(openclaw channels-status-issues 退化可见纪律等价:
     //  冷却/连续失败数直接暴露, 不藏在「状态可能过期」后面; handler 合并登记表 displayName)
     ipcMain.handle(channelChannels.sendGuardState, async () => {

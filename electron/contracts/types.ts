@@ -169,6 +169,13 @@ export interface Channel {
    *  Telegram Bot API 无置顶枚举方法(pin/unpin 有, list 无) → 不实现, IPC 诚实 supported=false。
    *  返回数组(空数组 = 平台明确回报无置顶, 诚实空集); 抛错 = 平台事实(调用方诚实透传)。 */
   listPinnedMessages?(params: { chatRef: string }): Promise<readonly ChannelPinnedMessage[]>
+  /** 【inc-307】入站反应事件订阅(openclaw message_reaction 事件绑定融合等价) —— 可选能力: 不接收反应事件的平台不实现(现仅 Telegram)。
+   *  平台事实: Telegram 仅对 bot 自己发送的消息投递 message_reaction(Bot API 约束, openclaw own 模式同构);
+   *  Discord/Slack/飞书族未融合(取证挂账, 诚实缺位)。 */
+  onInboundReaction?(handler: (ev: ChannelInboundReactionEvent) => void): Disposable
+  /** 【inc-307】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账(重启即失, 如实声明);
+   *  limit 正整数取最近 N 条(缺省全量 ≤ 台账上限 200)。 */
+  recentReactionEvents?(limit?: number): readonly ChannelInboundReactionEvent[]
 }
 
 /** 消息反应参照(inc-244) */
@@ -203,6 +210,24 @@ export interface ChannelReactionSummary {
   count: number
   /** 操作者明细(平台可回报者; 缺位 = 未回报, 不编造) */
   operators?: readonly ChannelReactionOperator[]
+}
+
+/** 【inc-307】入站反应事件(入站反应事件面, openclaw message_reaction 事件绑定融合等价)。
+ *  added/removed 为本次快照差分键: emoji 原字面 或 custom:<id>(与 allowedReactions 口径一致, inc-296);
+ *  平台不回报者(operatorId/atMs)不编造(缺位字段如实缺位)。 */
+export interface ChannelInboundReactionEvent {
+  /** 会话参照(Telegram chat_id) */
+  chatRef: string
+  /** 被反应的消息 id */
+  messageRef: string
+  /** 反应操作者 user id —— 平台未回报者缺位不编造 */
+  operatorId?: string
+  /** 本次新增的反应键(emoji 原字面 / custom:<id>) */
+  added: readonly string[]
+  /** 本次移除的反应键(同键口径) */
+  removed: readonly string[]
+  /** 平台事件时间(Unix 秒 ×1000) —— 缺位/非法如实缺位 */
+  atMs?: number
 }
 
 /** 【inc-306】置顶消息条目(置顶存量盘点面) —— 平台侧置顶事实; 平台不回报者不编造(缺位字段如实缺位) */

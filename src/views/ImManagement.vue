@@ -458,6 +458,14 @@
               {{ shortReceiptId(row.messageRef) }}
             </span>
           </div>
+          <!-- 【inc-307】入站反应事件留痕(openclaw message_reaction 融合消费面) —— 显式触发; 进程内存台账 -->
+          <div class="reaction-audit">
+            <el-button size="small" :loading="reactionEventLoading" @click="loadReactionEvents">读取反应事件</el-button>
+            <span v-if="reactionEventNote" class="reaction-audit-note">{{ reactionEventNote }}</span>
+            <span v-for="(row, idx) in reactionEventRows" :key="idx" class="reaction-audit-item" :title="reactionEventTitle(row)">
+              {{ reactionEventLabel(row) }}
+            </span>
+          </div>
         </div>
 
         <!-- 快速回复面板 (P2-01) -->
@@ -1193,6 +1201,58 @@ function clearPinnedList(): void {
   pinnedListRows.value = []
 }
 
+// 【inc-307】入站反应事件留痕 —— 显式触发低频(与置顶盘点同纪律); 台账为进程内存(重启即失, 如实声明)
+type ReactionEventRow = { chatRef: string; messageRef: string; operatorId?: string; added: string[]; removed: string[]; atMs?: number }
+const reactionEventLoading = ref(false)
+const reactionEventNote = ref('')
+const reactionEventRows = ref<ReactionEventRow[]>([])
+
+function reactionEventTitle(row: ReactionEventRow): string {
+  const parts = [row.messageRef]
+  if (row.operatorId) parts.push('操作者 ' + row.operatorId)
+  if (row.atMs !== undefined) parts.push(new Date(row.atMs).toLocaleString())
+  if (row.added.length) parts.push('新增 ' + row.added.join(' '))
+  if (row.removed.length) parts.push('移除 ' + row.removed.join(' '))
+  return parts.join(' | ')
+}
+
+function reactionEventLabel(row: ReactionEventRow): string {
+  const marks = [...row.added.map((k) => '+' + k), ...row.removed.map((k) => '-' + k)]
+  return marks.length ? shortReceiptId(row.messageRef) + ' ' + marks.join(' ') : shortReceiptId(row.messageRef)
+}
+
+function clearReactionEventList(): void {
+  reactionEventLoading.value = false
+  reactionEventNote.value = ''
+  reactionEventRows.value = []
+}
+
+async function loadReactionEvents(): Promise<void> {
+  const row = selectedMessage.value
+  if (!row) return
+  reactionEventLoading.value = true
+  reactionEventNote.value = ''
+  reactionEventRows.value = []
+  try {
+    const res = await window.electronAPI.channel.reactionEvents({ channelId: row.channelId, limit: 50 })
+    if (res?.success && res.data?.supported) {
+      // 会话对齐过滤(与反应/审计同源纪律: 只看选中消息所在会话的事件; 会话参照缺位不过滤, 诚实呈现全量)
+      const chatRef = String(row.message?.to || row.to || row.sender || '')
+      const all = res.data.events ?? []
+      reactionEventRows.value = chatRef ? all.filter((x) => x.chatRef === chatRef) : all
+      reactionEventNote.value = reactionEventRows.value.length ? '' : '该会话暂无反应事件(诚实空集)'
+    } else if (res?.success) {
+      reactionEventNote.value = '该通道无入站反应事件流'
+    } else {
+      reactionEventNote.value = '读取失败: ' + (res?.error ?? '未知错误')
+    }
+  } catch (err) {
+    reactionEventNote.value = '读取失败: ' + String(err)
+  } finally {
+    reactionEventLoading.value = false
+  }
+}
+
 async function loadPinnedMessages(): Promise<void> {
   const row = selectedMessage.value
   if (!row) return
@@ -1233,6 +1293,7 @@ function clearReactionAudit(): void {
   reactionAuditNote.value = ''
   reactionAuditRows.value = []
   clearPinnedList() // inc-306: 选中切换/清除时置顶盘点态同清(防残留读数错位)
+  clearReactionEventList() // inc-307: 选中切换/清除时反应事件留痕态同清(防残留读数错位)
 }
 
 async function loadMessageReactions(): Promise<void> {

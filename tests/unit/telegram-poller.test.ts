@@ -214,7 +214,7 @@ describe('PL-1: getUpdates → ChannelMessage 映射', () => {
     updates = []
     await new TelegramPoller({ onMessage: () => {}, offsetPath, pollTimeoutSec: 7, skipDeleteWebhook: true }).pollOnce()
     expect(seen[0].url).toContain('/getUpdates')
-    expect(seen[0].body).toMatchObject({ offset: 0, timeout: 7, allowed_updates: ['message'] })
+    expect(seen[0].body).toMatchObject({ offset: 0, timeout: 7, allowed_updates: ['message', 'message_reaction'] })
   })
 
   it('忽略 bot 自身消息、非文本消息与 caption 之外的空内容', async () => {
@@ -378,5 +378,117 @@ describe('inc-297: TelegramPoller 消息上下文快照种子(onChatSnapshot)', 
     const handled = await poller.pollOnce()
     expect(handled).toBe(0)
     expect(snapshots).toHaveLength(1)
+  })
+})
+
+describe('inc-307: TelegramPoller message_reaction 入站反应事件', () => {
+  const makeReactionUpdate = (
+    updateId: number,
+    opts: { oldR?: unknown[]; newR?: unknown[]; userId?: number; isBot?: boolean; date?: number; chatId?: number; messageId?: number } = {},
+  ) => ({
+    update_id: updateId,
+    message_reaction: {
+      chat: { id: opts.chatId ?? -100123 },
+      message_id: opts.messageId ?? 4242,
+      user: opts.isBot ? { id: 9, is_bot: true } : { id: opts.userId ?? 777, is_bot: false },
+      old_reaction: opts.oldR ?? [],
+      new_reaction: opts.newR ?? [],
+      date: opts.date,
+    },
+  })
+
+  it('old/new 快照差分 → added/removed(emoji 原字面 + custom:<id> 键) + operatorId + atMs', async () => {
+    updates = [makeReactionUpdate(1, {
+      oldR: [{ type: 'emoji', emoji: '\u{1F44D}' }],
+      newR: [{ type: 'emoji', emoji: '\u{1F44D}' }, { type: 'custom_emoji', custom_emoji_id: '5368324173794760966' }],
+      date: 1733999999,
+    })]
+    const events: Array<Record<string, unknown>> = []
+    const poller = new TelegramPoller({
+      onMessage: () => {},
+      onInboundReaction: (ev) => { events.push(ev as unknown as Record<string, unknown>) },
+      offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true,
+    })
+    await poller.pollOnce()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toEqual({
+      chatRef: '-100123',
+      messageRef: '4242',
+      operatorId: '777',
+      added: ['custom:5368324173794760966'],
+      removed: [],
+      atMs: 1733999999000,
+    })
+  })
+
+  it('移除方向差分 → removed 回报(added 空)', async () => {
+    updates = [makeReactionUpdate(2, {
+      oldR: [{ type: 'emoji', emoji: '\u{1F44D}' }, { type: 'emoji', emoji: '\u{2764}' }],
+      newR: [{ type: 'emoji', emoji: '\u{1F44D}' }],
+    })]
+    const events: Array<Record<string, unknown>> = []
+    const poller = new TelegramPoller({
+      onMessage: () => {},
+      onInboundReaction: (ev) => { events.push(ev as unknown as Record<string, unknown>) },
+      offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true,
+    })
+    await poller.pollOnce()
+    expect(events).toHaveLength(1)
+    expect(events[0].added).toEqual([])
+    expect(events[0].removed).toEqual(['\u{2764}'])
+    expect(events[0].atMs).toBeUndefined()
+    expect('atMs' in (events[0] as object)).toBe(false)
+  })
+
+  it('bot 反应跳过 + 无增删跳过(openclaw user.is_bot / added 空守卫等价); offset 仍推进', async () => {
+    updates = [
+      makeReactionUpdate(3, { isBot: true, oldR: [], newR: [{ type: 'emoji', emoji: '\u{1F44D}' }] }),
+      makeReactionUpdate(4, { oldR: [{ type: 'emoji', emoji: '\u{1F44D}' }], newR: [{ type: 'emoji', emoji: '\u{1F44D}' }] }),
+      makeUpdate(5, '普通消息'),
+    ]
+    const events: unknown[] = []
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({
+      onMessage: (m) => { received.push(m) },
+      onInboundReaction: (ev) => { events.push(ev) },
+      offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true,
+    })
+    const handled = await poller.pollOnce()
+    expect(events).toHaveLength(0)
+    expect(handled).toBe(1)
+    expect(received).toHaveLength(1)
+    expect(poller.getOffset()).toBe(6)
+  })
+
+  it('未知形态条目诚实过滤(不编造键); 全未知 → 无事件', async () => {
+    updates = [makeReactionUpdate(6, {
+      oldR: [{ type: 'unknown_kind' }, null, 'garbage'],
+      newR: [{ type: 'unknown_kind' }, { type: 'emoji' }, null],
+    })]
+    const events: unknown[] = []
+    const poller = new TelegramPoller({
+      onMessage: () => {},
+      onInboundReaction: (ev) => { events.push(ev) },
+      offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true,
+    })
+    await poller.pollOnce()
+    expect(events).toHaveLength(0)
+  })
+
+  it('sink 抛错非致命 → 不阻断消息分发与 offset 推进', async () => {
+    updates = [
+      makeReactionUpdate(7, { oldR: [], newR: [{ type: 'emoji', emoji: '\u{1F44D}' }] }),
+      makeUpdate(8, '后续消息'),
+    ]
+    const received: ChannelMessage[] = []
+    const poller = new TelegramPoller({
+      onMessage: (m) => { received.push(m) },
+      onInboundReaction: () => { throw new Error('sink boom') },
+      offsetPath, pollTimeoutSec: 0, skipDeleteWebhook: true,
+    })
+    const handled = await poller.pollOnce()
+    expect(handled).toBe(1)
+    expect(received).toHaveLength(1)
+    expect(poller.getOffset()).toBe(9)
   })
 })

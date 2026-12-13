@@ -1051,6 +1051,8 @@ export interface NWElectronAPI {
     reactionRemoveOwn: (req: { channelId: string; chatRef: string; messageRef: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; removed?: string[]; error?: string }>>
     messageAction: (req: { channelId: string; chatRef: string; messageRef: string; action: 'edit' | 'delete' | 'pin' | 'unpin'; text?: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; error?: string }>>
     pinnedMessages: (req: { channelId: string; chatRef: string }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; pinned?: Array<{ messageRef: string; pinnedBy?: string; pinnedAtMs?: number }>; error?: string }>>
+    /** 【inc-307】入站反应事件留痕(进程内存台账, 重启即失) */
+    reactionEvents: (req: { channelId: string; limit?: number }) => Promise<IpcResponse<{ ok: boolean; supported: boolean; events?: Array<{ chatRef: string; messageRef: string; operatorId?: string; added: string[]; removed: string[]; atMs?: number }>; error?: string }>>
     /** 通道列表(启用/健康状态) */
     list: () => Promise<IpcResponse<Array<{
       id: string

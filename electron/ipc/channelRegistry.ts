@@ -1734,6 +1734,7 @@ export const channelChannels = {
   reactionRemoveOwn: 'channel:reaction-remove-own',
   messageAction: 'channel:message-action',
   pinnedMessages: 'channel:pinned-messages',
+  reactionEvents: 'channel:reaction-events',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1891,6 +1892,32 @@ export type PinnedMessagesView = {
   error?: string
 }
 
+/** 【inc-307】入站反应事件留痕读取请求 */
+export type ReactionEventsRequest = {
+  channelId: string
+  /** 最近 N 条(正整数; 缺省全量 ≤ 台账上限 200) */
+  limit?: number
+}
+
+/** 【inc-307】入站反应事件视图 —— 与契约 ChannelInboundReactionEvent 同构(registry 纯视图层) */
+export type ReactionEventView = {
+  chatRef: string
+  messageRef: string
+  operatorId?: string
+  added: string[]
+  removed: string[]
+  atMs?: number
+}
+
+/** 【inc-307】入站反应事件留痕结果 —— supported=false = 通道无反应事件流(诚实缺位, 现仅 Telegram 有);
+ *  events = 留痕条目数组(空数组 = 尚未收到反应事件, 诚实空集; 进程内存台账, 重启即失) */
+export type ReactionEventsView = {
+  ok: boolean
+  supported: boolean
+  events?: ReactionEventView[]
+  error?: string
+}
+
 /** 【inc-302】消息动作结果视图 —— supported=false = 通道无对应原语(诚实缺位) */
 export type MessageActionView = {
   ok: boolean
@@ -2018,6 +2045,10 @@ export interface ChannelChannelSchemas {
   pinnedMessages: {
     request: PinnedMessagesRequest
     response: PinnedMessagesView
+  }
+  reactionEvents: {
+    request: ReactionEventsRequest
+    response: ReactionEventsView
   }
 }
 

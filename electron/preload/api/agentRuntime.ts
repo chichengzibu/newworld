@@ -79,6 +79,10 @@ export const channel = {
     pinnedMessages: (req: { channelId: string; chatRef: string }): Promise<IpcResponse<{ ok: boolean; supported: boolean; pinned?: Array<{ messageRef: string; pinnedBy?: string; pinnedAtMs?: number }>; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_PINNED_MESSAGES, req),
 
+    // 【inc-307】入站反应事件留痕 —— 无事件流通道诚实 supported=false(现除 Telegram 外)
+    reactionEvents: (req: { channelId: string; limit?: number }): Promise<IpcResponse<{ ok: boolean; supported: boolean; events?: Array<{ chatRef: string; messageRef: string; operatorId?: string; added: string[]; removed: string[]; atMs?: number }>; error?: string }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_REACTION_EVENTS, req),
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),

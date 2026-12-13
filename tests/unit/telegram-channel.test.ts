@@ -19,6 +19,7 @@ import {
   telegramMethodUrl,
   resolveTelegramApiBase,
   TELEGRAM_DEFAULT_API_BASE,
+  TELEGRAM_REACTION_LEDGER_LIMIT,
 } from '../../electron/channel/TelegramChannel'
 import { TELEGRAM_TEXT_CHUNK_LIMIT, isChunkSendError } from '../../electron/channel/MessageChunker'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
@@ -502,5 +503,48 @@ describe('inc-297: allowedReactions 进程内缓存与消息上下文快照(真�
     await ch.allowedReactions('chat-b') // 上限 1 → chat-a 被逐出
     await ch.allowedReactions('chat-a') // 重新拉取
     expect(seen.filter((s) => s.url.includes('/getChat'))).toHaveLength(3)
+  })
+})
+
+describe('inc-307: TelegramChannel 入站反应事件订阅面 + 有界留痕', () => {
+  it('onInboundReaction 订阅 → __pushReactionEvent 派发 + 留痕; dispose 退订不影响他人', () => {
+    const ch = new TelegramChannel('tg-rx')
+    const seen1: unknown[] = []
+    const seen2: unknown[] = []
+    const d1 = ch.onInboundReaction((ev) => { seen1.push(ev) })
+    ch.onInboundReaction((ev) => { seen2.push(ev) })
+    ch.__pushReactionEvent({ chatRef: '-100', messageRef: '42', added: ['\u{1F44D}'], removed: [] })
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(1)
+    d1.dispose()
+    ch.__pushReactionEvent({ chatRef: '-100', messageRef: '43', added: [], removed: ['\u{1F44D}'] })
+    expect(seen1).toHaveLength(1)
+    expect(seen2).toHaveLength(2)
+    expect(ch.recentReactionEvents()).toHaveLength(2)
+    expect(ch.recentReactionEvents()[1].messageRef).toBe('43')
+  })
+
+  it('留痕上限 FIFO 逐出最旧 + limit 取最近 N(非法 limit 回落全量)', () => {
+    const ch = new TelegramChannel('tg-rx2')
+    for (let i = 0; i < TELEGRAM_REACTION_LEDGER_LIMIT + 5; i++) {
+      ch.__pushReactionEvent({ chatRef: 'c', messageRef: String(i), added: ['x'], removed: [] })
+    }
+    const all = ch.recentReactionEvents()
+    expect(all).toHaveLength(TELEGRAM_REACTION_LEDGER_LIMIT)
+    expect(all[0].messageRef).toBe('5')
+    expect(all[all.length - 1].messageRef).toBe(String(TELEGRAM_REACTION_LEDGER_LIMIT + 4))
+    expect(ch.recentReactionEvents(3)).toHaveLength(3)
+    expect(ch.recentReactionEvents(3)[2].messageRef).toBe(String(TELEGRAM_REACTION_LEDGER_LIMIT + 4))
+    expect(ch.recentReactionEvents(0)).toHaveLength(TELEGRAM_REACTION_LEDGER_LIMIT)
+  })
+
+  it('单订阅者抛错非致命 → 留痕与其他订阅者不受影响', () => {
+    const ch = new TelegramChannel('tg-rx3')
+    ch.onInboundReaction(() => { throw new Error('boom') })
+    const seen: unknown[] = []
+    ch.onInboundReaction((ev) => { seen.push(ev) })
+    ch.__pushReactionEvent({ chatRef: 'c', messageRef: '1', added: [], removed: [] })
+    expect(seen).toHaveLength(1)
+    expect(ch.recentReactionEvents()).toHaveLength(1)
   })
 })
