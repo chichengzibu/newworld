@@ -141,7 +141,7 @@ describe('FNG-S2: FailureNoticeGuard × 持久层挂接(inc-264 集成)', () => 
     expect(loaded.length).toBe(1)
     expect(loaded[0].scopeKey).toBe('s1')
     expect(loaded[0].consecutiveFailures).toBe(1)
-    expect(loaded[0].fingerprints[0].fingerprint).toBe('boom')
+    expect(loaded[0].fingerprints[0].fingerprint).toBe('text:boom')
   })
 
   it('冷却窗跨重启保留(新 guard 水合后同指纹仍抑制 —— openclaw cron 持久化冷却等价)', () => {
