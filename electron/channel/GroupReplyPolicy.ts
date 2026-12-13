@@ -86,10 +86,13 @@ export function resolveGroupReplyDecision(input: GroupReplyDecisionInput): Group
  *    buildSelectedGroupScope 投影(只收 typeof === 'boolean' 显式布尔) → resolveScopeRequireMention;
  *  - src/config/group-scope-tree.ts resolveFromScopes: 字段级级联 —— 选中节点字段缺位 → '*' 缺省节点 → 缺位;
  *  - extensions/feishu/src/policy.ts(inc-254 取证): groups.<chatId>.requireMention ?? channels.<ch>.requireMention ?? 缺省.
- * v1 仅 requireMention 单字段(显式布尔); 每群 requireMentionInBotThreads 继承(openclaw 群条目继承同字段)记 backlog.
+ * 【inc-276】扩展: 条目另携 requireMentionInBotThreads 三态(openclaw feishu configuredBotThreadMention
+ * group ?? account 继承等价, .tmp-build-logs/inc276-* 活体取证; 群条目契约继承同字段 types.telegram.ts).
  */
 export interface GroupMentionPolicy {
   requireMention?: boolean
+  /** 【inc-276】每群 bot 线程提及覆盖三态(openclaw requireMentionInBotThreads 等价; 群条目继承同字段) */
+  requireMentionInBotThreads?: boolean
 }
 
 /** 每群覆盖条目上限与键长界(inc-268 failureNoticeGovernance overrides 同界; openclaw 无显式界, 本项目有界纪律) */
@@ -111,9 +114,14 @@ export function normalizeGroupMentions(groups: unknown): Record<string, GroupMen
     const key = rawKey.trim()
     if (!key || key.length > GROUP_MENTION_KEY_MAX_LENGTH) continue
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
-    const v = (entry as { requireMention?: unknown }).requireMention
-    if (v !== true && v !== false) continue
-    out[key] = { requireMention: v }
+    // 【inc-276】条目携双字段(requireMention / requireMentionInBotThreads), 逐项只收显式布尔;
+    // 至少一个显式布尔才写条目(无显式字段的条目不写 —— 空条目无解析面, inc-275 纪律不变)。
+    const src = entry as { requireMention?: unknown; requireMentionInBotThreads?: unknown }
+    const normalized: GroupMentionPolicy = {}
+    if (src.requireMention === true || src.requireMention === false) normalized.requireMention = src.requireMention
+    if (src.requireMentionInBotThreads === true || src.requireMentionInBotThreads === false) normalized.requireMentionInBotThreads = src.requireMentionInBotThreads
+    if (normalized.requireMention === undefined && normalized.requireMentionInBotThreads === undefined) continue
+    out[key] = normalized
     count++
   }
   return Object.keys(out).length > 0 ? out : undefined
@@ -124,17 +132,43 @@ export function normalizeGroupMentions(groups: unknown): Record<string, GroupMen
  * 精确会话键 > '*' 通配 > 缺位 = 跟随通道级)。hasOwn 严格键查找(原型链不命中)。
  * chatId 空/缺位 → undefined(无解析面, 与 inc-268 空会话 ID 不写同精神)。
  */
-export function resolveGroupMentionOverride(
+/**
+ * 【inc-276】pickGroupScopedBoolean —— 每群条目字段级级联私有助手(openclaw resolveFromScopes 纪律等价:
+ * 精确会话键 > '*' 通配 > 缺位)。hasOwn 严格查找(原型链不命中); 字段间不串扰。
+ */
+function pickGroupScopedBoolean(
   groups: Record<string, GroupMentionPolicy> | undefined,
   chatId: string | null | undefined,
+  field: 'requireMention' | 'requireMentionInBotThreads',
 ): boolean | undefined {
   if (!groups) return undefined
   const id = chatId?.trim()
   if (!id) return undefined
   for (const key of [id, '*']) {
     if (!Object.prototype.hasOwnProperty.call(groups, key)) continue
-    const v = groups[key]?.requireMention
+    const v = groups[key]?.[field]
     if (v === true || v === false) return v
   }
   return undefined
+}
+
+export function resolveGroupMentionOverride(
+  groups: Record<string, GroupMentionPolicy> | undefined,
+  chatId: string | null | undefined,
+): boolean | undefined {
+  return pickGroupScopedBoolean(groups, chatId, 'requireMention')
+}
+
+/**
+ * 【inc-276】resolveGroupBotThreadMentionOverride —— 每群 bot 线程提及覆盖解析(openclaw feishu
+ * bot-thread-mentions.ts configuredBotThreadMention 等价: groupConfig?.requireMentionInBotThreads ??
+ * account.config.requireMentionInBotThreads; .tmp-build-logs/inc276-* 活体取证)。字段级级联与
+ * resolveGroupMentionOverride 同一(精确 > '*' > 缺位, 字段间不串扰 —— 条目无该字段 → 通配 → 缺位);
+ * 缺位 = 回落通道级三态(InboundBridge 消费, 消费序 = 每群 ?? 通道级)。
+ */
+export function resolveGroupBotThreadMentionOverride(
+  groups: Record<string, GroupMentionPolicy> | undefined,
+  chatId: string | null | undefined,
+): boolean | undefined {
+  return pickGroupScopedBoolean(groups, chatId, 'requireMentionInBotThreads')
 }

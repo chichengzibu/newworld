@@ -35,7 +35,7 @@ import {
 import type { AckReactionHandle } from './AckReaction'
 import { resolveImplicitMentionDecision, normalizeImplicitMentionsConfig, resolveBotThreadMentionPolicy } from './MentionDetection'
 import { IMConfigStore } from './IMConfigStore'
-import { normalizeGroupRequireMention, normalizeRequireMentionInBotThreads, resolveGroupReplyDecision, normalizeGroupMentions, resolveGroupMentionOverride } from './GroupReplyPolicy'
+import { normalizeGroupRequireMention, normalizeRequireMentionInBotThreads, resolveGroupReplyDecision, normalizeGroupMentions, resolveGroupMentionOverride, resolveGroupBotThreadMentionOverride } from './GroupReplyPolicy'
 import { isBotThreadOwned } from './BotThreadOwnership'
 import { resolveReplyToMode } from './ReplyToMode'
 import {
@@ -185,7 +185,10 @@ export class InboundBridge {
       resolveGroupMentionOverride(groupMentions, ev.message.to) ?? normalizeGroupRequireMention(channelConfig)
     const botThreadPolicy = resolveBotThreadMentionPolicy({
       isBotOwnedThread,
-      requireMentionInBotThreads: normalizeRequireMentionInBotThreads(channelConfig),
+      // 【inc-276】每群 bot 线程覆盖优先(openclaw group ?? account 继承等价), 缺位 = 通道级三态
+      requireMentionInBotThreads:
+        resolveGroupBotThreadMentionOverride(groupMentions, ev.message.to) ??
+        normalizeRequireMentionInBotThreads(channelConfig),
       requireMention: effectiveGroupRequireMention, // 【inc-275】每群覆盖基值(未命中 = 通道级原值)
       implicitMentionKinds: ev.message.implicitMentionKinds,
     })

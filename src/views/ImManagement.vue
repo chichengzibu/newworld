@@ -546,7 +546,8 @@
           <span class="muted">本机发送过消息的线程: 要求提及 = 仅显式提及时回复; 免提及 = 无需提及即回复; 跟随 = 通道级提及门控(openclaw requireMentionInBotThreads 等价)</span>
         </el-form-item>
         <!-- 【inc-275】每群提及策略覆盖(openclaw groups.<chatId>.requireMention 等价) ——
-             级联 = 每群覆盖 > 通道级门控; '*' = 通配作用于未单配的群。 -->
+             级联 = 每群覆盖 > 通道级门控; '*' = 通配作用于未单配的群。
+             【inc-276】双维度行: 提及门控 + bot 线程三态(字段级不串扰)。 -->
         <el-form-item label="每群提及策略">
           <div class="override-list">
             <div v-for="(row, idx) in groupMentionRows" :key="row.id" class="override-row">
@@ -562,11 +563,17 @@
                 <el-option label="要求提及" value="require" />
                 <el-option label="免提及" value="off" />
               </el-select>
+              <!-- 【inc-276】bot 线程维度三态(openclaw requireMentionInBotThreads 群条目继承等价) -->
+              <el-select v-model="row.botThread" class="override-policy" @update:model-value="syncGroupMentionRows">
+                <el-option label="bot 线程: 跟随" value="" />
+                <el-option label="bot 线程: 要求提及" value="require" />
+                <el-option label="bot 线程: 免提及" value="off" />
+              </el-select>
               <el-button class="override-del" :icon="Delete" circle size="small" title="删除此覆盖" @click="removeGroupMentionRow(idx)" />
             </div>
             <div class="override-actions">
               <el-button size="small" :icon="Plus" @click="addGroupMentionRow">添加覆盖</el-button>
-              <span class="muted">每群覆盖优先于通道级门控; '*' = 通配; 要求提及 = 通道门控关闭时该群仍启用门控(openclaw groups 每群覆盖等价)</span>
+              <span class="muted">每群覆盖优先于通道级门控; '*' = 通配; 要求提及 = 通道门控关闭时该群仍启用门控; bot 线程维度 = 每群三态覆盖(openclaw groups 每群覆盖等价)</span>
             </div>
           </div>
         </el-form-item>
@@ -1610,6 +1617,8 @@ interface GroupMentionRow {
   to: string
   /** '' = 跟随通道门控 / 'require' = 要求提及 / 'off' = 免提及 */
   policy: string
+  /** 【inc-276】bot 线程维度三态: '' = 跟随通道 / 'require' = 要求提及(隐式失效) / 'off' = 免提及 */
+  botThread: string
 }
 
 const groupMentionRows = ref<GroupMentionRow[]>([])
@@ -1619,27 +1628,41 @@ function initGroupMentionRows(): void {
   const mentions = (formData.groupMentions ?? {}) as Record<string, any>
   const rows: GroupMentionRow[] = []
   for (const [to, entry] of Object.entries(mentions)) {
-    if (entry?.requireMention === true || entry?.requireMention === false) {
-      rows.push({ id: groupMentionRowSeq++, to, policy: entry.requireMention ? 'require' : 'off' })
+    // 【inc-276】携带任一显式字段的条目展开(双维度独立水合; 无显式字段的条目不展开)
+    const hasMention = entry?.requireMention === true || entry?.requireMention === false
+    const hasBotThread = entry?.requireMentionInBotThreads === true || entry?.requireMentionInBotThreads === false
+    if (hasMention || hasBotThread) {
+      rows.push({
+        id: groupMentionRowSeq++,
+        to,
+        policy: hasMention ? (entry.requireMention ? 'require' : 'off') : '',
+        botThread: hasBotThread ? (entry.requireMentionInBotThreads ? 'require' : 'off') : '',
+      })
     }
   }
   groupMentionRows.value = rows
 }
 
 function syncGroupMentionRows(): void {
-  const mentions: Record<string, { requireMention: boolean }> = {}
+  const mentions: Record<string, { requireMention?: boolean; requireMentionInBotThreads?: boolean }> = {}
   for (const row of groupMentionRows.value) {
     const key = row.to.trim()
     if (!key) continue
-    if (row.policy === 'require') mentions[key] = { requireMention: true }
-    else if (row.policy === 'off') mentions[key] = { requireMention: false }
+    const entry: { requireMention?: boolean; requireMentionInBotThreads?: boolean } = {}
+    if (row.policy === 'require') entry.requireMention = true
+    else if (row.policy === 'off') entry.requireMention = false
+    // 【inc-276】bot 线程维度独立写入(字段级不串扰, 与解析器同一纪律)
+    if (row.botThread === 'require') entry.requireMentionInBotThreads = true
+    else if (row.botThread === 'off') entry.requireMentionInBotThreads = false
+    if (entry.requireMention === undefined && entry.requireMentionInBotThreads === undefined) continue
+    mentions[key] = entry
   }
   if (Object.keys(mentions).length === 0) delete formData.groupMentions
   else formData.groupMentions = mentions
 }
 
 function addGroupMentionRow(): void {
-  groupMentionRows.value.push({ id: groupMentionRowSeq++, to: '', policy: '' })
+  groupMentionRows.value.push({ id: groupMentionRowSeq++, to: '', policy: '', botThread: '' })
   syncGroupMentionRows()
 }
 

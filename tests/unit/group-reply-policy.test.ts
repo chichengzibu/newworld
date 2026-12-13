@@ -15,6 +15,7 @@ import {
   normalizeRequireMentionInBotThreads,
   normalizeGroupMentions,
   resolveGroupMentionOverride,
+  resolveGroupBotThreadMentionOverride,
   resolveGroupReplyDecision,
 } from '../../electron/channel/GroupReplyPolicy'
 
@@ -203,5 +204,71 @@ describe('GRP-4: resolveGroupMentionOverride(字段级级联解析)', () => {
     expect(resolveGroupMentionOverride(out, 'chat-2')).toBe(false)
     expect(resolveGroupMentionOverride(out, 'chat-x')).toBe(false)
     expect(Object.prototype.hasOwnProperty.call(out ?? {}, '__proto__')).toBe(false)
+  })
+})
+
+/**
+ * inc-276: 每群 bot 线程提及继承 —— 条目双字段归一 + resolveGroupBotThreadMentionOverride 字段级级联.
+ * openclaw 取证(活体实取 .tmp-build-logs/inc276-*): feishu policy.ts resolveFeishuGroupConfig
+ * (精确键 hasOwn + 可选大小写扫描排除 * → groups[*] 回落) + bot-thread-mentions.ts
+ * configuredBotThreadMention = groupConfig?.requireMentionInBotThreads ?? account.config 同字段.
+ */
+describe('GRP-5: 每群 bot 线程提及继承(inc-276)', () => {
+  it('归一: bot-thread 单字段条目被写入; 双字段条目双字段写入', () => {
+    expect(normalizeGroupMentions({ '*': { requireMentionInBotThreads: true } }))
+      .toEqual({ '*': { requireMentionInBotThreads: true } })
+    expect(normalizeGroupMentions({ 'chat-1': { requireMention: true, requireMentionInBotThreads: false } }))
+      .toEqual({ 'chat-1': { requireMention: true, requireMentionInBotThreads: false } })
+  })
+
+  it('归一: 非布尔逐项丢弃(单字段非布尔 → 该字段不写另一字段保留; 双非布尔 → 条目不写)', () => {
+    expect(normalizeGroupMentions({ 'chat-1': { requireMention: true, requireMentionInBotThreads: 'yes' } }))
+      .toEqual({ 'chat-1': { requireMention: true } })
+    expect(normalizeGroupMentions({ 'chat-1': { requireMentionInBotThreads: false, requireMention: 1 } }))
+      .toEqual({ 'chat-1': { requireMentionInBotThreads: false } })
+    expect(normalizeGroupMentions({ 'chat-1': { requireMention: 'yes', requireMentionInBotThreads: null } })).toBeUndefined()
+  })
+
+  it('解析: 精确键命中返回显式布尔(true/false 各一)', () => {
+    const groups = {
+      'chat-1': { requireMentionInBotThreads: true },
+      'chat-2': { requireMentionInBotThreads: false },
+      '*': { requireMentionInBotThreads: true },
+    }
+    expect(resolveGroupBotThreadMentionOverride(groups, 'chat-1')).toBe(true)
+    expect(resolveGroupBotThreadMentionOverride(groups, 'chat-2')).toBe(false)
+  })
+
+  it('解析: 精确键优先于通配; 无精确键 → 通配回落; 无命中 → undefined', () => {
+    const groups = {
+      'chat-2': { requireMentionInBotThreads: false },
+      '*': { requireMentionInBotThreads: true },
+    }
+    expect(resolveGroupBotThreadMentionOverride(groups, 'chat-2')).toBe(false)
+    expect(resolveGroupBotThreadMentionOverride(groups, 'chat-x')).toBe(true)
+    expect(resolveGroupBotThreadMentionOverride({ 'chat-1': { requireMentionInBotThreads: true } }, 'chat-x')).toBeUndefined()
+  })
+
+  it('解析: 空/缺位 chatId → undefined; trim 归一; 原型链键不作为精确键命中', () => {
+    const groups = {
+      'chat-1': { requireMentionInBotThreads: true },
+      '*': { requireMentionInBotThreads: true },
+    }
+    expect(resolveGroupBotThreadMentionOverride(groups, undefined)).toBeUndefined()
+    expect(resolveGroupBotThreadMentionOverride(groups, '')).toBeUndefined()
+    expect(resolveGroupBotThreadMentionOverride(groups, ' chat-1 ')).toBe(true)
+    const noWild = { 'chat-1': { requireMentionInBotThreads: true } }
+    expect(resolveGroupBotThreadMentionOverride(noWild, '__proto__')).toBeUndefined()
+  })
+
+  it('字段级不串扰 + 集成: 条目仅一字段 → 另一字段解析缺位(normalize → resolve)', () => {
+    const raw = JSON.parse('{"chat-1": {"requireMention": true}, "chat-2": {"requireMentionInBotThreads": false}, "chat-3": {"requireMention": "yes", "requireMentionInBotThreads": true}}')
+    const out = normalizeGroupMentions(raw)
+    expect(resolveGroupBotThreadMentionOverride(out, 'chat-1')).toBeUndefined()
+    expect(resolveGroupMentionOverride(out, 'chat-1')).toBe(true)
+    expect(resolveGroupMentionOverride(out, 'chat-2')).toBeUndefined()
+    expect(resolveGroupBotThreadMentionOverride(out, 'chat-2')).toBe(false)
+    expect(resolveGroupBotThreadMentionOverride(out, 'chat-3')).toBe(true)
+    expect(resolveGroupMentionOverride(out, 'chat-3')).toBeUndefined()
   })
 })
