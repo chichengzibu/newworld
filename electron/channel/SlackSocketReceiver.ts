@@ -31,6 +31,8 @@ import { LogManager } from '../core/LogManager'
 import type { ChannelMessage } from '../contracts/types'
 import { normalizeProviderTimestamp } from './InboundEnvelope'
 import { hasSlackBotMention } from './MentionDetection'
+import { normalizeSlackThreadTs } from './ReplyReference'
+import { hasSlackThreadParticipation } from './SlackThreadParticipation'
 import { WebSocketPoller, type WsConnection, type WsConnectionContext } from './WebSocketPoller'
 
 export interface SlackReceiverOptions {
@@ -194,6 +196,17 @@ export class SlackSocketReceiver {
       Boolean(this.botUserId) && event.parent_user_id === this.botUserId
         ? ['reply_to_bot']
         : []
+    // 【inc-260】线程上下文 + 线程参与证据(openclaw prepare-thread-mentions.ts bot_thread_participant 等价):
+    // 入站 thread_ts 归一捕获 → threadId 传播(出站线程纪律 + 参与记录锚点);
+    // 非 DM + 有 thread_ts + 未显式提及 + bot 曾参与该线程 → bot_thread_participant 隐式提及证据。
+    const slackThreadTs = normalizeSlackThreadTs(event.thread_ts)
+    const slackThreadParticipantKinds =
+      event.channel_type != null && event.channel_type !== 'im' &&
+      slackThreadTs != null &&
+      !slackWasMentioned &&
+      hasSlackThreadParticipation(String(event.channel), slackThreadTs)
+        ? ['bot_thread_participant']
+        : []
 
     ctx.onMessage(payload)
     this.opts.onMessage({
@@ -205,14 +218,16 @@ export class SlackSocketReceiver {
       // 【inc-246】平台消息 id(reaction 参照 = event.ts, openclaw ackReactionMessageTs = message.ts 等价)
       // + 会话类型(channel_type im→direct, channel/group→group; 缺位 → undefined 诚实不猜) + mention 事实
       providerMessageId: event.ts != null ? String(event.ts) : undefined,
+      // 【inc-260】线程上下文(openclaw thread_ts 等价): 入站 thread_ts 归一 → threadId 传播
+      threadId: slackThreadTs,
       conversationType: event.channel_type === 'im' ? 'direct' : (event.channel_type ? 'group' : undefined),
       // 【inc-246】mention 事实(openclaw slack prepare.ts 等价): app_mention 事件或文本 <@botUserId> 提及;
       // <!channel>/<!everyone> 不计(Slack 无 everyone 计入路径, 与 Discord 平台不对称如实); 身份来自 auth.test
       wasMentioned: slackWasMentioned,
       // 【inc-247】隐式提及事实(openclaw prepare-thread-mentions 等价): 仅房间消息;
       // 线程回复且父消息作者 = 本 bot → reply_to_bot。parent_user_id 线程回复事件自带(零 API 调用);
-      // thread_broadcast subtype 已在上方过滤; bot_thread_participant 需持久化线程参与缓存 —— 留 backlog。
-      implicitMentionKinds: slackImplicitKinds,
+      // thread_broadcast subtype 已在上方过滤; bot_thread_participant 线程参与缓存已接线(inc-260)。
+      implicitMentionKinds: [...slackImplicitKinds, ...slackThreadParticipantKinds],
       canDetectMention: Boolean(this.botUserId),
       // 【inc-231】provider 原生时间: Slack event.ts(秒级 epoch 字符串); 非法 → undefined, 路由收口盖印
       receivedAt: normalizeProviderTimestamp(event.ts),

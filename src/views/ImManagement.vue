@@ -481,8 +481,8 @@
         </template>
 
         <!-- 【inc-248】群聊隐式提及(openclaw implicitMentions 等价) —— 仅在产出隐式提及证据的平台
-             (Telegram/Discord/Slack)展示; v1 仅产出 reply_to_bot 种类, 故只暴露此开关(openclaw 暴露
-             三开关是因其 bundled 通道产出更多种类, 偏离如实声明)。开 = 允许(缺位亦允许, !== false
+             (Telegram/Discord/Slack)展示; reply_to_bot 三平台产出(inc-247), bot_thread_participant 仅 Slack 产出(inc-260 线程参与缓存),
+             故暴露两开关(quotedBot 无证据平台不展示, 偏离如实声明)。开 = 允许(缺位亦允许, !== false
              语义), 关 = 禁用; 拨动才写显式布尔, 缺位不写 —— 与 openclaw「unset flags preserve defaults」一致。 -->
         <template v-if="formData.kind === 'im-telegram' || formData.kind === 'im-discord' || formData.kind === 'im-slack'">
           <el-form-item label="回复 bot 即确认">
@@ -492,6 +492,15 @@
             />
             <span class="muted">群聊中用户回复 bot 发送的消息时, 视为隐式提及并 ack 消息(openclaw replyToBot 等价)</span>
           </el-form-item>
+          <template v-if="formData.kind === 'im-slack'">
+            <el-form-item label="线程参与即确认">
+              <el-switch
+                :model-value="formData.implicitMentions?.threadParticipation !== false"
+                @update:model-value="setImplicitMention('threadParticipation', $event)"
+              />
+              <span class="muted">bot 参与过的 Slack 线程, 后续消息免 @提及即自动响应(openclaw bot_thread_participant 等价)</span>
+            </el-form-item>
+          </template>
         </template>
 
         <!-- 【inc-259】群聊提及门控(openclaw channels.<channel>.requireMention 等价) —— 全平台展示:

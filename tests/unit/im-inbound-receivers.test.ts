@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { TEST_USER_DATA } from './test-host'
+import { clearSlackThreadParticipationCache, recordSlackThreadParticipation } from '../../electron/channel/SlackThreadParticipation'
 
 const MEM_FILE = path.join(TEST_USER_DATA, 'im-permissions.json')
 
@@ -301,7 +302,7 @@ describe('② Discord Gateway 入站', () => {
 })
 
 describe('③ Slack Socket Mode 入站', () => {
-  beforeEach(() => { FakeWebSocket.instances = [] })
+  beforeEach(() => { FakeWebSocket.instances = []; clearSlackThreadParticipationCache() })
   afterEach(() => {
     delete (globalThis as { WebSocket?: unknown }).WebSocket
     vi.restoreAllMocks()
@@ -464,6 +465,49 @@ describe('③ Slack Socket Mode 入站', () => {
     expect(got[2].implicitMentionKinds).toEqual([])
     expect(got[3].wasMentioned).toBe(true)
     expect(got[3].implicitMentionKinds).toEqual([]) // 显式提及优先, 守卫等价
+    await r.stop()
+  })
+
+  it('【inc-260】线程参与缓存 → bot_thread_participant 隐式提及证据 + threadId 传播', async () => {
+    ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket
+    globalThis.fetch = vi.fn(async (url: unknown) => {
+      if (String(url).includes('auth.test')) {
+        return { ok: true, json: async () => ({ ok: true, user: 'U_BOT' }) } as unknown as Response
+      }
+      return { ok: true, json: async () => ({ ok: true, url: 'wss://fake' }) } as unknown as Response
+    }) as unknown as typeof fetch
+
+    const { SlackSocketReceiver } = await import('../../electron/channel/SlackSocketReceiver')
+    const got: any[] = []
+    const r = new SlackSocketReceiver({ botToken: 'xoxb-1', appToken: 'xapp-1', onMessage: (m) => got.push(m) })
+    r.start()
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0), { timeout: 3000 })
+    const ws = FakeWebSocket.instances[0]
+    ws.push({ type: 'hello' })
+    // 预置参与: bot 曾在 C9 线程 100.1 与 D9 线程 300.1 中回复
+    recordSlackThreadParticipation('C9', '100.1')
+    recordSlackThreadParticipation('D9', '300.1')
+    // ① 房间线程消息, 线程 = 已参与线程, 未显式提及 → bot_thread_participant + threadId 传播
+    ws.push({
+      type: 'events_api', envelope_id: 'e1',
+      payload: { event: { type: 'message', channel: 'C9', channel_type: 'channel', user: 'U1', text: '继续', ts: '100.5', thread_ts: '100.1' } },
+    })
+    // ② 房间线程消息, 线程 = 未参与线程 → 无 bot_thread_participant
+    ws.push({
+      type: 'events_api', envelope_id: 'e2',
+      payload: { event: { type: 'message', channel: 'C9', channel_type: 'channel', user: 'U2', text: '继续', ts: '200.5', thread_ts: '200.1' } },
+    })
+    // ③ 私聊(channel_type im)带已参与线程 ts → DM 守卫排除, 无 bot_thread_participant
+    ws.push({
+      type: 'events_api', envelope_id: 'e3',
+      payload: { event: { type: 'message', channel: 'D9', channel_type: 'im', user: 'U3', text: '私聊', ts: '300.5', thread_ts: '300.1' } },
+    })
+    await vi.waitFor(() => expect(got.length).toBe(3), { timeout: 3000 })
+    expect(got[0].implicitMentionKinds).toContain('bot_thread_participant')
+    expect(got[0].threadId).toBe('100.1')
+    expect(got[1].implicitMentionKinds).not.toContain('bot_thread_participant')
+    expect(got[1].threadId).toBe('200.1')
+    expect(got[2].implicitMentionKinds).not.toContain('bot_thread_participant')
     await r.stop()
   })
 })
