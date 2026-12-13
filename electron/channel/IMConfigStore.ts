@@ -25,6 +25,7 @@ import { migrateLegacyPlaintextFile } from '../core/legacyConfigMigration'
 import type { ImplicitMentionsConfig } from './MentionDetection'
 import type { SendGovernancePolicy } from './ChannelSendGuard'
 import type { FailureNoticeGovernancePolicy } from './FailureNoticeGuard'
+import type { GroupMentionPolicy } from './GroupReplyPolicy'
 
 export interface IMConfig {
   channelKind: ChannelKind
@@ -123,13 +124,15 @@ export interface IMConfig {
   /**
    * 【inc-275】每群提及策略覆盖(openclaw channels.<channel>.groups.<chatId> requireMention 等价):
    * 键 = 会话 ID(trim 非空且 ≤ 200, 原型链键拒收), '*' = 会话通配, 有界 100 条目;
-   * 条目仅 requireMention 显式布尔字段(非布尔逐项丢弃, 无显式字段的条目不写 —— 空条目无解析面);
-   * 级联 = 每群覆盖 > 通道级 requireMention(normalizeGroupMentions 有界归一 + resolveGroupMentionOverride 解析,
-   * 取证见 GroupReplyPolicy)。消费方: InboundBridge 群回复门控 + bot 线程策略基值。
+   * 【inc-276】条目携双字段 requireMention / requireMentionInBotThreads(openclaw 群条目继承同字段契约等价),
+   * 逐项只收显式布尔, 至少一个显式布尔才写条目(无显式字段的条目不写 —— 空条目无解析面);
+   * 级联(字段间不串扰) = 每群覆盖 > 通道级(normalizeGroupMentions 有界归一 + pickGroupScopedBoolean 字段级解析:
+   * 精确会话键 > '*' 通配 > 缺位, 取证见 GroupReplyPolicy)。消费方: InboundBridge 群回复门控 + bot 线程策略
+   * (requireMention 基值 + requireMentionInBotThreads 每群 ?? 通道级继承, openclaw feishu group ?? account 等价)。
    * 偏离如实声明: openclaw account 层覆盖本项目无对应物(单账号通道); openclaw 未配置群缺省要求提及,
    * 本项目通道级缺省 false(inc-254 纪律) —— 每群 requireMention=true 可在通道门控关闭时为单群启用门控(超集面)。
    */
-  groupMentions?: Record<string, { requireMention?: boolean }>
+  groupMentions?: Record<string, GroupMentionPolicy>
   /**
    * 【inc-258】回复线程治理开关(openclaw channels.<channel>.replyToMode 等价)。
    * 'off' = 剥离回复元数据(replyToMessageId/threadId/rootMessageId 不携带, 顶层发送;
