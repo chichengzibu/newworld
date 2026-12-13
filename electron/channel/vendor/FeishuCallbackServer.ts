@@ -153,8 +153,9 @@ type FeishuEventParseResult =
 
 /**
  * 事件 payload → ChannelMessage(v1 只映射文本消息)。
- * to = 发送者 open_id:飞书发送接口用 receive_id_type=open_id,
- * InboundBridge 按 message.to 回复,两者必须一致(与企微端点同一约定)。
+ * to = 回复目标(【inc-250】): 群会话 = chat_id(oc_, 回复落群 —— openclaw bot.ts
+ * feishuTo = isGroup ? chat:chatId : user:openId 等价); 单聊 = 发送者 open_id(既有约定不变;
+ * 飞书发送接口按目标前缀推断 receive_id_type, 两者必须一致 —— FeishuLiveness.resolveFeishuReceiveIdType)。
  * 【inc-249】另输出活性事实: providerMessageId / conversationType / canDetectMention / wasMentioned
  * (v1 schema 无 chat_type → 收口 direct + canDetectMention false, 如实声明)。
  */
@@ -192,12 +193,16 @@ function parseFeishuEventPayload(payload: FeishuPayload): FeishuEventParseResult
   // 飞书群消息默认仅在 @ 机器人时推送, 存在性 ≈ 机器人被提及; @all 计入
   // (openclaw 将 @all 排除出渲染校验提及, 但 ack 语义上 @all 包含机器人)。
   const messageId = typeof message.message_id === 'string' && message.message_id.length > 0 ? message.message_id : undefined
+  const chatId = typeof message.chat_id === 'string' && message.chat_id.length > 0 ? message.chat_id : undefined
   const chatType = message.chat_type
   const mentionCount = Array.isArray(message.mentions) ? message.mentions.length : 0
   return {
     kind: 'text',
     message: {
-      to: openId,
+      // 【inc-250】群会话回复目标 = chat_id(回复落群, 非 DM 式发给发送者);
+      // 单聊 → 发送者 open_id(既有约定不变); 群但 chat_id 缺失 → 回落 openId(防御,
+      // 飞书事件恒携带 chat_id)。
+      to: chatType === 'group' && chatId ? chatId : openId,
       from: openId,
       text,
       receivedAt: normalizeProviderTimestamp(header?.create_time ?? payload.ts),

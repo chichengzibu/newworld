@@ -6,6 +6,7 @@
  * 鉴权: appId + appSecret → tenant_access_token
  * 发消息: https://open.feishu.cn/open-apis/im/v1/messages
  * 活性原语(inc-249): reaction(ack 反应, emoji_type 封闭枚举) + typing("Typing" 反应, backoff 熔断)
+ * 发送目标(inc-250): receive_id_type 自目标推断 —— 群会话 to = chat_id(oc_) 回复落群, 单聊 to = open_id(ou_)
  */
 
 import { LogManager } from '../core/LogManager'
@@ -21,6 +22,7 @@ import type {
 } from '../contracts/types'
 import {
   resolveFeishuEmojiType,
+  resolveFeishuReceiveIdType,
   FEISHU_TYPING_EMOJI_TYPE,
   getBackoffCodeFromResponse,
   isFeishuBackoffError,
@@ -58,8 +60,11 @@ export class FeishuChannel implements Channel {
       msg_type: msg.text ? 'text' : 'post',
       content: JSON.stringify({ text: msg.text ?? '' }),
     }
+    // 【inc-250】receive_id_type 自目标推断(openclaw resolveFeishuSendTarget 等价):
+    // 群会话 to = chat_id(oc_) → 回复落群; 单聊 to = open_id(ou_) → 既有约定不变。
+    const receiveIdType = resolveFeishuReceiveIdType(msg.to)
     const res = await fetch(
-      'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id',
+      'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=' + receiveIdType,
       {
         method: 'POST',
         headers: {

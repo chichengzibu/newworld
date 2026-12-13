@@ -4,6 +4,7 @@
  * Lark(海外飞书)IM 通道(真实 fetch 实现,复用飞书逻辑,base 改为 open.larksuite.com)。
  * 鉴权: appId + appSecret → tenant_access_token
  * 发消息: {base}/open-apis/im/v1/messages
+ * 发送目标(inc-250): receive_id_type 自目标推断(与飞书同族纪律) —— oc_ → chat_id, 其余 → open_id
  * 配置: IMConfigStore['im-lark'].appId / appSecret / apiBaseUrl(可选)
  */
 
@@ -17,6 +18,7 @@ import type {
   Disposable,
   ChannelHealth,
 } from '../contracts/types'
+import { resolveFeishuReceiveIdType } from './FeishuLiveness'
 
 export class LarkChannel implements Channel {
   public readonly id: string
@@ -40,7 +42,10 @@ export class LarkChannel implements Channel {
     if (!config?.enabled) throw new Error('LarkChannel: 通道未启用或未配置')
     const token = await this.getAccessToken()
     if (!token) throw new Error('LarkChannel: accessToken 获取失败')
-    const res = await fetch(`${this.baseUrl()}/open-apis/im/v1/messages?receive_id_type=open_id`, {
+    // 【inc-250】族纪律(openclaw send-target.ts 同服 feishu:/lark: 前缀): Lark 与飞书同构 ——
+    // receive_id_type 自目标前缀推断(oc_ → chat_id, 其余 → open_id)。
+    const receiveIdType = resolveFeishuReceiveIdType(msg.to)
+    const res = await fetch(this.baseUrl() + '/open-apis/im/v1/messages?receive_id_type=' + receiveIdType, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ receive_id: msg.to, msg_type: msg.text ? 'text' : 'post', content: JSON.stringify({ text: msg.text ?? '' }) }),

@@ -81,3 +81,20 @@ export function isFeishuBackoffError(err: unknown): boolean {
   }
   return getBackoffCodeFromResponse(err) !== undefined
 }
+
+/** 飞书 receive_id_type —— openclaw targets.ts resolveReceiveIdType 前缀检测部分等价。 */
+export type FeishuReceiveIdType = 'chat_id' | 'open_id'
+
+/**
+ * 目标字符串自身推断 receive_id_type(openclaw targets.ts detectIdType/resolveReceiveIdType 等价)。
+ * 飞书 id 前缀稳定: 会话群 oc_, 用户 ou_; 群会话回复落群(chat_id), 单聊回复落用户(open_id)
+ * —— openclaw bot.ts feishuTo = isGroup ? chat:chatId : user:openId 纪律等价。
+ * 偏离(如实声明): openclaw 另有路由前缀(chat:/group:/user:/dm:/open_id:)与 provider 前缀
+ * (feishu:/lark:)剥离, 且未识别默认 user_id; 本项目目标均为 provider 原生裸 id(代码库约定裸 id,
+ * 无路由前缀机制), 故仅取前缀检测; 未识别 → open_id 回落(既有约定, 非法目标平台侧如实拒绝, 不猜)。
+ */
+export function resolveFeishuReceiveIdType(target: string): FeishuReceiveIdType {
+  const trimmed = target.trim()
+  if (trimmed.startsWith('oc_')) return 'chat_id'
+  return 'open_id'
+}
