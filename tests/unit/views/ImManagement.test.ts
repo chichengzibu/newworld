@@ -1507,3 +1507,49 @@ describe('inc-259: 群聊提及门控 + 回复引用 UI 开关面', () => {
     wrapper.unmount()
   })
 })
+
+describe('inc-260: Slack 线程参与开关(ImManagement)', () => {
+  it('编辑 slack 通道: 线程参与节展示, 拨关后保存携带 implicitMentions.threadParticipation = false', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-slack', displayName: 'SL', enabled: true, config: { botToken: 'xoxb-t' } })
+    await nextTick()
+    expect(wrapper.text()).toContain('回复 bot 即确认')
+    expect(wrapper.text()).toContain('线程参与即确认')
+    vm.setImplicitMention('threadParticipation', false)
+    await nextTick()
+    await vm.handleSave()
+    const save = (window as any).electronAPI.channelConfig.save
+    expect(save).toHaveBeenCalled()
+    const payload = save.mock.calls[0][0]
+    expect(payload.platform).toBe('im-slack')
+    expect(payload.config.implicitMentions).toEqual({ threadParticipation: false })
+    wrapper.unmount()
+  })
+
+  it('telegram 通道: 不展示线程参与节(仅 Slack 产出 bot_thread_participant 证据)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-telegram', displayName: 'TG', enabled: true, config: { botToken: 't' } })
+    await nextTick()
+    expect(wrapper.text()).toContain('回复 bot 即确认')
+    expect(wrapper.text()).not.toContain('线程参与即确认')
+    wrapper.unmount()
+  })
+
+  it('slack 通道未拨动: 保存不携带 implicitMentions(缺位 = 允许, 与 openclaw unset 语义一致)', async () => {
+    const wrapper = mount(ImManagement, { global: { plugins: [i18n], stubs: elementPlusStubs } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ kind: 'im-slack', displayName: 'SL', enabled: true, config: { botToken: 'xoxb-t' } })
+    await nextTick()
+    await vm.handleSave()
+    const save = (window as any).electronAPI.channelConfig.save
+    const payload = save.mock.calls[0][0]
+    expect(payload.platform).toBe('im-slack')
+    expect(payload.config.implicitMentions).toBeUndefined()
+    wrapper.unmount()
+  })
+})

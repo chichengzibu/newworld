@@ -12,6 +12,7 @@ import { IMConfigStore } from './IMConfigStore'
 import { EventBus } from '../runtime/bridge/EventBus'
 import { chunkForChannelLimit, sendChunksSequentially, SLACK_TEXT_CHUNK_LIMIT } from './MessageChunker'
 import { normalizeSlackThreadTs } from './ReplyReference'
+import { recordSlackThreadParticipation } from './SlackThreadParticipation'
 import type {
   Channel,
   ChannelMessage,
@@ -106,7 +107,9 @@ export class SlackChannel implements Channel {
     // 接收端已接线 String(event.ts)); trim + /^\d+\.\d+$/ 归一, 非法值诚实丢弃 → 正常发送; 仅挂首块。
     // 偏离如实声明: 父消息已删场景无回落(官方错误码未取证, 失败如实抛错, 留 backlog);
     // replyToMode 'off'|'first'|'thread' 配置面未接(字段本身 opt-in, 取证见 ReplyReference)。
-    const threadTs = normalizeSlackThreadTs(msg.replyToMessageId)
+    // 【inc-260】线程锚点优先(openclaw resolveSlackReplyThreadTs threadId ?? replyToId 等价):
+    // 入站 threadId(线程根 ts)优先于 replyToMessageId(父消息 ts)—— 线程内回复钉住根 ts, 直发回复钉住父 ts。
+    const threadTs = normalizeSlackThreadTs(msg.threadId) ?? normalizeSlackThreadTs(msg.replyToMessageId)
     await sendChunksSequentially(chunks, async (chunk, index) => {
       const res = await fetch('https://slack.com/api/chat.postMessage', {
         method: 'POST',
@@ -125,6 +128,9 @@ export class SlackChannel implements Channel {
         throw new Error(`SlackChannel: ${data.error ?? 'HTTP ' + res.status}`)
       }
     })
+    // 【inc-260】线程参与记录(openclaw sent-thread-cache.ts recordSlackThreadParticipation 等价):
+    // 成功投递且处于线程(thread_ts 可解析)→ 记录参与, 同线程后续消息免 @提及(bot_thread_participant 证据)。
+    if (threadTs) recordSlackThreadParticipation(msg.to, threadTs)
     void this.bus.publish('im:channel:send:ok', { channelId: this.id, msgTo: msg.to }, 'SlackChannel')
     this.log.info(`SlackChannel: 消息已发送到 ${msg.to}`)
   }
