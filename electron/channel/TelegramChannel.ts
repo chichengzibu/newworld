@@ -23,6 +23,7 @@ import { chunkForChannelLimit, sendChunksSequentially, normalizeResumeAfterChunk
 import { extractTelegramAllowedReactionEmoji } from './TelegramReactionEmoji'
 import { TelegramAllowedReactionCache } from './TelegramAllowedReactionCache'
 import { InboundReactionLedger, INBOUND_REACTION_LEDGER_LIMIT } from './InboundReactionLedger'
+import { InboundReactionLedgerStore } from './InboundReactionLedgerStore'
 import { normalizeTelegramReplyToMessageId } from './ReplyReference'
 import { buildTelegramReplyParameters, withTelegramNativeQuoteFallback } from './TelegramNativeQuote'
 import type {
@@ -154,13 +155,17 @@ export class TelegramChannel implements Channel {
   private configStore = IMConfigStore.getInstance()
   private bus = EventBus.getInstance()
   private handlers: MessageHandler[] = []
-  /** 【inc-307 → inc-308】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger, Discord 同语义) */
-  private reactionLedgerBox = new InboundReactionLedger()
+  /** 【inc-307 → inc-311】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger + 持久化快照, 通道专属文件) */
+  private reactionLedgerBox: InboundReactionLedger
 
   private allowedReactionCache: TelegramAllowedReactionCache
 
   constructor(id: string = 'telegram-main', opts: TelegramChannelOptions = {}) {
     this.id = id
+    // 【inc-311】留痕持久化接线(通道专属文件; store 内部已收口失败非致命)
+    this.reactionLedgerBox = new InboundReactionLedger({
+      store: new InboundReactionLedgerStore(InboundReactionLedgerStore.defaultPath(id)),
+    })
     this.allowedReactionCache = new TelegramAllowedReactionCache(
       opts.allowedReactionsCacheTtlMs,
       opts.allowedReactionsCacheLimit,
@@ -380,7 +385,7 @@ export class TelegramChannel implements Channel {
     this.reactionLedgerBox.push(ev)
   }
 
-  /** 【inc-307】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账, 重启即失(如实声明)。 */
+  /** 【inc-307 → inc-311】近期入站反应事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)。 */
   recentReactionEvents(limit?: number): readonly ChannelInboundReactionEvent[] {
     return this.reactionLedgerBox.recent(limit)
   }

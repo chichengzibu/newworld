@@ -27,6 +27,7 @@ import type {
   ChannelInboundReactionEvent,
 } from '../contracts/types'
 import { InboundReactionLedger } from './InboundReactionLedger'
+import { InboundReactionLedgerStore } from './InboundReactionLedgerStore'
 import { FeishuFamilySend } from './FeishuFamilySend'
 import { FeishuFamilyLiveness } from './FeishuFamilyLiveness'
 
@@ -38,8 +39,8 @@ export class FeishuChannel implements Channel {
   private accessToken: string | null = null
   private accessTokenExpiresAt = 0
   private handlers: MessageHandler[] = []
-  /** 【inc-310】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger, 四平台同语义) */
-  private reactionLedgerBox = new InboundReactionLedger()
+  /** 【inc-310 → inc-311】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger + 持久化快照, 通道专属文件) */
+  private reactionLedgerBox: InboundReactionLedger
   /** inc-252: 飞书/Lark 族活性原语共享状态机(openclaw 单实现双域等价) —— reaction_id 配对/keepalive 抑制/backoff 熔断只实现一次。 */
   private readonly liveness = new FeishuFamilyLiveness({
     channelLabel: 'FeishuChannel',
@@ -61,6 +62,10 @@ export class FeishuChannel implements Channel {
 
   constructor(id: string = 'feishu-main') {
     this.id = id
+    // 【inc-311】留痕持久化接线(通道专属文件; store 内部已收口失败非致命)
+    this.reactionLedgerBox = new InboundReactionLedger({
+      store: new InboundReactionLedgerStore(InboundReactionLedgerStore.defaultPath(id)),
+    })
   }
 
   /**
@@ -159,7 +164,7 @@ export class FeishuChannel implements Channel {
     this.reactionLedgerBox.push(ev)
   }
 
-  /** 【inc-310】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账, 重启即失(如实声明)。 */
+  /** 【inc-310 → inc-311】近期入站反应事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)。 */
   recentReactionEvents(limit?: number): readonly ChannelInboundReactionEvent[] {
     return this.reactionLedgerBox.recent(limit)
   }

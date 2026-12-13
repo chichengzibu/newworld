@@ -1201,7 +1201,7 @@ function clearPinnedList(): void {
   pinnedListRows.value = []
 }
 
-// 【inc-307】入站反应事件留痕 —— 显式触发低频(与置顶盘点同纪律); 台账为进程内存(重启即失, 如实声明)
+// 【inc-307 → inc-311】入站反应事件留痕 —— 显式触发低频(与置顶盘点同纪律); 台账为持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)
 type ReactionEventRow = { chatRef: string; messageRef: string; operatorId?: string; added: string[]; removed: string[]; atMs?: number }
 const reactionEventLoading = ref(false)
 const reactionEventNote = ref('')

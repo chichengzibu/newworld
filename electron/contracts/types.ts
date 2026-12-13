@@ -175,7 +175,7 @@ export interface Channel {
    *  飞书需事件订阅 im.message.reaction.created_v1/deleted_v1(inc-310, 回调端点需公网暴露);
    *  企微/QQ 无对应事件面取证(诚实缺位)。 */
   onInboundReaction?(handler: (ev: ChannelInboundReactionEvent) => void): Disposable
-  /** 【inc-307】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账(重启即失, 如实声明);
+  /** 【inc-307 → inc-311】近期入站反应事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200);
    *  limit 正整数取最近 N 条(缺省全量 ≤ 台账上限 200)。 */
   recentReactionEvents?(limit?: number): readonly ChannelInboundReactionEvent[]
 }

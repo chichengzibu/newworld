@@ -1910,7 +1910,7 @@ export type ReactionEventView = {
 }
 
 /** 【inc-307】入站反应事件留痕结果 —— supported=false = 通道无反应事件流(诚实缺位, 现仅 Telegram 有);
- *  events = 留痕条目数组(空数组 = 尚未收到反应事件, 诚实空集; 进程内存台账, 重启即失) */
+ *  events = 留痕条目数组(空数组 = 尚未收到反应事件, 诚实空集; 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)) */
 export type ReactionEventsView = {
   ok: boolean
   supported: boolean

@@ -35,6 +35,7 @@ import type {
   ChannelInboundReactionEvent,
 } from '../contracts/types'
 import { InboundReactionLedger } from './InboundReactionLedger'
+import { InboundReactionLedgerStore } from './InboundReactionLedgerStore'
 
 /**
  * 【inc-246】Slack emoji shortcode 映射(openclaw extensions/slack/src/actions.ts SLACK_EMOJI_SHORTNAME_BY_GLYPH 等价)。
@@ -136,11 +137,15 @@ export class SlackChannel implements Channel {
   private configStore = IMConfigStore.getInstance()
   private bus = EventBus.getInstance()
   private handlers: MessageHandler[] = []
-  /** 【inc-309】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger, Telegram/Discord 同语义) */
-  private reactionLedgerBox = new InboundReactionLedger()
+  /** 【inc-309 → inc-311】入站反应事件订阅链 + 有界留痕台账(共享 InboundReactionLedger + 持久化快照, 通道专属文件) */
+  private reactionLedgerBox: InboundReactionLedger
 
   constructor(id: string = 'slack-main') {
     this.id = id
+    // 【inc-311】留痕持久化接线(通道专属文件; store 内部已收口失败非致命)
+    this.reactionLedgerBox = new InboundReactionLedger({
+      store: new InboundReactionLedgerStore(InboundReactionLedgerStore.defaultPath(id)),
+    })
   }
 
   async send(msg: ChannelMessage): Promise<ChannelSendReceipt | undefined> {
@@ -399,7 +404,7 @@ export class SlackChannel implements Channel {
     this.reactionLedgerBox.push(ev)
   }
 
-  /** 【inc-309】近期入站反应事件留痕(IPC 读取面) —— 进程内存台账, 重启即失(如实声明)。 */
+  /** 【inc-309 → inc-311】近期入站反应事件留痕(IPC 读取面) —— 持久化快照(persistedJson 原子写, 跨重启保留, 有界 200)。 */
   recentReactionEvents(limit?: number): readonly ChannelInboundReactionEvent[] {
     return this.reactionLedgerBox.recent(limit)
   }
