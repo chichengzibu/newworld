@@ -325,6 +325,16 @@
               </el-tag>
             </template>
           </el-table-column>
+          <!-- inc-290: 出站回执列 —— 平台 id 即投递确认信号(消息状态 UX), 全集见选中后的回执详情 -->
+          <el-table-column label="回执" width="150">
+            <template #default="scope">
+              <span v-if="scope.row.receipt" class="receipt-cell">
+                <el-tag size="small" type="primary" class="receipt-tag" :title="scope.row.receipt.primaryId">{{ shortReceiptId(scope.row.receipt.primaryId) }}</el-tag>
+                <el-tag v-if="scope.row.receipt.multiPart" size="small" type="info" class="receipt-count-tag">×{{ scope.row.receipt.chunkCount }}</el-tag>
+              </span>
+              <span v-else class="receipt-none">—</span>
+            </template>
+          </el-table-column>
         </el-table>
         <div class="message-pagination">
           <el-pagination
@@ -333,6 +343,25 @@
             :total="filteredMessages.length"
             layout="total, prev, pager, next"
           />
+        </div>
+
+        <!-- inc-290: 出站回执详情 —— 逐块平台 id 全集 + 复制(出站锚定可见面, 为引用/反应/编辑铺垫) -->
+        <div class="receipt-detail-panel" v-if="selectedMessage && selectedMessage.receipt">
+          <h3>出站回执</h3>
+          <div class="receipt-detail-meta">
+            <el-tag size="small" type="success">{{ selectedMessage.channel }}</el-tag>
+            <span class="receipt-detail-summary">共 {{ selectedMessage.receipt.chunkCount }} 块<template v-if="selectedMessage.receipt.multiPart">(多块投递)</template></span>
+          </div>
+          <ul class="receipt-id-list">
+            <li v-for="(cid, idx) in selectedMessage.receipt.chunkIds" :key="cid" class="receipt-id-item">
+              <span class="receipt-id-index">#{{ Number(idx) + 1 }}</span>
+              <code class="receipt-id-value">{{ cid }}</code>
+              <el-button size="small" text @click="copyReceiptId(cid)">复制</el-button>
+            </li>
+          </ul>
+          <div class="receipt-detail-actions">
+            <el-button size="small" @click="copyReceiptId(selectedMessage.receipt.primaryId)">复制主 id</el-button>
+          </div>
         </div>
 
         <!-- 快速回复面板 (P2-01) -->
@@ -863,6 +892,7 @@ import Skeleton from '@/components/common/Skeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import IMWebhookPanel from '@/components/channel/IMWebhookPanel.vue'
 import { describeDispatchTerminal } from '@/utils/dispatchTerminalDisplay'
+import { describeOutboundReceipt } from '@/utils/outboundReceiptDisplay'
 
 /**
  * v4.9：内嵌进「设置 → 配置中心」右侧面板时传 embedded=true，
@@ -956,6 +986,21 @@ function selectMessageForReply(row: any): void {
 function clearMessageSelection(): void {
   selectedMessage.value = null
   replyText.value = ''
+}
+
+/** inc-290: 回执 id 截断展示(完整 id 见回执详情; 原生 title 提供全值) */
+function shortReceiptId(id: string): string {
+  return id.length > 14 ? id.slice(0, 14) + '…' : id
+}
+
+/** inc-290: 复制平台消息 id(出站锚定动作第一步, 为引用/反应/编辑铺垫) */
+async function copyReceiptId(id: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(id)
+    ElMessage.success('已复制平台消息 id')
+  } catch {
+    ElMessage.error('复制失败')
+  }
 }
 
 function applyTemplate(tpl: string): void {
@@ -2031,6 +2076,8 @@ async function reloadMessages(): Promise<void> {
         to: body.to,
         from: body.from,
         direction: m.direction || 'in',
+        // inc-290: 出站回执展示面 —— 仅出站行计算回执描述符(入站 providerMessageId 为消息自身身份, 非回执)
+        receipt: m.direction === 'out' ? describeOutboundReceipt(body) : undefined,
       }
     })
   } catch (e) {
@@ -2436,6 +2483,79 @@ onMounted(async () => {
   margin: 0 0 12px;
   font-size: 15px;
   font-weight: 600;
+}
+/* inc-290: 出站回执展示面(回执列 + 回执详情, 与快速回复面板同族形态) */
+.receipt-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.receipt-tag {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.receipt-count-tag {
+  flex-shrink: 0;
+}
+.receipt-none {
+  color: var(--text-secondary, #c0c4cc);
+}
+.receipt-detail-panel {
+  margin-top: 20px;
+  padding: 16px;
+  background: var(--card-bg, #f8f9fa);
+  border: 1px solid var(--border-color, #ebeef5);
+  border-radius: 8px;
+}
+.receipt-detail-panel h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.receipt-detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--text-secondary, #666);
+}
+.receipt-id-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.receipt-id-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border-color, #ebeef5);
+}
+.receipt-id-item:last-child {
+  border-bottom: none;
+}
+.receipt-id-index {
+  flex-shrink: 0;
+  width: 28px;
+  font-size: 12px;
+  color: var(--text-secondary, #999);
+}
+.receipt-id-value {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--text-primary, #303133);
+}
+.receipt-detail-actions {
+  display: flex;
+  gap: 8px;
 }
 .reply-target {
   display: flex;
