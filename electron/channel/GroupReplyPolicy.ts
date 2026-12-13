@@ -30,6 +30,20 @@ export function normalizeGroupRequireMention(channelConfig: { requireMention?: u
   return channelConfig?.requireMention === true
 }
 
+/**
+ * 【inc-274】normalizeRequireMentionInBotThreads —— bot 线程提及覆盖三态归一(openclaw
+ * requireMentionInBotThreads 契约等价, src/config/types.telegram.ts 活体实取):
+ * true = bot 所有权线程仅显式提及有效(隐式提及失效); false = bot 所有权线程免提及;
+ * undefined = 不覆盖(跟随通道级 requireMention 门控)。
+ * 只收显式布尔(undefined/缺位/非布尔一律 → undefined = 不覆盖), 与 normalizeGroupRequireMention 同纪律。
+ */
+export function normalizeRequireMentionInBotThreads(
+  channelConfig: { requireMentionInBotThreads?: unknown } | undefined,
+): boolean | undefined {
+  const v = channelConfig?.requireMentionInBotThreads
+  return v === true || v === false ? v : undefined
+}
+
 export interface GroupReplyDecisionInput {
   /** 会话类型(入站消息事实); 缺位 = 平台未声明 → 按非群处理(不门控) */
   conversationType: 'direct' | 'group' | undefined

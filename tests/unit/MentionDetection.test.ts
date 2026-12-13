@@ -19,6 +19,7 @@ import {
   resolveImplicitMentionDecision,
   isTelegramForumServiceMessage,
   normalizeImplicitMentionsConfig,
+  resolveBotThreadMentionPolicy,
 } from '../../electron/channel/MentionDetection'
 
 describe('inc-245: hasStandaloneTelegramMention 词界语义(openclaw 等价)', () => {
@@ -254,5 +255,35 @@ describe('inc-248: normalizeImplicitMentionsConfig(openclaw zod strictObject 等
 
   it('未知键丢弃', () => {
     expect(normalizeImplicitMentionsConfig({ replyToBot: false, evil: true })).toEqual({ replyToBot: false })
+  })
+})
+
+describe('inc-274: resolveBotThreadMentionPolicy(openclaw mention-gating.ts 原语义等价)', () => {
+  it('非所有权线程 → 原样透传(配置存在也不覆盖)', () => {
+    const out = resolveBotThreadMentionPolicy({ isBotOwnedThread: false, requireMentionInBotThreads: true, requireMention: true, implicitMentionKinds: ['reply_to_bot'] })
+    expect(out).toEqual({ requireMention: true, implicitMentionKinds: ['reply_to_bot'] })
+  })
+
+  it('所有权线程 + 配置缺位(undefined) → 原样透传', () => {
+    const out = resolveBotThreadMentionPolicy({ isBotOwnedThread: true, requireMention: false, implicitMentionKinds: ['reply_to_bot'] })
+    expect(out).toEqual({ requireMention: false, implicitMentionKinds: ['reply_to_bot'] })
+  })
+
+  it('所有权线程 + true → requireMention 提升且隐式提及过滤为仅 native', () => {
+    const out = resolveBotThreadMentionPolicy({ isBotOwnedThread: true, requireMentionInBotThreads: true, requireMention: false, implicitMentionKinds: ['reply_to_bot', 'native', 'quoted_bot'] })
+    expect(out.requireMention).toBe(true)
+    expect(out.implicitMentionKinds).toEqual(['native'])
+  })
+
+  it('所有权线程 + true + 仅隐式种类 → 过滤为空数组; 种类缺位 → 缺位', () => {
+    const out = resolveBotThreadMentionPolicy({ isBotOwnedThread: true, requireMentionInBotThreads: true, requireMention: true, implicitMentionKinds: ['reply_to_bot'] })
+    expect(out.implicitMentionKinds).toEqual([])
+    const out2 = resolveBotThreadMentionPolicy({ isBotOwnedThread: true, requireMentionInBotThreads: true, requireMention: true })
+    expect(out2.implicitMentionKinds).toBeUndefined()
+  })
+
+  it('所有权线程 + false → requireMention 降为 false(免提及), 隐式种类不变', () => {
+    const out = resolveBotThreadMentionPolicy({ isBotOwnedThread: true, requireMentionInBotThreads: false, requireMention: true, implicitMentionKinds: ['bot_thread_participant'] })
+    expect(out).toEqual({ requireMention: false, implicitMentionKinds: ['bot_thread_participant'] })
   })
 })

@@ -531,6 +531,21 @@
           <span class="muted">开启后群消息仅在本 bot 被提及时才回复(直聊不受影响); 平台无法检测提及时保持逐条回复(inc-254 GroupReplyPolicy 等价)</span>
         </el-form-item>
 
+        <!-- 【inc-274】bot 线程提及覆盖(openclaw requireMentionInBotThreads 三态等价) ——
+             所有权事实 = 本地出站跟踪(本机在该线程发送过消息); 要求提及 = 仅显式提及有效
+             (隐式提及失效); 免提及 = 无需提及即回复; 跟随 = 通道级提及门控。 -->
+        <el-form-item label="bot 线程提及">
+          <el-select
+            :model-value="formData.requireMentionInBotThreads === true ? 'require' : formData.requireMentionInBotThreads === false ? 'off' : ''"
+            @update:model-value="setRequireMentionInBotThreads($event)"
+          >
+            <el-option label="跟随通道门控" value="" />
+            <el-option label="要求提及(隐式失效)" value="require" />
+            <el-option label="免提及" value="off" />
+          </el-select>
+          <span class="muted">本机发送过消息的线程: 要求提及 = 仅显式提及时回复; 免提及 = 无需提及即回复; 跟随 = 通道级提及门控(openclaw requireMentionInBotThreads 等价)</span>
+        </el-form-item>
+
         <!-- 【inc-259】回复引用治理(openclaw replyToMode / replyToModeByChatType 等价) —— 仅消费
              回复元数据的平台展示(飞书/Lark 族 reply 端点 + 线程/话题纪律, Telegram/Slack/Discord
              inc-255 first-chunk 参照接线); 其余平台不消费回复元数据 —— 诚实不展示。
@@ -1409,6 +1424,14 @@ const REPLY_METADATA_KINDS = ['im-feishu', 'im-lark', 'im-telegram', 'im-slack',
 /** 【inc-259】群聊提及门控开关 —— 写显式布尔(缺位 = false, 逐条回复既有行为保留) */
 function setRequireMention(value: boolean): void {
   formData.requireMention = value
+}
+
+/** 【inc-274】bot 线程提及覆盖三态(openclaw requireMentionInBotThreads 等价):
+ * '' = 跟随通道(删除键, 不覆盖); require = true(仅显式提及有效); off = false(免提及)。 */
+function setRequireMentionInBotThreads(value: string): void {
+  if (value === 'require') formData.requireMentionInBotThreads = true
+  else if (value === 'off') formData.requireMentionInBotThreads = false
+  else delete formData.requireMentionInBotThreads
 }
 
 /** 【inc-259】回复引用治理(通道级) —— 归一收显式 off/all(非法值诚实回落 all, resolveReplyToMode 同构) */

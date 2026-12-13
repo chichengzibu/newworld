@@ -449,3 +449,98 @@ describe('IB-9: replyToMode 治理(inc-258)', () => {
     expect(sendSpy.mock.calls[0][0].replyToMessageId).toBe('om_9')
   })
 })
+
+describe('IB-10: bot 线程提及策略(inc-274, openclaw resolveBotThreadMentionPolicy 等价)', () => {
+  it('免提及(false) + 本机发送过的线程 + 无提及 → 正常回复(覆盖放宽)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    await ChannelRouter.getInstance().send('im-telegram', { to: 'chat-bt1', from: 'new-world', text: 'bot 先前回复', threadId: 't1' })
+    sendSpy.mockClear() // 预发送记录所有权非断言对象, 清零后只计桥接回复
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, requireMentionInBotThreads: false })
+    await InboundBridge.getInstance({ replyGenerator: async () => '线程内回复' }).handle(
+      inbound({
+        message: {
+          to: 'chat-bt1', from: 'user-1', text: '话题里继续聊', conversationType: 'group', canDetectMention: true, wasMentioned: false, threadId: 't1',
+        },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].text).toBe('线程内回复')
+  })
+
+  it('免提及(false) + 未发送过的线程 + 无提及 → 门控静默(无所有权事实不覆盖)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, requireMentionInBotThreads: false })
+    await InboundBridge.getInstance({ replyGenerator: async () => '不应生成' }).handle(
+      inbound({
+        message: {
+          to: 'chat-bt2', from: 'user-1', text: '没参与过的线程', conversationType: 'group', canDetectMention: true, wasMentioned: false, threadId: 't2',
+        },
+      }),
+    )
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('要求提及(true) + 所有权线程 + 隐式提及 → 门控静默(隐式失效)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    await ChannelRouter.getInstance().send('im-telegram', { to: 'chat-bt3', from: 'new-world', text: 'bot 先前回复', threadId: 't3' })
+    sendSpy.mockClear() // 预发送记录所有权非断言对象, 清零后只计桥接回复
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, requireMentionInBotThreads: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '不应生成' }).handle(
+      inbound({
+        message: {
+          to: 'chat-bt3', from: 'user-1', text: '隐式提及', conversationType: 'group', canDetectMention: true, wasMentioned: false, threadId: 't3', implicitMentionKinds: ['reply_to_bot'],
+        },
+      }),
+    )
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('要求提及(true) + 未发送过的线程 + 隐式提及 → 正常回复(对照: 隐式有效)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, requireMentionInBotThreads: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '隐式提及也答' }).handle(
+      inbound({
+        message: {
+          to: 'chat-bt4', from: 'user-1', text: '隐式提及', conversationType: 'group', canDetectMention: true, wasMentioned: false, threadId: 't4', implicitMentionKinds: ['reply_to_bot'],
+        },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].text).toBe('隐式提及也答')
+  })
+
+  it('要求提及(true) + 所有权线程 + 显式提及 → 正常回复(显式不受覆盖影响)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    await ChannelRouter.getInstance().send('im-telegram', { to: 'chat-bt5', from: 'new-world', text: 'bot 先前回复', threadId: 't5' })
+    sendSpy.mockClear() // 预发送记录所有权非断言对象, 清零后只计桥接回复
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, requireMentionInBotThreads: true })
+    await InboundBridge.getInstance({ replyGenerator: async () => '显式提及答' }).handle(
+      inbound({
+        message: {
+          to: 'chat-bt5', from: 'user-1', text: '@bot 帮我总结', conversationType: 'group', canDetectMention: true, wasMentioned: true, threadId: 't5',
+        },
+      }),
+    )
+    expect(sendSpy).toHaveBeenCalledOnce()
+    expect(sendSpy.mock.calls[0][0].text).toBe('显式提及答')
+  })
+
+  it('无 threadId → 无覆盖作用面, 通道级门控原样生效', async () => {
+    const sendSpy = vi.fn(async () => {})
+    ChannelRouter.getInstance().register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    IMConfigStore.getInstance().set('im-telegram', { enabled: true, requireMention: true, requireMentionInBotThreads: false })
+    await InboundBridge.getInstance({ replyGenerator: async () => '不应生成' }).handle(
+      inbound({
+        message: {
+          to: 'chat-bt6', from: 'user-1', text: '无线程群消息', conversationType: 'group', canDetectMention: true, wasMentioned: false,
+        },
+      }),
+    )
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+})
