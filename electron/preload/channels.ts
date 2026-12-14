@@ -70,6 +70,7 @@ export const IpcChannels = {
   CONFIG_GET: 'config:get',
   CONFIG_SET: 'config:set',
   CONFIG_GET_ALL: 'config:getAll',
+  CONFIG_CLEAR_DIALOG_MEMORY: 'config:clearDialogMemory',
 
   // ========== 连接器配置（inc-38 日历订阅源；inc-39 邮箱账号；inc-45 云盘账号；inc-49 GitHub 账号；口令/令牌脱敏，save 只写主进程） ==========
   CONNECTOR_CALENDAR_GET: 'connector:calendar:get',

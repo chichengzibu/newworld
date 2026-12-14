@@ -1362,6 +1362,8 @@ export interface NWElectronAPI {
     get: (key: string) => Promise<IpcResponse<unknown>>
     set: (key: string, value: unknown) => Promise<IpcResponse<boolean>>
     getAll: () => Promise<IpcResponse<Record<string, unknown>>>
+    // inc-374: 对话框记忆清除面 —— 对话框路径记忆双键的专用清除入口(诚实返回双键是否有记忆)
+    clearDialogMemory: () => Promise<IpcResponse<{ cleared: { exportPath: boolean; importPath: boolean } }>>
   }
 
   // ========== 私有 HTTPS Git 凭据 ==========

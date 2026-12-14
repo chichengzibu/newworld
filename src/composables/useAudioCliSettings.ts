@@ -549,6 +549,29 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     }
   }
 
+  /** inc-374: 对话框记忆清除面 —— 对话框路径记忆双键的专用清除入口(revoke 先例; 诚实反馈: N 项清除/无记忆/失败)。 */
+  const cliDialogMemoryClearing = ref(false);
+  async function clearAudioCliDialogMemory(): Promise<void> {
+    cliDialogMemoryClearing.value = true;
+    try {
+      const res = await window.electronAPI?.config?.clearDialogMemory?.();
+      if (res?.success && res.data) {
+        const clearedCount = (res.data.cleared.exportPath ? 1 : 0) + (res.data.cleared.importPath ? 1 : 0);
+        if (clearedCount > 0) {
+          ElMessage.success(t('models.cliHistoryMemoryCleared', { count: clearedCount }));
+        } else {
+          ElMessage.info(t('models.cliHistoryMemoryNone'));
+        }
+      } else {
+        ElMessage.error(res?.error ?? t('models.cliHistoryFail'));
+      }
+    } catch (e) {
+      ElMessage.error(t('models.cliHistoryFail', { error: String(e) }));
+    } finally {
+      cliDialogMemoryClearing.value = false;
+    }
+  }
+
   /** inc-355 时间线行: 最新在前, 每行带与上一次运行的差分(SonarQube 分析间语义)。 */
   const cliHistoryRows = computed<AudioCliHistoryRow[]>(() => {
     const entries = cliDiagnosticHistory.value ?? [];
@@ -717,6 +740,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     exportAudioCliDiagnosticHistory,
     cliHistoryImporting,
     importAudioCliDiagnosticHistory,
+    cliDialogMemoryClearing,
+    clearAudioCliDialogMemory,
     cliFindingSeverityShown,
     cliFindingCheckIdFilter,
     cliFindingSeverityCounts,

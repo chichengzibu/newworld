@@ -1572,6 +1572,8 @@ export const configChannels = {
   get: 'config:get',
   set: 'config:set',
   getAll: 'config:getAll',
+  // inc-374: 对话框记忆清除面 —— 对话框路径记忆双键的专用清除入口(revoke 先例; 非通用 delete 面)
+  clearDialogMemory: 'config:clearDialogMemory',
 } as const
 
 export type ConfigChannelKey = keyof typeof configChannels
@@ -1594,6 +1596,11 @@ export interface ConfigChannelSchemas {
   getAll: {
     request: never
     response: Record<string, unknown>
+  }
+  // inc-374: 对话框记忆清除面 —— 专用清除入口; 响应 data 诚实返回双键是否有记忆被清除
+  clearDialogMemory: {
+    request: never
+    response: { cleared: { exportPath: boolean; importPath: boolean } }
   }
 }
 

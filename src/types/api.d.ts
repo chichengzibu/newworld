@@ -92,6 +92,8 @@ declare global {
         get: (key: string) => Promise<IpcResponse<any>>;
         set: (key: string, value: any) => Promise<IpcResponse<any>>;
         getAll: () => Promise<IpcResponse<any>>;
+        // inc-374: 对话框记忆清除面 —— 对话框路径记忆双键的专用清除入口(诚实返回双键是否有记忆)
+        clearDialogMemory: () => Promise<IpcResponse<{ cleared: { exportPath: boolean; importPath: boolean } }>>;
       };
       // 其他 namespace 用 any 兜底,避免类型遗漏
       models?: any;

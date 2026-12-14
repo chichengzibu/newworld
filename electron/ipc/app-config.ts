@@ -215,4 +215,22 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
         return { success: false, error: String(error) };
       }
     });
+
+    // inc-374: 对话框记忆清除面 —— 对话框路径记忆双键的专用清除入口(revoke 先例;
+    // 非通用 delete 面, 避免 config:* 任意键破坏面扩张)。诚实返回: 双键各自清除前是否有记忆。
+    ipcMain.handle(configChannels.clearDialogMemory, () => {
+      try {
+        const configStore = ConfigStore.getInstance();
+        const exportKey = 'nova.audio.cli.historyLastExportPath';
+        const importKey = 'nova.audio.cli.historyLastImportPath';
+        const hadExport = configStore.get(exportKey) !== undefined;
+        const hadImport = configStore.get(importKey) !== undefined;
+        configStore.delete(exportKey);
+        configStore.delete(importKey);
+        return { success: true, data: { cleared: { exportPath: hadExport, importPath: hadImport } } };
+      } catch (error) {
+        ctx.log.error('config:clearDialogMemory 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
 }

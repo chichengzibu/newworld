@@ -187,7 +187,8 @@ const domains = [
     name: 'config',
     mapName: 'configChannels',
     channels: configChannels,
-    expectedCount: 3,
+    // inc-374 对话框记忆清除面追加 1 通道(config:clearDialogMemory, 设置页清除按钮): 3->4。
+    expectedCount: 4,
     src: readFileSync(join(root, 'electron/ipc/app-config.ts'), 'utf8'),
   },
   {

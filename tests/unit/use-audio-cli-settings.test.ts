@@ -11,18 +11,21 @@ import { nextTick } from 'vue'
 const ui = vi.hoisted(() => ({
   success: [] as string[],
   errors: [] as string[],
+  infos: [] as string[],
 }))
 
 vi.mock('element-plus/es/components/message/index', () => ({
   ElMessage: {
     success: (m: string) => { ui.success.push(String(m)) },
     error: (m: string) => { ui.errors.push(String(m)) },
+    info: (m: string) => { ui.infos.push(String(m)) },
   },
 }))
 
 const configApi = vi.hoisted(() => ({
   get: vi.fn(),
   set: vi.fn(),
+  clearDialogMemory: vi.fn(),
 }))
 
 const novaApi = vi.hoisted(() => ({
@@ -52,6 +55,7 @@ function setup() {
 beforeEach(() => {
   ui.success = []
   ui.errors = []
+  ui.infos = []
   for (const fn of Object.values(configApi)) fn.mockReset()
   for (const fn of Object.values(novaApi)) fn.mockReset()
   for (const fn of Object.values(dialogApi)) fn.mockReset()
@@ -1567,5 +1571,32 @@ describe('[inc-371] 导出/导入路径记忆面', () => {
       filters: [{ name: 'JSON', extensions: ['json'] }],
     })
     expect(ui.errors).toHaveLength(0)
+  })
+})
+
+describe('useAudioCliSettings: inc-374 对话框记忆清除面', () => {
+  it('清除成功(双键有记忆): success 提示计数 + loading 复位', async () => {
+    configApi.clearDialogMemory.mockResolvedValue({ success: true, data: { cleared: { exportPath: true, importPath: true } } })
+    const m = setup()
+    await m.clearAudioCliDialogMemory()
+    expect(configApi.clearDialogMemory).toHaveBeenCalledTimes(1)
+    expect(ui.success).toContain('models.cliHistoryMemoryCleared')
+    expect(m.cliDialogMemoryClearing.value).toBe(false)
+  })
+
+  it('清除无记忆: info 提示(诚实状态)', async () => {
+    configApi.clearDialogMemory.mockResolvedValue({ success: true, data: { cleared: { exportPath: false, importPath: false } } })
+    const m = setup()
+    await m.clearAudioCliDialogMemory()
+    expect(ui.success).toHaveLength(0)
+    expect(ui.infos).toContain('models.cliHistoryMemoryNone')
+  })
+
+  it('清除失败: 信封错误原样透出(循既有失败面惯例)', async () => {
+    configApi.clearDialogMemory.mockResolvedValue({ success: false, error: 'boom' })
+    const m = setup()
+    await m.clearAudioCliDialogMemory()
+    expect(ui.errors).toContain('boom')
+    expect(m.cliDialogMemoryClearing.value).toBe(false)
   })
 })

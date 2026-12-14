@@ -12,7 +12,10 @@ import type { IpcResponse } from '../types';
 export const config = {
     get: (key: string) => ipcRenderer.invoke(IpcChannels.CONFIG_GET, key),
     set: (key: string, value: any) => ipcRenderer.invoke(IpcChannels.CONFIG_SET, key, value),
-    getAll: () => ipcRenderer.invoke(IpcChannels.CONFIG_GET_ALL)
+    getAll: () => ipcRenderer.invoke(IpcChannels.CONFIG_GET_ALL),
+    // inc-374: 对话框记忆清除面 —— 对话框路径记忆双键的专用清除入口(revoke 先例; 诚实返回双键是否有记忆)
+    clearDialogMemory: (): Promise<IpcResponse<{ cleared: { exportPath: boolean; importPath: boolean } }>> =>
+      ipcRenderer.invoke(IpcChannels.CONFIG_CLEAR_DIALOG_MEMORY)
 };
 
 // ========== 私有 HTTPS Git 凭据 ==========
