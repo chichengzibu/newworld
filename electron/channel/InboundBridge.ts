@@ -49,7 +49,8 @@ import {
 import type { ResolvedFailureNoticeGovernance } from './FailureNoticeGuard'
 import type { Unsubscribe } from '../runtime/bridge/EventBus'
 import type { ChannelKind, RouteRule } from './ChannelTypes'
-import type { ChannelMessage } from '../contracts/types'
+import type { ChannelMessage, InboundMediaInfo } from '../contracts/types'
+import { describeInboundMediaFacts } from './InboundMediaUnderstanding'
 
 /** ChannelRouter.register 发布的入站事件载荷（含原始消息，见其 register 实现） */
 export interface InboundEvent {
@@ -74,6 +75,9 @@ export interface ReplyContext {
   /** 【inc-278】群聊待处理历史上下文(openclaw buildPendingContext 等价): [历史标记 + 历史条目 + 当前消息标记 + 当前消息]
    * 包装形态; 仅群消息且历史非空时产出; 生成器优先消费(当前消息已含于上下文, 不再另行拼接)。 */
   historyContext?: string
+  /** 【inc-324】入站媒体事实(inc-321 契约原事实透传) —— 生成器文本化为理解提示事实行
+   * (describeInboundMediaFacts); 已下载图片经原生视觉路径直达模型。 */
+  media?: InboundMediaInfo[]
   matchedRule?: RouteRule
 }
 
@@ -152,7 +156,11 @@ export class InboundBridge {
       return
     }
     const clean = (ev.cleanContent ?? '').trim()
-    if (!clean) return
+    // 【inc-324】纯媒体消息不再丢弃(openclaw agent-turn-attachments hasInboundMedia
+    // 分派纪律等价): 文本缺位时媒体事实即理解对象, 经 ctx.media 传生成器。
+    const media = Array.isArray(ev.message.media) ? ev.message.media : []
+    const mediaFactsText = describeInboundMediaFacts(media)
+    if (!clean && !mediaFactsText) return
 
     const ctx: ReplyContext = {
       channelId: ev.channelId,
@@ -160,6 +168,8 @@ export class InboundBridge {
       from: ev.message.from,
       to: ev.message.to,
       cleanContent: clean,
+      // 【inc-324】媒体事实透传(缺位 = 空数组, 不造键)
+      ...(media.length > 0 ? { media } : {}),
       envelope: formatInboundEnvelope({
         channelKind: ev.channelKind,
         sender: ev.message.from,
@@ -226,7 +236,8 @@ export class InboundBridge {
       if (ev.message.conversationType === 'group') {
         recordGroupHistoryEntry(ev.channelId, ev.message.to ?? '', {
           sender: ev.message.from ?? 'unknown',
-          body: clean,
+          // 【inc-324】纯媒体消息静默记录以事实行兜底(历史条目诚实, 不留空 body)
+          body: clean || mediaFactsText,
           ...(ev.message.receivedAt !== undefined ? { timestamp: ev.message.receivedAt } : {}),
           ...(ev.message.providerMessageId ? { messageId: ev.message.providerMessageId } : {}),
         }, historyLimit)
@@ -240,13 +251,15 @@ export class InboundBridge {
     // 【inc-278】分派侧待处理历史(openclaw turn 管线 history 参数等价 —— 本项目单轮生成器在本层记录):
     // 先自既有历史构建上下文(当前消息未入历史, 避免历史与当前重复), 再记录当前消息(历史恒持最近 limit 条群会话流)。
     if (ev.message.conversationType === 'group' && historyLimit > 0) {
-      const ctxContent = ctx.envelope ? `${ctx.envelope} ${ctx.cleanContent}` : clean
+      const understood = clean || mediaFactsText
+      const ctxContent = ctx.envelope ? `${ctx.envelope} ${understood}` : understood
       if (readGroupHistory(ev.channelId, ev.message.to ?? '', historyLimit).length > 0) {
         ctx.historyContext = buildGroupHistoryContext(ev.channelId, ev.message.to ?? '', ctxContent, historyLimit)
       }
       recordGroupHistoryEntry(ev.channelId, ev.message.to ?? '', {
         sender: ev.message.from ?? 'unknown',
-        body: clean,
+        // 【inc-324】纯媒体消息历史条目以事实行兜底
+        body: clean || mediaFactsText,
         ...(ev.message.receivedAt !== undefined ? { timestamp: ev.message.receivedAt } : {}),
         ...(ev.message.providerMessageId ? { messageId: ev.message.providerMessageId } : {}),
       }, historyLimit)

@@ -381,7 +381,7 @@ export interface ChannelMessage {
   /** 入站媒体事实(inc-321; openclaw FeishuMediaInfo 融合等价)—— 入站产出
    * (飞书 image/file/audio/video/media 直连消息与 post 内嵌附件), 出站不携带;
    * 纯媒体消息 text 诚实缺位(消息台账仍记录 —— 消息查看器可见;
-   * InboundBridge 文本消费面待理解 runner 接线, inc-322 挂账) */
+   * inc-324 起 InboundBridge 消费本字段: 事实行进理解提示, 已下载图片走视觉路径) */
   media?: InboundMediaInfo[]
   attachments?: unknown[]
 }

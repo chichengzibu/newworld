@@ -181,7 +181,8 @@ function registerEnabledChannels(): number {
 
 /** 入站 → 回复闭环，全局只启动一次 */
 function ensureBridge(): void {
-  const bridge = InboundBridge.getInstance({ replyGenerator: createLlmReplyGenerator() })
+  // 【inc-324】回复生成器接媒体根(视觉图片读取; resolveInboundMediaRoot 惰性求值 —— setInboundMediaRoot 之后生效)
+  const bridge = InboundBridge.getInstance({ replyGenerator: createLlmReplyGenerator({ mediaRoot: resolveInboundMediaRoot }) })
   if (!bridge.isStarted()) bridge.start()
 }
 

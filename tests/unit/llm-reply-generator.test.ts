@@ -31,6 +31,9 @@ vi.mock('../../electron/models/ModelManager', () => ({
 
 import { createLlmReplyGenerator, NoModelConfiguredError } from '../../electron/channel/LlmReplyGenerator'
 import type { ReplyContext } from '../../electron/channel/InboundBridge'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import * as os from 'node:os'
+import * as nodePath from 'node:path'
 
 const ctx: ReplyContext = {
   channelId: 'im-telegram',
@@ -173,5 +176,59 @@ describe('LG-5: 回复指令标签提示(inc-286)', () => {
     expect(sys).toContain('[[reply_to:')
     expect(sys).toContain('投递前自动剥离')
     expect(sys).toContain('replyToMode off')
+  })
+})
+
+describe('LG-6: 入站媒体理解面(inc-324)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  it('media 事实 → 用户内容并入事实行; root 缺位 → 不附图片', async () => {
+    await createLlmReplyGenerator()({ ...ctx, media: [{ kind: 'image', fileName: 'a.png' }] })
+    const req = chatSpy.mock.calls[0][0]
+    expect(req.messages[1]).toMatchObject({
+      role: 'user',
+      content: '帮我总结今天的工作 [入站媒体] 图片 a.png(待下载)',
+    })
+    expect(req.messages[1].images).toBeUndefined()
+  })
+
+  it('纯媒体消息(cleanContent 空) → 用户内容即事实行', async () => {
+    await createLlmReplyGenerator()({ ...ctx, cleanContent: '', media: [{ kind: 'audio', key: 'aud_1' }] })
+    const req = chatSpy.mock.calls[0][0]
+    expect(req.messages[1]).toMatchObject({
+      role: 'user',
+      content: '[入站媒体] 语音 aud_1(待下载)',
+    })
+  })
+
+  it('caption + 真实图片(root 就位) → images dataUrl 送达(视觉路径)', async () => {
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc324-'))
+    try {
+      const file = nodePath.join(root, 'a.png')
+      await writeFile(file, Buffer.from('fake-png'))
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '看这张图',
+        media: [{ kind: 'image', fileName: 'a.png', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toBe('看这张图 [入站媒体] 图片 a.png(已下载)')
+      expect(req.messages[1].images).toHaveLength(1)
+      expect(req.messages[1].images[0].dataUrl.startsWith('data:image/png;base64,')).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('系统提示声明媒体事实行与图片语义', async () => {
+    await createLlmReplyGenerator()(ctx)
+    const sys = chatSpy.mock.calls[0][0].messages[0].content
+    expect(sys).toContain('[入站媒体]')
+    expect(sys).toContain('不编造图片内容')
   })
 })

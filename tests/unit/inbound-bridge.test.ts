@@ -1050,3 +1050,70 @@ describe('IB-15: 回复指令标签(inc-286, openclaw reply directive tag 融合
     expect(outbound).not.toHaveProperty('replyToMessageId')
   })
 })
+
+describe('IB-M: 入站媒体消费面(inc-324)', () => {
+  it('纯媒体消息(无文本)不再丢弃 → generator 收到 ctx.media 并正常回复', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const generator = vi.fn(async () => '收到你的图片')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inbound({
+      message: { to: 'chat-777', from: 'user-555', media: [{ kind: 'image', fileName: 'a.png' }] },
+      cleanContent: '',
+    }))
+    expect(generator).toHaveBeenCalledOnce()
+    expect(generator.mock.calls[0][0]).toMatchObject({
+      cleanContent: '',
+      media: [{ kind: 'image', fileName: 'a.png' }],
+    })
+    expect(sendSpy).toHaveBeenCalledOnce()
+  })
+
+  it('文本 + 媒体 → cleanContent 保留, media 透传', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const generator = vi.fn(async () => '好的')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inbound({
+      message: { to: 'chat-777', from: 'user-555', text: '看这张图', media: [{ kind: 'image', fileName: 'a.png', path: '/tmp/a.png' }] },
+      cleanContent: '看这张图',
+    }))
+    expect(generator.mock.calls[0][0]).toMatchObject({
+      cleanContent: '看这张图',
+      media: [{ kind: 'image', fileName: 'a.png', path: '/tmp/a.png' }],
+    })
+  })
+
+  it('无文本且无媒体 → 保持丢弃(不派发不编造)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const generator = vi.fn(async () => 'x')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inbound({ message: { to: 'chat-777', from: 'user-555' }, cleanContent: '' }))
+    expect(generator).not.toHaveBeenCalled()
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('群历史条目: 纯媒体消息以事实行兜底 body(不留空)', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const generator = vi.fn(async () => '收到')
+    const bridge = InboundBridge.getInstance({ replyGenerator: generator })
+    await bridge.handle(inbound({
+      message: {
+        to: 'chat-777',
+        from: 'user-555',
+        conversationType: 'group',
+        media: [{ kind: 'image', key: 'img_1' }],
+      },
+      cleanContent: '',
+    }))
+    const history = readGroupHistory('im-telegram', 'chat-777', 50)
+    expect(history.length).toBeGreaterThan(0)
+    expect(history[history.length - 1].body).toBe('[入站媒体] 图片 img_1(待下载)')
+  })
+})
