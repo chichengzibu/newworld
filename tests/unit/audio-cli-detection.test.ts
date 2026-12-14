@@ -48,12 +48,18 @@ vi.mock('../../electron/llm/audioCliSettings', () => ({
   getAudioCliArgsDiagnostic: () => {
     const argsRaw = store.data.get('nova.audio.cli.args')
     const present = typeof argsRaw === 'string' && argsRaw.trim() !== ''
-    if (!present) return { present: false, valid: false }
+    if (!present) return { present: false, valid: false, emptyCount: 0 }
     try {
       const parsed = JSON.parse(argsRaw)
-      return { present: true, valid: Array.isArray(parsed) && parsed.length > 0 && parsed.every((a: unknown) => typeof a === 'string') }
+      const valid = Array.isArray(parsed) && parsed.length > 0 && parsed.every((a: unknown) => typeof a === 'string')
+      if (!valid) return { present: true, valid: false, emptyCount: 0 }
+      let emptyCount = 0
+      for (const a of parsed as string[]) {
+        if (a.trim() === '') emptyCount++
+      }
+      return { present: true, valid, emptyCount }
     } catch {
-      return { present: true, valid: false }
+      return { present: true, valid: false, emptyCount: 0 }
     }
   },
 }))
@@ -368,6 +374,40 @@ describe('[inc-365] warning 级检查面: args 无效格式 + 配置值未使用
     store.data.set('nova.audio.cli.args', JSON.stringify(['-m', 'model.bin', '-l', '{{Language}}', '--prompt', '{{Prompt}}']))
     store.data.set('nova.audio.cli.language', 'zh')
     store.data.set('nova.audio.cli.prompt', 'hello world')
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.findings).toHaveLength(0)
+  })
+})
+
+describe('[inc-367] args 空元素检查面', () => {
+  it('args 含空串元素 → args-empty-element finding(warning + recommended + 计数)', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-cli')
+    store.data.set('nova.audio.cli.args', JSON.stringify(['-m', '', 'model.bin']))
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.configured).toBe(true)
+    expect(d.findings).toHaveLength(1)
+    expect(d.findings[0].checkId).toBe('audio-cli/args-empty-element')
+    expect(d.findings[0].severity).toBe('warning')
+    expect(d.findings[0].category).toBe('recommended')
+    expect(d.findings[0].path).toBe('nova.audio.cli.args')
+    expect(d.findings[0].message).toContain('1 empty or whitespace-only element(s)')
+  })
+
+  it('纯空白元素亦计数 → message 计数 2', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-cli')
+    store.data.set('nova.audio.cli.args', JSON.stringify(['  ', '   ', '-l', 'zh']))
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.findings).toHaveLength(1)
+    expect(d.findings[0].checkId).toBe('audio-cli/args-empty-element')
+    expect(d.findings[0].message).toContain('2 empty or whitespace-only element(s)')
+  })
+
+  it('合法 args 无空元素 → 无 finding(健康镜像)', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-cli')
+    store.data.set('nova.audio.cli.args', JSON.stringify(['-m', 'model.bin', '-l', 'zh']))
     const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
     const d = await diagnoseAudioCli({ spawnImpl })
     expect(d.findings).toHaveLength(0)

@@ -185,43 +185,53 @@ describe('[inc-350] language/prompt 读取与归一', () => {
 
 describe('getAudioCliArgsDiagnostic', () => {
   it('未配置 → present false valid false', () => {
-    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false, emptyCount: 0 })
   })
 
   it('空白串 → present false', () => {
     store.data.set(KEY_ARGS, '   ')
-    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false, emptyCount: 0 })
   })
 
   it('非法 JSON → present true valid false', () => {
     store.data.set(KEY_ARGS, '{not-json')
-    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false, emptyCount: 0 })
   })
 
   it('合法 JSON 非数组 → valid false', () => {
     store.data.set(KEY_ARGS, '{"a": 1}')
-    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false, emptyCount: 0 })
   })
 
   it('空数组 → valid false', () => {
     store.data.set(KEY_ARGS, '[]')
-    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false, emptyCount: 0 })
   })
 
   it('非字符串元素 → valid false', () => {
     store.data.set(KEY_ARGS, JSON.stringify(['-m', 42]))
-    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false, emptyCount: 0 })
   })
 
   it('合法数组 → present true valid true', () => {
     store.data.set(KEY_ARGS, JSON.stringify(['-m', 'model.bin']))
-    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: true })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: true, emptyCount: 0 })
   })
 
   it('ConfigStore 抛错 → 防御回退 present false', () => {
     getSpy.mockImplementation(() => {
       throw new Error('boom')
     })
-    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false, emptyCount: 0 })
+  })
+
+  it('合法数组含空串元素 → emptyCount 计数', () => {
+    store.data.set(KEY_ARGS, JSON.stringify(['-m', '', 'model.bin']))
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: true, emptyCount: 1 })
+  })
+
+  it('纯空白元素亦计数(trim 口径与 present 一致)', () => {
+    store.data.set(KEY_ARGS, JSON.stringify(['  ', '   ', '-l', 'zh']))
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: true, emptyCount: 2 })
   })
 })

@@ -742,6 +742,8 @@ export default {
     cliFindingAckSummary: '已知悉 {count} 条, 当前隐藏 {hidden} 条',
     cliDiagMsgCandidates: '检测到本地 CLI 候选: {candidates}',
     cliDiagHintCandidates: '配置 nova.audio.cli.command 与 nova.audio.cli.args 以使用它们(检测不会自动修改配置)',
+    cliDiagMsgArgsEmptyElement: 'nova.audio.cli.args 含 {count} 个空/纯空白元素(值将原样传入 CLI)',
+    cliDiagHintArgsEmptyElement: '从参数模板移除空元素(检测不会自动修改配置)',
     cliFindingCategoryFixNow: '立即修复',
     cliFindingCategoryRecommended: '建议修复',
     cliFindingCategoryHistorical: '历史参考',

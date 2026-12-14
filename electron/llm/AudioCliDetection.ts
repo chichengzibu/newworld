@@ -18,6 +18,8 @@
  * 一并挂账; 本轮为已测试的主进程面 + 转写执行路径的 doctor 级错误增强。
  * inc-365: warning 级检查面 —— args-invalid-format(已配置但无效格式静默禁用) + config-value-unused
  * (language/prompt 已配置但模板未引用静默不生效); warning 档从预留到产出, category 独立维度解耦兑现。
+ * inc-367: args 空元素检查面 —— args-empty-element(合法数组中空串/纯空白元素原样传入 CLI 点名;
+ * emptyCount 原语扩展循 inc-365 诊断面; warning + recommended 定级循 openclaw 配置了但可疑 = warning)。
  */
 import * as os from 'node:os'
 import { defaultSpawnCli } from './AudioCliTranscription'
@@ -202,6 +204,21 @@ export async function diagnoseAudioCli(
       path: 'nova.audio.cli.args',
       fixHint: 'set nova.audio.cli.args as a JSON string array (e.g. ["-m", "model.bin"]) or clear the key (detection never changes configuration automatically)',
       category: 'fix-now',
+    })
+  }
+
+  // [inc-367] args 空元素检查: args 合法但含空串/纯空白元素 → 原样传入 CLI。
+  // openclaw doctor 纪律「配置了但可疑 = warning」(转写功能存活; 空 argv 元素 OS 层面合法,
+  // 但对解释位置参数/文件名的 CLI 行为不可预测); recommended: 建议清理而非意图失效
+  // (不同于 args-invalid-format 的 fix-now —— 彼为配置被静默禁用)。
+  if (argsDiag.present && argsDiag.valid && argsDiag.emptyCount > 0) {
+    findings.push({
+      checkId: 'audio-cli/args-empty-element',
+      severity: 'warning',
+      message: 'nova.audio.cli.args contains ' + argsDiag.emptyCount + ' empty or whitespace-only element(s) (the values are passed to the CLI verbatim)',
+      path: 'nova.audio.cli.args',
+      fixHint: 'remove the empty elements from the args template (detection never changes configuration automatically)',
+      category: 'recommended',
     })
   }
 

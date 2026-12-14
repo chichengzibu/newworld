@@ -22,6 +22,8 @@
  * 本地化 switch(config-value-unused 以 path 区分双变体循 findingPlaceholderToken 先例; 未知 checkId 原串回退不变)。
  * inc-366 finding 确认面(acknowledgedCheckIds allowlist): 单键持久化字符串数组 + 活动面板第四 AND 轴排除
  * + 常显管理面 + 谓词排除防诊断复核误触; 历史与导出不受影响。
+ * inc-367 args 空元素检查面映射: args-empty-element message 经 candidates-detected 切片先例渲染
+ * (count 具名插值, 不符形态回退原串) + fixHint 静态键。
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -507,6 +509,15 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
         });
       case 'audio-cli/args-invalid-format':
         return t('models.cliDiagMsgArgsInvalidFormat');
+      case 'audio-cli/args-empty-element': {
+        const prefix = 'nova.audio.cli.args contains ';
+        if (!finding.message.startsWith(prefix)) return finding.message;
+        const head = finding.message.slice(prefix.length);
+        const count = Number(head.split(' ')[0]);
+        return Number.isFinite(count) && count > 0
+          ? t('models.cliDiagMsgArgsEmptyElement', { count })
+          : finding.message;
+      }
       case 'audio-cli/config-value-unused':
         return t('models.cliDiagMsgConfigValueUnused', {
           token: findingPlaceholderToken(finding),
@@ -537,6 +548,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
         });
       case 'audio-cli/args-invalid-format':
         return t('models.cliDiagHintArgsInvalidFormat');
+      case 'audio-cli/args-empty-element':
+        return t('models.cliDiagHintArgsEmptyElement');
       case 'audio-cli/config-value-unused':
         return t('models.cliDiagHintConfigValueUnused', {
           token: findingPlaceholderToken(finding),

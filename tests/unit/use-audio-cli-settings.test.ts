@@ -1304,3 +1304,62 @@ describe('[inc-366] finding 确认面(acknowledgedCheckIds allowlist)', () => {
     expect(m.cliAcknowledgedCheckIds.value).toEqual([])
   })
 })
+
+describe('[inc-367] args 空元素检查面本地化映射', () => {
+  function spySetup() {
+    const calls: Array<[string, Record<string, unknown> | undefined]> = []
+    const spyT = (key: string, named?: Record<string, unknown>) => {
+      calls.push([key, named])
+      return key
+    }
+    const m = useAudioCliSettings({ t: spyT })
+    return { m, calls }
+  }
+
+  it('message: count 具名插值(candidates-detected 切片先例)', () => {
+    const { m, calls } = spySetup()
+    const f: AudioCliFindingView = {
+      checkId: 'audio-cli/args-empty-element',
+      severity: 'warning',
+      message: 'nova.audio.cli.args contains 2 empty or whitespace-only element(s) (the values are passed to the CLI verbatim)',
+      path: 'nova.audio.cli.args',
+      fixHint: 'remove the empty elements from the args template (detection never changes configuration automatically)',
+      category: 'recommended',
+    }
+    expect(m.formatFindingMessage(f)).toBe('models.cliDiagMsgArgsEmptyElement')
+    expect(calls).toEqual([['models.cliDiagMsgArgsEmptyElement', { count: 2 }]])
+  })
+
+  it('fixHint: 静态键无 named', () => {
+    const { m, calls } = spySetup()
+    const f: AudioCliFindingView = {
+      checkId: 'audio-cli/args-empty-element',
+      severity: 'warning',
+      message: 'raw message',
+      path: 'nova.audio.cli.args',
+      fixHint: 'raw hint',
+      category: 'recommended',
+    }
+    expect(m.formatFindingFixHint(f)).toBe('models.cliDiagHintArgsEmptyElement')
+    expect(calls).toEqual([['models.cliDiagHintArgsEmptyElement', undefined]])
+  })
+
+  it('message 不符形态 / count 非正 → 回退原串', () => {
+    const { m, calls } = spySetup()
+    const base: AudioCliFindingView = {
+      checkId: 'audio-cli/args-empty-element',
+      severity: 'warning',
+      message: 'raw message',
+      path: 'nova.audio.cli.args',
+      fixHint: 'raw hint',
+      category: 'recommended',
+    }
+    expect(m.formatFindingMessage(base)).toBe('raw message')
+    const zero: AudioCliFindingView = {
+      ...base,
+      message: 'nova.audio.cli.args contains 0 empty or whitespace-only element(s)',
+    }
+    expect(m.formatFindingMessage(zero)).toBe('nova.audio.cli.args contains 0 empty or whitespace-only element(s)')
+    expect(calls).toHaveLength(0)
+  })
+})

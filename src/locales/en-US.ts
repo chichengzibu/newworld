@@ -729,6 +729,8 @@ export default {
     cliFindingAckSummary: '{count} acknowledged, {hidden} currently hidden',
     cliDiagMsgCandidates: 'detected local CLIs: {candidates}',
     cliDiagHintCandidates: 'configure nova.audio.cli.command and nova.audio.cli.args to use them (detection never changes configuration automatically)',
+    cliDiagMsgArgsEmptyElement: 'nova.audio.cli.args contains {count} empty or whitespace-only element(s) (the values are passed to the CLI verbatim)',
+    cliDiagHintArgsEmptyElement: 'remove the empty elements from the args template (detection never changes configuration automatically)',
     cliFindingCategoryFixNow: 'Fix now',
     cliFindingCategoryRecommended: 'Recommended',
     cliFindingCategoryHistorical: 'Historical',

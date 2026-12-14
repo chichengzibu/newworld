@@ -15,6 +15,8 @@
  * (读取时归一: language 循 openclaw local-audio 主语言子标签纪律 zh-CN → zh)。
  * [inc-365] warning 级检查面支撑: getAudioCliArgsDiagnostic 诊断原语(args 已配置但无效检测)
  * + parseAudioCliArgs 有效性判定单一真源(getAudioCliEntry 与诊断面共用, 行为不变)。
+ * [inc-367] getAudioCliArgsDiagnostic 扩展 emptyCount(合法数组中空串/纯空白元素计数)
+ * —— args-empty-element 检查面原语支撑。
  */
 import { ConfigStore } from '../core/ConfigStore'
 
@@ -75,15 +77,23 @@ export function getAudioCliEntry(): AudioCliEntry | null {
 }
 
 /** [inc-365] args 原始诊断(doctor 检查面): present = 键为非空字符串(已配置); valid = 可解析为合法 JSON 字符串数组。
- * 静默失效检测依赖本原语 —— 检测只报告不改配置纪律下, 配置了但无效的 args 由 doctor 点名。 */
-export function getAudioCliArgsDiagnostic(): { present: boolean; valid: boolean } {
+ * 静默失效检测依赖本原语 —— 检测只报告不改配置纪律下, 配置了但无效的 args 由 doctor 点名。
+ * [inc-367] emptyCount 扩展: 合法数组中空串/纯空白元素计数(trim 口径与 present 一致; 仅 valid=true
+ * 有意义, 无效格式优先计 0)—— 空 argv 元素原样传入 CLI 由 doctor 点名(检测只报告不改配置)。 */
+export function getAudioCliArgsDiagnostic(): { present: boolean; valid: boolean; emptyCount: number } {
   try {
     const raw = ConfigStore.getInstance().get(KEY_ARGS)
     const present = typeof raw === 'string' && raw.trim() !== ''
-    if (!present) return { present: false, valid: false }
-    return { present: true, valid: parseAudioCliArgs(raw).ok }
+    if (!present) return { present: false, valid: false, emptyCount: 0 }
+    const parsed = parseAudioCliArgs(raw)
+    if (!parsed.ok) return { present: true, valid: false, emptyCount: 0 }
+    let emptyCount = 0
+    for (const a of parsed.args) {
+      if (a.trim() === '') emptyCount++
+    }
+    return { present: true, valid: true, emptyCount }
   } catch {
-    return { present: false, valid: false }
+    return { present: false, valid: false, emptyCount: 0 }
   }
 }
 
