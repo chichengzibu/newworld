@@ -530,7 +530,7 @@
                     <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, cliActiveDiagnostic) }}</div>
                     <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                     <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, cliActiveDiagnostic) }}</div>
-                    <div style="display: flex; justify-content: flex-end;"><el-button size="small" text @click="acknowledgeCliFinding(finding.checkId)">{{ t('models.cliFindingAcknowledge') }}</el-button></div>
+                    <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px;"><a v-if="finding.docsUrl" :href="finding.docsUrl" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary); font-size: 12px;">{{ t('models.cliFindingDocs') }}</a><el-button size="small" text @click="acknowledgeCliFinding(finding.checkId)">{{ t('models.cliFindingAcknowledge') }}</el-button></div>
                   </template>
                   <div v-if="cliPanelFindings.length === 0" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingFilteredEmpty') }}</div>
                   <!-- inc-366 finding 确认面: acknowledged 汇总行 + 常显管理面(休眠确认也可管理) + 逐条取消确认 + 全部清除 -->
@@ -580,6 +580,7 @@
                         <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, row.diagnostic) }}</div>
                         <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                         <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, row.diagnostic) }}</div>
+                        <div v-if="finding.docsUrl" style="color: var(--el-text-color-secondary); font-size: 12px;"><a :href="finding.docsUrl" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary);">{{ t('models.cliFindingDocs') }}</a></div>
                       </template>
                     </div>
                   </div>

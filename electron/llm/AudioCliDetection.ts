@@ -20,6 +20,8 @@
  * (language/prompt 已配置但模板未引用静默不生效); warning 档从预留到产出, category 独立维度解耦兑现。
  * inc-367: args 空元素检查面 —— args-empty-element(合法数组中空串/纯空白元素原样传入 CLI 点名;
  * emptyCount 原语扩展循 inc-365 诊断面; warning + recommended 定级循 openclaw 配置了但可疑 = warning)。
+ * inc-368: docsUrl 字段面 —— AudioCliFinding 可选 docsUrl(openclaw HealthFinding.docsUrl 契约等价;
+ * checkId → 仓库内版本化调研报告 GitHub URL 映射; 渲染端 target=_blank 交系统浏览器既有约定)。
  */
 import * as os from 'node:os'
 import { defaultSpawnCli } from './AudioCliTranscription'
@@ -31,6 +33,26 @@ export const AUDIO_CLI_DETECT_TIMEOUT_MS = 5_000
 
 /** 检测候选序(openclaw 自动检测序 whisper 族等价: whisper-cli → whisper Python) */
 export const AUDIO_CLI_CANDIDATES: readonly string[] = ['whisper-cli', 'whisper']
+
+/** [inc-368] 调研报告基 URL(docs-as-code: 调研报告随仓库版本化, GitHub blob URL) */
+const AUDIO_CLI_DOCS_BASE_URL = 'https://github.com/chichengzibu/newworld/blob/master/docs/release/'
+
+/** [inc-368] checkId → 调研报告映射(openclaw doctor-browser finding docsUrl 实例等价;
+ * 未映射 checkId 为 undefined → 渲染端不渲染链接, 前向兼容) */
+const AUDIO_CLI_CHECK_DOCS_URLS: Record<string, string> = {
+  'audio-cli/command-not-found': AUDIO_CLI_DOCS_BASE_URL + 'research-audio-cli-detection-doctor-2026-12-14.md',
+  'audio-cli/ffmpeg-not-found': AUDIO_CLI_DOCS_BASE_URL + 'research-ffmpeg-voice-opus-2026-12-14.md',
+  'audio-cli/placeholder-unset': AUDIO_CLI_DOCS_BASE_URL + 'research-audio-cli-language-prompt-placeholders-2026-12-14.md',
+  'audio-cli/args-invalid-format': AUDIO_CLI_DOCS_BASE_URL + 'research-warning-level-checks-2026-12-14.md',
+  'audio-cli/config-value-unused': AUDIO_CLI_DOCS_BASE_URL + 'research-warning-level-checks-2026-12-14.md',
+  'audio-cli/args-empty-element': AUDIO_CLI_DOCS_BASE_URL + 'research-args-empty-element-check-2026-12-14.md',
+  'audio-cli/candidates-detected': AUDIO_CLI_DOCS_BASE_URL + 'research-audio-cli-detection-doctor-2026-12-14.md',
+}
+
+/** [inc-368] docsUrl 查询(未映射 checkId 返回 undefined; 渲染端 v-if 前向兼容) */
+function audioCliDocsUrl(checkId: string): string | undefined {
+  return AUDIO_CLI_CHECK_DOCS_URLS[checkId]
+}
 
 /** CLI 在位检测候选命中 */
 export interface AudioCliCandidateHit {
@@ -64,6 +86,8 @@ export interface AudioCliFinding {
   fixHint: string
   /** 操作者优先级(openclaw category 等价) */
   category: AudioCliFindingCategory
+  /** [inc-368] docs 链接(openclaw HealthFinding.docsUrl 契约等价; 可选, 指向仓库内版本化调研报告) */
+  docsUrl?: string
 }
 
 /** CLI 诊断结果(doctor 面: 结构化 findings 清单, 只报告不自动应用) */
@@ -171,6 +195,7 @@ export async function diagnoseAudioCli(
         message: 'cli command not found: ' + entry.command + ' (place it in PATH or configure a full path)',
         path: 'nova.audio.cli.command',
         fixHint: 'place ' + entry.command + ' in PATH or configure nova.audio.cli.command with a full path (detection never changes configuration automatically)',
+        docsUrl: audioCliDocsUrl('audio-cli/command-not-found'),
         category: 'fix-now',
       })
     }
@@ -187,6 +212,7 @@ export async function diagnoseAudioCli(
         message: 'wavRequired is enabled but ffmpeg was not found on PATH (16-bit WAV normalization needs ffmpeg)',
         path: 'nova.audio.cli.wavRequired',
         fixHint: 'install ffmpeg on PATH or disable nova.audio.cli.wavRequired (detection never changes configuration automatically)',
+        docsUrl: audioCliDocsUrl('audio-cli/ffmpeg-not-found'),
         category: 'fix-now',
       })
     }
@@ -203,6 +229,7 @@ export async function diagnoseAudioCli(
       message: 'nova.audio.cli.args is set but not a valid JSON string array (treated as unconfigured; CLI fallback will not run)',
       path: 'nova.audio.cli.args',
       fixHint: 'set nova.audio.cli.args as a JSON string array (e.g. ["-m", "model.bin"]) or clear the key (detection never changes configuration automatically)',
+      docsUrl: audioCliDocsUrl('audio-cli/args-invalid-format'),
       category: 'fix-now',
     })
   }
@@ -218,6 +245,7 @@ export async function diagnoseAudioCli(
       message: 'nova.audio.cli.args contains ' + argsDiag.emptyCount + ' empty or whitespace-only element(s) (the values are passed to the CLI verbatim)',
       path: 'nova.audio.cli.args',
       fixHint: 'remove the empty elements from the args template (detection never changes configuration automatically)',
+      docsUrl: audioCliDocsUrl('audio-cli/args-empty-element'),
       category: 'recommended',
     })
   }
@@ -233,6 +261,7 @@ export async function diagnoseAudioCli(
         message: 'args template references {{Language}} but nova.audio.cli.language is not set (the argument will be dropped at transcription time)',
         path: 'nova.audio.cli.language',
         fixHint: 'set nova.audio.cli.language (e.g. zh / en / auto) or remove {{Language}} from the args template (detection never changes configuration automatically)',
+        docsUrl: audioCliDocsUrl('audio-cli/placeholder-unset'),
         category: 'recommended',
       })
     }
@@ -243,6 +272,7 @@ export async function diagnoseAudioCli(
         message: 'args template references {{Prompt}} but nova.audio.cli.prompt is not set (the argument will be dropped at transcription time)',
         path: 'nova.audio.cli.prompt',
         fixHint: 'set nova.audio.cli.prompt or remove {{Prompt}} from the args template (detection never changes configuration automatically)',
+        docsUrl: audioCliDocsUrl('audio-cli/placeholder-unset'),
         category: 'recommended',
       })
     }
@@ -256,6 +286,7 @@ export async function diagnoseAudioCli(
         message: 'nova.audio.cli.language is set but the args template does not reference {{Language}} (the language will not be passed to the CLI)',
         path: 'nova.audio.cli.language',
         fixHint: 'add {{Language}} to the args template or clear nova.audio.cli.language (detection never changes configuration automatically)',
+        docsUrl: audioCliDocsUrl('audio-cli/config-value-unused'),
         category: 'recommended',
       })
     }
@@ -266,6 +297,7 @@ export async function diagnoseAudioCli(
         message: 'nova.audio.cli.prompt is set but the args template does not reference {{Prompt}} (the prompt will not be passed to the CLI)',
         path: 'nova.audio.cli.prompt',
         fixHint: 'add {{Prompt}} to the args template or clear nova.audio.cli.prompt (detection never changes configuration automatically)',
+        docsUrl: audioCliDocsUrl('audio-cli/config-value-unused'),
         category: 'recommended',
       })
     }
@@ -282,6 +314,7 @@ export async function diagnoseAudioCli(
       path: 'nova.audio.cli.command',
       fixHint:
         'configure nova.audio.cli.command and nova.audio.cli.args to use them (detection never changes configuration automatically)',
+      docsUrl: audioCliDocsUrl('audio-cli/candidates-detected'),
       category: 'recommended',
     })
   }

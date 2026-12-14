@@ -24,6 +24,8 @@
  * + 常显管理面 + 谓词排除防诊断复核误触; 历史与导出不受影响。
  * inc-367 args 空元素检查面映射: args-empty-element message 经 candidates-detected 切片先例渲染
  * (count 具名插值, 不符形态回退原串) + fixHint 静态键。
+ * inc-368 docsUrl 字段面: AudioCliFindingView.docsUrl 可选镜像(主进程 checkId → 调研报告映射);
+ * IPC 数据原样流经无需逐字段拷贝; 渲染端 v-if 前向兼容(旧条目无该字段)。
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -45,6 +47,8 @@ export interface AudioCliFindingView {
   path: string | null;
   fixHint: string;
   category: 'fix-now' | 'recommended' | 'historical';
+  /** [inc-368] docs 链接(镜像主进程 AudioCliFinding.docsUrl; 旧条目无该字段为 undefined, 前向兼容) */
+  docsUrl?: string;
 }
 
 /** inc-347 音频 CLI 诊断结果视图(镜像主进程 AudioCliDiagnostic 形状; 渲染端不 import electron 类型, 循 voice.ts 本地接口惯例)。 */

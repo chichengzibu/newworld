@@ -413,3 +413,25 @@ describe('[inc-367] args 空元素检查面', () => {
     expect(d.findings).toHaveLength(0)
   })
 })
+
+describe('[inc-368] docsUrl 字段面: checkId → 调研报告映射', () => {
+  it('args-empty-element finding 携 docsUrl 指向对应调研报告', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-cli')
+    store.data.set('nova.audio.cli.args', JSON.stringify(['-m', '', 'model.bin']))
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.findings).toHaveLength(1)
+    expect(d.findings[0].checkId).toBe('audio-cli/args-empty-element')
+    expect(d.findings[0].docsUrl).toBe('https://github.com/chichengzibu/newworld/blob/master/docs/release/research-args-empty-element-check-2026-12-14.md')
+  })
+
+  it('placeholder-unset finding 携 docsUrl(language 变体)', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-cli')
+    store.data.set('nova.audio.cli.args', JSON.stringify(['-m', 'model.bin', '-l', '{{Language}}']))
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    const unset = d.findings.find((x) => x.checkId === 'audio-cli/placeholder-unset')
+    expect(unset).toBeDefined()
+    expect(unset?.docsUrl).toBe('https://github.com/chichengzibu/newworld/blob/master/docs/release/research-audio-cli-language-prompt-placeholders-2026-12-14.md')
+  })
+})

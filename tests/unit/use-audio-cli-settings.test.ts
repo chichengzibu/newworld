@@ -1363,3 +1363,22 @@ describe('[inc-367] args 空元素检查面本地化映射', () => {
     expect(calls).toHaveLength(0)
   })
 })
+
+describe('[inc-368] docsUrl 字段面: 视图镜像原样贯穿', () => {
+  it('诊断结果 docsUrl 原样贯穿面板 findings(IPC 无逐字段拷贝)', async () => {
+    const docsUrl = 'https://github.com/chichengzibu/newworld/blob/master/docs/release/research-args-empty-element-check-2026-12-14.md'
+    const diag = { configured: true, command: 'whisper-cli', commandFound: true, commandPath: 'C:/tools/whisper-cli.exe', wavRequired: false, ffmpegFound: true, findings: [ { checkId: 'audio-cli/args-empty-element', severity: 'warning', message: 'raw message', path: 'nova.audio.cli.args', fixHint: 'raw hint', category: 'recommended', docsUrl } ] }
+    novaApi.diagnoseAudioCli.mockResolvedValue({ success: true, data: diag })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    expect(m.cliDiagnostic.value?.findings[0].docsUrl).toBe(docsUrl)
+  })
+
+  it('旧条目无 docsUrl → undefined(渲染端 v-if 前向兼容)', async () => {
+    const diag = { configured: true, command: 'whisper-cli', commandFound: true, commandPath: null, wavRequired: false, ffmpegFound: false, findings: [ { checkId: 'audio-cli/command-not-found', severity: 'error', message: 'raw message', path: 'nova.audio.cli.command', fixHint: 'raw hint', category: 'fix-now' } ] }
+    novaApi.diagnoseAudioCli.mockResolvedValue({ success: true, data: diag })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    expect(m.cliDiagnostic.value?.findings[0].docsUrl).toBeUndefined()
+  })
+})

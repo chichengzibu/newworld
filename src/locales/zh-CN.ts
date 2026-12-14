@@ -740,6 +740,7 @@ export default {
     cliFindingAckCollapse: '收起',
     cliFindingAckClearAll: '全部清除',
     cliFindingAckSummary: '已知悉 {count} 条, 当前隐藏 {hidden} 条',
+    cliFindingDocs: '文档',
     cliDiagMsgCandidates: '检测到本地 CLI 候选: {candidates}',
     cliDiagHintCandidates: '配置 nova.audio.cli.command 与 nova.audio.cli.args 以使用它们(检测不会自动修改配置)',
     cliDiagMsgArgsEmptyElement: 'nova.audio.cli.args 含 {count} 个空/纯空白元素(值将原样传入 CLI)',
