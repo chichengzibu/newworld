@@ -23,10 +23,93 @@ import {
 export const CONFIG_SCHEMA_VERSION = 2
 const BLOCKED_CONFIG_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 
-/** inc-353: 配置变更记录 —— key 为变更的配置键; '*' 表整体替换(reset/importAll)。
- *  (VS Code IConfigurationChangeEvent.affectsConfiguration 等价: 键级过滤基座)。 */
+/** inc-353: 配置变更记录 —— inc-376 批次化升级(VS Code IConfigurationChangeEvent 等价)。
+ * affectedKeys 为受影响配置键集合(set/delete 发精确键; reset/importAll 发新旧差异叶键集合,
+ * 不再使用 '*' 伪键; 空差异不发事件); source 为变更路径维度; affectsConfiguration 按节过滤
+ * (精确键或 section + '.' 段前缀, 与 VS Code ConfigurationChangeEvent.affectsConfiguration 同语义)。
+ * '*' 过滤分支保留为防御(现无变更路径生产 '*')。 */
 export interface ConfigChangeRecord {
-  key: string
+  readonly affectedKeys: ReadonlySet<string>
+  readonly source: ConfigChangeSource
+  affectsConfiguration(section: string): boolean
+}
+
+/** inc-376: 配置变更来源路径 —— 产生事件的变更路径。 */
+export type ConfigChangeSource = 'set' | 'delete' | 'reset' | 'importAll'
+
+/** inc-376: 纯对象判定(数组与非对象视为叶子值)。 */
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** inc-376: JSON 值深比较(键序无关; 配置值经 sanitizeJsonValue 保证 JSON 可表示)。 */
+function deepEqualJsonValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a)) {
+    const arrA = a as unknown[]
+    const arrB = b as unknown[]
+    if (arrA.length !== arrB.length) return false
+    return arrA.every((item, index) => deepEqualJsonValue(item, arrB[index]))
+  }
+  const recordA = a as Record<string, unknown>
+  const recordB = b as Record<string, unknown>
+  const keysA = Object.keys(recordA)
+  const keysB = Object.keys(recordB)
+  if (keysA.length !== keysB.length) return false
+  return keysA.every(key => Object.prototype.hasOwnProperty.call(recordB, key) && deepEqualJsonValue(recordA[key], recordB[key]))
+}
+
+/** inc-376: 枚举纯对象的全部叶键路径(新增/移除分支的整体枚举)。 */
+function collectAllLeafKeys(source: Record<string, any>, prefix: string, out: Set<string>): void {
+  for (const key of Object.keys(source)) {
+    const path = prefix ? prefix + '.' + key : key
+    const value = source[key]
+    if (isPlainJsonObject(value)) {
+      collectAllLeafKeys(value, path, out)
+    } else {
+      out.add(path)
+    }
+  }
+}
+
+/** inc-376: 收集新旧配置间实际变更的叶键路径(整体替换差异集; 数组视为叶子值整体比较)。 */
+function collectChangedLeafKeys(
+  previous: Record<string, any>,
+  current: Record<string, any>,
+  prefix: string,
+  out: Set<string>,
+) {
+  const seen = new Set<string>([...Object.keys(previous), ...Object.keys(current)])
+  for (const key of seen) {
+    const path = prefix ? prefix + '.' + key : key
+    const inPrevious = Object.prototype.hasOwnProperty.call(previous, key)
+    const inCurrent = Object.prototype.hasOwnProperty.call(current, key)
+    if (!inPrevious || !inCurrent) {
+      const present = inPrevious ? previous[key] : current[key]
+      if (isPlainJsonObject(present)) {
+        collectAllLeafKeys(present, path, out)
+      } else {
+        out.add(path)
+      }
+      continue
+    }
+    if (isPlainJsonObject(previous[key]) && isPlainJsonObject(current[key])) {
+      collectChangedLeafKeys(previous[key], current[key], path, out)
+      continue
+    }
+    if (!deepEqualJsonValue(previous[key], current[key])) out.add(path)
+  }
+}
+
+/** inc-376: 节过滤(VS Code 语义: 精确键或 section + '.' 段前缀; 不做裸 startsWith 过度匹配)。 */
+function recordAffectsSection(affectedKeys: ReadonlySet<string>, section: string): boolean {
+  const sectionDot = section + '.'
+  for (const key of affectedKeys) {
+    if (key === section || key.startsWith(sectionDot)) return true
+  }
+  return false
 }
 
 export class ConfigStore {
@@ -310,7 +393,7 @@ export class ConfigStore {
 
     target[keys[keys.length - 1]] = sanitizeJsonValue(value, `配置项 ${key}`);
     this.saveConfig();
-    this.emitChange(key);
+    this.emitChange(new Set([key]), 'set');
   }
 
   /**
@@ -325,9 +408,14 @@ export class ConfigStore {
     };
   }
 
-  private emitChange(key: string): void {
+  private emitChange(affectedKeys: ReadonlySet<string>, source: ConfigChangeSource): void {
+    if (affectedKeys.size === 0) return;
     if (this.changeListeners.size === 0) return;
-    const change: ConfigChangeRecord = { key };
+    const change: ConfigChangeRecord = {
+      affectedKeys,
+      source,
+      affectsConfiguration: (section: string) => recordAffectsSection(affectedKeys, section),
+    };
     for (const listener of [...this.changeListeners]) {
       try {
         listener(change);
@@ -352,7 +440,7 @@ export class ConfigStore {
     if (!Object.prototype.hasOwnProperty.call(target, last)) return;
     delete target[last];
     this.saveConfig();
-    this.emitChange(key);
+    this.emitChange(new Set([key]), 'delete');
   }
 
   private parseConfigKey(key: string): string[] {
@@ -381,10 +469,13 @@ export class ConfigStore {
    */
   public importAll(data: Record<string, any>): void {
     const normalized = this.normalizeSnapshot(data)
+    const previous = this.config
     this.config = normalized
     this.saveConfig();
-    this.emitChange('*');
-    this.log.info('配置已从本地备份恢复');
+    const affectedKeys = new Set<string>()
+    collectChangedLeafKeys(previous, this.config, '', affectedKeys)
+    this.emitChange(affectedKeys, 'importAll');
+    this.log.info('配置已从本地备份恢复')
   }
 
   /** 纯校验，不修改内存或磁盘；供备份恢复先完成全量预检。 */
@@ -401,10 +492,13 @@ export class ConfigStore {
    * 重置配置
    */
   public reset(): void {
+    const previous = this.config
     this.config = this.getDefaultConfig();
     this.saveConfig();
-    this.emitChange('*');
-    this.log.info('配置已重置');
+    const affectedKeys = new Set<string>()
+    collectChangedLeafKeys(previous, this.config, '', affectedKeys)
+    this.emitChange(affectedKeys, 'reset');
+    this.log.info('配置已重置')
   }
 
   /**

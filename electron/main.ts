@@ -363,13 +363,13 @@ app.whenReady().then(async () => {
       .catch((e) => log.warn('[AudioCliStartup] startup diagnostic failed (non-fatal)', e));
 
     // inc-353: 启动诊断配置变更失效面(ConfigStore 变更监听基座首次接线) ——
-    // nova.audio.cli.* 或整体替换(reset/importAll)发生时启动诊断结果陈旧:
+    // nova.audio.cli.* 键变更(含 reset/importAll 差异键)时启动诊断结果陈旧:
     // 立即失效(下次 pull-or-run 即反映最新配置)+ 防抖复核刷新缓存(窗口内多次
     // 变更共享一次复核, 与渲染端重拉经 pull-or-run 在飞共享自然合并)。
     // VS Code onDidChangeConfiguration 与 openclaw doctor repair-then-re-detect 同构。
     let startupRecheckTimer: ReturnType<typeof setTimeout> | null = null
     ConfigStore.getInstance().onDidChange((change) => {
-      if (!isAudioCliDiagnosticConfigKey(change.key)) return
+      if (!Array.from(change.affectedKeys).some(isAudioCliDiagnosticConfigKey)) return
       resetStartupAudioCliDiagnostic()
       if (startupRecheckTimer !== null) return
       startupRecheckTimer = setTimeout(() => {
