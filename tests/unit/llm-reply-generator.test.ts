@@ -743,3 +743,90 @@ describe('LG-11: provider 面预归一透传(inc-383)', () => {
     }
   })
 })
+
+describe('LG-12: 失败披露面(inc-385)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeVoice = async (root: string) => {
+    await writeFile(nodePath.join(root, 'a.opus'), Buffer.alloc(2048, 65))
+  }
+
+  const voiceMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') },
+  ]
+
+  it('provider 转写失败 → 失败告知行进用户内容(原因与建议如实转述)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: false, provider: 'openai', model: 'whisper-1', content: '', durationMs: 1, error: 'transcription HTTP 400: unsupported media type (try audio pre-normalization)' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc385-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(chatSpy).toHaveBeenCalledOnce()
+      expect(req.messages[1].content).toContain(
+        '[入站语音失败提示] 语音 a.opus: 转写失败: transcription HTTP 400: unsupported media type (try audio pre-normalization)',
+      )
+      expect(req.messages[1].content).not.toContain('[入站语音理解]')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('转写成功 → 无失败告知行(零回归)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc385b-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).not.toContain('[入站语音失败提示]')
+      expect(req.messages[1].content).toContain('[入站语音理解]')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI 转写失败 → 失败告知行亦收集(CLI 面同纪律)', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue({ command: 'whisper-cli', args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}', '-otxt', '-of', '{{OutputBase}}'] })
+    cliSpy.mockResolvedValue({ ok: false, content: '', durationMs: 1, error: 'cli transcription failed: exit 1' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc385c-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站语音失败提示] 语音 a.opus: 转写失败: cli transcription failed: exit 1')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('系统提示声明失败告知行语义(如实转述原因, 不得假装已收到语音)', async () => {
+    await createLlmReplyGenerator()(ctx)
+    const sys = chatSpy.mock.calls[0][0].messages[0].content
+    expect(sys).toContain('[入站语音失败提示]')
+    expect(sys).toContain('不得假装已收到并理解语音')
+  })
+})

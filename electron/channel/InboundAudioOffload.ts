@@ -44,6 +44,11 @@ export const INBOUND_AUDIO_OFFLOAD_TIMEOUT_MS = 60_000
 /** 转写文本上限(openclaw audio maxChars 未设; 保守取 500, 如实声明) */
 export const INBOUND_AUDIO_OFFLOAD_MAX_CHARS = 500
 
+/** [inc-385] 单条失败原因文本上限(openclaw detail line 200 字符纪律 + wacrm#8 200 字符封顶等价; 超出截断) */
+export const INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS = 200
+/** [inc-385] 失败告知行数上限(openclaw MAX_SKIPPED_FILE_MARKERS 预算纪律等价; 本模块 maxCount 3 即天花板, 溢出折叠中性汇总) */
+export const INBOUND_AUDIO_FAILURE_NOTICE_MAX = 3
+
 export interface InboundAudioReadOk {
   success: true
   data: { bytes: Uint8Array; fileName: string; mime: string; size: number }
@@ -135,6 +140,12 @@ export async function splitInboundAudio(params: {
 /** 转写执行器缝: 候选 → 转写文本(单测 DI; 生产接线 LlmClient.transcribeAudio) */
 export type InboundAudioTranscriber = (candidate: InboundAudioOffloadCandidate) => Promise<string>
 
+/** [inc-385] 转写失败事实(label 展示面 + error 原因面; transcribeInboundAudio onFailure 收集缝) */
+export interface InboundAudioFailure {
+  label: string
+  error: string
+}
+
 function withOffloadTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
@@ -165,6 +176,8 @@ export async function transcribeInboundAudio(params: {
   timeoutMs?: number
   maxChars?: number
   maxCount?: number
+  /** [inc-385] 失败披露缝: 失败/超时逐项回调一次(空转写非失败, 保持跳过); 生产接线收集为告知行 */
+  onFailure?: (failure: InboundAudioFailure) => void
 }): Promise<Array<{ label: string; transcript: string }>> {
   const out: Array<{ label: string; transcript: string }> = []
   if (!Array.isArray(params.candidates)) return out
@@ -188,8 +201,18 @@ export async function transcribeInboundAudio(params: {
           typeof candidate.label === 'string' && candidate.label.trim() ? candidate.label.trim() : '未知资源',
         transcript: text.slice(0, maxChars),
       })
-    } catch {
+    } catch (err) {
       // 失败/超时/空转写 → 诚实跳过(事实行兜底), 永不编造
+      // [inc-385] 失败披露: 收集失败事实交调用方生成告知行(openclaw marker 纪律:
+      // 失败不静默消失, 成为有界模型可见提示); 空转写非失败, 保持跳过。
+      if (params.onFailure) {
+        const message = err instanceof Error && err.message ? err.message : String(err ?? '')
+        params.onFailure({
+          label:
+            typeof candidate.label === 'string' && candidate.label.trim() ? candidate.label.trim() : '未知资源',
+          error: message || 'transcription failed',
+        })
+      }
     }
   }
   return out
@@ -213,4 +236,38 @@ export function formatInboundAudioUnderstanding(
   }
   if (parts.length === 0) return ''
   return '[入站语音理解] ' + parts.join(' / ')
+}
+
+/**
+ * [inc-385] 失败列表 → 告知行(纯函数): 空列表 → 空串(诚实不编造)。
+ * 形态: [入站语音失败提示] 语音 a.opus: 转写失败: <原因> / ...
+ * 纪律(openclaw media-understanding marker 族 + wacrm#8, 取证 inc385-*):
+ *  - 单条原因 200 字符截断(openclaw detail line / wacrm 200 字符封顶; 错误文本已在生成侧截断, 此为第二道保险);
+ *  - 同 (label, 原因) 去重聚合(×N) —— openclaw 原因归一 / 分类签名纪律(文案微变稳定);
+ *  - 溢出折叠中性汇总 —— openclaw MAX_SKIPPED_FILE_MARKERS 预算纪律(junk 不撑爆提示词);
+ *  - 告知行模型可见不进存档回合 —— openclaw marker 同纪律(本项目 textParts 仅入 userContent)。
+ */
+export function formatInboundAudioFailureNotice(failures: InboundAudioFailure[]): string {
+  if (!Array.isArray(failures) || failures.length === 0) return ''
+  const entries: Array<{ label: string; error: string; count: number }> = []
+  for (const item of failures) {
+    if (item === null || typeof item !== 'object') continue
+    const error = typeof item.error === 'string' ? item.error.trim() : ''
+    if (!error) continue
+    const label =
+      typeof item.label === 'string' && item.label.trim() ? item.label.trim() : '未知资源'
+    const clipped = error.slice(0, INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS)
+    const existing = entries.find((e) => e.label === label && e.error === clipped)
+    if (existing) existing.count += 1
+    else entries.push({ label, error: clipped, count: 1 })
+  }
+  if (entries.length === 0) return ''
+  const shown = entries.slice(0, INBOUND_AUDIO_FAILURE_NOTICE_MAX)
+  const parts = shown.map((entry) => {
+    const suffix = entry.count > 1 ? ' (×' + String(entry.count) + ')' : ''
+    return '语音 ' + entry.label + ': 转写失败: ' + entry.error + suffix
+  })
+  const overflow = entries.length - shown.length
+  if (overflow > 0) parts.push('还有 ' + String(overflow) + ' 条语音失败提示未展示')
+  return '[入站语音失败提示] ' + parts.join(' / ')
 }

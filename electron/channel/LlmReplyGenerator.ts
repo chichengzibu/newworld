@@ -30,7 +30,9 @@ import {
   splitInboundAudio,
   transcribeInboundAudio,
   formatInboundAudioUnderstanding,
+  formatInboundAudioFailureNotice,
 } from './InboundAudioOffload'
+import type { InboundAudioFailure } from './InboundAudioOffload'
 import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
 import { getAudioCliEntry, hasAudioCliConfig, getAudioCliWavRequired } from '../llm/audioCliSettings'
 import { transcribeWithCli, AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS } from '../llm/AudioCliTranscription'
@@ -45,6 +47,7 @@ const SYSTEM_PROMPT =
   '入站消息可能携带 [入站媒体] 事实行与图片: 图片是用户发来的入站附件原图(仅已下载图片送达), 应结合图片内容作答; 非图片或待下载媒体无法查看, 如实说明, 不编造图片内容。' +
   '[入站媒体理解] 行是超出内联上限图片的卸载描述(视觉模型生成, 非原图直读): 可如实转述作为辅助理解, 不得冒充对原图的直接观察。' +
   '[入站语音理解] 行是入站语音的转写文本(ASR 模型生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造语音内容。' +
+  '[入站语音失败提示] 行是入站语音转写失败的告知(ASR 端点或本地 CLI 报告): 应如实向用户转述哪条语音未能转写与原因, 行内给出可行建议时一并转述; 不得编造语音内容, 不得假装已收到并理解语音。' +
   '用户要求发送本地文件时可附加附件指令标签 [[attach:<绝对路径>]]: 路径必须位于允许根(入站媒体目录或用户配置的附件根)内的已存在文件, 根外或不存在的路径会被自动丢弃; 单条回复至多 3 个附件; 附件指令为投递元数据, 投递前自动剥离, 永不向用户展示标签本身。'
 
 /** IM 单轮回复的硬超时，避免桥接被慢模型永久挂住 */
@@ -153,6 +156,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     const audioCli = hasAudioCliConfig() ? getAudioCliEntry() : null
     const audioCliWavRequired = getAudioCliWavRequired()
     let audioUnderstandingText = ''
+    // [inc-385] 失败披露收集: 失败事实 → 告知行(有界、模型可见、不进存档回合)
+    const audioFailures: InboundAudioFailure[] = []
+    let audioFailureText = ''
     const audioSplit = await splitInboundAudio({
       media: mediaFacts,
       root: opts?.mediaRoot ? opts.mediaRoot() : '',
@@ -166,6 +172,10 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
         candidates: audioSplit.candidates,
         // [inc-382] 用户可配置转写字数上限; 未设(undefined) → 内部默认 INBOUND_AUDIO_OFFLOAD_MAX_CHARS
         maxChars: audio.maxChars,
+        // [inc-385] 失败披露缝: 收集失败事实 → 告知行(openclaw marker 纪律等价)
+        onFailure: (failure) => {
+          audioFailures.push(failure)
+        },
         transcribe: async (candidate) => {
           if (audio.provider && audio.model) {
             const res = await LlmClient.getInstance().transcribeAudio({
@@ -202,8 +212,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
         },
       })
       audioUnderstandingText = formatInboundAudioUnderstanding(audioResults)
+      audioFailureText = formatInboundAudioFailureNotice(audioFailures)
     }
-    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, understandingText].filter((p) => p && p.trim())
+    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, audioFailureText, understandingText].filter((p) => p && p.trim())
     const userContent =
       ctx.historyContext ??
       [ctx.envelope, ...textParts].filter((p) => p && p.trim()).join(' ')

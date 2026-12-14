@@ -4,12 +4,16 @@ import {
   splitInboundAudio,
   transcribeInboundAudio,
   formatInboundAudioUnderstanding,
+  formatInboundAudioFailureNotice,
   INBOUND_AUDIO_MIN_BYTES,
   INBOUND_AUDIO_MAX_BYTES,
   INBOUND_AUDIO_OFFLOAD_MAX_COUNT,
   INBOUND_AUDIO_OFFLOAD_TIMEOUT_MS,
   INBOUND_AUDIO_OFFLOAD_MAX_CHARS,
+  INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS,
+  INBOUND_AUDIO_FAILURE_NOTICE_MAX,
 } from '../../electron/channel/InboundAudioOffload'
+import type { InboundAudioFailure } from '../../electron/channel/InboundAudioOffload'
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as nodePath from 'node:path'
@@ -256,5 +260,119 @@ describe('inc-343: formatInboundAudioUnderstanding 理解行', () => {
     expect(formatInboundAudioUnderstanding([{ transcript: 'x' }, { label: '  ', transcript: 'y' }] as never)).toBe(
       '[入站语音理解] 语音 未知资源: x / 语音 未知资源: y',
     )
+  })
+})
+
+describe('inc-385: transcribeInboundAudio 失败收集缝', () => {
+  const cand = (label: string) => ({ label, bytes: new Uint8Array([65]), fileName: label, mime: 'audio/ogg' })
+
+  it('失败 → onFailure 收集 label+error; 成功与空转写不收集', async () => {
+    const seen: InboundAudioFailure[] = []
+    const out = await transcribeInboundAudio({
+      candidates: [cand('a.opus'), cand('b.opus'), cand('c.opus')],
+      transcribe: async (c) => {
+        if (c.label === 'a.opus') throw new Error('transcription HTTP 400: unsupported media type')
+        if (c.label === 'b.opus') return ''
+        return '正常转写'
+      },
+      onFailure: (f) => { seen.push(f) },
+    })
+    expect(out).toEqual([{ label: 'c.opus', transcript: '正常转写' }])
+    expect(seen).toEqual([{ label: 'a.opus', error: 'transcription HTTP 400: unsupported media type' }])
+  })
+
+  it('超时失败亦收集(超时错误文本进原因面)', async () => {
+    const seen: InboundAudioFailure[] = []
+    await transcribeInboundAudio({
+      candidates: [cand('slow.opus')],
+      timeoutMs: 30,
+      transcribe: () => new Promise<string>(() => undefined),
+      onFailure: (f) => { seen.push(f) },
+    })
+    expect(seen).toHaveLength(1)
+    expect(seen[0].label).toBe('slow.opus')
+    expect(seen[0].error).toContain('入站语音转写超时')
+  })
+
+  it('onFailure 缺位 → 行为不变(零回归)', async () => {
+    const out = await transcribeInboundAudio({
+      candidates: [cand('a.opus')],
+      transcribe: async () => { throw new Error('x') },
+    })
+    expect(out).toEqual([])
+  })
+
+  it('空 bytes / 无效项不触发 onFailure', async () => {
+    const seen: InboundAudioFailure[] = []
+    await transcribeInboundAudio({
+      candidates: [null, { label: 'z.opus', bytes: new Uint8Array(0), fileName: 'z.opus', mime: 'audio/ogg' }] as never,
+      transcribe: async () => 'x',
+      onFailure: (f) => { seen.push(f) },
+    })
+    expect(seen).toEqual([])
+  })
+
+  it('缺 label → 回落 未知资源', async () => {
+    const seen: InboundAudioFailure[] = []
+    await transcribeInboundAudio({
+      candidates: [{ label: '', bytes: new Uint8Array([65]), fileName: 'x.opus', mime: 'audio/ogg' }] as never,
+      transcribe: async () => { throw new Error('boom') },
+      onFailure: (f) => { seen.push(f) },
+    })
+    expect(seen).toEqual([{ label: '未知资源', error: 'boom' }])
+  })
+})
+
+describe('inc-385: formatInboundAudioFailureNotice 告知行', () => {
+  it('单条失败 → 前缀与形态(语音 标签: 转写失败: 原因)', () => {
+    expect(formatInboundAudioFailureNotice([
+      { label: 'a.opus', error: 'transcription HTTP 400: unsupported media type' },
+    ])).toBe('[入站语音失败提示] 语音 a.opus: 转写失败: transcription HTTP 400: unsupported media type')
+  })
+
+  it('多失败 → / 连接; 同 (label, 原因) 去重聚合 ×N', () => {
+    expect(formatInboundAudioFailureNotice([
+      { label: 'a.opus', error: 'rate limited' },
+      { label: 'b.opus', error: 'rate limited' },
+      { label: 'a.opus', error: 'rate limited' },
+    ])).toBe(
+      '[入站语音失败提示] 语音 a.opus: 转写失败: rate limited (×2) / 语音 b.opus: 转写失败: rate limited',
+    )
+  })
+
+  it('单条原因 200 字符截断(wacrm#8 / openclaw detail line 纪律)', () => {
+    const line = formatInboundAudioFailureNotice([{ label: 'a.opus', error: 'x'.repeat(500) }])
+    expect(line).toContain('x'.repeat(200))
+    expect(line).not.toContain('x'.repeat(201))
+  })
+
+  it('缺/空白 label 回落 未知资源; 空 error 跳过', () => {
+    expect(formatInboundAudioFailureNotice([
+      { label: '', error: 'boom' },
+      { label: '  ', error: 'boom2' },
+      { label: 'c.opus', error: '   ' },
+      { label: 'd.opus', error: '' },
+    ])).toBe(
+      '[入站语音失败提示] 语音 未知资源: 转写失败: boom / 语音 未知资源: 转写失败: boom2',
+    )
+  })
+
+  it('空/非数组/全无效 → 空串(诚实不编造)', () => {
+    expect(formatInboundAudioFailureNotice([])).toBe('')
+    expect(formatInboundAudioFailureNotice(null as never)).toBe('')
+    expect(formatInboundAudioFailureNotice('x' as never)).toBe('')
+    expect(formatInboundAudioFailureNotice([null, { label: 'a.opus', error: '' }, { error: 3 }] as never)).toBe('')
+  })
+
+  it('溢出折叠中性汇总(openclaw marker 预算纪律; 格式化器直调防御缝)', () => {
+    const many = [1, 2, 3, 4].map((n) => ({ label: n + '.opus', error: 'reason ' + n }))
+    expect(formatInboundAudioFailureNotice(many)).toBe(
+      '[入站语音失败提示] 语音 1.opus: 转写失败: reason 1 / 语音 2.opus: 转写失败: reason 2 / 语音 3.opus: 转写失败: reason 3 / 还有 1 条语音失败提示未展示',
+    )
+  })
+
+  it('常量钉住(200 字符截断 / 3 行封顶)', () => {
+    expect(INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS).toBe(200)
+    expect(INBOUND_AUDIO_FAILURE_NOTICE_MAX).toBe(3)
   })
 })
