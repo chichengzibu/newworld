@@ -56,6 +56,8 @@ import {
 import { getAudioSettings, hasAudioConfig, resolveVadParams } from '../llm/audioSettings'
 import type { AudioSettings } from '../llm/audioSettings'
 import { getAudioCliEntry, hasAudioCliConfig, getAudioCliWavRequired } from '../llm/audioCliSettings'
+import { saveSubtitleArtifact, formatInboundSubtitleArtifactNotice } from './InboundSubtitleArtifacts'
+import type { InboundSubtitleArtifactNotice } from './InboundSubtitleArtifacts'
 import { transcribeWithCli, AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS } from '../llm/AudioCliTranscription'
 import { AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES } from '../llm/AudioTranscription'
 
@@ -71,6 +73,7 @@ const SYSTEM_PROMPT =
   '[入站语音失败提示] 行是入站语音/视频音轨转写失败的告知(ASR 端点或本地 CLI 报告, 含音轨抽取失败阶段): 应如实向用户转述哪条语音未能转写与原因(主体也可为视频文件名 —— 视频音轨转写或音轨抽取失败); 行内给出可行建议时一并转述; 不得编造语音内容, 不得假装已收到并理解语音。' +
   '[入站视频理解] 行是入站视频均匀抽帧的视觉模型描述(帧集生成, 非完整视频直读): 可如实转述作为辅助理解; 抽帧可能遗漏画面, 不得编造视频内容。' +
   '[入站视频转写] 行是入站视频音轨的转写文本(ASR 模型或本地 CLI 生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造视频声音内容。' +
+  '[入站字幕产物] 行告知已为入站语音/视频在本地保存字幕文件(本地 CLI 转写生成的 SRT/VTT sidecar, 与源文件同目录同基名): 应如实向用户转述字幕文件路径, 供其打开查看或后续处理; 不得编造字幕内容。' +
   '用户要求发送本地文件时可附加附件指令标签 [[attach:<绝对路径>]]: 路径必须位于允许根(入站媒体目录或用户配置的附件根)内的已存在文件, 根外或不存在的路径会被自动丢弃; 单条回复至多 3 个附件; 附件指令为投递元数据, 投递前自动剥离, 永不向用户展示标签本身。'
 
 /** IM 单轮回复的硬超时，避免桥接被慢模型永久挂住 */
@@ -184,6 +187,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     // staged audio; result prefers the CLI output file, falls back to stdout.
     const audioCli = hasAudioCliConfig() ? getAudioCliEntry() : null
     const audioCliWavRequired = getAudioCliWavRequired()
+    // [inc-398] 字幕产物根守卫源(与 splitInboundAudio 同源 mediaRoot; 根外源文件产物不落盘)
+    const mediaRootPath = opts?.mediaRoot ? opts.mediaRoot() : ''
     // [inc-390] 共享转写回调(provider 面 + CLI 回退 + 部分披露): 音频面与视频音轨面
     // 复用(音频面行为逐项不变); 参数显式传入避免闭包耦合,
     // audioCli/audioCliWavRequired 沿用上方闭包常量。
@@ -192,6 +197,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
       chunkEnabled: boolean
       maxDurationSeconds: number
       maxBytes: number
+      /** [inc-398] 字幕产物条目名词(视频音轨面置 video; 缺省语音) */
+      subtitleItemNoun?: 'video'
     }): InboundAudioTranscriber =>
       async (candidate: InboundAudioOffloadCandidate): Promise<string> => {
         // [inc-396] 有效 VAD 参数单点解析(显式旋钮 > vadPreset 预设档 > undefined 跟随默认常量);
@@ -245,7 +252,25 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               vadMinSilenceSeconds: audioCli.vadMinSilenceSeconds ?? vad.minSilenceSeconds,
             },
           )
-          if (cliRes.ok) return cliRes.content
+          if (cliRes.ok) {
+            // [inc-398] 字幕产物面: CLI 产出结构化字幕 → 源文件旁 sidecar 落盘(根守卫 mediaRoot 内) → 告知行;
+            // 落盘失败 → 静默跳过(产物缺位是诚实缺省态, 不影响转写结果; 如实声明)。
+            if (cliRes.subtitles && candidate.sourcePath) {
+              const saved = await saveSubtitleArtifact({
+                sourcePath: candidate.sourcePath,
+                subtitles: cliRes.subtitles,
+                root: mediaRootPath,
+              })
+              if (saved.ok) {
+                subtitleArtifactNotices.push({
+                  label: candidate.label,
+                  artifactPath: saved.artifactPath,
+                  ...(args.subtitleItemNoun === 'video' ? { itemNoun: 'video' } : {}),
+                })
+              }
+            }
+            return cliRes.content
+          }
           // [inc-393] 部分结果披露对等(inc-388 纪律): 分块中途失败已得文本 → 挂错误披露
           const cliFailure = new Error(cliRes.error || 'cli transcription failed')
           const cliPartial = typeof cliRes.partialContent === 'string' ? cliRes.partialContent.trim() : ''
@@ -258,6 +283,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     // [inc-385] 失败披露收集: 失败事实 → 告知行(有界、模型可见、不进存档回合)
     const audioFailures: InboundAudioFailure[] = []
     let audioFailureText = ''
+    // [inc-398] 字幕产物告知收集: 音频面 + 视频音轨面共享(两侧完成后统一格式化)
+    const subtitleArtifactNotices: InboundSubtitleArtifactNotice[] = []
     const audioSplit = await splitInboundAudio({
       media: mediaFacts,
       root: opts?.mediaRoot ? opts.mediaRoot() : '',
@@ -371,6 +398,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
             chunkEnabled,
             maxDurationSeconds,
             maxBytes,
+            // [inc-398] 视频音轨面条目名词(告知行选词 视频)
+            subtitleItemNoun: 'video',
           }),
         })
         videoTranscriptionText = formatInboundVideoTranscription(videoTranscripts)
@@ -380,7 +409,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     if (audioFailures.length > 0) {
       audioFailureText = formatInboundAudioFailureNotice(audioFailures)
     }
-    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, audioFailureText, understandingText, videoUnderstandingText, videoTranscriptionText].filter((p) => p && p.trim())
+    // [inc-398] 字幕产物告知行(音频面 + 视频音轨面共享收集器, 两侧完成后统一格式化; 空 → 空串零回归)
+    const subtitleArtifactText = formatInboundSubtitleArtifactNotice(subtitleArtifactNotices)
+    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, audioFailureText, understandingText, videoUnderstandingText, videoTranscriptionText, subtitleArtifactText].filter((p) => p && p.trim())
     const userContent =
       ctx.historyContext ??
       [ctx.envelope, ...textParts].filter((p) => p && p.trim()).join(' ')

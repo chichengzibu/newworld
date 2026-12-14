@@ -483,3 +483,49 @@ describe('inc-391: formatInboundAudioFailureNotice stage 阶段选词', () => {
     expect(line).not.toContain('音轨抽取失败')
   })
 })
+
+describe('inc-398: sourcePath 携带面(字幕产物 sidecar 定位)', () => {
+  it('readInboundAudioFile 成功 → data.sourcePath = 根守卫后绝对路径', async () => {
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc398-read-'))
+    try {
+      const file = nodePath.join(root, 'a.opus')
+      await writeFile(file, Buffer.alloc(2048, 65))
+      // 生产语义: reader 根守卫将 filePath 相对 cwd 解析, 生产调用方恒传绝对路径; 此处同口径
+      const r = await readInboundAudioFile({ root, filePath: nodePath.join(root, 'a.opus') })
+      expect(r.success).toBe(true)
+      if (r.success) expect(r.data.sourcePath).toBe(nodePath.resolve(file))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('splitInboundAudio 生产 reader → 候选携带 sourcePath', async () => {
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc398-split-'))
+    try {
+      const file = nodePath.join(root, 'a.opus')
+      await writeFile(file, Buffer.alloc(2048, 65))
+      const r = await splitInboundAudio({
+        root,
+        media: [{ kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') }],
+      })
+      expect(r.candidates.length).toBe(1)
+      expect(r.candidates[0].sourcePath).toBe(nodePath.resolve(file))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('测试替身无 sourcePath → 候选形状零回归(条件扩展不落 undefined 键)', async () => {
+    const okRead = async () => ({
+      success: true as const,
+      data: { bytes: new Uint8Array([1, 2, 3]), fileName: 'a.opus', mime: 'audio/ogg', size: 3 },
+    })
+    const r = await splitInboundAudio({
+      root: '/root',
+      media: [{ kind: 'audio', fileName: 'a.opus', path: '/root/a.opus' }],
+      read: okRead,
+    })
+    expect(r.candidates.length).toBe(1)
+    expect('sourcePath' in r.candidates[0]).toBe(false)
+  })
+})

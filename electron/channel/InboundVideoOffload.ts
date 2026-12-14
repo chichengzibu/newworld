@@ -266,6 +266,8 @@ export async function extractVideoAudioCandidates(params: {
         bytes,
         fileName: path.basename(trackPath),
         mime: ext === '.wav' ? 'audio/wav' : 'audio/mpeg',
+        // [inc-398] sourcePath = 原视频文件(非临时音轨): 视频音轨 CLI 字幕产物 sidecar 落原视频旁
+        sourcePath: videoPath,
       })
     } catch (err) {
       // 抽取失败/超时 → 诚实跳过(事实行兜底), 永不编造;

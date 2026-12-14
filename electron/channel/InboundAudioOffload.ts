@@ -55,7 +55,8 @@ export const INBOUND_AUDIO_OFFLOAD_CHUNKED_TIMEOUT_MS = 300_000
 
 export interface InboundAudioReadOk {
   success: true
-  data: { bytes: Uint8Array; fileName: string; mime: string; size: number }
+  /** [inc-398] 根守卫后源文件绝对路径(sidecar 字幕产物落盘定位面; 生产 reader 必附, 测试替身可缺省) */
+  data: { bytes: Uint8Array; fileName: string; mime: string; size: number; sourcePath?: string }
 }
 export interface InboundAudioReadErr {
   success: false
@@ -81,7 +82,7 @@ export async function readInboundAudioFile(params: { root: string; filePath: str
     const bytes = await readFile(target)
     if (bytes.length < INBOUND_AUDIO_MIN_BYTES) return { success: false, error: 'audio below minimum size (empty or corrupt)' }
     if (bytes.length > INBOUND_AUDIO_MAX_BYTES) return { success: false, error: 'audio exceeds transcription size limit' }
-    return { success: true, data: { bytes, fileName: path.basename(target), mime, size: bytes.length } }
+    return { success: true, data: { bytes, fileName: path.basename(target), mime, size: bytes.length, sourcePath: target } }
   } catch {
     return { success: false, error: 'audio file is not readable' }
   }
@@ -93,6 +94,8 @@ export interface InboundAudioOffloadCandidate {
   bytes: Uint8Array
   fileName: string
   mime: string
+  /** [inc-398] 源文件绝对路径(音频面 = 入站语音文件; 视频音轨面 = 原视频文件 —— 字幕产物 sidecar 定位; 缺省 = 产物不落盘诚实跳过) */
+  sourcePath?: string
 }
 
 export interface SplitInboundAudioResult {
@@ -136,6 +139,8 @@ export async function splitInboundAudio(params: {
       bytes: result.data.bytes,
       fileName: result.data.fileName,
       mime: result.data.mime,
+      // [inc-398] 源路径携带(条件扩展: 测试替身无 sourcePath 时候选形状零回归)
+      ...(result.data.sourcePath ? { sourcePath: result.data.sourcePath } : {}),
     })
   }
   return { candidates: out }
