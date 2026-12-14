@@ -1,0 +1,129 @@
+/**
+ * New World - useAudioCliSettings 单测(机械镜像 useAudioSettings, inc-344)
+ *
+ * 本地 CLI 转写回退配置簇直接单测: 初始状态 / 加载(成功-非字符串防御-异常) /
+ * 保存(成功含 command trim 与提示-非法 JSON 拒绝-非数组拒绝-异常含错误信息)。
+ * electronAPI.config 全替身, ElMessage 深路径桩, t 为键直通桩(named.error 拼入)。
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+
+const ui = vi.hoisted(() => ({
+  success: [] as string[],
+  errors: [] as string[],
+}))
+
+vi.mock('element-plus/es/components/message/index', () => ({
+  ElMessage: {
+    success: (m: string) => { ui.success.push(String(m)) },
+    error: (m: string) => { ui.errors.push(String(m)) },
+  },
+}))
+
+const configApi = vi.hoisted(() => ({
+  get: vi.fn(),
+  set: vi.fn(),
+}))
+
+import { useAudioCliSettings } from '../../src/composables/useAudioCliSettings'
+
+const t = (key: string, named?: Record<string, unknown>) => {
+  if (named && typeof named.error === 'string') return key + ':' + named.error
+  return key
+}
+
+function setup() {
+  return useAudioCliSettings({ t })
+}
+
+beforeEach(() => {
+  ui.success = []
+  ui.errors = []
+  for (const fn of Object.values(configApi)) fn.mockReset()
+  ;(globalThis as any).window = (globalThis as any).window || {}
+  ;(globalThis as any).window.electronAPI = { config: configApi }
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('useAudioCliSettings: 初始状态', () => {
+  it('初始: cliCommand/cliArgs 为空', () => {
+    const m = setup()
+    expect(m.cliCommand.value).toBe('')
+    expect(m.cliArgs.value).toBe('')
+  })
+})
+
+describe('useAudioCliSettings: 加载', () => {
+  it('loadAudioCliSettings 成功填充 command 与 args', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.cli.command' ? 'whisper-cli' : '["-m", "x.bin"]' }),
+    )
+    const m = setup()
+    await m.loadAudioCliSettings()
+    expect(m.cliCommand.value).toBe('whisper-cli')
+    expect(m.cliArgs.value).toBe('["-m", "x.bin"]')
+  })
+
+  it('loadAudioCliSettings 非字符串数据回退为空', async () => {
+    configApi.get.mockResolvedValue({ data: 42 })
+    const m = setup()
+    await m.loadAudioCliSettings()
+    expect(m.cliCommand.value).toBe('')
+    expect(m.cliArgs.value).toBe('')
+  })
+
+  it('loadAudioCliSettings 异常保持为空不上抛', async () => {
+    configApi.get.mockRejectedValue(new Error('boom'))
+    const m = setup()
+    await m.loadAudioCliSettings()
+    expect(m.cliCommand.value).toBe('')
+    expect(m.cliArgs.value).toBe('')
+  })
+})
+
+describe('useAudioCliSettings: 保存', () => {
+  it('saveAudioCliSettings 成功: 写入 trim 后的 command 与 args, 成功提示', async () => {
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    m.cliCommand.value = '  whisper-cli  '
+    m.cliArgs.value = '  ["-f", "{{AudioPath}}"]  '
+    await m.saveAudioCliSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.command', 'whisper-cli')
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.args', '["-f", "{{AudioPath}}"]')
+    expect(ui.success).toEqual(['models.cliSaved'])
+    expect(ui.errors).toEqual([])
+  })
+
+  it('saveAudioCliSettings 非法 JSON: 错误提示且不保存', async () => {
+    const m = setup()
+    m.cliCommand.value = 'whisper-cli'
+    m.cliArgs.value = '-m not json'
+    await m.saveAudioCliSettings()
+    expect(ui.errors).toEqual(['models.cliArgsInvalid'])
+    expect(ui.success).toEqual([])
+    expect(configApi.set).not.toHaveBeenCalled()
+  })
+
+  it('saveAudioCliSettings 非字符串数组: 错误提示且不保存', async () => {
+    const m = setup()
+    m.cliCommand.value = 'whisper-cli'
+    m.cliArgs.value = '{"a":1}'
+    await m.saveAudioCliSettings()
+    expect(ui.errors).toEqual(['models.cliArgsInvalid'])
+    expect(configApi.set).not.toHaveBeenCalled()
+  })
+
+  it('saveAudioCliSettings 异常: 失败提示携带错误信息', async () => {
+    configApi.set.mockRejectedValue(new Error('disk full'))
+    const m = setup()
+    m.cliCommand.value = 'whisper-cli'
+    m.cliArgs.value = '["-m"]'
+    await m.saveAudioCliSettings()
+    expect(ui.errors.length).toBe(1)
+    expect(ui.errors[0]).toContain('models.cliSaveFail')
+    expect(ui.errors[0]).toContain('disk full')
+  })
+})

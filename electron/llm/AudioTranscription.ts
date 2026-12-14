@@ -114,7 +114,7 @@ export interface TranscribeAudioParams {
  * node-realm Buffer are cross-realm, so instanceof empirically fails; the internal-slot
  * tag of Object.prototype.toString is realm-independent (probe-strings-inc343).
  */
-function isUint8ArrayBytes(value: unknown): value is Uint8Array {
+export function isUint8ArrayBytes(value: unknown): value is Uint8Array {
   return value instanceof Uint8Array || Object.prototype.toString.call(value) === '[object Uint8Array]'
 }
 

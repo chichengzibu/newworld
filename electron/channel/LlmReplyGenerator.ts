@@ -32,6 +32,8 @@ import {
   formatInboundAudioUnderstanding,
 } from './InboundAudioOffload'
 import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
+import { getAudioCliEntry, hasAudioCliConfig } from '../llm/audioCliSettings'
+import { transcribeWithCli } from '../llm/AudioCliTranscription'
 
 const SYSTEM_PROMPT =
   '你是 New World 桌面 AI 助手，正在通过 IM 即时消息通道回复用户。' +
@@ -144,25 +146,40 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     // [inc-343] inbound voice transcription face: explicit audioSettings gate (isomorphic to
     // visionSettings, no fallback to the text provider); failure/timeout/empty skipped honestly,
     // fact lines remain the information backstop.
+    // [inc-344] local CLI transcription fallback (openclaw whisper CLI discipline): when the
+    // provider face is unconfigured or fails, a user-configured whisper-family CLI runs on the
+    // staged audio; result prefers the CLI output file, falls back to stdout.
+    const audioCli = hasAudioCliConfig() ? getAudioCliEntry() : null
     let audioUnderstandingText = ''
     const audioSplit = await splitInboundAudio({
       media: mediaFacts,
       root: opts?.mediaRoot ? opts.mediaRoot() : '',
     })
-    if (audioSplit.candidates.length > 0 && hasAudioConfig()) {
+    if (audioSplit.candidates.length > 0 && (hasAudioConfig() || audioCli)) {
       const audio = getAudioSettings()
       const audioResults = await transcribeInboundAudio({
         candidates: audioSplit.candidates,
         transcribe: async (candidate) => {
-          const res = await LlmClient.getInstance().transcribeAudio({
-            bytes: candidate.bytes,
-            fileName: candidate.fileName,
-            mime: candidate.mime,
-            ...(audio.provider ? { provider: audio.provider } : {}),
-            ...(audio.model ? { model: audio.model } : {}),
-          })
-          if (!res.ok) throw new Error(res.error || 'audio transcription failed')
-          return res.content ?? ''
+          if (audio.provider && audio.model) {
+            const res = await LlmClient.getInstance().transcribeAudio({
+              bytes: candidate.bytes,
+              fileName: candidate.fileName,
+              mime: candidate.mime,
+              provider: audio.provider,
+              model: audio.model,
+            })
+            if (res.ok) return res.content ?? ''
+            if (!audioCli) throw new Error(res.error || 'audio transcription failed')
+          }
+          if (audioCli) {
+            const cliRes = await transcribeWithCli(audioCli, {
+              bytes: candidate.bytes,
+              fileName: candidate.fileName,
+            })
+            if (cliRes.ok) return cliRes.content
+            throw new Error(cliRes.error || 'cli transcription failed')
+          }
+          throw new Error('audio transcription failed')
         },
       })
       audioUnderstandingText = formatInboundAudioUnderstanding(audioResults)

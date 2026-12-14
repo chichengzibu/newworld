@@ -1,0 +1,123 @@
+/**
+ * New World - audioCliSettings 单测(inc-344 本地 CLI 转写回退配置面)
+ *
+ * 主进程配置模块全分支: 未配置 / command 空 / 合法(command trim) /
+ * 非法 JSON / 非数组 / 非字符串元素 / 空数组 / set 往返 / 非数组 args 归一 /
+ * ConfigStore 抛错防御。ConfigStore.getInstance 全替身(Map 存储)。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+
+const store = vi.hoisted(() => ({ data: new Map<string, unknown>() }))
+const getSpy = vi.hoisted(() => vi.fn())
+const setSpy = vi.hoisted(() => vi.fn())
+
+vi.mock('../../electron/core/ConfigStore', () => ({
+  ConfigStore: {
+    getInstance: () => ({
+      get: (key: string) => getSpy(key),
+      set: (key: string, value: unknown) => setSpy(key, value),
+    }),
+  },
+}))
+
+import {
+  getAudioCliEntry,
+  setAudioCliEntry,
+  hasAudioCliConfig,
+} from '../../electron/llm/audioCliSettings'
+
+const KEY_COMMAND = 'nova.audio.cli.command'
+const KEY_ARGS = 'nova.audio.cli.args'
+
+beforeEach(() => {
+  store.data.clear()
+  getSpy.mockReset()
+  setSpy.mockReset()
+  getSpy.mockImplementation((key: string) => store.data.get(key))
+  setSpy.mockImplementation((key: string, value: unknown) => {
+    store.data.set(key, value)
+    return true
+  })
+})
+
+describe('getAudioCliEntry', () => {
+  it('未配置 → null, hasAudioCliConfig false', () => {
+    expect(getAudioCliEntry()).toBeNull()
+    expect(hasAudioCliConfig()).toBe(false)
+  })
+
+  it('command 空字符串 → null', () => {
+    store.data.set(KEY_COMMAND, '   ')
+    store.data.set(KEY_ARGS, '["-m"]')
+    expect(getAudioCliEntry()).toBeNull()
+  })
+
+  it('合法配置 → command trim + args 数组', () => {
+    store.data.set(KEY_COMMAND, '  whisper-cli  ')
+    store.data.set(KEY_ARGS, JSON.stringify(['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}']))
+    expect(getAudioCliEntry()).toEqual({
+      command: 'whisper-cli',
+      args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}'],
+    })
+    expect(hasAudioCliConfig()).toBe(true)
+  })
+
+  it('args 非法 JSON → null(解析失败按未配置如实)', () => {
+    store.data.set(KEY_COMMAND, 'whisper-cli')
+    store.data.set(KEY_ARGS, '-m not json')
+    expect(getAudioCliEntry()).toBeNull()
+  })
+
+  it('args 非数组(JSON 对象) → null', () => {
+    store.data.set(KEY_COMMAND, 'whisper-cli')
+    store.data.set(KEY_ARGS, '{"a":1}')
+    expect(getAudioCliEntry()).toBeNull()
+  })
+
+  it('args 含非字符串元素 → null', () => {
+    store.data.set(KEY_COMMAND, 'whisper-cli')
+    store.data.set(KEY_ARGS, '["-m", 42]')
+    expect(getAudioCliEntry()).toBeNull()
+  })
+
+  it('args 空数组 → null', () => {
+    store.data.set(KEY_COMMAND, 'whisper-cli')
+    store.data.set(KEY_ARGS, '[]')
+    expect(getAudioCliEntry()).toBeNull()
+  })
+
+  it('ConfigStore 抛错 → null 不上抛', () => {
+    getSpy.mockImplementation(() => {
+      throw new Error('boom')
+    })
+    expect(getAudioCliEntry()).toBeNull()
+    expect(hasAudioCliConfig()).toBe(false)
+  })
+})
+
+describe('setAudioCliEntry', () => {
+  it('往返: command trim + args JSON 字符串存储', () => {
+    const ok = setAudioCliEntry('  whisper-cli  ', ['-m', 'models/ggml-base.bin'])
+    expect(ok).toBe(true)
+    expect(store.data.get(KEY_COMMAND)).toBe('whisper-cli')
+    expect(store.data.get(KEY_ARGS)).toBe('["-m","models/ggml-base.bin"]')
+    expect(getAudioCliEntry()).toEqual({
+      command: 'whisper-cli',
+      args: ['-m', 'models/ggml-base.bin'],
+    })
+  })
+
+  it('args 非数组 → 归一存 [] → 读取为 null(诚实未配置)', () => {
+    const ok = setAudioCliEntry('whisper-cli', null as unknown as string[])
+    expect(ok).toBe(true)
+    expect(store.data.get(KEY_ARGS)).toBe('[]')
+    expect(getAudioCliEntry()).toBeNull()
+  })
+
+  it('ConfigStore 抛错 → false 不上抛', () => {
+    setSpy.mockImplementation(() => {
+      throw new Error('disk full')
+    })
+    expect(setAudioCliEntry('whisper-cli', ['-m'])).toBe(false)
+  })
+})

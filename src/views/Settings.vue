@@ -478,6 +478,17 @@
               </div>
             </div>
 
+            <!-- inc-344 入站语音本地 CLI 转写：openclaw whisper CLI 纪律融合；走通用 config IPC -->
+            <div class="vision-config">
+              <div class="vision-config__head">{{ t('models.cliTitle') }}</div>
+              <div class="vision-config__desc">{{ t('models.cliDesc') }}</div>
+              <div class="vision-config__row">
+                <el-input v-model="cliCommand" :placeholder="t('models.cliCommandPlaceholder')" style="width: 220px" />
+                <el-input v-model="cliArgs" :placeholder="t('models.cliArgsPlaceholder')" style="width: 420px" />
+                <el-button @click="saveAudioCliSettings">{{ t('common.save') }}</el-button>
+              </div>
+            </div>
+
             <div class="section-header">
               <div class="section-info">
                 <span class="provider-count">{{ modelsStore.enabledCount }}/{{ modelsStore.totalCount }} {{ t('models.enabled') }}</span>
@@ -1247,6 +1258,7 @@ import { useMcpServers } from '@/composables/useMcpServers';
 import { useSandboxApproval } from '@/composables/useSandboxApproval'
 import { useVisionSettings } from '@/composables/useVisionSettings';
 import { useAudioSettings } from '@/composables/useAudioSettings';
+import { useAudioCliSettings } from '@/composables/useAudioCliSettings';
 import { useEmbeddingConfig } from '@/composables/useEmbeddingConfig';
 import { useShortcutConfig } from '@/composables/useShortcutConfig';
 import { useCoreMemory } from '@/composables/useCoreMemory';
@@ -1386,6 +1398,9 @@ const {
 
 // 入站语音转写配置簇(useAudioSettings, inc-343):OpenAI 兼容转写面 provider+model
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
+
+// 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
+const { cliCommand, cliArgs, loadAudioCliSettings, saveAudioCliSettings } = useAudioCliSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑
@@ -1533,6 +1548,7 @@ onMounted(async () => {
   void refreshBackupList();
   void loadVisionSettings();
   void loadAudioSettings();
+  void loadAudioCliSettings();
 });
 </script>
 
