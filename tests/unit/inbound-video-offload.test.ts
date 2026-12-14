@@ -286,3 +286,105 @@ describe('inc-390: formatInboundVideoTranscription 理解行', () => {
     expect(formatInboundVideoTranscription([{ label: '', transcript: '  ' }])).toBe('')
   })
 })
+
+describe('inc-391: extractVideoAudioCandidates hasAudio 守卫与抽取失败披露', () => {
+  const cand = (label: string, videoPath: string) => ({ label, videoPath })
+  const okExtractor = async (_inputPath: string, outputDir: string) => {
+    const p = path.join(outputDir, 'track.mp3')
+    await writeFile(p, Buffer.from('mp3-bytes'))
+    return p
+  }
+
+  it('probe false → 跳过且非错误(抽取器不调用, 无失败回调)', async () => {
+    const seen: string[] = []
+    const failures: Array<{ label: string; error: string }> = []
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4')],
+      probeHasAudio: async () => false,
+      onFailure: (failure) => {
+        failures.push(failure)
+      },
+      extractAudioTrack: async (inputPath, outputDir) => {
+        seen.push(inputPath)
+        return okExtractor(inputPath, outputDir)
+      },
+    })
+    expect(out).toHaveLength(0)
+    expect(seen).toHaveLength(0)
+    expect(failures).toHaveLength(0)
+  })
+
+  it('probe true → 照抽', async () => {
+    let probeSeen = ''
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4')],
+      probeHasAudio: async (filePath) => {
+        probeSeen = filePath
+        return true
+      },
+      extractAudioTrack: okExtractor,
+    })
+    expect(probeSeen).toBe('/fake/a.mp4')
+    expect(out).toHaveLength(1)
+  })
+
+  it('probe undefined → 照抽(探测失败诚实缺位)', async () => {
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4')],
+      probeHasAudio: async () => undefined,
+      extractAudioTrack: okExtractor,
+    })
+    expect(out).toHaveLength(1)
+  })
+
+  it('probe throw → undefined 兜底照抽(守卫自身不阻断主流程)', async () => {
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4')],
+      probeHasAudio: async () => {
+        throw new Error('probe down')
+      },
+      extractAudioTrack: okExtractor,
+    })
+    expect(out).toHaveLength(1)
+  })
+
+  it('probe 挂死 → 超时兜底照抽', async () => {
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4')],
+      probeHasAudio: () => new Promise(() => {}),
+      timeoutMs: 30,
+      extractAudioTrack: okExtractor,
+    })
+    expect(out).toHaveLength(1)
+  })
+
+  it('抽取失败 → onFailure 回调一次(label + error)', async () => {
+    const failures: Array<{ label: string; error: string }> = []
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4')],
+      onFailure: (failure) => {
+        failures.push(failure)
+      },
+      extractAudioTrack: async () => {
+        throw new Error('ffmpeg missing')
+      },
+    })
+    expect(out).toHaveLength(0)
+    expect(failures).toHaveLength(1)
+    expect(failures[0].label).toBe('a.mp4')
+    expect(failures[0].error).toContain('ffmpeg missing')
+  })
+
+  it('双缝缺省 → 零回归(无探测, 失败静默跳过)', async () => {
+    let extractCalled = false
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4')],
+      extractAudioTrack: async () => {
+        extractCalled = true
+        throw new Error('boom')
+      },
+    })
+    expect(extractCalled).toBe(true)
+    expect(out).toHaveLength(0)
+  })
+})

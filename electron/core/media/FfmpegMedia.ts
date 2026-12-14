@@ -158,6 +158,51 @@ export async function probeMediaDurationMs(params: {
   }
 }
 
+/**
+ * [inc-391] 音频流存在性探测(hasAudio 前置探测守卫面, Nomi 纪律对齐):
+ * ffprobe -v error -select_streams a -show_entries stream=index,codec_type -of csv=p=0 <file>
+ * 官方语义(ffprobe.texi L104-112 活体: -select_streams 仅选取指定流,
+ * 官方例 ffprobe -show_streams -select_streams a INPUT); csv=p=0 与 probeMediaDurationMs 同源。
+ * 判据(inc391 活体验证): 非空 stdout → true(有音轨);
+ * 空 stdout 且零退出 → false(无音轨 —— 不是错误,
+ * Nomi hasAudio:false → 跳过转写非错误纪律融合);
+ * 超时/非零/其他异常 → warn + undefined(探测失败诚实缺位,
+ * 调用方照旧走抽取 —— 探测失败不等于无音轨, 永不编造)。
+ */
+export async function probeHasAudioStream(params: {
+  filePath: string
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+}): Promise<boolean | undefined> {
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_FFPROBE_TIMEOUT_MS
+  try {
+    const result = await runner(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'a',
+        '-show_entries',
+        'stream=index,codec_type',
+        '-of',
+        'csv=p=0',
+        params.filePath,
+      ],
+      { timeoutMs },
+    )
+    if (result.timedOut) throw new Error('ffprobe timed out after ' + timeoutMs + 'ms')
+    if (result.code !== 0) {
+      throw new Error(result.stderr.slice(0, 300) || 'ffprobe exited ' + (result.code ?? 'unknown'))
+    }
+    return result.stdout.trim().length > 0
+  } catch (error) {
+    LogManager.getInstance().warn('[FfmpegMedia] audio stream probe failed; extraction will proceed without guard:', error)
+    return undefined
+  }
+}
+
 let defaultOutputSeq = 0
 
 function removeFileQuietly(filePath: string): void {

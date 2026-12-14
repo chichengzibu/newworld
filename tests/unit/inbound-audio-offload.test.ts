@@ -444,3 +444,42 @@ describe('inc-388: 部分结果披露面', () => {
     expect(line).not.toContain('z'.repeat(201))
   })
 })
+
+describe('inc-391: formatInboundAudioFailureNotice stage 阶段选词', () => {
+  it('stage=extraction + itemNoun=video → 视频音轨抽取失败', () => {
+    const line = formatInboundAudioFailureNotice([
+      { label: 'a.mp4', error: 'ffmpeg missing', itemNoun: 'video', stage: 'extraction' },
+    ])
+    expect(line).toContain('视频 a.mp4: 音轨抽取失败: ffmpeg missing')
+  })
+
+  it('stage=extraction 缺省语音 → 语音音轨抽取失败', () => {
+    const line = formatInboundAudioFailureNotice([
+      { label: 'a.opus', error: 'boom', stage: 'extraction' },
+    ])
+    expect(line).toContain('语音 a.opus: 音轨抽取失败: boom')
+  })
+
+  it('stage 缺省 → 转写失败文案不变(零回归)', () => {
+    const line = formatInboundAudioFailureNotice([{ label: 'a.opus', error: 'boom' }])
+    expect(line).toContain('语音 a.opus: 转写失败: boom')
+  })
+
+  it('去重键含 stage: 跨阶段同因失败分立', () => {
+    const line = formatInboundAudioFailureNotice([
+      { label: 'a.mp4', error: 'boom', itemNoun: 'video' },
+      { label: 'a.mp4', error: 'boom', itemNoun: 'video', stage: 'extraction' },
+      { label: 'a.mp4', error: 'boom', itemNoun: 'video', stage: 'extraction' },
+    ])
+    expect(line).toContain('视频 a.mp4: 音轨抽取失败: boom (×2)')
+    expect(line).toContain('视频 a.mp4: 转写失败: boom')
+  })
+
+  it('stage 垃圾值 → 视同缺省(转写失败)', () => {
+    const line = formatInboundAudioFailureNotice([
+      { label: 'a.opus', error: 'boom', stage: 'weird' },
+    ])
+    expect(line).toContain('转写失败: boom')
+    expect(line).not.toContain('音轨抽取失败')
+  })
+})

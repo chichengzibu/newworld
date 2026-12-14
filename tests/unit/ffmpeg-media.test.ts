@@ -21,6 +21,7 @@ import {
   sliceAudioSegments,
   extractVideoFrames,
   extractAudioTrack,
+  probeHasAudioStream,
   defaultMediaCommandRunner,
   MEDIA_FFPROBE_TIMEOUT_MS,
   MEDIA_FFMPEG_TIMEOUT_MS,
@@ -818,5 +819,50 @@ describe('inc-390: extractAudioTrack(视频音轨抽取内核)', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('inc-391: probeHasAudioStream(音频流存在性探测内核)', () => {
+  it('有音轨 → true(非空 stdout)', async () => {
+    const runner: MediaCommandRunner = async () => okResult('1,audio')
+    expect(await probeHasAudioStream({ filePath: 'v.mp4', runner })).toBe(true)
+  })
+
+  it('无音轨 → false(空 stdout + 零退出)', async () => {
+    const runner: MediaCommandRunner = async () => okResult('')
+    expect(await probeHasAudioStream({ filePath: 'v.mp4', runner })).toBe(false)
+  })
+
+  it('非零退出 → undefined(探测失败诚实缺位)', async () => {
+    const runner: MediaCommandRunner = async () => ({ stdout: '', stderr: 'Invalid data', code: 1, timedOut: false })
+    expect(await probeHasAudioStream({ filePath: 'v.mp4', runner })).toBeUndefined()
+  })
+
+  it('超时 → undefined', async () => {
+    const runner: MediaCommandRunner = async () => ({ stdout: '', stderr: '', code: null, timedOut: true })
+    expect(await probeHasAudioStream({ filePath: 'v.mp4', runner })).toBeUndefined()
+  })
+
+  it('runner reject(ENOENT) → undefined(二进制缺位诚实缺位)', async () => {
+    const runner: MediaCommandRunner = async () => {
+      throw new Error('spawn ffprobe ENOENT')
+    }
+    expect(await probeHasAudioStream({ filePath: 'v.mp4', runner })).toBeUndefined()
+  })
+
+  it('参数逐项钉死: -select_streams a + csv=p=0 + ffprobe 超时缺省', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult('1,audio')
+    }
+    await probeHasAudioStream({ filePath: 'v.mp4', runner })
+    expect(calls[0].bin).toBe('ffprobe')
+    expect(calls[0].args).toEqual([
+      '-v', 'error', '-select_streams', 'a',
+      '-show_entries', 'stream=index,codec_type',
+      '-of', 'csv=p=0', 'v.mp4',
+    ])
+    expect(calls[0].timeoutMs).toBe(MEDIA_FFPROBE_TIMEOUT_MS)
   })
 })

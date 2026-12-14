@@ -194,15 +194,31 @@ export async function videoFramePathsToDataUrls(framePaths: string[]): Promise<s
 /** [inc-390] 视频音轨抽取缝(单测 DI; 生产接线 FfmpegMedia.extractAudioTrack mp3 64k): 视频路径 + 暂存目录 → 音轨文件路径 */
 export type InboundVideoAudioTrackExtractor = (inputPath: string, outputDir: string) => Promise<string>
 
+/** [inc-391] hasAudio 前置探测守卫缝(单测 DI; 生产接线 FfmpegMedia.probeHasAudioStream): 视频路径 → 有无音轨(探测失败 undefined) */
+export type InboundVideoAudioProbe = (filePath: string) => Promise<boolean | undefined>
+
+/** [inc-391] 音轨抽取失败事实(label 展示面 + error 原因面; extractVideoAudioCandidates onFailure 收集缝) */
+export interface InboundVideoExtractionFailure {
+  label: string
+  error: string
+}
+
 /**
  * [inc-390] 视频音轨候选采集(音轨转写面首段): 每视频暂存 mkdtemp → 音轨抽取 → 读字节 →
  * 音频转写候选(mime 按扩展名派生: .wav → audio/wav, 否则 audio/mpeg —— 缝须产出 mp3/wav)。
- * 抽取失败/超时/空字节 → 诚实跳过(无音轨与静默失败同语义, Nomi hasAudio:false
- * 非错误纪律融合; 事实行兜底); maxCount 封顶; 暂存逐项 finally 确定性清理; 不抛。
+ * 抽取失败/超时/空字节 → 诚实跳过(事实行兜底); maxCount 封顶; 暂存逐项 finally 确定性清理; 不抛。
+ * [inc-391] hasAudio 前置探测守卫(Nomi 纪律): probeHasAudio 缝返回 false → 跳过且非错误
+ * (无音轨不披露); true/undefined/缝缺省 → 照抽(零回归)。
+ * [inc-391] 抽取失败披露(inc-385 纪律对齐): onFailure 缝逐项回调一次(失败不静默消失,
+ * 调用方收集为告知行; 无音轨已被守卫跳过, 空字节跳过非失败不回调)。
  */
 export async function extractVideoAudioCandidates(params: {
   candidates: InboundVideoCandidate[]
   extractAudioTrack: InboundVideoAudioTrackExtractor
+  /** [inc-391] hasAudio 前置探测守卫缝(缺省不探测 —— 行为与 inc-390 逐项一致) */
+  probeHasAudio?: InboundVideoAudioProbe
+  /** [inc-391] 抽取失败披露缝(缺省静默跳过 —— 零回归; 无音轨已被守卫跳过) */
+  onFailure?: (failure: InboundVideoExtractionFailure) => void
   stagingRoot?: string
   timeoutMs?: number
   maxCount?: number
@@ -219,6 +235,21 @@ export async function extractVideoAudioCandidates(params: {
     if (candidate === null || typeof candidate !== 'object') continue
     const videoPath = typeof candidate.videoPath === 'string' ? candidate.videoPath.trim() : ''
     if (!videoPath) continue
+    const label =
+      typeof candidate.label === 'string' && candidate.label.trim()
+        ? candidate.label.trim()
+        : '未知资源'
+    // [inc-391] hasAudio 前置探测守卫(Nomi 纪律融合): false → 无音轨诚实跳过
+    // (非错误, 不披露); true/探测失败/超时 → 照抽(守卫自身不阻断主流程)
+    if (params.probeHasAudio) {
+      let hasAudio: boolean | undefined
+      try {
+        hasAudio = await withOffloadTimeout(params.probeHasAudio(videoPath), timeoutMs)
+      } catch {
+        hasAudio = undefined
+      }
+      if (hasAudio === false) continue
+    }
     let dir = ''
     try {
       dir = await mkdtemp(path.join(params.stagingRoot ?? os.tmpdir(), 'piclaw-video-audio-'))
@@ -231,16 +262,19 @@ export async function extractVideoAudioCandidates(params: {
       if (bytes.length === 0) continue
       const ext = path.extname(trackPath).toLowerCase()
       out.push({
-        label:
-          typeof candidate.label === 'string' && candidate.label.trim()
-            ? candidate.label.trim()
-            : '未知资源',
+        label,
         bytes,
         fileName: path.basename(trackPath),
         mime: ext === '.wav' ? 'audio/wav' : 'audio/mpeg',
       })
-    } catch {
-      // 抽取失败/超时/无音轨 → 诚实跳过(事实行兜底), 永不编造
+    } catch (err) {
+      // 抽取失败/超时 → 诚实跳过(事实行兜底), 永不编造;
+      // [inc-391] 失败披露(inc-385 纪律对齐): 失败不静默消失 → 收集缝交调用方生成告知行
+      // (无音轨已被前置探测守卫跳过, 不达此处; 空字节跳过非失败不回调)
+      if (params.onFailure) {
+        const message = err instanceof Error && err.message ? err.message : String(err ?? '')
+        params.onFailure({ label, error: message || 'audio extraction failed' })
+      }
     } finally {
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
     }

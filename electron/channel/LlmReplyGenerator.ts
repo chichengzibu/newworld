@@ -51,6 +51,7 @@ import {
 import {
   extractVideoFrames as extractVideoFramesKernel,
   extractAudioTrack as extractAudioTrackKernel,
+  probeHasAudioStream as probeHasAudioStreamKernel,
 } from '../core/media/FfmpegMedia'
 import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
 import type { AudioSettings } from '../llm/audioSettings'
@@ -67,7 +68,7 @@ const SYSTEM_PROMPT =
   '入站消息可能携带 [入站媒体] 事实行与图片: 图片是用户发来的入站附件原图(仅已下载图片送达), 应结合图片内容作答; 非图片或待下载媒体无法查看, 如实说明, 不编造图片内容。' +
   '[入站媒体理解] 行是超出内联上限图片的卸载描述(视觉模型生成, 非原图直读): 可如实转述作为辅助理解, 不得冒充对原图的直接观察。' +
   '[入站语音理解] 行是入站语音的转写文本(ASR 模型生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造语音内容。' +
-  '[入站语音失败提示] 行是入站语音/视频音轨转写失败的告知(ASR 端点或本地 CLI 报告): 应如实向用户转述哪条语音未能转写与原因(主体也可为视频文件名 —— 视频音轨转写失败); 行内给出可行建议时一并转述; 不得编造语音内容, 不得假装已收到并理解语音。' +
+  '[入站语音失败提示] 行是入站语音/视频音轨转写失败的告知(ASR 端点或本地 CLI 报告, 含音轨抽取失败阶段): 应如实向用户转述哪条语音未能转写与原因(主体也可为视频文件名 —— 视频音轨转写或音轨抽取失败); 行内给出可行建议时一并转述; 不得编造语音内容, 不得假装已收到并理解语音。' +
   '[入站视频理解] 行是入站视频均匀抽帧的视觉模型描述(帧集生成, 非完整视频直读): 可如实转述作为辅助理解; 抽帧可能遗漏画面, 不得编造视频内容。' +
   '[入站视频转写] 行是入站视频音轨的转写文本(ASR 模型或本地 CLI 生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造视频声音内容。' +
   '用户要求发送本地文件时可附加附件指令标签 [[attach:<绝对路径>]]: 路径必须位于允许根(入站媒体目录或用户配置的附件根)内的已存在文件, 根外或不存在的路径会被自动丢弃; 单条回复至多 3 个附件; 附件指令为投递元数据, 投递前自动剥离, 永不向用户展示标签本身。'
@@ -138,6 +139,8 @@ export interface LlmReplyGeneratorOptions {
   extractVideoFrames?: (inputPath: string, outputDir: string, maxFrames: number) => Promise<string[]>
   /** [inc-390] 视频音轨抽取注入缝(单测 DI); 缺省 FfmpegMedia.extractAudioTrack(mp3 64k) */
   extractAudioTrack?: (inputPath: string, outputDir: string) => Promise<string>
+  /** [inc-391] hasAudio 前置探测守卫注入缝(单测 DI); 缺省 FfmpegMedia.probeHasAudioStream(无音轨 → 跳过非错误) */
+  probeHasAudio?: (filePath: string) => Promise<boolean | undefined>
 }
 
 export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyGenerator {
@@ -305,8 +308,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     }
     // [inc-390] 视频音轨转写面: 视频 → ffmpeg 音轨抽取(-vn) → 复用转写栈全套
     // (provider/CLI 回退 + 分块 + VAD + 部分披露同源; openclaw audio+video 双能力
-    // 方向融合, Nomi 视频 → 口播文字先例交叉参照)。抽取失败/超时/无音轨诚实跳过
-    // (事实行兜底); 转写失败 → 失败披露面融合(itemNoun=video 选词)。
+    // 方向融合, Nomi 视频 → 口播文字先例交叉参照)。[inc-391] 无音轨 → 前置探测守卫跳过(非错误);
+    // 抽取失败/超时 → 失败披露面融合(itemNoun=video + stage=extraction 选词);
+    // 转写失败 → 失败披露面融合(itemNoun=video 选词)。
     let videoTranscriptionText = ''
     if (videoSplit.candidates.length > 0 && (hasAudioConfig() || audioCli)) {
       const audio = getAudioSettings()
@@ -317,6 +321,16 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
       const maxBytes = audio.maxBytesMb ? audio.maxBytesMb * 1024 * 1024 : AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES
       const videoAudioCandidates = await extractVideoAudioCandidates({
         candidates: videoSplit.candidates,
+        // [inc-391] hasAudio 前置探测守卫(Nomi 纪律融合): 无音轨 → 跳过且非错误不披露;
+        // 探测失败 → undefined 照抽(守卫不阻断主流程)
+        probeHasAudio:
+          opts?.probeHasAudio ??
+          ((filePath: string) => probeHasAudioStreamKernel({ filePath })),
+        // [inc-391] 抽取失败披露融合(inc-385 纪律对齐): 音轨抽取失败 → 同一告知面
+        // (itemNoun=video 选词 + stage=extraction 阶段选词)
+        onFailure: (failure) => {
+          audioFailures.push({ ...failure, itemNoun: 'video', stage: 'extraction' })
+        },
         extractAudioTrack: async (inputPath, outputDir) => {
           const custom = opts?.extractAudioTrack
           if (custom) return custom(inputPath, outputDir)
