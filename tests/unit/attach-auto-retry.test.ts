@@ -362,3 +362,69 @@ describe('inc-335: resolveEnabled 通道级开关', () => {
     retry.stop()
   })
 })
+
+describe('inc-336: attempt 血缘累计', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('已消耗尝试从血缘计数: 起点退避档位随 prior 后移', async () => {
+    const ledger = [
+      mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }]),
+      mkEntry('att-p1', [{ path: '/a', ok: false, error: 'boom' }], 'att-1'),
+      mkEntry('att-p2', [{ path: '/a', ok: false, error: 'boom' }], 'att-1'),
+    ]
+    const calls: string[] = []
+    const retry = createAttachAutoRetry({
+      resubmit: async (id) => { calls.push(id); return { kind: 'upload-failed', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+    })
+    retry.consider('att-1')
+    // prior=2 → attempt3 延迟 = min(5min, 2000*4) * 0.9 = 7200
+    await vi.advanceTimersByTimeAsync(7199)
+    expect(calls).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toEqual(['att-1'])
+    retry.stop()
+  })
+
+  it('尝试预算已耗尽(prior ≥ 上限) → 诚实不再排期', () => {
+    const ledger = [
+      mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }]),
+      ...Array.from({ length: 5 }, (_, i) => mkEntry('att-p' + i, [{ path: '/a', ok: false, error: 'boom' }], 'att-1')),
+    ]
+    const calls: string[] = []
+    const retry = createAttachAutoRetry({
+      resubmit: async (id) => { calls.push(id); return { kind: 'upload-failed', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+    })
+    retry.consider('att-1')
+    expect(retry.pending()).toBe(0)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('末次尝试(prior = 上限-1) → 排期一次失败后收口', async () => {
+    const ledger = [
+      mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }]),
+      ...Array.from({ length: 4 }, (_, i) => mkEntry('att-p' + i, [{ path: '/a', ok: false, error: 'boom' }], 'att-1')),
+    ]
+    const calls: string[] = []
+    const retry = createAttachAutoRetry({
+      resubmit: async (id) => { calls.push(id); return { kind: 'upload-failed', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+    })
+    retry.consider('att-1')
+    // prior=4 → attempt5 延迟 = min(5min, 2000*16) * 0.9 = 28800
+    await vi.advanceTimersByTimeAsync(28800)
+    expect(calls).toEqual(['att-1'])
+    // attempt5 ≥ 上限 5 → 不再续排
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(1)
+    expect(retry.pending()).toBe(0)
+  })
+})

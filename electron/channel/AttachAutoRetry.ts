@@ -16,7 +16,8 @@
  *    与窗长同族同归一纪律。
  *
  * 【如实声明】openclaw 以 outcome.retryable 区分可重试/拒绝; 本方上传结果无 retryable 标志,
- * 以 attempt 上限(ATTACH_RETRY_MAX_ATTEMPTS=5)诚实收口, 避免对永久性失败(如文件已删)无限重试。
+ * 以 attempt 上限(ATTACH_RETRY_MAX_ATTEMPTS=5)诚实收口, 避免对永久性失败(如文件已删)无限重试;
+ * attempt 计数以台账血缘条目为单源跨重启累计(inc-336: 自动/手动共享同一尝试预算)。
  */
 
 import type { AttachResubmitResult } from './AttachDelivery'
@@ -201,8 +202,12 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
     if (entry.outcomes.every((o) => o.ok)) return // 全成功无需重试
     // 【inc-335】通道级开关判定 —— 解析器缺位 = 全启用(向后兼容); false 诚实不排期
     if (opts.resolveEnabled && !opts.resolveEnabled(entry.channelKind)) return
+    // 【inc-336】attempt 跨重启累计 —— 血缘条目为计数单源: sourceId 指向本源条目的
+    // 入账数 = 已消耗尝试数(自动/手动重投共享同一预算; openclaw 死信 attempts 持久累计等价)。
+    const prior = opts.listEntries().reduce((n, e) => (e.sourceId === key ? n + 1 : n), 0)
+    if (prior >= attemptCapNow()) return // 尝试预算已耗尽, 诚实不再排期
     if (superseded(key)) return // 已被血缘成功的重投取代
-    const state: RetryState = { attempt: 1, timer: null, running: false }
+    const state: RetryState = { attempt: prior + 1, timer: null, running: false }
     states.set(key, state)
     arm(key, state)
   }
