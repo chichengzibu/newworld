@@ -17,12 +17,19 @@
  */
 import type { LlmConfig, LlmProvider, LlmResponse } from './types'
 import { DEFAULT_API_BASE } from './types'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { probeMediaDurationMs } from '../core/media/FfmpegMedia'
 
 /** 转写请求默认超时(openclaw audio timeoutSeconds 60 等价) */
 export const AUDIO_TRANSCRIPTION_TIMEOUT_MS = 60_000
 
 /** 错误 body 截断长度(不回显全量 —— 提示注入面收敛) */
 const ERROR_BODY_MAX_CHARS = 300
+
+/** [inc-380] 时长上限探测暂存目录前缀(与 CLI 面 scratch 纪律同构) */
+const STAGING_PREFIX = 'piclaw-audio-provider-'
 
 /** multipart 边界(单请求单用; 字节级确定性便于纯函数测试) */
 const BOUNDARY = '----nw-audio-boundary'
@@ -119,6 +126,38 @@ export function isUint8ArrayBytes(value: unknown): value is Uint8Array {
 }
 
 
+/** [inc-380] 暂存时长探测: 临时写入 -> 探测 -> 超限返回错误消息, 否则 undefined(继续)。
+ *  暂存/探测异常 -> undefined(诚实缺位不阻塞主流程 —— 探测机制故障不得吞掉转写本身)。
+ *  ffprobe 按内容探测, 扩展名无关(固定 audio-0.bin); 清理在 finally 等待(确定性无残留)。 */
+async function probeDurationCapError(
+  bytes: Uint8Array,
+  maxSeconds: number,
+  opts: { probeImpl?: (filePath: string) => Promise<number | undefined>; stagingRoot?: string },
+): Promise<string | undefined> {
+  let dir = ''
+  try {
+    dir = await mkdtemp(path.join(opts.stagingRoot ?? os.tmpdir(), STAGING_PREFIX))
+    const audioPath = path.join(dir, 'audio-0.bin')
+    await writeFile(audioPath, bytes)
+    const probe = opts.probeImpl ?? defaultProviderProbeDurationMs
+    const durationMs = await probe(audioPath)
+    if (typeof durationMs === 'number' && durationMs > maxSeconds * 1000) {
+      return 'audio duration ' + Math.round(durationMs / 1000) + 's exceeds transcription cap ' + maxSeconds + 's'
+    }
+  } catch {
+    // 暂存/探测异常 -> 继续(诚实缺位, 与 CLI 面 inc-345 契约同纪律)
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+  return undefined
+}
+
+/** [inc-380] 缺省时长探测: FfmpegMedia.probeMediaDurationMs(inc-339 规范 ffprobe 探测;
+ *  参数与 CLI 面缺省探测逐项等价; NaN/<=0/超时/失败 -> undefined 诚实缺位)。 */
+async function defaultProviderProbeDurationMs(filePath: string): Promise<number | undefined> {
+  return probeMediaDurationMs({ filePath })
+}
+
 /**
  * 以 LlmConfig 密钥面发起转写: provider 门控 → URL 拼接 → multipart POST → { text } 解析。
  * 不抛 —— 任何失败形态 ok:false + error(调用方诚实降级)。fetchImpl 注入缝(单测)。
@@ -126,7 +165,16 @@ export function isUint8ArrayBytes(value: unknown): value is Uint8Array {
 export async function transcribeAudioWithConfig(
   config: LlmConfig,
   params: TranscribeAudioParams,
-  opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+  opts: {
+    fetchImpl?: typeof fetch
+    timeoutMs?: number
+    /** [inc-380] 转写时长上限(秒); 探测失败/未知继续, 超限诚实拒绝; 未设不做上限探测(inc-345 CLI 面契约同构) */
+    maxDurationSeconds?: number
+    /** [inc-380] 时长探测缝(毫秒 | undefined), 缺省 FfmpegMedia.probeMediaDurationMs */
+    probeImpl?: (filePath: string) => Promise<number | undefined>
+    /** [inc-380] 探测暂存根目录, 缺省 os.tmpdir() */
+    stagingRoot?: string
+  } = {},
 ): Promise<LlmResponse> {
   const started = Date.now()
   const provider = config.provider
@@ -140,6 +188,15 @@ export async function transcribeAudioWithConfig(
   if (!isUint8ArrayBytes(params.bytes) || params.bytes.length === 0) {
     return { ok: false, provider, content: '', model, durationMs: 0, error: 'transcription audio bytes missing' }
   }
+  // [inc-380] 时长上限探测(先于请求): 超限诚实拒绝不上传; 探测失败/未知继续(诚实缺位, inc-345 CLI 面契约同构)。
+  const maxSeconds = opts.maxDurationSeconds
+  if (typeof maxSeconds === 'number' && maxSeconds > 0) {
+    const capError = await probeDurationCapError(params.bytes, maxSeconds, opts)
+    if (capError !== undefined) {
+      return { ok: false, provider, content: '', model, durationMs: Date.now() - started, error: capError }
+    }
+  }
+
   // Empirical: String.prototype.trimEnd with an argument is a no-op in this runtime
   // (probe-strings-inc343); strip tail slashes one by one via charAt/slice instead.
   let baseUrl = config.apiBaseUrl || DEFAULT_API_BASE[provider]

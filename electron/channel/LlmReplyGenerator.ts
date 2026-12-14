@@ -168,6 +168,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               mime: candidate.mime,
               provider: audio.provider,
               model: audio.model,
+              // [inc-380] 与 CLI 面同一上限常量(单点策略; 下方 transcribeWithCli 接线同构)
+              maxDurationSeconds: AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS,
             })
             if (res.ok) return res.content ?? ''
             if (!audioCli) throw new Error(res.error || 'audio transcription failed')

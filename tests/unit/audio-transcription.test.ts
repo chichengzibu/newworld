@@ -186,3 +186,164 @@ describe('inc-343: transcribeAudioWithConfig 转写内核', () => {
     expect(sawAuth).toBe(false)
   })
 })
+
+describe('inc-380: provider 转写面时长上限探测', () => {
+  const okFetch = async () => {
+    return { ok: true, json: async () => ({ text: 'x' }), text: async () => '' } as unknown as Response
+  }
+
+  it('超限 → 诚实拒绝, 错误消息与 CLI 面同构, 且不发请求(零浪费上传)', async () => {
+    let called = false
+    const fakeFetch = async () => {
+      called = true
+      return okFetch()
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: fakeFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 2000_000,
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error).toBe('audio duration 2000s exceeds transcription cap 1200s')
+    }
+    expect(called).toBe(false)
+  })
+
+  it('限内 → 继续并发请求', async () => {
+    let calls = 0
+    const fakeFetch = async () => {
+      calls += 1
+      return okFetch()
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: fakeFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 60_000,
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(calls).toBe(1)
+  })
+
+  it('探测返回 undefined → 继续并发请求(诚实缺位)', async () => {
+    let calls = 0
+    const fakeFetch = async () => {
+      calls += 1
+      return okFetch()
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: fakeFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => undefined,
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(calls).toBe(1)
+  })
+
+  it('探测 throw → 继续并发请求(缺位不阻塞主流程)', async () => {
+    let calls = 0
+    const fakeFetch = async () => {
+      calls += 1
+      return okFetch()
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: fakeFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => {
+          throw new Error('probe down')
+        },
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(calls).toBe(1)
+  })
+
+  it('maxDurationSeconds 未设 → 不探测(probeImpl 不调用), 请求正常发出', async () => {
+    let calls = 0
+    let probed = false
+    const fakeFetch = async () => {
+      calls += 1
+      return okFetch()
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: fakeFetch as unknown as typeof fetch,
+        probeImpl: async () => {
+          probed = true
+          return 999_999_999
+        },
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(calls).toBe(1)
+    expect(probed).toBe(false)
+  })
+
+  it('空 bytes → bytes 守卫优先(不暂存不探测)', async () => {
+    let probed = false
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(0), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => {
+          probed = true
+          return 10
+        },
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('bytes missing')
+    expect(probed).toBe(false)
+  })
+
+  it('暂存清理: 超限拒绝与正常完成后暂存根目录无残留', async () => {
+    const os = await import('node:os')
+    const fsp = await import('node:fs/promises')
+    const path = await import('node:path')
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'nw-inc380-staging-'))
+    const r1 = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 2000_000,
+        stagingRoot: root,
+      },
+    )
+    expect(r1.ok).toBe(false)
+    const r2 = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        stagingRoot: root,
+      },
+    )
+    expect(r2.ok).toBe(true)
+    const entries = await fsp.readdir(root)
+    expect(entries).toHaveLength(0)
+    await fsp.rm(root, { recursive: true, force: true })
+  })
+})

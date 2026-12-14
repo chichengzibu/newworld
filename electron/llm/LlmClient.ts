@@ -255,6 +255,8 @@ export class LlmClient {
     provider?: LlmProvider
     model?: string
     config?: LlmRequest['config']
+    /** [inc-380] 时长上限(秒)透传(provider 面守卫); 缺省不设探测 */
+    maxDurationSeconds?: number
   }): Promise<LlmResponse> {
     const inline = params.config
     const provider =
@@ -300,6 +302,8 @@ export class LlmClient {
       fileName: params.fileName,
       mime: params.mime,
       ...(params.model ? { model: params.model } : {}),
+    }, {
+      maxDurationSeconds: params.maxDurationSeconds,
     })
   }
 }
