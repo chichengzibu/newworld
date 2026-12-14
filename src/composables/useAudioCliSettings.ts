@@ -7,9 +7,12 @@
  * nova.audio.cli.wavRequired); 参数模板在保存前校验(非空时须为 JSON 字符串数组,
  * 否则错误提示不保存)。主进程 getAudioCliEntry 再次如实校验(解析失败按未配置)
  * —— 双层防御同口径。消息文案经 t 注入 —— i18n 同口径。
+ * inc-355 诊断历史对比面: 历史读取(按需按钮) + 时间线(最新在前) + 相邻条目
+ * 差分(SonarQube 分析间语义: checkId 身份键 added/removed)。
  */
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
+import { diffFindingsByCheckId } from '../utils/audioCliHistoryDiff';
 
 export interface UseAudioCliSettingsOptions {
   /** i18n 翻译函数(与 Settings.vue 同一 t 实例)。 */
@@ -40,10 +43,26 @@ export interface AudioCliDiagnosticView {
   findings: AudioCliFindingView[];
 }
 
+/** inc-355 诊断历史条目视图(镜像主进程 AudioCliDiagnosticHistoryEntry 形状)。 */
+export interface AudioCliDiagnosticHistoryEntryView {
+  /** ms 时间戳 */
+  recordedAt: number;
+  diagnostic: AudioCliDiagnosticView;
+}
+
+/** inc-355 对比行: 一条历史 + 与上一次运行的差分(相邻条目比较, SonarQube 语义)。 */
+export interface AudioCliHistoryRow {
+  recordedAt: number;
+  diagnostic: AudioCliDiagnosticView;
+  /** 与上一次运行的差分(最旧条为 null: 无可比前次) */
+  delta: { added: AudioCliFindingView[]; removed: AudioCliFindingView[] } | null;
+}
+
 /** inc-347 nova 诊断通道投影(d.ts nova 属渐进迁移兜底 unknown; 渲染端经本地接口转型访问, 循 voice.ts IpcVoiceApi 惯例)。 */
 interface IpcNovaAudioCliApi {
   diagnoseAudioCli?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
   getAudioCliStartupDiagnostic?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
+  getAudioCliDiagnosticHistory?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticHistoryEntryView[]; error?: string }>;
 }
 
 export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
@@ -163,6 +182,62 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   /** 激活结果是否来自启动自动诊断(来源标签: 如实声明应用启动缓存新鲜度)。 */
   const cliDiagnosticFromStartup = computed(() => cliDiagnostic.value === null && cliActiveDiagnostic.value !== null);
 
+  // ===== inc-355 诊断历史对比面: 历史读取 + 时间线 + 相邻条目差分 =====
+  /** null = 尚未加载(按需按钮触发前的诚实状态); 空数组 = 已加载但无历史。 */
+  const cliDiagnosticHistory = ref<AudioCliDiagnosticHistoryEntryView[] | null>(null);
+  const cliHistoryLoading = ref(false);
+
+  async function loadAudioCliDiagnosticHistory() {
+    cliHistoryLoading.value = true;
+    try {
+      const w = window as unknown as { electronAPI?: { nova?: IpcNovaAudioCliApi } };
+      const res = await w.electronAPI?.nova?.getAudioCliDiagnosticHistory?.();
+      if (res?.success && Array.isArray(res.data)) {
+        // 形状防御: 损坏条目(recordedAt 非数值或 findings 非数组)剔除不崩面板
+        cliDiagnosticHistory.value = res.data.filter(
+          (e) =>
+            e !== null &&
+            typeof e.recordedAt === 'number' &&
+            e.diagnostic !== null &&
+            Array.isArray(e.diagnostic.findings),
+        );
+      } else {
+        ElMessage.error(res?.error ?? t('models.cliHistoryFail'));
+      }
+    } catch (e) {
+      ElMessage.error(t('models.cliHistoryFail', { error: String(e) }));
+    } finally {
+      cliHistoryLoading.value = false;
+    }
+  }
+
+  /** inc-355 时间线行: 最新在前, 每行带与上一次运行的差分(SonarQube 分析间语义)。 */
+  const cliHistoryRows = computed<AudioCliHistoryRow[]>(() => {
+    const entries = cliDiagnosticHistory.value ?? [];
+    const rows: AudioCliHistoryRow[] = [];
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const older = i > 0 ? entries[i - 1] : null;
+      rows.push({
+        recordedAt: entries[i].recordedAt,
+        diagnostic: entries[i].diagnostic,
+        delta: older
+          ? diffFindingsByCheckId(older.diagnostic.findings, entries[i].diagnostic.findings)
+          : null,
+      });
+    }
+    return rows;
+  });
+
+  /** 历史行时间戳本地化(桌面应用口径; 不引第三方日期库)。 */
+  function formatHistoryTimestamp(ts: number): string {
+    return new Date(ts).toLocaleString();
+  }
+
+  /** 差分行 finding 消息串接(人类可读呈现; checkId 是比较身份键不上 UI)。 */
+  function formatHistoryFindings(items: AudioCliFindingView[]): string {
+    return items.map((f) => f.message).join('; ');
+  }
+
   return {
     cliCommand,
     cliArgs,
@@ -178,5 +253,11 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     loadAudioCliStartupDiagnostic,
     cliActiveDiagnostic,
     cliDiagnosticFromStartup,
+    cliDiagnosticHistory,
+    cliHistoryLoading,
+    loadAudioCliDiagnosticHistory,
+    cliHistoryRows,
+    formatHistoryTimestamp,
+    formatHistoryFindings,
   };
 }

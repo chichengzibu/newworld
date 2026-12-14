@@ -27,6 +27,7 @@ const configApi = vi.hoisted(() => ({
 const novaApi = vi.hoisted(() => ({
   diagnoseAudioCli: vi.fn(),
   getAudioCliStartupDiagnostic: vi.fn(),
+  getAudioCliDiagnosticHistory: vi.fn(),
 }))
 
 import { useAudioCliSettings } from '../../src/composables/useAudioCliSettings'
@@ -445,5 +446,110 @@ describe('[inc-353] 保存触发启动诊断失效与重拉', () => {
     expect(m.cliStartupDiagnostic.value).toEqual(staleDiag)
     expect(novaApi.getAudioCliStartupDiagnostic).toHaveBeenCalledTimes(1)
     expect(ui.errors.length).toBe(1)
+  })
+})
+
+describe('[inc-355] 诊断历史对比面(历史读取 + 时间线 + 相邻差分)', () => {
+  const findingA = {
+    checkId: 'audio-cli/command-not-found',
+    severity: 'error',
+    message: 'cli command not found: old-cli',
+    path: 'nova.audio.cli.command',
+    fixHint: 'place it in PATH',
+    category: 'fix-now',
+  }
+  const findingB = {
+    checkId: 'audio-cli/placeholder-unset',
+    severity: 'info',
+    message: 'language placeholder not set',
+    path: 'nova.audio.cli.language',
+    fixHint: 'set it in settings',
+    category: 'recommended',
+  }
+  const findingC = {
+    checkId: 'audio-cli/ffmpeg-missing',
+    severity: 'error',
+    message: 'ffmpeg not found',
+    path: null,
+    fixHint: 'install ffmpeg',
+    category: 'fix-now',
+  }
+  function histEntry(ts: number, findings: unknown[]) {
+    return {
+      recordedAt: ts,
+      diagnostic: {
+        configured: true,
+        command: 'whisper-cli',
+        commandFound: true,
+        commandPath: 'C:/tools/whisper-cli.exe',
+        wavRequired: false,
+        ffmpegFound: false,
+        findings,
+      },
+    }
+  }
+
+  it('初始: cliDiagnosticHistory 为 null(未加载诚实态), rows 为空', () => {
+    const m = setup()
+    expect(m.cliDiagnosticHistory.value).toBeNull()
+    expect(m.cliHistoryLoading.value).toBe(false)
+    expect(m.cliHistoryRows.value).toEqual([])
+  })
+
+  it('加载成功: 时间线最新在前, 每行带与上一次运行的差分(SonarQube 语义)', async () => {
+    const older = histEntry(1000, [findingA, findingB])
+    const newer = histEntry(2000, [findingB, findingC])
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: [older, newer] })
+    const m = setup()
+    await m.loadAudioCliDiagnosticHistory()
+    expect(m.cliDiagnosticHistory.value).toHaveLength(2)
+    const rows = m.cliHistoryRows.value
+    expect(rows).toHaveLength(2)
+    expect(rows[0].recordedAt).toBe(2000)
+    expect(rows[1].recordedAt).toBe(1000)
+    // 最新行差: 较上次新增 ffmpeg-missing, 修复 command-not-found
+    expect(rows[0].delta?.added.map((f) => f.checkId)).toEqual(['audio-cli/ffmpeg-missing'])
+    expect(rows[0].delta?.removed.map((f) => f.checkId)).toEqual(['audio-cli/command-not-found'])
+    // 最旧行无可比前次: delta null
+    expect(rows[1].delta).toBeNull()
+    expect(m.cliHistoryLoading.value).toBe(false)
+    expect(ui.errors).toEqual([])
+  })
+
+  it('空历史: 已加载态(rows 空), 与未加载 null 区分', async () => {
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: [] })
+    const m = setup()
+    await m.loadAudioCliDiagnosticHistory()
+    expect(m.cliDiagnosticHistory.value).toEqual([])
+    expect(m.cliHistoryRows.value).toEqual([])
+  })
+
+  it('形状防御: 损坏条目剔除, 有效条目保留', async () => {
+    const good = histEntry(1000, [])
+    const bad = { recordedAt: 'nope', diagnostic: null }
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: [bad, good] })
+    const m = setup()
+    await m.loadAudioCliDiagnosticHistory()
+    expect(m.cliDiagnosticHistory.value).toHaveLength(1)
+    expect(m.cliDiagnosticHistory.value?.[0].recordedAt).toBe(1000)
+  })
+
+  it('失败响应: 错误提示直传, 历史保持 null', async () => {
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({ success: false, error: 'boom' })
+    const m = setup()
+    await m.loadAudioCliDiagnosticHistory()
+    expect(m.cliDiagnosticHistory.value).toBeNull()
+    expect(ui.errors).toEqual(['boom'])
+    expect(m.cliHistoryLoading.value).toBe(false)
+  })
+
+  it('加载异常: 失败提示携带错误信息, 历史保持 null', async () => {
+    novaApi.getAudioCliDiagnosticHistory.mockRejectedValue(new Error('disk full'))
+    const m = setup()
+    await m.loadAudioCliDiagnosticHistory()
+    expect(m.cliDiagnosticHistory.value).toBeNull()
+    expect(ui.errors.length).toBe(1)
+    expect(ui.errors[0]).toContain('models.cliHistoryFail')
+    expect(ui.errors[0]).toContain('disk full')
   })
 })

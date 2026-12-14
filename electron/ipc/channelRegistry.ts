@@ -51,6 +51,7 @@ import type { DispatchTerminal } from '../channel/DispatchAccounting'
 import type { CrashReportData } from '../insight/CrashReport'
 import type { GatewayStatus } from '../openclaw/OpenClawGateway'
 import type { AudioCliDiagnostic } from '../llm/AudioCliDetection'
+import type { AudioCliDiagnosticHistoryEntry } from '../llm/AudioCliDiagnosticHistory'
 import type { OpenClawAuditLogEntry } from '../types/openclaw'
 import type { SearchQuery, SearchResult } from '../core/search/types'
 import type {
@@ -470,6 +471,7 @@ export const novaChannels = {
   voiceSetSettings: 'nova:voice:set-settings',
   audioCliDiagnose: 'nova:audio:cli:diagnose',
   audioCliStartup: 'nova:audio:cli:startup',
+  audioCliHistory: 'nova:audio:cli:history',
 } as const
 
 export type NovaChannelKey = keyof typeof novaChannels
@@ -533,6 +535,10 @@ export interface NovaChannelSchemas {
   audioCliStartup: {
     request: never
     response: AudioCliDiagnostic
+  }
+  audioCliHistory: {
+    request: never
+    response: AudioCliDiagnosticHistoryEntry[]
   }
 }
 

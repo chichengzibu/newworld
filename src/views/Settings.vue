@@ -515,6 +515,31 @@
                   <div style="color: var(--el-text-color-secondary);">{{ finding.fixHint }}</div>
                 </template>
               </div>
+              <!-- inc-355 诊断历史对比面: 启动诊断历史读取侧(inc-354 持久化面) +
+                   时间线最新在前 + 相邻条目比较(SonarQube 分析间语义: 新增/修复/一致) -->
+              <div style="margin-top: 8px;">
+                <el-button size="small" :loading="cliHistoryLoading" @click="loadAudioCliDiagnosticHistory">
+                  {{ t('models.cliHistoryLoad') }}
+                </el-button>
+                <div v-if="cliDiagnosticHistory !== null && cliHistoryRows.length > 0" style="margin-top: 8px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.5;">
+                  <div v-for="(row, rowIdx) in cliHistoryRows" :key="'cli-hist-' + rowIdx" style="border-left: 2px solid var(--el-border-color); padding-left: 10px;">
+                    <div style="display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;">
+                      <span style="color: var(--el-text-color-secondary);">{{ formatHistoryTimestamp(row.recordedAt) }}</span>
+                      <span v-if="!row.diagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</span>
+                      <span v-else-if="row.diagnostic.findings.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</span>
+                      <span v-else style="color: var(--el-color-danger);">{{ t('models.cliHistoryIssues', { count: row.diagnostic.findings.length }) }}</span>
+                    </div>
+                    <template v-if="row.delta">
+                      <div v-if="row.delta.added.length > 0" style="color: var(--el-color-warning);">{{ t('models.cliHistoryDeltaAdded', { items: formatHistoryFindings(row.delta.added) }) }}</div>
+                      <div v-if="row.delta.removed.length > 0" style="color: var(--el-color-success);">{{ t('models.cliHistoryDeltaFixed', { items: formatHistoryFindings(row.delta.removed) }) }}</div>
+                      <div v-if="row.delta.added.length === 0 && row.delta.removed.length === 0" style="color: var(--el-text-color-secondary);">{{ t('models.cliHistoryDeltaNone') }}</div>
+                    </template>
+                  </div>
+                </div>
+                <div v-else-if="cliDiagnosticHistory !== null" style="margin-top: 8px; color: var(--el-text-color-secondary); font-size: 13px;">
+                  {{ t('models.cliHistoryEmpty') }}
+                </div>
+              </div>
             </div>
 
             <div class="section-header">
@@ -1459,7 +1484,7 @@ const {
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic } = useAudioCliSettings({ t });
+const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings } = useAudioCliSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑

@@ -10,6 +10,7 @@ import type { IpcCallback, IpcResponse } from '../types';
 
 import type { VoiceSettings } from '../../core/voice/index';
 import type { AudioCliDiagnostic } from '../../llm/AudioCliDetection';
+import type { AudioCliDiagnosticHistoryEntry } from '../../llm/AudioCliDiagnosticHistory';
 
 // ========== NOVA #003-C · M2 — Boot handshake(第②笔, 纯追加) ==========
 //   渲染端 Chat 壳首帧后 → window.electronAPI.nova.notifyRendererReady()
@@ -45,6 +46,9 @@ export const nova = {
     // ========== inc-348 启动音频 CLI 自动诊断: Settings 启动警示行拉取面 ==========
     getAudioCliStartupDiagnostic: (): Promise<IpcResponse<AudioCliDiagnostic>> =>
       ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_STARTUP),
+    // ========== inc-355 诊断历史对比面: 启动诊断历史读取侧 ==========
+    getAudioCliDiagnosticHistory: (): Promise<IpcResponse<AudioCliDiagnosticHistoryEntry[]>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_HISTORY),
 };
 
 // ========== Phase 4 Task 4: Auto-updater API ==========

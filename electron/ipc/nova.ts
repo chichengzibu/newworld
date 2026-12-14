@@ -18,6 +18,7 @@ import { ConfigStore } from '../core/ConfigStore'
 import { getWebSearchSettings, setWebSearchEnabled } from '../llm/webSearchSettings'
 import { diagnoseAudioCli } from '../llm/AudioCliDetection'
 import { runStartupAudioCliDiagnostic } from '../llm/AudioCliStartupDiagnostic'
+import { AudioCliDiagnosticHistory } from '../llm/AudioCliDiagnosticHistory'
 import { novaChannels } from './channelRegistry'
 import type { NovaVoiceSettingsPatch } from './channelRegistry'
 import type { IpcContext } from './types'
@@ -154,6 +155,17 @@ export function registerNovaIpc(ctx: IpcContext): void {
       ipcMain.handle(novaChannels.audioCliStartup, async () => {
         try {
           return { success: true, data: await runStartupAudioCliDiagnostic() };
+        } catch (error) {
+          return { success: false, error: String(error as Error) };
+        }
+      });
+
+      // ========== inc-355 诊断历史对比面: 启动诊断历史读取侧(inc-354 持久化面) ==========
+      // 读取侧每请求新建实例: 磁盘即单一真源(写侧每次 append 同步 flush),
+      // 无单例生命周期与陈旧缓存问题(低频读取面)。
+      ipcMain.handle(novaChannels.audioCliHistory, async () => {
+        try {
+          return { success: true, data: new AudioCliDiagnosticHistory().list() };
         } catch (error) {
           return { success: false, error: String(error as Error) };
         }
