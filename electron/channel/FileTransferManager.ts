@@ -14,6 +14,7 @@ import {
   FEISHU_VOICE_FILE_NAME,
 } from './FeishuOutboundMedia'
 import {
+  extractVideoCoverFrame,
   MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS,
   probeMediaDurationMs,
   transcodeAudioToOpus,
@@ -345,12 +346,35 @@ export class FileTransferManager {
         this.log.warn('[FileTransfer] 音频转 opus 失败, 诚实降级为文件发送', error)
       }
     }
-    // 【inc-339】语音气泡时长探测(openclaw durationMs 纪律: audio 上传时携带;
-    // 探测失败/缺位 → undefined 诚实缺位, openclaw 纪律等价)。
+    // 【inc-339/inc-340】语音气泡与视频时长探测(openclaw durationMs 纪律:
+    // audio|media 上传时携带; 探测失败/缺位 → undefined 诚实缺位)。
     const voiceDurationMs =
-      kind.msgType === 'audio'
+      kind.msgType === 'audio' || kind.msgType === 'media'
         ? await probeMediaDurationMs({ filePath: effectivePath })
         : undefined
+    // 【inc-340】视频封面(openclaw prepareVideoCover 等价): msg_type media 携 image_key 封面;
+    // 封面提取失败/ffmpeg 缺位 → warn + 诚实降级: 按文件发送(openclaw media && !imageKey → file 纪律等价)。
+    let coverImageKey: string | undefined
+    let coverTempPath: string | undefined
+    if (kind.msgType === 'media') {
+      try {
+        coverTempPath = await extractVideoCoverFrame({
+          inputPath: effectivePath,
+          maxBytes: FEISHU_MAX_IMAGE_UPLOAD_BYTES,
+        })
+        const coverStat = fs.statSync(coverTempPath)
+        if (coverStat.size <= 0 || coverStat.size > FEISHU_MAX_IMAGE_UPLOAD_BYTES) {
+          throw new Error(`video cover size invalid: ${coverStat.size} bytes`)
+        }
+        coverImageKey = await this.uploadFeishuImageKey(args, coverTempPath, config, baseUrl)
+      } catch (error) {
+        this.log.warn('[FileTransfer] 视频封面不可用, 诚实降级为文件发送', error)
+        coverImageKey = undefined
+      }
+    }
+    // 【inc-340】发送 msg_type 口径(openclaw media && !imageKey → file 降级纪律等价)。
+    const sendMsgType =
+      kind.msgType === 'media' && coverImageKey === undefined ? 'file' : kind.msgType
     try {
       const upload = await this.withTenantTokenRetry(
         args,
@@ -399,8 +423,11 @@ export class FileTransferManager {
               },
               body: JSON.stringify({
                 receive_id: receiveId,
-                msg_type: kind.msgType === 'audio' ? 'audio' : 'file',
-                content: JSON.stringify({ file_key: upload.data?.file_key }),
+                msg_type: sendMsgType,
+                content: JSON.stringify({
+                  file_key: upload.data?.file_key,
+                  ...(coverImageKey !== undefined ? { image_key: coverImageKey } : {}),
+                }),
               }),
             },
           )
@@ -416,55 +443,29 @@ export class FileTransferManager {
       )
       return { fileId: upload.data?.file_key, messageId: sent.data?.message_id }
     } finally {
-      if (tempTranscoded !== undefined) {
-        try {
-          fs.unlinkSync(tempTranscoded)
-        } catch {
-          // 尽力清理: 失败仅系统临时目录残留, 不影响发送结果
+      for (const tempPath of [tempTranscoded, coverTempPath]) {
+        if (tempPath !== undefined) {
+          try {
+            fs.unlinkSync(tempPath)
+          } catch {
+            // 尽力清理: 失败仅系统临时目录残留, 不影响发送结果
+          }
         }
       }
     }
   }
 
   /**
-   * 【inc-325】飞书图片出站(openclaw sendMediaFeishu image 分支等价):
+   * 【inc-325/inc-340】飞书图片出站(openclaw sendMediaFeishu image 分支等价):
    * 10MB 图片上限 → im/v1/images(image_type=message) → image_key → msg_type image 内联发出。
+   * 上传逻辑抽出 uploadFeishuImageKey 供视频封面复用(单一代码路径)。
    */
   private async uploadFeishuImage(
     args: UploadArgs,
     config: IMConfig | undefined,
     baseUrl: string,
   ): Promise<UploadOutcome> {
-    const stat = fs.statSync(args.filePath)
-    if (stat.size > FEISHU_MAX_IMAGE_UPLOAD_BYTES) {
-      throw new Error(
-        `image too large for inline send: ${stat.size} bytes > ${FEISHU_MAX_IMAGE_UPLOAD_BYTES} limit`,
-      )
-    }
-    const upload = await this.withTenantTokenRetry(
-      args,
-      config,
-      baseUrl,
-      async (token) => {
-        const form = await this.fileForm(args.filePath, 'image')
-        form.set('image_type', 'message')
-        const uploadResponse = await this.request(`${baseUrl}/open-apis/im/v1/images`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          body: form,
-        })
-        const data = await this.json<{
-          code?: number
-          msg?: string
-          data?: { image_key?: string }
-        }>(uploadResponse)
-        this.throwIfTokenFailure(data)
-        if (data.code !== 0 || !data.data?.image_key) {
-          throw new Error(data.msg || `Feishu image upload failed (${data.code ?? 'unknown'})`)
-        }
-        return data
-      },
-    )
+    const imageKey = await this.uploadFeishuImageKey(args, args.filePath, config, baseUrl)
     args.onProgress?.(75)
     const latestConfig = IMConfigStore.getInstance().get(args.platform) ?? config
     const receiveId = args.channelId || args.targetUserId
@@ -484,7 +485,7 @@ export class FileTransferManager {
             body: JSON.stringify({
               receive_id: receiveId,
               msg_type: 'image',
-              content: JSON.stringify({ image_key: upload.data?.image_key }),
+              content: JSON.stringify({ image_key: imageKey }),
             }),
           },
         )
@@ -498,7 +499,50 @@ export class FileTransferManager {
         return data
       },
     )
-    return { fileId: upload.data?.image_key, messageId: sent.data?.message_id }
+    return { fileId: imageKey, messageId: sent.data?.message_id }
+  }
+
+  /**
+   * 【inc-340】飞书图片上传(仅返回 image_key) —— openclaw prepareVideoCover uploadImage 缝等价;
+   * 10MB 上限与错误口径同图片分支。
+   */
+  private async uploadFeishuImageKey(
+    args: UploadArgs,
+    filePath: string,
+    config: IMConfig | undefined,
+    baseUrl: string,
+  ): Promise<string> {
+    const stat = fs.statSync(filePath)
+    if (stat.size > FEISHU_MAX_IMAGE_UPLOAD_BYTES) {
+      throw new Error(
+        `image too large for inline send: ${stat.size} bytes > ${FEISHU_MAX_IMAGE_UPLOAD_BYTES} limit`,
+      )
+    }
+    const upload = await this.withTenantTokenRetry(
+      args,
+      config,
+      baseUrl,
+      async (token) => {
+        const form = await this.fileForm(filePath, 'image')
+        form.set('image_type', 'message')
+        const uploadResponse = await this.request(`${baseUrl}/open-apis/im/v1/images`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        })
+        const data = await this.json<{
+          code?: number
+          msg?: string
+          data?: { image_key?: string }
+        }>(uploadResponse)
+        this.throwIfTokenFailure(data)
+        if (data.code !== 0 || !data.data?.image_key) {
+          throw new Error(data.msg || `Feishu image upload failed (${data.code ?? 'unknown'})`)
+        }
+        return data
+      },
+    )
+    return upload.data?.image_key ?? ''
   }
 
   private async uploadDingTalk(

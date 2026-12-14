@@ -776,3 +776,43 @@ describe('inc-339: 飞书语音气泡融合(openclaw media-runtime 纪律)', () 
     expect(api.uploadBodies[0].includes(Buffer.from('not-really-audio'))).toBe(true)
   })
 })
+
+describe('inc-340: 视频封面与 media 路由(openclaw prepareVideoCover 纪律)', () => {
+  it('视频 → media 路由; 封面提取失败(ffmpeg 缺位/垃圾输入) → 诚实降级 msg_type file', async () => {
+    let sendBody = ''
+    api = await startMockApi((pathname, _req, body, res) => {
+      if (pathname === '/open-apis/im/v1/messages') {
+        sendBody = body.toString('utf8')
+        json(res, { code: 0, data: { message_id: 'feishu-message' } })
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'clip.mp4')
+    fs.writeFileSync(filePath, 'not-really-video')
+    IMConfigStore.getInstance().set('im-feishu', { appId: 'app', appSecret: 'secret', enabled: true })
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-feishu',
+      filePath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })
+
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      fileId: 'feishu-file',
+      messageId: 'feishu-message',
+      stub: false,
+    })
+    const sendPayload = JSON.parse(sendBody) as { msg_type: string; content: string }
+    // 无封面 → 诚实降级文件发送(openclaw media && !imageKey → file 纪律等价)
+    expect(sendPayload.msg_type).toBe('file')
+    expect(JSON.parse(sendPayload.content)).toEqual({ file_key: 'feishu-file' })
+    // 上传面: file_type mp4 + 原文件名; ffprobe 缺位/垃圾输入 → duration 诚实缺位
+    const uploadBody = api.uploadBodies[0].toString('latin1')
+    expect(uploadBody).toContain('clip.mp4')
+    expect(uploadBody).not.toContain('name="duration"')
+  })
+})

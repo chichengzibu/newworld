@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import {
+  extractVideoCoverFrame,
   isOggOpusAudio,
   probeMediaDurationMs,
   transcodeAudioToOpus,
@@ -16,9 +17,11 @@ import {
   MEDIA_FFPROBE_TIMEOUT_MS,
   MEDIA_FFMPEG_TIMEOUT_MS,
   MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS,
+  MEDIA_VIDEO_COVER_TIMEOUT_MS,
   OPUS_DEFAULT_SAMPLE_RATE_HZ,
   OPUS_DEFAULT_BITRATE,
   OPUS_DEFAULT_CHANNELS,
+  VIDEO_COVER_SCALE_FILTER,
   type MediaCommandResult,
   type MediaCommandRunner,
 } from '../../electron/core/media/FfmpegMedia'
@@ -280,5 +283,70 @@ describe('inc-339: transcodeAudioToOpus(openclaw 参数逐项等价)', () => {
     await expect(
       defaultMediaCommandRunner('definitely-not-a-real-bin-xyz-9468', [], { timeoutMs: 5000 }),
     ).rejects.toThrow()
+  })
+})
+
+describe('inc-340: extractVideoCoverFrame(openclaw prepareVideoCover 参数逐项等价)', () => {
+  it('默认参数序列钉死: -y -i <in> -frames:v 1 -vf <scale> -c:v mjpeg -f image2 -fs <maxBytes+1> <out>', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const inputPath = 'in-clip.mp4'
+    const maxBytes = 10 * 1024 * 1024
+    const output = await extractVideoCoverFrame({ inputPath, runner, maxBytes })
+    expect(calls[0].bin).toBe('ffmpeg')
+    expect(calls[0].args).toEqual([
+      '-y',
+      '-i',
+      inputPath,
+      '-frames:v',
+      '1',
+      '-vf',
+      VIDEO_COVER_SCALE_FILTER,
+      '-c:v',
+      'mjpeg',
+      '-f',
+      'image2',
+      '-fs',
+      String(maxBytes + 1),
+      output,
+    ])
+    expect(calls[0].timeoutMs).toBe(MEDIA_VIDEO_COVER_TIMEOUT_MS)
+    expect(output.startsWith(path.join(os.tmpdir(), 'nw-cover-'))).toBe(true)
+    expect(output.endsWith('.jpg')).toBe(true)
+  })
+
+  it('code≠0 → throw(stderr 前 300 字符); timedOut → throw', async () => {
+    const failRunner: MediaCommandRunner = async () => ({
+      stdout: '',
+      stderr: 'y'.repeat(400),
+      code: 1,
+      timedOut: false,
+    })
+    const failure = await extractVideoCoverFrame({ inputPath: 'a.mp4', runner: failRunner, maxBytes: 1024 }).catch(
+      (error: Error) => error,
+    )
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe('y'.repeat(300))
+    const timeoutRunner: MediaCommandRunner = async () => ({
+      stdout: '',
+      stderr: '',
+      code: null,
+      timedOut: true,
+    })
+    await expect(
+      extractVideoCoverFrame({ inputPath: 'a.mp4', runner: timeoutRunner, maxBytes: 1024 }),
+    ).rejects.toThrow('timed out')
+  })
+
+  it('显式 outputPath 原样返回; 缺省命名连续调用不重复', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    const output = await extractVideoCoverFrame({ inputPath: 'a.mp4', runner, maxBytes: 1024, outputPath: 'fixed.jpg' })
+    expect(output).toBe('fixed.jpg')
+    const first = await extractVideoCoverFrame({ inputPath: 'a.mp4', runner, maxBytes: 1024 })
+    const second = await extractVideoCoverFrame({ inputPath: 'a.mp4', runner, maxBytes: 1024 })
+    expect(first).not.toBe(second)
   })
 })

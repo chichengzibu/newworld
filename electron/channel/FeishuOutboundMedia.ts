@@ -7,7 +7,7 @@
  *  - resolveFeishuOutboundMediaKind: 图片 → im/v1/images + image_key + msg_type image(内联图泡);
  *    文档/音视频 → im/v1/files + file_type(mp4/mp3/opus/pdf/doc/xls/ppt/stream) + msg_type file。
  *  - FEISHU_MAX_IMAGE_UPLOAD_BYTES = 10MB(图片端点上限, 严于文件 30MB)。
- *  - openclaw 另有 ffmpeg 语音转 opus/时长探测 —— inc-339 已融合(electron/core/media/FfmpegMedia); 视频封面仍挂账。
+ *  - openclaw 另有 ffmpeg 语音转 opus/时长探测/视频封面 —— inc-339/inc-340 已融合(electron/core/media/FfmpegMedia)。
  *
  * 【设计】纯函数: 扩展名白名单 → image; svg 一律不内联(与 inc-323 入站白名单同口径);
  * contentType image/*(非 svg)兜底; 文档扩展名 → 飞书预览 file_type; 其余 stream。
@@ -33,9 +33,11 @@ const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.tiff', '.tif',
 ])
 
+/** 视频扩展名(openclaw resolveFeishuOutboundMediaKind video 分支等价: .mp4/.mov/.avi) */
+const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['.mp4', '.mov', '.avi'])
+
 /** 文档扩展名 → 飞书 file_type(客户端预览面; openclaw detectFileType 等价子集) */
 const FEISHU_FILE_TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
-  '.mp4': 'mp4',
   '.mp3': 'mp3',
   '.opus': 'opus',
   '.ogg': 'opus',
@@ -50,16 +52,17 @@ const FEISHU_FILE_TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
 
 /** 出站媒体种类描述符 */
 export interface FeishuOutboundMediaKind {
-  /** image → im/v1/images + image_key 内联; audio → 语音气泡(file_key + duration); file → im/v1/files + file_key */
-  msgType: 'image' | 'file' | 'audio'
+  /** image → im/v1/images + image_key 内联; audio → 语音气泡(file_key + duration); media → 视频(file_key + image_key 封面); file → im/v1/files + file_key */
+  msgType: 'image' | 'file' | 'audio' | 'media'
   /** 上传 file_type(文件面; 图片面不使用) —— 缺省 stream */
   fileType: string
 }
 
 /**
  * 种类路由(纯函数): 扩展名白名单优先 → svg 不内联 → 容器嗅探(inc-339, 原生
- * ogg/opus → audio 语音气泡) → contentType image/*(非 svg)兜底 → 文档扩展名
- * file_type 映射 → stream 缺省。诚实纪律: svg 不内联(两端同口径)。
+ * ogg/opus → audio 语音气泡) → 视频扩展名/mime(inc-340 → media) → contentType
+ * image/*(非 svg)兜底 → 文档扩展名 file_type 映射 → stream 缺省。诚实纪律:
+ * svg 不内联(两端同口径); 扩展名白名单先行(inc-325 契约保留)。
  */
 export function resolveOutboundMediaKind(params: {
   fileName?: unknown
@@ -76,6 +79,15 @@ export function resolveOutboundMediaKind(params: {
   }
   const contentType =
     typeof params.contentType === 'string' ? params.contentType.trim().toLowerCase() : ''
+  // 【inc-340】视频路由(openclaw video 分支等价: .mp4/.mov/.avi 或 video mp4/quicktime/x-msvideo)
+  if (
+    VIDEO_EXTENSIONS.has(ext) ||
+    contentType === 'video/mp4' ||
+    contentType === 'video/quicktime' ||
+    contentType === 'video/x-msvideo'
+  ) {
+    return { msgType: 'media', fileType: 'mp4' }
+  }
   if (contentType.startsWith('image/') && contentType !== 'image/svg+xml') {
     return { msgType: 'image', fileType: 'stream' }
   }

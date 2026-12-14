@@ -32,7 +32,7 @@ describe('inc-325: resolveOutboundMediaKind', () => {
     const cases: Array<[string, string]> = [
       ['a.pdf', 'pdf'], ['a.doc', 'doc'], ['a.docx', 'doc'],
       ['a.xls', 'xls'], ['a.xlsx', 'xls'], ['a.ppt', 'ppt'], ['a.pptx', 'ppt'],
-      ['a.mp4', 'mp4'], ['a.mp3', 'mp3'], ['a.opus', 'opus'], ['a.ogg', 'opus'],
+      ['a.mp3', 'mp3'], ['a.opus', 'opus'], ['a.ogg', 'opus'],
     ]
     for (const [name, fileType] of cases) {
       const kind = resolveOutboundMediaKind({ fileName: name })
@@ -84,5 +84,29 @@ describe('inc-339: 容器嗅探与转码白名单(openclaw media-runtime 融合)
       '.m4a', '.mp3', '.oga', '.wav', '.webm', '.wma',
     ].sort())
     expect(FEISHU_VOICE_FILE_NAME).toBe('voice.ogg')
+  })
+})
+
+describe('inc-340: 视频路由 → media(openclaw resolveFeishuOutboundMediaKind video 分支等价)', () => {
+  it('.mp4/.mov/.avi 扩展名 → media + mp4', () => {
+    for (const name of ['a.mp4', 'b.mov', 'c.avi']) {
+      const kind = resolveOutboundMediaKind({ fileName: name })
+      expect(kind.msgType, name).toBe('media')
+      expect(kind.fileType, name).toBe('mp4')
+    }
+  })
+
+  it('video mime(mp4/quicktime/x-msvideo) → media + mp4', () => {
+    for (const contentType of ['video/mp4', 'video/quicktime', 'video/x-msvideo']) {
+      expect(resolveOutboundMediaKind({ fileName: 'x', contentType })).toEqual({
+        msgType: 'media',
+        fileType: 'mp4',
+      })
+    }
+  })
+
+  it('非视频 mime 不误入 media(openclaw 口径诚实)', () => {
+    expect(resolveOutboundMediaKind({ fileName: 'x', contentType: 'video/avi' }).msgType).toBe('file')
+    expect(resolveOutboundMediaKind({ fileName: 'a.txt' }).msgType).toBe('file')
   })
 })

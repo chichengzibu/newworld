@@ -1,8 +1,9 @@
 /**
- * New World - electron/core/media/FfmpegMedia (inc-339)
+ * New World - electron/core/media/FfmpegMedia (inc-339/inc-340)
  * ═══════════════════════════════════════════════════════════════
  * ffmpeg 媒体内核 —— openclaw media-runtime(ffmpeg-exec + audio-transcode
- * + ffmpeg-limits)纪律的融合等价, 为飞书语音气泡(inc-339)与后续媒体面供数。
+ * + ffmpeg-limits)纪律的融合等价, 为飞书语音气泡(inc-339)/视频封面(inc-340)
+ * 与后续媒体面供数。
  *
  * 【对标取证(归档 .tmp-build-logs/)】
  *  - inc339-openclaw-ffmpeg-limits.ts: MEDIA_FFPROBE_TIMEOUT_MS=10s /
@@ -14,8 +15,9 @@
  *    maxDurationSeconds 校验(非正有限数 throw)。
  *  - inc339-openclaw-ffmpeg-exec.ts: ffprobe 时长参数 -v error
  *    -show_entries format=duration -of csv=p=0; 超时/kill 纪律。
- *  - inc321-openclaw-feishu-media.ts: isOggOpusAudio 精确算法与时长探测纪律
- *    (NaN/≤0 → undefined; 探测失败 warn + 诚实缺位)。
+ *  - inc321-openclaw-feishu-media.ts: isOggOpusAudio 精确算法、时长探测纪律
+ *    (NaN/≤0 → undefined; 探测失败 warn + 诚实缺位)与 prepareVideoCover 封面提取
+ *    参数(-frames:v 1 -vf scale -c:v mjpeg -f image2 -fs)及 5s 超时/失败诚实缺位。
  *
  * 【设计偏离(如实声明)】openclaw 的 buffer IO 经临时工作区(withTempWorkspace);
  * 此处为路径版: 输入/输出即真实文件路径, 避免双份缓冲拷贝;
@@ -42,6 +44,10 @@ export const OPUS_DEFAULT_SAMPLE_RATE_HZ = 48_000
 export const OPUS_DEFAULT_BITRATE = '64k'
 /** Opus 默认声道(openclaw DEFAULT_OPUS_CHANNELS 等价: 单声道) */
 export const OPUS_DEFAULT_CHANNELS = 1
+/** 视频封面提取超时(openclaw prepareVideoCover 5s 等价) */
+export const MEDIA_VIDEO_COVER_TIMEOUT_MS = 5_000
+/** 视频封面缩放滤镜(openclaw scale=1280:720:force_original_aspect_ratio=decrease 等价) */
+export const VIDEO_COVER_SCALE_FILTER = 'scale=1280:720:force_original_aspect_ratio=decrease'
 
 /** 子进程执行结果: stdout/stderr 已捕获; 超时以 timedOut 标记 */
 export interface MediaCommandResult {
@@ -219,6 +225,57 @@ export async function transcodeAudioToOpus(params: {
   try {
     const result = await runner('ffmpeg', args, { timeoutMs })
     if (result.timedOut) throw new Error(`ffmpeg transcode timed out after ${timeoutMs}ms`)
+    if (result.code !== 0) {
+      throw new Error(result.stderr.slice(0, 300) || `ffmpeg exited ${result.code ?? 'unknown'}`)
+    }
+    return outputPath
+  } catch (error) {
+    if (ownsOutput) removeFileQuietly(outputPath)
+    throw error
+  }
+}
+
+/**
+ * 视频封面提取(openclaw prepareVideoCover ffmpeg 参数逐项等价; 路径版)。
+ * -y -i <in> -frames:v 1 -vf <scale> -c:v mjpeg -f image2 -fs <maxBytes+1> <out>;
+ * 失败(code≠0/超时/ENOENT) → throw, 由调用方诚实降级;
+ * 缺省生成的输出文件失败时尽力清理。
+ */
+export async function extractVideoCoverFrame(params: {
+  inputPath: string
+  outputPath?: string
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+  maxBytes: number
+}): Promise<string> {
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_VIDEO_COVER_TIMEOUT_MS
+  const ownsOutput = params.outputPath === undefined
+  const outputPath =
+    params.outputPath ??
+    path.join(
+      os.tmpdir(),
+      `nw-cover-${Date.now()}-${process.pid}-${(defaultOutputSeq += 1)}.jpg`,
+    )
+  const args = [
+    '-y',
+    '-i',
+    params.inputPath,
+    '-frames:v',
+    '1',
+    '-vf',
+    VIDEO_COVER_SCALE_FILTER,
+    '-c:v',
+    'mjpeg',
+    '-f',
+    'image2',
+    '-fs',
+    String(params.maxBytes + 1),
+    outputPath,
+  ]
+  try {
+    const result = await runner('ffmpeg', args, { timeoutMs })
+    if (result.timedOut) throw new Error(`ffmpeg cover extraction timed out after ${timeoutMs}ms`)
     if (result.code !== 0) {
       throw new Error(result.stderr.slice(0, 300) || `ffmpeg exited ${result.code ?? 'unknown'}`)
     }
