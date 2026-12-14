@@ -23,6 +23,7 @@ import { ConfigStore } from '../core/ConfigStore'
 import { InboundBridge } from '../channel/InboundBridge'
 import { IMMessageStore } from '../channel/IMMessageStore'
 import { EventBus } from '../runtime/bridge/EventBus'
+import { toEventHistoryViews } from '../runtime/bridge/EventBusHistory'
 import { readInboundMediaFile } from '../channel/InboundMediaReader'
 import { getInboundStatus, getTelegramPollerStatus, resolveInboundMediaRoot } from '../channel/bootstrap'
 import { IMPermissionManager } from '../channel/IMPermissionManager'
@@ -286,6 +287,21 @@ export function registerChannelIpc(ctx: IpcContext): void {
     ipcMain.handle(channelChannels.attachRetryStatus, async () => {
       try {
         return { success: true, data: getAttachAutoRetry().status() }
+      } catch (error) {
+        return { success: false, error: String(error) };
+      }
+    });
+
+    // 【inc-338】EventBus 历史面 —— 近期事件观测(活体取证 2026-12-14: openclaw event-bus
+    // 仍仅 emit/on/clear 无历史缓冲, historyOf 有界环为本方观测扩展面; 只读无副作用;
+    // 载荷超限主进程侧诚实截断防大载荷跨边界)
+    ipcMain.handle(channelChannels.eventHistory, async (_event, req: unknown) => {
+      try {
+        const r = req as { topic?: unknown; limit?: unknown } | undefined
+        const topic = typeof r?.topic === 'string' && r.topic ? r.topic : undefined
+        const limitRaw = typeof r?.limit === 'number' && Number.isFinite(r.limit) ? Math.floor(r.limit) : 50
+        const limit = Math.min(Math.max(limitRaw, 1), 200)
+        return { success: true, data: toEventHistoryViews(EventBus.getInstance().historyOf(topic, limit)) }
       } catch (error) {
         return { success: false, error: String(error) };
       }

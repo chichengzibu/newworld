@@ -329,6 +329,65 @@
           </el-table>
         </div>
 
+        <!-- 【inc-338】EventBus 历史面 —— 进程内事件总线近期事件直接可见(活体取证 2026-12-14:
+             openclaw event-bus 无历史面, 本面为观测扩展: 附件入账/重试调度等事件尽在于此;
+             进程内有界保留 100 条; 载荷超限诚实截断标记, 不静默吞)。 -->
+        <div class="deadletter-panel">
+          <div class="inbound-head">
+            <div>
+              <h3>事件总线历史</h3>
+              <p class="inbound-hint">
+                进程内事件总线的近期事件(有界保留 100 条, 仅内存, 不跨重启持久)。附件投递入账、自动重试调度等事件均在此直接可见。
+                载荷超限诚实截断并标记 —— 可见可解释, 不静默吞。
+              </p>
+            </div>
+            <div class="attach-retry-controls">
+              <span class="muted">主题</span>
+              <el-select v-model="eventHistoryTopic" size="small" style="width: 260px">
+                <el-option label="全部主题" value="" />
+                <el-option v-for="t in eventHistoryTopics" :key="t" :label="t" :value="t">{{ t }}</el-option>
+              </el-select>
+              <span class="muted">{{ eventHistoryVisible.length }} 条</span>
+              <el-button size="small" :loading="eventHistoryLoading" @click="refreshEventHistory">
+                刷新事件
+              </el-button>
+            </div>
+          </div>
+          <el-table
+            :data="eventHistoryVisible"
+            stripe
+            size="small"
+            empty-text="暂无事件历史 —— 本次会话事件总线尚无发布"
+          >
+            <el-table-column label="时间" width="170">
+              <template #default="{ row }">{{ formatLedgerTs(row.timestamp) }}</template>
+            </el-table-column>
+            <el-table-column label="主题" width="250">
+              <template #default="{ row }">
+                <el-tag
+                  size="small"
+                  :type="row.topic === 'im:channel:attach:recorded' ? 'success' : 'info'"
+                  disable-transitions
+                >
+                  {{ row.topic }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="来源" width="160">
+              <template #default="{ row }">
+                <span v-if="row.source">{{ row.source }}</span>
+                <span v-else class="deadletter-no-payload">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="载荷" min-width="300" show-overflow-tooltip>
+              <template #default="{ row }">
+                {{ formatEventPayload(row) }}
+                <el-tag v-if="row.truncated" size="small" type="warning" disable-transitions>已截断</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
         <!-- 【inc-287】bot 线程所有权展示面 —— openclaw thread participation 可见性纪律等价:
              所有权记录是 bot 线程提及策略的事实依据, 可见可解释(openclaw 该状态保持内部, 展示面为超出扩展)。 -->
         <div class="ownership-panel">
@@ -2032,6 +2091,63 @@ async function refreshAttachLedger(): Promise<void> {
   }
   // 【inc-332】台账刷新联动读取开关与调度快照(同频不加独立定时器)
   void loadAttachRetryState()
+  // 【inc-338】台账刷新联动读取 EventBus 历史面(同频纪律; 活桥事件驱动自动刷新)
+  void refreshEventHistory()
+}
+
+// ---------- 【inc-338】EventBus 历史面 ----------
+/** 事件历史全集(服务端按时间序返回; 有界环 ≤100 条, 仅进程内) */
+const eventHistoryAll = ref<any[]>([])
+const eventHistoryLoading = ref(false)
+/** 主题过滤(空 = 全部; 选项来自已加载事件的观察集, 不编造未观察主题) */
+const eventHistoryTopic = ref('')
+
+async function refreshEventHistory(): Promise<void> {
+  eventHistoryLoading.value = true
+  try {
+    const res = await window.electronAPI.channel.eventHistory({ limit: 100 })
+    eventHistoryAll.value = res?.success && Array.isArray(res.data) ? res.data : []
+  } catch (e) {
+    ElMessage.error('读取事件历史失败: ' + String(e))
+    eventHistoryAll.value = []
+  } finally {
+    eventHistoryLoading.value = false
+  }
+}
+
+/** 【inc-338】主题过滤选项: 附件入账主题固定 + 已加载事件出现主题去重集(排序) */
+const eventHistoryTopics = computed<string[]>(() => {
+  const set = new Set<string>(['im:channel:attach:recorded'])
+  for (const e of eventHistoryAll.value) {
+    if (e && typeof e.topic === 'string' && e.topic) set.add(e.topic)
+  }
+  return [...set].sort()
+})
+
+/** 【inc-338】可见事件(主题过滤 + 最新在前) */
+const eventHistoryVisible = computed<any[]>(() => {
+  const filtered = eventHistoryTopic.value
+    ? eventHistoryAll.value.filter((e) => e.topic === eventHistoryTopic.value)
+    : eventHistoryAll.value
+  return [...filtered].reverse()
+})
+
+/** 【inc-338】载荷显示: 截断预览/不可序列化标记诚实呈现, 其余 JSON 序列化 */
+function formatEventPayload(row: any): string {
+  const p = row?.payload
+  if (p && typeof p === 'object') {
+    const preview = (p as { preview?: unknown }).preview
+    if (typeof preview === 'string') {
+      const cut = (p as { truncatedChars?: unknown }).truncatedChars
+      return preview + ' …(截断 ' + String(typeof cut === 'number' ? cut : 0) + ' 字符)'
+    }
+    if ((p as { note?: unknown }).note === 'unserializable') return '[不可序列化载荷]'
+  }
+  try {
+    return JSON.stringify(p) ?? '—'
+  } catch {
+    return '—'
+  }
 }
 
 /** 台账行成功投递条数(结果标签判定依据) */

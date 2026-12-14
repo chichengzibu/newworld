@@ -63,6 +63,7 @@ import type { OfficeRenderTheme } from '../agent/artifacts/officeTemplates'
 import type { ExecutionMode } from '../task/TaskExecutionMode'
 import type { IMConfig } from '../channel/IMConfigStore'
 import type { ChannelHealth } from '../contracts/types'
+import type { EventHistoryView } from '../runtime/bridge/EventBusHistory'
 import type { StoredMessage } from '../channel/IMMessageStore'
 import type { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
 import type { SandboxTier } from '../sandbox/ApprovalGate'
@@ -1740,6 +1741,7 @@ export const channelChannels = {
   attachDeliveryLedger: 'channel:attach-delivery-ledger',
   attachDeliveryResubmit: 'channel:attach-delivery-resubmit',
   attachRetryStatus: 'channel:attach-retry-status',
+  eventHistory: 'channel:event-history',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -2089,6 +2091,11 @@ export interface ChannelChannelSchemas {
   attachRetryStatus: {
     request: never
     response: AttachRetryStatusView[]
+  }
+  /** 【inc-338】EventBus 历史面 —— 近期事件观测(openclaw event-bus 无历史面, 观测扩展; 载荷超限诚实截断) */
+  eventHistory: {
+    request: { topic?: string; limit?: number } | undefined
+    response: EventHistoryView[]
   }
   sendFailureResend: {
     request: { id: string }

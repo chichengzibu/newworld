@@ -60,6 +60,10 @@ export const channel = {
     // 【inc-332】附件自动重试观测面 —— 调度快照(id/attempt/下次重试/在途)
     attachRetryStatus: (): Promise<IpcResponse<any[]>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_ATTACH_RETRY_STATUS),
+
+    // 【inc-338】EventBus 历史面 —— 近期事件观测(只读无副作用; 载荷超限主进程侧诚实截断)
+    eventHistory: (opts?: { topic?: string; limit?: number }): Promise<IpcResponse<any[]>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_EVENT_HISTORY, opts || {}),
     sendFailureResend: (id: string): Promise<IpcResponse<{ ok: boolean; kind: string; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_SEND_FAILURE_RESEND, { id }),
 

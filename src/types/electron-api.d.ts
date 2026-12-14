@@ -1053,6 +1053,15 @@ export interface NWElectronAPI {
       running: boolean
       nextRetryAt?: number
     }>>>
+    /** 【inc-338】EventBus 历史面 —— 近期事件观测(有界环 100 条仅进程内; 载荷超限诚实截断 truncated=true) */
+    eventHistory: (opts?: { topic?: string; limit?: number }) => Promise<IpcResponse<Array<{
+      id: string
+      topic: string
+      timestamp: number
+      source?: string
+      payload: unknown
+      truncated?: boolean
+    }>>>
     /** inc-240: 失败冷却态 —— 每通道冷却截止/连续失败数 */
     sendGuardState: () => Promise<IpcResponse<Array<{
       channelId: string

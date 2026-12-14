@@ -86,6 +86,8 @@ const mockWebhookSnapshot = {
     pollerStatus: vi.fn().mockResolvedValue({ success: true, data: { running: false, offset: 0, polls: 0 } }),
     messageStats: vi.fn().mockResolvedValue({ success: true, data: { total: 0, byChannel: {}, sinceMs: 0 } }),
     messageHistory: vi.fn().mockResolvedValue({ success: true, data: [] }),
+    // 【inc-338】EventBus 历史面(有界环观测面; 载荷超限主进程侧诚实截断)
+    eventHistory: vi.fn().mockResolvedValue({ success: true, data: [] }),
     routingList: vi.fn().mockResolvedValue({ success: true, data: [] }),
     routingAdd: vi.fn().mockResolvedValue({ success: true }),
     routingRemove: vi.fn().mockResolvedValue({ success: true, data: { removed: true } }),
@@ -2090,5 +2092,25 @@ describe('inc-317: ImManagement 入站置顶事件消费面', () => {
     vm.clearMessageSelection()
     expect(vm.pinEventRows).toHaveLength(0)
     expect(vm.pinEventNote).toBe('')
+  })
+})
+describe('inc-338: 事件总线历史面', () => {
+  it('挂载联动读取事件历史, 主题选项按观察集渲染', async () => {
+    ;(window as any).electronAPI.channel.eventHistory = vi.fn().mockResolvedValue({
+      success: true,
+      data: [
+        { id: 'e1', topic: 'im:channel:attach:recorded', timestamp: Date.now(), source: 'AttachDeliveryLedger', payload: { id: 'att-1' } },
+        { id: 'e2', topic: 'im:message:recorded', timestamp: Date.now(), source: 'InboundBridge', payload: { preview: 'partial', truncatedChars: 500 }, truncated: true },
+      ],
+    })
+    const wrapper = mount(ImManagement, {
+      global: { plugins: [i18n], stubs: elementPlusStubs },
+    })
+    await flushPromises()
+    expect((window as any).electronAPI.channel.eventHistory).toHaveBeenCalledWith({ limit: 100 })
+    const html = wrapper.html()
+    expect(html).toContain('事件总线历史')
+    expect(html).toContain('im:channel:attach:recorded')
+    expect(html).toContain('im:message:recorded')
   })
 })
