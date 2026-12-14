@@ -347,3 +347,122 @@ describe('inc-380: provider 转写面时长上限探测', () => {
     await fsp.rm(root, { recursive: true, force: true })
   })
 })
+
+describe('inc-381: provider 转写面字节大小守卫', () => {
+  const okFetch = async () => {
+    return { ok: true, json: async () => ({ text: 'x' }), text: async () => '' } as unknown as Response
+  }
+
+  it('超限 → 诚实拒绝, 错误消息精确字节, 且不发请求(零浪费上传)', async () => {
+    let called = false
+    const fakeFetch = async () => {
+      called = true
+      return okFetch()
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: fakeFetch as unknown as typeof fetch,
+        maxBytes: 1200,
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error).toBe('audio size 2000 bytes exceeds transcription cap 1200 bytes')
+    }
+    expect(called).toBe(false)
+  })
+
+  it('恰好等于上限 → 继续发送请求(边界不超限, 守卫不触发)', async () => {
+    let calls = 0
+    const fakeFetch = async () => {
+      calls += 1
+      return okFetch()
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(1200), model: 'whisper-1' },
+      {
+        fetchImpl: fakeFetch as unknown as typeof fetch,
+        maxBytes: 1200,
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(calls).toBe(1)
+  })
+
+  it('maxBytes 未设 → 无大小守卫, 请求正常发出', async () => {
+    let calls = 0
+    const fakeFetch = async () => {
+      calls += 1
+      return okFetch()
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      { fetchImpl: fakeFetch as unknown as typeof fetch },
+    )
+    expect(r.ok).toBe(true)
+    expect(calls).toBe(1)
+  })
+
+  it('maxBytes 为 0 或负数 → 视同未设(无大小守卫)', async () => {
+    const r0 = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 0,
+      },
+    )
+    expect(r0.ok).toBe(true)
+    const r1 = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: -1,
+      },
+    )
+    expect(r1.ok).toBe(true)
+  })
+
+  it('空 bytes → bytes 守卫优先(不触发大小拒绝)', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(0), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 10,
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('bytes missing')
+  })
+
+  it('大小守卫先于时长探测(超限零探测成本)', async () => {
+    let probed = false
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1200,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => {
+          probed = true
+          return 10_000
+        },
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('audio size 2000 bytes')
+    expect(probed).toBe(false)
+  })
+
+  it('常量契约: AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES = 25 * 1024 * 1024', async () => {
+    const mod = await import('../../electron/llm/AudioTranscription')
+    expect(mod.AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES).toBe(25 * 1024 * 1024)
+  })
+})

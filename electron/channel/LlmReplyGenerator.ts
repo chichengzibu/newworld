@@ -34,6 +34,7 @@ import {
 import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
 import { getAudioCliEntry, hasAudioCliConfig, getAudioCliWavRequired } from '../llm/audioCliSettings'
 import { transcribeWithCli, AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS } from '../llm/AudioCliTranscription'
+import { AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES } from '../llm/AudioTranscription'
 
 const SYSTEM_PROMPT =
   '你是 New World 桌面 AI 助手，正在通过 IM 即时消息通道回复用户。' +
@@ -170,6 +171,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               model: audio.model,
               // [inc-380] 与 CLI 面同一上限常量(单点策略; 下方 transcribeWithCli 接线同构)
               maxDurationSeconds: AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS,
+              // [inc-381] provider API 大小预检(Whisper 25 MB; 通道下载面已有更严 20 MB 封顶, 本面保护直接调用者)
+              maxBytes: AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES,
             })
             if (res.ok) return res.content ?? ''
             if (!audioCli) throw new Error(res.error || 'audio transcription failed')

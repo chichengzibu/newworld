@@ -25,6 +25,10 @@ import { probeMediaDurationMs } from '../core/media/FfmpegMedia'
 /** 转写请求默认超时(openclaw audio timeoutSeconds 60 等价) */
 export const AUDIO_TRANSCRIPTION_TIMEOUT_MS = 60_000
 
+/** [inc-381] provider 面转写字节大小上限 —— OpenAI Whisper API 25 MB 限制(多独立社区文档 + fetch 核验代码先例交叉佐证);
+ *  通道下载面 InboundAudioOffload 已有更严 20 MB 封顶; 本面保护直接调用者与未来通道 */
+export const AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES = 25 * 1024 * 1024
+
 /** 错误 body 截断长度(不回显全量 —— 提示注入面收敛) */
 const ERROR_BODY_MAX_CHARS = 300
 
@@ -174,6 +178,8 @@ export async function transcribeAudioWithConfig(
     probeImpl?: (filePath: string) => Promise<number | undefined>
     /** [inc-380] 探测暂存根目录, 缺省 os.tmpdir() */
     stagingRoot?: string
+    /** [inc-381] 字节大小上限(字节); 超限诚实拒绝零浪费上传; 未设或非正 = 无大小守卫 */
+    maxBytes?: number
   } = {},
 ): Promise<LlmResponse> {
   const started = Date.now()
@@ -188,6 +194,19 @@ export async function transcribeAudioWithConfig(
   if (!isUint8ArrayBytes(params.bytes) || params.bytes.length === 0) {
     return { ok: false, provider, content: '', model, durationMs: 0, error: 'transcription audio bytes missing' }
   }
+  // [inc-381] 字节大小上限守卫(先于请求): 大小内存已知零 I/O, 廉价拒绝优先; 超限诚实拒绝零浪费上传。
+  const maxBytes = opts.maxBytes
+  if (typeof maxBytes === 'number' && maxBytes > 0 && params.bytes.length > maxBytes) {
+    return {
+      ok: false,
+      provider,
+      content: '',
+      model,
+      durationMs: Date.now() - started,
+      error: 'audio size ' + params.bytes.length + ' bytes exceeds transcription cap ' + maxBytes + ' bytes',
+    }
+  }
+
   // [inc-380] 时长上限探测(先于请求): 超限诚实拒绝不上传; 探测失败/未知继续(诚实缺位, inc-345 CLI 面契约同构)。
   const maxSeconds = opts.maxDurationSeconds
   if (typeof maxSeconds === 'number' && maxSeconds > 0) {

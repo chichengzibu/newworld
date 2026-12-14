@@ -256,7 +256,10 @@ export class LlmClient {
     model?: string
     config?: LlmRequest['config']
     /** [inc-380] 时长上限(秒)透传(provider 面守卫); 缺省不设探测 */
+    /** [inc-380] 时长上限(秒)透传(provider 面守卫); 缺省不设探测 */
     maxDurationSeconds?: number
+    /** [inc-381] 字节大小上限(字节)透传(provider API 大小预检); 缺省不设大小守卫 */
+    maxBytes?: number
   }): Promise<LlmResponse> {
     const inline = params.config
     const provider =
@@ -304,6 +307,7 @@ export class LlmClient {
       ...(params.model ? { model: params.model } : {}),
     }, {
       maxDurationSeconds: params.maxDurationSeconds,
+      maxBytes: params.maxBytes,
     })
   }
 }
