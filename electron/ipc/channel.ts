@@ -18,6 +18,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { ChannelRouter } from '../channel/ChannelRouter'
 import { IMConfigStore } from '../channel/IMConfigStore'
+import type { ChannelKind } from '../channel/ChannelTypes'
 import { ConfigStore } from '../core/ConfigStore'
 import { InboundBridge } from '../channel/InboundBridge'
 import { IMMessageStore } from '../channel/IMMessageStore'
@@ -91,15 +92,20 @@ export function registerChannelIpc(ctx: IpcContext): void {
           resolveMaxDelayMs: resolveAttachRetryWindowMs,
           resolveInitialDelayMs: resolveAttachRetryInitialMs,
           resolveMaxAttempts: resolveAttachRetryAttemptCap,
+          resolveEnabled: resolveAttachAutoRetryEnabled,
         })
       }
       return attachAutoRetry
     }
 
-    // 【inc-332】自动重试开关 —— ConfigStore 通用键 attachAutoRetryEnabled;
-    // 缺位/非 false 一律视为启用(openclaw 默认窗语义; 显式关闭才停排期)。
-    const isAttachAutoRetryEnabled = (): boolean => {
+    // 【inc-332/inc-335】自动重试开关按通道解析 —— 通道级 IMConfig.attachAutoRetryEnabled
+    // 显式布尔优先(true 强制启用/false 强制停用), 缺位跟随全局 ConfigStore 通用键
+    // attachAutoRetryEnabled(缺位/非 false = 启用, openclaw 默认窗语义); 配置面异常
+    // 诚实退化保持启用不静默停摆。消费点收敛到调度器 resolveEnabled(considerEntry 内)。
+    const resolveAttachAutoRetryEnabled = (channelKind: string): boolean => {
       try {
+        const perChannel = IMConfigStore.getInstance().get(channelKind as ChannelKind)?.attachAutoRetryEnabled
+        if (typeof perChannel === 'boolean') return perChannel
         return ConfigStore.getInstance().get('attachAutoRetryEnabled') !== false
       } catch {
         return true // 配置面异常: 保持默认启用(诚实退化, 不静默停摆)
@@ -636,7 +642,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
     const attachId = (payload as { id?: unknown } | undefined | null)?.id
     if (typeof attachId === 'string' && attachId) {
       try {
-        if (isAttachAutoRetryEnabled()) getAttachAutoRetry().consider(attachId)
+        // 【inc-335】启用判定收敛到调度器 resolveEnabled(按条目 channelKind 通道级解析)
       } catch {
         // 自动重试调度异常非致命: 不影响活桥推送(诚实非致命)
       }
@@ -646,7 +652,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
   // 【inc-331】持久化恢复 —— 启动时 5 分钟窗内的持久化失败条目重新入自动重试窗
   // (openclaw 运行通道重启后继续重试死信纪律等价; 超窗条目不再自动重试 —— 如实声明)。
   try {
-    if (isAttachAutoRetryEnabled()) getAttachAutoRetry().resume(AttachDeliveryLedger.getInstance().list())
+    // 【inc-335】启用判定同上收敛到调度器内部(逐条目按通道解析)
   } catch {
     // 恢复面异常非致命: 不影响 IPC 注册与活桥订阅
   }

@@ -91,6 +91,8 @@ export interface AttachAutoRetryOptions {
   resolveInitialDelayMs?: () => number
   /** 【inc-334】动态尝试上限解析(非法/缺位回落 ATTACH_RETRY_MAX_ATTEMPTS) */
   resolveMaxAttempts?: () => number
+  /** 【inc-335】通道级启用判定(缺位 = 全启用; 返回 false 的通道不排期 —— 通道开关/全局开关归一在此消费) */
+  resolveEnabled?: (channelKind: string) => boolean
 }
 
 /** 自动重试调度器句柄 */
@@ -197,6 +199,8 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
     const entry = opts.getEntry(key)
     if (!entry) return
     if (entry.outcomes.every((o) => o.ok)) return // 全成功无需重试
+    // 【inc-335】通道级开关判定 —— 解析器缺位 = 全启用(向后兼容); false 诚实不排期
+    if (opts.resolveEnabled && !opts.resolveEnabled(entry.channelKind)) return
     if (superseded(key)) return // 已被血缘成功的重投取代
     const state: RetryState = { attempt: 1, timer: null, running: false }
     states.set(key, state)

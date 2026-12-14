@@ -71,6 +71,12 @@ export interface IMConfig {
    */
   attachAllowedRoots?: string[]
   /**
+   * 【inc-335】通道级附件自动重试开关三态 —— 缺位(undefined) = 跟随全局开关;
+   * true = 强制启用(全局关闭时仍重试); false = 强制停用(全局启用时也不重试)。
+   * 消费方: channel.ts resolveAttachAutoRetryEnabled(按台账条目 channelKind 解析)。
+   */
+  attachAutoRetryEnabled?: boolean
+  /**
    * 【inc-23 企业微信回调端点】
    *   · callbackToken          —— 回调 URL 验证 / 消息签名的 token。
    *   · callbackEncodingAesKey —— 43 位 EncodingAESKey(回调消息加密密钥)。

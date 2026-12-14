@@ -1042,6 +1042,16 @@
           <span class="muted">仅飞书/Lark/Telegram/Discord/钉钉/企业微信/Slack 有附件上传面; 空 = 仅入站媒体根</span>
         </el-form-item>
 
+        <!-- 【inc-335】通道级附件自动重试三态 —— 缺位 = 跟随全局开关; 强制启用/强制停用显式覆盖。 -->
+        <el-form-item v-if="ATTACH_UPLOAD_KINDS.includes(formData.kind)" label="附件自动重试">
+          <el-select :model-value="attachAutoRetryMode" style="width: 220px" @update:model-value="syncAttachAutoRetryMode">
+            <el-option label="跟随全局开关" value="" />
+            <el-option label="强制启用" value="on" />
+            <el-option label="强制停用" value="off" />
+          </el-select>
+          <span class="muted">本通道覆盖台账面板的全局开关; 跟随全局 = 不写显式值</span>
+        </el-form-item>
+
         <el-form-item label="启用">
           <el-switch v-model="formData.enabled" />
         </el-form-item>
@@ -1992,6 +2002,23 @@ function syncAttachRoots(value: string): void {
   else formData.attachAllowedRoots = roots
 }
 
+/** 【inc-335】通道级自动重试三态 UI 值('' = 跟随全局 / on = 强制启用 / off = 强制停用) */
+const attachAutoRetryMode = ref('')
+
+/** 【inc-335】三态水合: 配置缺位 = 跟随全局; true/false = 显式覆盖 */
+function hydrateAttachAutoRetryMode(config: Record<string, any> | undefined): void {
+  const val = config?.attachAutoRetryEnabled
+  attachAutoRetryMode.value = val === true ? 'on' : val === false ? 'off' : ''
+}
+
+/** 【inc-335】三态 → formData.attachAutoRetryEnabled(跟随 = 删除键, 与 attachAllowedRoots 同纪律) */
+function syncAttachAutoRetryMode(value: unknown): void {
+  const mode = value === 'on' || value === 'off' ? value : ''
+  attachAutoRetryMode.value = mode
+  if (mode === '') delete formData.attachAutoRetryEnabled
+  else formData.attachAutoRetryEnabled = mode === 'on'
+}
+
 async function refreshAttachLedger(): Promise<void> {
   attachLedgerLoading.value = true
   try {
@@ -2418,6 +2445,7 @@ function openAddDialog(): void {
   initOverrideRows()
   initGroupMentionRows()
   hydrateAttachRoots(undefined)
+  hydrateAttachAutoRetryMode(undefined)
   dialogVisible.value = true
 }
 
@@ -2428,6 +2456,7 @@ function openEditDialog(ch: ChannelInfo): void {
   initOverrideRows()
   initGroupMentionRows()
   hydrateAttachRoots(ch.config)
+  hydrateAttachAutoRetryMode(ch.config)
   dialogVisible.value = true
 }
 

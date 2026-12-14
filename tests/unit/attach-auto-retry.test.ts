@@ -317,3 +317,48 @@ describe('inc-334: 参数族可配置', () => {
     retry.stop()
   })
 })
+
+describe('inc-335: resolveEnabled 通道级开关', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('通道被禁用 → 不排期不重试(诚实让位)', async () => {
+    const ledger = [mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }])]
+    const calls: string[] = []
+    const seenKinds: string[] = []
+    const retry = createAttachAutoRetry({
+      resubmit: async (id) => { calls.push(id); return { kind: 'upload-failed', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+      resolveEnabled: (kind) => { seenKinds.push(kind); return kind !== 'im-telegram' },
+    })
+    retry.consider('att-1')
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(0)
+    expect(retry.pending()).toBe(0)
+    expect(seenKinds).toEqual(['im-telegram'])
+  })
+
+  it('解析器缺位 → 全启用(向后兼容); resume 同纪律逐条目判定', async () => {
+    const now = 600000
+    const e1 = mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }])
+    e1.atMs = now - 1000
+    const e2 = mkEntry('att-2', [{ path: '/b', ok: false, error: 'boom' }])
+    e2.atMs = now - 1000
+    const ledger = [e1, e2]
+    const calls: string[] = []
+    const retry = createAttachAutoRetry({
+      resubmit: async (id) => { calls.push(id); return { kind: 'resubmitted', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+      resolveEnabled: (kind) => kind !== 'im-discord',
+    })
+    // 两条目同通道(im-telegram)均启用; resume 排期 2
+    expect(retry.resume([e1, e2], now)).toBe(2)
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(calls).toHaveLength(2)
+    retry.stop()
+  })
+})
