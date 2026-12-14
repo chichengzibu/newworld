@@ -32,6 +32,7 @@ import { QQGatewayReceiver } from './QQGatewayReceiver'
 import { InboundBridge } from './InboundBridge'
 import { createLlmReplyGenerator } from './LlmReplyGenerator'
 import { createAttachDelivery } from './AttachDelivery'
+import { AttachDeliveryLedger } from './AttachDeliveryLedger'
 import { IMWebhookConfigStore } from './IMWebhookConfigStore'
 import { IMWebhookServer, type IMWebhookServerStatus } from './IMWebhookServer'
 import {
@@ -927,6 +928,8 @@ export function shutdownChannels(): Promise<void> {
     // inc-242: 停止自动重投扫描(避免后台定时器残留); 复位实例, 重启后可再由 initChannels 拉起
     deadLetterAutoRetry?.stop()
     deadLetterAutoRetry = null
+    // inc-337: 退出前即时冲刷台账待决防抖写(避免防抖窗内最后入账丢失)
+    AttachDeliveryLedger.flushIfActive()
   })
 }
 

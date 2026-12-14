@@ -5,6 +5,7 @@ import * as os from 'node:os'
 import {
   AttachDeliveryLedger,
   ATTACH_LEDGER_MAX_ENTRIES,
+  ATTACH_LEDGER_PERSIST_DEBOUNCE_MS,
 } from '../../electron/channel/AttachDeliveryLedger'
 import { createAttachDelivery, createAttachResubmit, ATTACH_MAX_PER_MESSAGE } from '../../electron/channel/AttachDelivery'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
@@ -263,6 +264,8 @@ describe('inc-331: 台账持久化面', () => {
   it('record → 落盘; 新实例恢复条目(含 sourceId 血缘)', () => {
     AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c1', targetUserId: 'u1', requestedCount: 1, outcomes: [{ path: '/a', ok: true, messageId: 'm-1' }] })
     AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c1', targetUserId: 'u1', requestedCount: 1, outcomes: [{ path: '/b', ok: false, error: 'boom' }], sourceId: 'att-x' })
+    // 【inc-337】落盘改防抖调度: 测试面即时写后再重载(等价原同步语义)
+    AttachDeliveryLedger.getInstance().flushPersist()
     expect(fs.existsSync(storeFile())).toBe(true)
     const list = reload().list()
     expect(list).toHaveLength(2)
@@ -271,10 +274,11 @@ describe('inc-331: 台账持久化面', () => {
     expect(list[1].outcomes[0]).toMatchObject({ path: '/a', ok: true })
   })
 
-  it('有界环逐出同步落盘', () => {
+  it('有界环逐出防抖落盘(flush 即时写)', () => {
     for (let i = 0; i < ATTACH_LEDGER_MAX_ENTRIES + 5; i++) {
       AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c', targetUserId: 'u', requestedCount: 1, outcomes: [{ path: '/p' + i, ok: true }] })
     }
+    AttachDeliveryLedger.getInstance().flushPersist()
     const raw = JSON.parse(fs.readFileSync(storeFile(), 'utf-8')) as unknown[]
     expect(raw).toHaveLength(ATTACH_LEDGER_MAX_ENTRIES)
     expect(reload().list()).toHaveLength(ATTACH_LEDGER_MAX_ENTRIES)
@@ -299,5 +303,68 @@ describe('inc-331: 台账持久化面', () => {
     const raw = JSON.parse(fs.readFileSync(storeFile(), 'utf-8')) as unknown[]
     expect(raw).toHaveLength(0)
     expect(reload().list()).toEqual([])
+  })
+})
+describe('inc-337: 落盘防抖与原子写', () => {
+  const storeFile = (): string => path.join(hostDir, 'attach-delivery-ledger.json')
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const rec = (p: string): void => {
+    AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c', targetUserId: 'u', requestedCount: 1, outcomes: [{ path: p, ok: true }] })
+  }
+
+  it('防抖窗内多次入账合并一次落盘', async () => {
+    const ledger = AttachDeliveryLedger.getInstance()
+    const base = ledger.getPersistWriteCount()
+    rec('/a')
+    rec('/b')
+    rec('/c')
+    expect(ledger.getPersistWriteCount()).toBe(base) // 窗内未落盘
+    const before = JSON.parse(fs.readFileSync(storeFile(), 'utf-8')) as unknown[]
+    expect(before).toHaveLength(0) // 文件仍是 beforeEach clear 落盘的空表
+    await sleep(ATTACH_LEDGER_PERSIST_DEBOUNCE_MS + 150)
+    expect(ledger.getPersistWriteCount()).toBe(base + 1) // 多次入账合并为一次原子替换
+    const after = JSON.parse(fs.readFileSync(storeFile(), 'utf-8')) as { outcomes: { path: string }[] }[]
+    expect(after).toHaveLength(3)
+  })
+
+  it('flush → 即时落盘并取消待决调度', async () => {
+    const ledger = AttachDeliveryLedger.getInstance()
+    const base = ledger.getPersistWriteCount()
+    rec('/a')
+    ledger.flushPersist()
+    expect(ledger.getPersistWriteCount()).toBe(base + 1)
+    const list = JSON.parse(fs.readFileSync(storeFile(), 'utf-8')) as { outcomes: { path: string }[] }[]
+    expect(list).toHaveLength(1)
+    expect(list[0].outcomes[0].path).toBe('/a')
+    await sleep(ATTACH_LEDGER_PERSIST_DEBOUNCE_MS + 150)
+    expect(ledger.getPersistWriteCount()).toBe(base + 1) // 待决调度已取消, 不重复写
+  })
+
+  it('原子写: 落盘目标被占用 → rename 失败非致命且不留临时残留', () => {
+    rec('/a')
+    AttachDeliveryLedger.getInstance().flushPersist()
+    // 以目录占用落盘路径 → renameSync 必失败(Windows EPERM / POSIX EISDIR)
+    fs.unlinkSync(storeFile())
+    fs.mkdirSync(storeFile())
+    rec('/b')
+    expect(() => AttachDeliveryLedger.getInstance().flushPersist()).not.toThrow()
+    expect(fs.statSync(storeFile()).isDirectory()).toBe(true)
+    const leftovers = fs.readdirSync(hostDir).filter((n) => n.startsWith('attach-delivery-ledger.json.tmp-'))
+    expect(leftovers).toHaveLength(0)
+    // 内存面真实不因落盘失败而丢失(诚实入账纪律)
+    expect(AttachDeliveryLedger.getInstance().list()).toHaveLength(2)
+    fs.rmdirSync(storeFile())
+  })
+
+  it('启动加载清扫原子写临时残留(仅清本台账前缀)', () => {
+    rec('/a')
+    AttachDeliveryLedger.getInstance().flushPersist()
+    fs.writeFileSync(path.join(hostDir, 'attach-delivery-ledger.json.tmp-999-1'), 'leftover', 'utf-8')
+    fs.writeFileSync(path.join(hostDir, 'other-store.tmp-1'), 'keep', 'utf-8')
+    ;(AttachDeliveryLedger as unknown as { instance: unknown }).instance = null
+    const list = AttachDeliveryLedger.getInstance().list()
+    expect(list).toHaveLength(1)
+    expect(fs.existsSync(path.join(hostDir, 'attach-delivery-ledger.json.tmp-999-1'))).toBe(false)
+    expect(fs.existsSync(path.join(hostDir, 'other-store.tmp-1'))).toBe(true)
   })
 })
