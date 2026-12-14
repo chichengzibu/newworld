@@ -593,3 +593,62 @@ describe('[inc-356] 来源标签(历史 source 贯穿 + 文案映射)', () => {
     expect(m.formatHistorySource('weird')).toBe('models.cliHistorySourceUnknown')
   })
 })
+
+describe('[inc-357] 历史行展开完整 findings 面', () => {
+  const diag = {
+    configured: true,
+    command: 'whisper-cli',
+    commandFound: true,
+    commandPath: 'C:/tools/whisper-cli.exe',
+    wavRequired: false,
+    ffmpegFound: false,
+    findings: [],
+  }
+
+  it('初始: cliHistoryExpandedRows 为空', () => {
+    const m = setup()
+    expect(m.cliHistoryExpandedRows.value).toEqual([])
+  })
+
+  it('toggle: 展开加入索引, 再切换移出; 多行共存按切换序', () => {
+    const m = setup()
+    m.toggleCliHistoryRow(1)
+    expect(m.cliHistoryExpandedRows.value).toEqual([1])
+    m.toggleCliHistoryRow(0)
+    expect(m.cliHistoryExpandedRows.value).toEqual([1, 0])
+    m.toggleCliHistoryRow(1)
+    expect(m.cliHistoryExpandedRows.value).toEqual([0])
+  })
+
+  it('加载成功清空展开集合(行被替换, 旧索引失效)', async () => {
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({
+      success: true,
+      data: [{ recordedAt: 1000, diagnostic: diag }],
+    })
+    const m = setup()
+    await m.loadAudioCliDiagnosticHistory()
+    m.toggleCliHistoryRow(0)
+    expect(m.cliHistoryExpandedRows.value).toEqual([0])
+    await m.loadAudioCliDiagnosticHistory()
+    expect(m.cliHistoryExpandedRows.value).toEqual([])
+  })
+
+  it('加载失败保持展开集合(行未替换, 现有时效不丢)', async () => {
+    novaApi.getAudioCliDiagnosticHistory
+      .mockResolvedValueOnce({ success: true, data: [{ recordedAt: 1000, diagnostic: diag }] })
+      .mockResolvedValueOnce({ success: false, error: 'boom' })
+    const m = setup()
+    await m.loadAudioCliDiagnosticHistory()
+    m.toggleCliHistoryRow(0)
+    await m.loadAudioCliDiagnosticHistory()
+    expect(m.cliHistoryExpandedRows.value).toEqual([0])
+  })
+
+  it('空历史加载成功亦清空展开集合', async () => {
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: [] })
+    const m = setup()
+    m.toggleCliHistoryRow(3)
+    await m.loadAudioCliDiagnosticHistory()
+    expect(m.cliHistoryExpandedRows.value).toEqual([])
+  })
+})

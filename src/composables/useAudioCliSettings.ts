@@ -10,6 +10,7 @@
  * inc-355 诊断历史对比面: 历史读取(按需按钮) + 时间线(最新在前) + 相邻条目
  * 差分(SonarQube 分析间语义: checkId 身份键 added/removed)。
  * inc-356 来源标签: 历史条目携带触发来源(startup/recheck/pull, k8s Event Source 等价)。
+ * inc-357 行展开面: 历史行展开当次完整 findings(与活动面板 message+fixHint 呈现合流, 披露模式 aria-expanded)。
  */
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -194,6 +195,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   /** null = 尚未加载(按需按钮触发前的诚实状态); 空数组 = 已加载但无历史。 */
   const cliDiagnosticHistory = ref<AudioCliDiagnosticHistoryEntryView[] | null>(null);
   const cliHistoryLoading = ref(false);
+  /** inc-357: 展开行索引集合(历史行展开完整 findings 面; 加载成功清空 —— 行被替换旧索引失效)。 */
+  const cliHistoryExpandedRows = ref<number[]>([]);
 
   async function loadAudioCliDiagnosticHistory() {
     cliHistoryLoading.value = true;
@@ -209,6 +212,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
             e.diagnostic !== null &&
             Array.isArray(e.diagnostic.findings),
         );
+        // inc-357: 加载成功行被替换 —— 清空展开集合(旧索引随旧行失效)。
+        cliHistoryExpandedRows.value = [];
       } else {
         ElMessage.error(res?.error ?? t('models.cliHistoryFail'));
       }
@@ -255,6 +260,15 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     return t('models.cliHistorySourceUnknown');
   }
 
+  /** inc-357: 历史行展开/收起切换(索引集; 展开面与活动面板 findings 呈现合流的状态面)。 */
+  function toggleCliHistoryRow(rowIdx: number): void {
+    if (cliHistoryExpandedRows.value.includes(rowIdx)) {
+      cliHistoryExpandedRows.value = cliHistoryExpandedRows.value.filter((i) => i !== rowIdx);
+    } else {
+      cliHistoryExpandedRows.value = [...cliHistoryExpandedRows.value, rowIdx];
+    }
+  }
+
   return {
     cliCommand,
     cliArgs,
@@ -277,5 +291,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     formatHistoryTimestamp,
     formatHistoryFindings,
     formatHistorySource,
+    cliHistoryExpandedRows,
+    toggleCliHistoryRow,
   };
 }

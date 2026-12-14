@@ -712,6 +712,8 @@ export default {
     cliHistorySourceRecheck: '配置变更复核',
     cliHistorySourcePull: '按需拉取补跑',
     cliHistorySourceUnknown: '历史记录',
+    cliHistoryExpand: '展开详情',
+    cliHistoryCollapse: '收起详情',
     cliLanguagePlaceholder: '语言代码(如 zh / en / auto; 留空则不传语言参数)',
     cliPromptPlaceholder: '初始提示词(whisper --prompt; 留空则不传提示参数)',
     type: '类型',
