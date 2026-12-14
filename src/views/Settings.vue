@@ -525,6 +525,7 @@
                   <div v-for="(row, rowIdx) in cliHistoryRows" :key="'cli-hist-' + rowIdx" style="border-left: 2px solid var(--el-border-color); padding-left: 10px;">
                     <div style="display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;">
                       <span style="color: var(--el-text-color-secondary);">{{ formatHistoryTimestamp(row.recordedAt) }}</span>
+                      <span style="color: var(--el-text-color-secondary);">{{ formatHistorySource(row.source) }}</span>
                       <span v-if="!row.diagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</span>
                       <span v-else-if="row.diagnostic.findings.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</span>
                       <span v-else style="color: var(--el-color-danger);">{{ t('models.cliHistoryIssues', { count: row.diagnostic.findings.length }) }}</span>
@@ -1484,7 +1485,7 @@ const {
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings } = useAudioCliSettings({ t });
+const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatHistorySource } = useAudioCliSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑

@@ -87,3 +87,60 @@ describe('[inc-354] 启动诊断历史持久化面', () => {
     expect(new AudioCliDiagnosticHistory().list().length).toBe(1)
   })
 })
+
+describe('[inc-356] 来源标签(provenance 维度)', () => {
+  beforeEach(() => {
+    setHost(new TestHost())
+  })
+
+  it('append 带 source: 条目携带来源并落盘, 新实例可重读', () => {
+    const history = new AudioCliDiagnosticHistory()
+    history.append(makeDiagnostic('whisper-cli'), 'startup')
+    const list = history.list()
+    expect(list.length).toBe(1)
+    expect(list[0].source).toBe('startup')
+    // 落盘持久化: 重开实例 source 仍在(重启恢复语义)
+    const again = new AudioCliDiagnosticHistory().list()
+    expect(again.length).toBe(1)
+    expect(again[0].source).toBe('startup')
+  })
+
+  it('append 不带 source: 条目无 source 字段(旧形状向后兼容)', () => {
+    const history = new AudioCliDiagnosticHistory()
+    history.append(makeDiagnostic('whisper-cli'))
+    const answer = history.list()
+    expect(answer.length).toBe(1)
+    expect(answer[0].source).toBeUndefined()
+  })
+
+  it('旧格式文件(entries 无 source 字段): 向后兼容读取不崩, 混排共存', () => {
+    const legacy = {
+      entries: [
+        {
+          recordedAt: 1700000000000,
+          diagnostic: {
+            configured: true,
+            command: 'legacy-cli',
+            commandFound: false,
+            commandPath: null,
+            wavRequired: false,
+            ffmpegFound: false,
+            findings: [],
+          },
+        },
+      ],
+    }
+    fs.writeFileSync(historyFile(), JSON.stringify(legacy), 'utf8')
+    const history = new AudioCliDiagnosticHistory()
+    const list = history.list()
+    expect(list.length).toBe(1)
+    expect(list[0].diagnostic.command).toBe('legacy-cli')
+    expect(list[0].source).toBeUndefined()
+    // 追加新条目后混排: 旧条目无 source, 新条目带 recheck
+    history.append(makeDiagnostic('new-cli'), 'recheck')
+    const mixed = new AudioCliDiagnosticHistory().list()
+    expect(mixed.length).toBe(2)
+    expect(mixed[0].source).toBeUndefined()
+    expect(mixed[1].source).toBe('recheck')
+  })
+})

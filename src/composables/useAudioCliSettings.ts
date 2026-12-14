@@ -9,6 +9,7 @@
  * —— 双层防御同口径。消息文案经 t 注入 —— i18n 同口径。
  * inc-355 诊断历史对比面: 历史读取(按需按钮) + 时间线(最新在前) + 相邻条目
  * 差分(SonarQube 分析间语义: checkId 身份键 added/removed)。
+ * inc-356 来源标签: 历史条目携带触发来源(startup/recheck/pull, k8s Event Source 等价)。
  */
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -43,17 +44,24 @@ export interface AudioCliDiagnosticView {
   findings: AudioCliFindingView[];
 }
 
+/** inc-356 触发来源视图(镜像主进程 AudioCliDiagnosticHistorySource; 渲染端不 import electron 类型)。 */
+export type AudioCliDiagnosticHistorySourceView = 'startup' | 'recheck' | 'pull';
+
 /** inc-355 诊断历史条目视图(镜像主进程 AudioCliDiagnosticHistoryEntry 形状)。 */
 export interface AudioCliDiagnosticHistoryEntryView {
   /** ms 时间戳 */
   recordedAt: number;
   diagnostic: AudioCliDiagnosticView;
+  /** inc-356: 触发来源; inc-354 前旧条目无此字段。 */
+  source?: AudioCliDiagnosticHistorySourceView;
 }
 
 /** inc-355 对比行: 一条历史 + 与上一次运行的差分(相邻条目比较, SonarQube 语义)。 */
 export interface AudioCliHistoryRow {
   recordedAt: number;
   diagnostic: AudioCliDiagnosticView;
+  /** inc-356: 触发来源(旧条目无此字段, UI 回退历史记录标签)。 */
+  source?: AudioCliDiagnosticHistorySourceView;
   /** 与上一次运行的差分(最旧条为 null: 无可比前次) */
   delta: { added: AudioCliFindingView[]; removed: AudioCliFindingView[] } | null;
 }
@@ -220,6 +228,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
       rows.push({
         recordedAt: entries[i].recordedAt,
         diagnostic: entries[i].diagnostic,
+        source: entries[i].source,
         delta: older
           ? diffFindingsByCheckId(older.diagnostic.findings, entries[i].diagnostic.findings)
           : null,
@@ -236,6 +245,14 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   /** 差分行 finding 消息串接(人类可读呈现; checkId 是比较身份键不上 UI)。 */
   function formatHistoryFindings(items: AudioCliFindingView[]): string {
     return items.map((f) => f.message).join('; ');
+  }
+
+  /** inc-356: 触发来源人类可读文案(inc-354 前旧条目无 source, 回退历史记录)。 */
+  function formatHistorySource(source?: string): string {
+    if (source === 'startup') return t('models.cliHistorySourceStartup');
+    if (source === 'recheck') return t('models.cliHistorySourceRecheck');
+    if (source === 'pull') return t('models.cliHistorySourcePull');
+    return t('models.cliHistorySourceUnknown');
   }
 
   return {
@@ -259,5 +276,6 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     cliHistoryRows,
     formatHistoryTimestamp,
     formatHistoryFindings,
+    formatHistorySource,
   };
 }

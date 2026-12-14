@@ -257,3 +257,60 @@ describe('[inc-354] 历史记录器接缝(recorder seam)', () => {
     expect(peekStartupAudioCliDiagnostic()).toBe(d)
   })
 })
+
+describe('[inc-356] 来源标签(source 贯穿 recorder)', () => {
+  beforeEach(() => {
+    // 双隔离: 同 inc-354 纪律(清模块级 recorder + reset 缓存与代际)。
+    setAudioCliDiagnosticHistoryRecorder(null)
+    resetStartupAudioCliDiagnostic()
+  })
+
+  it('显式 source: recorder 收到 options.source (startup)', async () => {
+    const seen: Array<[AudioCliDiagnostic, string]> = []
+    setAudioCliDiagnosticHistoryRecorder((d, source) => {
+      seen.push([d, source])
+    })
+    const d = makeDiagnostic({ command: 'whisper-cli' })
+    const res = await runStartupAudioCliDiagnostic({
+      runner: async () => d,
+      source: 'startup',
+    })
+    expect(seen.length).toBe(1)
+    expect(seen[0][0]).toBe(res)
+    expect(seen[0][1]).toBe('startup')
+  })
+
+  it('未指定 source: 缺省 pull (pull-or-run 缓存缺位补跑)', async () => {
+    const seen: string[] = []
+    setAudioCliDiagnosticHistoryRecorder((d, source) => {
+      seen.push(source)
+    })
+    await runStartupAudioCliDiagnostic({ runner: async () => makeDiagnostic() })
+    expect(seen).toEqual(['pull'])
+  })
+
+  it('代际失配重试: source 随原 opts 贯穿到 fresh 结果(仅记录一次)', async () => {
+    const seen: Array<[string, string]> = []
+    setAudioCliDiagnosticHistoryRecorder((d, source) => {
+      seen.push([d.command ?? '', source])
+    })
+    let calls = 0
+    let releaseFirst: (() => void) | null = null
+    const gate = new Promise<void>((resolve) => { releaseFirst = resolve })
+    const runner = async () => {
+      calls += 1
+      if (calls === 1) {
+        await gate
+        return makeDiagnostic({ command: 'stale' })
+      }
+      return makeDiagnostic({ command: 'fresh' })
+    }
+    const pending = runStartupAudioCliDiagnostic({ runner, source: 'recheck' })
+    resetStartupAudioCliDiagnostic()
+    releaseFirst?.()
+    const res = await pending
+    expect(res.command).toBe('fresh')
+    expect(seen.length).toBe(1)
+    expect(seen[0]).toEqual(['fresh', 'recheck'])
+  })
+})

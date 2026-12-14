@@ -19,11 +19,18 @@ import fs from 'node:fs';
 import { getHost } from '../platform/runtime';
 import type { AudioCliDiagnostic } from './AudioCliDetection';
 
+/** inc-356: 诊断触发来源 —— 历史条目 provenance 维度(k8s Event Source/ReportingController
+ * 等价, systemd journal originating-process 字段同构纪律: 写入时携带, 读取零推断)。
+ * startup = 启动 fire-and-forget / recheck = 配置变更防抖复核 / pull = pull-or-run 缓存缺位补跑。 */
+export type AudioCliDiagnosticHistorySource = 'startup' | 'recheck' | 'pull';
+
 /** 单条历史记录: 记录时间(ms 时间戳) + 完整结构化诊断结果。 */
 export interface AudioCliDiagnosticHistoryEntry {
   /** ms 时间戳 */
   recordedAt: number;
   diagnostic: AudioCliDiagnostic;
+  /** inc-356: 触发来源; inc-354 前写入的条目无此字段(读取侧 UI 回退历史记录标签)。 */
+  source?: AudioCliDiagnosticHistorySource;
 }
 
 export class AudioCliDiagnosticHistory {
@@ -39,10 +46,13 @@ export class AudioCliDiagnosticHistory {
     );
   }
 
-  /** 追加一条诊断记录(FIFO 封顶 + 立即落盘; 写失败吞)。 */
-  append(diagnostic: AudioCliDiagnostic): void {
+  /** 追加一条诊断记录(FIFO 封顶 + 立即落盘; 写失败吞)。
+   * source(inc-356) 为触发来源; 未提供时条目无 source 字段(旧条目形状向后兼容)。 */
+  append(diagnostic: AudioCliDiagnostic, source?: AudioCliDiagnosticHistorySource): void {
     this.load();
-    this.entries.push({ recordedAt: Date.now(), diagnostic });
+    const entry: AudioCliDiagnosticHistoryEntry = { recordedAt: Date.now(), diagnostic };
+    if (source !== undefined) entry.source = source;
+    this.entries.push(entry);
     if (this.entries.length > AudioCliDiagnosticHistory.MAX_ENTRIES) {
       this.entries = this.entries.slice(-AudioCliDiagnosticHistory.MAX_ENTRIES);
     }
@@ -52,7 +62,7 @@ export class AudioCliDiagnosticHistory {
   /** 返回历史副本(最旧 → 最新); 不暴露内部数组。 */
   list(): AudioCliDiagnosticHistoryEntry[] {
     this.load();
-    return this.entries.map((e) => ({ recordedAt: e.recordedAt, diagnostic: e.diagnostic }));
+    return this.entries.map((e) => ({ recordedAt: e.recordedAt, diagnostic: e.diagnostic, source: e.source }));
   }
 
   private load(): void {

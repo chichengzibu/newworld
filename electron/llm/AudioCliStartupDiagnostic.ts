@@ -11,11 +11,14 @@
  *     递增, 旧代际在飞结果晚到自动作废不回写缓存(k8s observedGeneration 等价)。
  *   - 历史持久化接缝(inc-354): setAudioCliDiagnosticHistoryRecorder 注册记录器,
  *     fresh 已提交结果同步记入历史面(尽力而为, 失败不影响诊断与缓存)。
+ *   - 来源标签(inc-356): options.source 携带触发来源(startup/recheck/pull),
+ *     recorder 随条目落盘 provenance 维度(k8s Event Source/ReportingController 等价)。
  *
  * diagnoseAudioCli 永不抛(findCliOnPath 吞全部 spawn 失败); 此处防御仅覆盖
  * 失败清缓存路径, 不吞不改错误 —— 错误信封由 handler 侧承载。
  */
 import type { AudioCliDiagnostic } from './AudioCliDetection'
+import type { AudioCliDiagnosticHistorySource } from './AudioCliDiagnosticHistory';
 import { diagnoseAudioCli } from './AudioCliDetection'
 import type { CliSpawnImpl } from './AudioCliTranscription'
 
@@ -25,6 +28,9 @@ export interface StartupDiagnosticOptions {
   homeDir?: string
   /** 诊断实现缝: 默认 diagnoseAudioCli; 单测注入可控实现。 */
   runner?: (opts: { spawnImpl?: CliSpawnImpl; homeDir?: string }) => Promise<AudioCliDiagnostic>
+  /** inc-356: 诊断触发来源(历史条目 provenance 维度, k8s Event Source 等价);
+   * 未指定时缺省 'pull'(pull-or-run 缓存缺位补跑)。 */
+  source?: AudioCliDiagnosticHistorySource
 }
 
 let stored: AudioCliDiagnostic | null = null
@@ -34,12 +40,13 @@ let inflight: Promise<AudioCliDiagnostic> | null = null
  * 旧代际在飞结果晚到自动作废, 不回写缓存(k8s observedGeneration 等价)。 */
 let generation = 0
 
-/** inc-354: 历史记录器接缝 —— main.ts 接线注册; fresh 已提交诊断结果同步记入。 */
-let historyRecorder: ((d: AudioCliDiagnostic) => void) | null = null
+/** inc-354: 历史记录器接缝 —— main.ts 接线注册; fresh 已提交诊断结果同步记入。
+ * inc-356: 携带触发来源(k8s Event Source 等价), 历史条目 provenance 维度随条目落盘。 */
+let historyRecorder: ((d: AudioCliDiagnostic, source: AudioCliDiagnosticHistorySource) => void) | null = null
 
 /** inc-354: 注册/清除诊断历史记录器(传 null 清除; 测试隔离与生产接线共用此入口)。 */
 export function setAudioCliDiagnosticHistoryRecorder(
-  fn: ((d: AudioCliDiagnostic) => void) | null,
+  fn: ((d: AudioCliDiagnostic, source: AudioCliDiagnosticHistorySource) => void) | null,
 ): void {
   historyRecorder = fn
 }
@@ -70,7 +77,7 @@ export function runStartupAudioCliDiagnostic(
         stored = d
         if (historyRecorder) {
           try {
-            historyRecorder(d)
+            historyRecorder(d, opts.source ?? 'pull')
           } catch {
             // 历史记录尽力而为: 失败不影响诊断结果与缓存。
           }

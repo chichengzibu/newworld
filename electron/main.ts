@@ -346,12 +346,12 @@ app.whenReady().then(async () => {
     // inc-354: 启动诊断历史持久化 —— fresh 诊断结果经历史记录接缝同步落盘 userData
     // (ErrorLedger 同构纪律: FIFO 封顶 + 失败吞); 比较面后续消费此历史。
     const audioCliDiagnosticHistory = new AudioCliDiagnosticHistory();
-    setAudioCliDiagnosticHistoryRecorder((d) => audioCliDiagnosticHistory.append(d));
+    setAudioCliDiagnosticHistoryRecorder((d, source) => audioCliDiagnosticHistory.append(d, source));
 
     // inc-348: 启动音频 CLI 自动诊断(openclaw doctor 启动等价) —— fire-and-forget 不阻塞启动;
     // 结果进程级缓存, Settings 启动警示行经 nova:audio:cli:startup 拉取(重入守卫共享同一结果);
     // issues 走 warn 日志, 健康走 info 日志(LogManager 为 electron-log 薄封装, 日志是真实出口)。
-    void runStartupAudioCliDiagnostic()
+    void runStartupAudioCliDiagnostic({ source: 'startup' })
       .then((d) => {
         const attention = d.findings.filter((f) => f.severity === 'error');
         if (attention.length > 0) {
@@ -374,7 +374,7 @@ app.whenReady().then(async () => {
       if (startupRecheckTimer !== null) return
       startupRecheckTimer = setTimeout(() => {
         startupRecheckTimer = null
-        void runStartupAudioCliDiagnostic()
+        void runStartupAudioCliDiagnostic({ source: 'recheck' })
           .then((d) => {
             const attention = d.findings.filter((f) => f.severity === 'error')
             if (attention.length > 0) {

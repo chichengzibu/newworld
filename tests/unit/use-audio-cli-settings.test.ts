@@ -553,3 +553,43 @@ describe('[inc-355] 诊断历史对比面(历史读取 + 时间线 + 相邻差�
     expect(ui.errors[0]).toContain('disk full')
   })
 })
+
+describe('[inc-356] 来源标签(历史 source 贯穿 + 文案映射)', () => {
+  const baseDiag = {
+    configured: true,
+    command: 'whisper-cli',
+    commandFound: true,
+    commandPath: 'C:/tools/whisper-cli.exe',
+    wavRequired: false,
+    ffmpegFound: false,
+    findings: [],
+  }
+
+  it('带 source 条目: 时间线行携带 source; 旧条目无 source 为 undefined', async () => {
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({
+      success: true,
+      data: [
+        { recordedAt: 1000, diagnostic: baseDiag },
+        { recordedAt: 2000, diagnostic: baseDiag, source: 'startup' },
+        { recordedAt: 3000, diagnostic: baseDiag, source: 'recheck' },
+      ],
+    })
+    const m = setup()
+    await m.loadAudioCliDiagnosticHistory()
+    const rows = m.cliHistoryRows.value
+    expect(rows).toHaveLength(3)
+    // 最新在前: 3000(recheck) / 2000(startup) / 1000(无 source)
+    expect(rows[0].source).toBe('recheck')
+    expect(rows[1].source).toBe('startup')
+    expect(rows[2].source).toBeUndefined()
+  })
+
+  it('formatHistorySource: 三种来源 + 缺失回退 + 未知值回退', () => {
+    const m = setup()
+    expect(m.formatHistorySource('startup')).toBe('models.cliHistorySourceStartup')
+    expect(m.formatHistorySource('recheck')).toBe('models.cliHistorySourceRecheck')
+    expect(m.formatHistorySource('pull')).toBe('models.cliHistorySourcePull')
+    expect(m.formatHistorySource(undefined)).toBe('models.cliHistorySourceUnknown')
+    expect(m.formatHistorySource('weird')).toBe('models.cliHistorySourceUnknown')
+  })
+})
