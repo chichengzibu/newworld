@@ -7,6 +7,8 @@ import {
   classifyTranscriptionFailure,
   transcriptionFailureHint,
   buildSilenceAlignedCutPoints,
+  CHUNKED_CONTEXT_MAX_CHARS,
+  buildChunkedContextPrompt,
 } from '../../electron/llm/AudioTranscription'
 import type { LlmConfig } from '../../electron/llm/types'
 import * as os from 'node:os'
@@ -1154,5 +1156,158 @@ describe('inc-388: 分块转写部分结果披露面', () => {
     )
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.partialContent).toBeUndefined()
+  })
+})
+
+describe('inc-392: buildChunkedContextPrompt 段间上下文纯函数', () => {
+  it('空数组/非数组 → undefined(诚实缺位)', () => {
+    expect(buildChunkedContextPrompt([])).toBeUndefined()
+    expect(buildChunkedContextPrompt(null as unknown as string[])).toBeUndefined()
+  })
+
+  it('全空白 → undefined(无条件化上下文)', () => {
+    expect(buildChunkedContextPrompt(['   ', ''])).toBeUndefined()
+  })
+
+  it('正常 → 空格 join 并 trim', () => {
+    expect(buildChunkedContextPrompt(['hello', 'world'])).toBe('hello world')
+  })
+
+  it('超 200 字符 → 尾 200 截断(CHUNKED_CONTEXT_MAX_CHARS)', () => {
+    const r = buildChunkedContextPrompt(['x'.repeat(300)])
+    expect(r).toBeDefined()
+    expect(r?.length).toBe(CHUNKED_CONTEXT_MAX_CHARS)
+    expect(r).toBe('x'.repeat(CHUNKED_CONTEXT_MAX_CHARS))
+  })
+
+  it('末段空文本 → 自动回退更早非空段尾部', () => {
+    expect(buildChunkedContextPrompt(['alpha', '', '  '])).toBe('alpha')
+  })
+})
+describe('inc-392: buildTranscriptionForm prompt 可选字段', () => {
+  const bytes = new Uint8Array([1, 2, 3, 4])
+  const base = { bytes, fileName: 'a.opus', mime: 'audio/ogg', model: 'whisper-1' }
+
+  it('仅 prompt → 含字段与值; 无 language 字段', () => {
+    const form = buildTranscriptionForm({ ...base, prompt: 'prev tail' })
+    const text = new TextDecoder().decode(form.body)
+    expect(text).toContain('Content-Disposition: form-data; name=' + DQ + 'prompt' + DQ + CRLF + CRLF + 'prev tail' + CRLF)
+    expect(text.includes('name=' + DQ + 'language' + DQ)).toBe(false)
+  })
+
+  it('language+prompt → 双字段, language 先 prompt 后', () => {
+    const form = buildTranscriptionForm({ ...base, language: 'zh', prompt: 'prev tail' })
+    const text = new TextDecoder().decode(form.body)
+    const iLang = text.indexOf('name=' + DQ + 'language' + DQ)
+    const iPrompt = text.indexOf('name=' + DQ + 'prompt' + DQ)
+    expect(iLang).toBeGreaterThanOrEqual(0)
+    expect(iPrompt).toBeGreaterThan(iLang)
+  })
+
+  it('缺省 → 无 prompt 字段(零回归)', () => {
+    const text = new TextDecoder().decode(buildTranscriptionForm(base).body)
+    expect(text.includes('name=' + DQ + 'prompt' + DQ)).toBe(false)
+  })
+
+  it('缺省 → 字节与既有形态逐位一致(inc-343 字节级确定性)', () => {
+    const a = buildTranscriptionForm(base).body
+    const b = buildTranscriptionForm({ ...base, language: '', prompt: '   ' }).body
+    expect(a.length).toBe(b.length)
+    for (let i = 0; i < a.length; i += 1) expect(a[i]).toBe(b[i])
+  })
+})
+
+describe('inc-392: 分块转写循环段间上下文条件化', () => {
+  const makeSegments = async (outputDir: string, count: number, byteLength = 8) => {
+    const paths: string[] = []
+    for (let i = 0; i < count; i += 1) {
+      const p = path.join(outputDir, 'segment-' + String(i).padStart(3, '0') + '.mp3')
+      await writeFile(p, new Uint8Array(byteLength).fill(65))
+      paths.push(p)
+    }
+    return paths
+  }
+  const decoder = new TextDecoder()
+  const promptOf = (bodyText: string): string | undefined => {
+    const k = bodyText.indexOf('name=' + DQ + 'prompt' + DQ)
+    if (k < 0) return undefined
+    const v = bodyText.indexOf(CRLF + CRLF, k)
+    if (v < 0) return undefined
+    const rest = bodyText.slice(v + 4)
+    const e = rest.indexOf(CRLF)
+    return e >= 0 ? rest.slice(0, e) : rest
+  }
+
+  it('首段请求无 prompt(i = 0 恒无前文)', async () => {
+    const bodies: string[] = []
+    let n = 0
+    const fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => {
+      const b = init && init.body
+      bodies.push(typeof b === 'string' ? b : decoder.decode(b as Uint8Array))
+      n += 1
+      return { ok: true, json: async () => ({ text: 'seg' + String(n) }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 2),
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(bodies.length).toBe(2)
+    expect(bodies[0].includes('name=' + DQ + 'prompt' + DQ)).toBe(false)
+  })
+
+  it('次段请求 prompt = 首段已得文本(前段尾部条件化)', async () => {
+    const bodies: string[] = []
+    let n = 0
+    const fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => {
+      const b = init && init.body
+      bodies.push(typeof b === 'string' ? b : decoder.decode(b as Uint8Array))
+      n += 1
+      return { ok: true, json: async () => ({ text: 'alpha' }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 2),
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(promptOf(bodies[1])).toBe('alpha')
+  })
+
+  it('三段 → 逐段累积尾部(第三段 prompt = 前两段 join)', async () => {
+    const bodies: string[] = []
+    let n = 0
+    const texts = ['a', 'b', 'c']
+    const fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => {
+      const b = init && init.body
+      bodies.push(typeof b === 'string' ? b : decoder.decode(b as Uint8Array))
+      n += 1
+      return { ok: true, json: async () => ({ text: texts[n - 1] }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 3),
+      },
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.content).toBe('a b c')
+    expect(promptOf(bodies[1])).toBe('a')
+    expect(promptOf(bodies[2])).toBe('a b')
   })
 })

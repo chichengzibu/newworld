@@ -33,6 +33,13 @@ export const AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES = 25 * 1024 * 1024
 /** 错误 body 截断长度(不回显全量 —— 提示注入面收敛) */
 const ERROR_BODY_MAX_CHARS = 300
 
+/**
+ * [inc-392] 段间上下文 prompt 尾部截断上限(字符): 与 inc-385 200 字符纪律同源;
+ * whisper 224 token 帽安全余量(whisper.h L530 whisper_n_text_ctx()/2, typically
+ * 224); 中文 200 字符约 120-200 token, 帽内安全。
+ */
+export const CHUNKED_CONTEXT_MAX_CHARS = 200
+
 /** [inc-380] 时长上限探测暂存目录前缀(与 CLI 面 scratch 纪律同构) */
 const STAGING_PREFIX = 'piclaw-audio-provider-'
 
@@ -76,7 +83,8 @@ export interface TranscriptionForm {
 
 /**
  * 构造 multipart/form-data 请求体(纯函数): model 必填 / file 二进制 / language 可选
- * (openclaw language 提示等价; 缺省自动检测, 不编造语言)。
+ * (openclaw language 提示等价; 缺省自动检测, 不编造语言) / prompt 可选
+ * ([inc-392] 段间上下文条件化: 前段已得文本尾部; 缺省不传字节逐位不变)。
  */
 export function buildTranscriptionForm(params: {
   bytes: Uint8Array
@@ -84,12 +92,16 @@ export function buildTranscriptionForm(params: {
   mime: string
   model: string
   language?: string
+  /** [inc-392] 段间上下文条件化: 前段已得文本尾部(OpenAI prompt 参数语义:
+   * continue a previous audio segment); 缺省不传 — 字节逐位不变(inc-343 零回归) */
+  prompt?: string
 }): TranscriptionForm {
   const enc = new TextEncoder()
   const fileName = sanitizeTranscriptionFileName(params.fileName)
   const mime = typeof params.mime === 'string' && params.mime.trim() ? params.mime.trim() : 'application/octet-stream'
   const model = typeof params.model === 'string' ? params.model.trim() : ''
   const language = typeof params.language === 'string' ? params.language.trim() : ''
+  const prompt = typeof params.prompt === 'string' ? params.prompt.trim() : ''
   const head = enc.encode(
     '--' + BOUNDARY + CRLF +
     'Content-Disposition: form-data; name=' + DQ + 'model' + DQ + CRLF + CRLF +
@@ -98,16 +110,27 @@ export function buildTranscriptionForm(params: {
     'Content-Disposition: form-data; name=' + DQ + 'file' + DQ + '; filename=' + DQ + fileName + DQ + CRLF +
     'Content-Type: ' + mime + CRLF + CRLF,
   )
-  const tail = language
-    ? enc.encode(
-        CRLF + '--' + BOUNDARY + CRLF +
-        'Content-Disposition: form-data; name=' + DQ + 'language' + DQ + CRLF + CRLF +
-        language + CRLF + '--' + BOUNDARY + '--' + CRLF,
-      )
-    : enc.encode(CRLF + '--' + BOUNDARY + '--' + CRLF)
+  // [inc-392] 可选字段部序: language 先 prompt 后 closing(字节级确定性; 皆缺省
+  // → closing 字节与既有形态逐位一致)
+  const fieldParts: Uint8Array[] = []
+  if (language) {
+    fieldParts.push(enc.encode(
+      CRLF + '--' + BOUNDARY + CRLF +
+      'Content-Disposition: form-data; name=' + DQ + 'language' + DQ + CRLF + CRLF +
+      language,
+    ))
+  }
+  if (prompt) {
+    fieldParts.push(enc.encode(
+      CRLF + '--' + BOUNDARY + CRLF +
+      'Content-Disposition: form-data; name=' + DQ + 'prompt' + DQ + CRLF + CRLF +
+      prompt,
+    ))
+  }
+  fieldParts.push(enc.encode(CRLF + '--' + BOUNDARY + '--' + CRLF))
   return {
     contentType: 'multipart/form-data; boundary=' + BOUNDARY,
-    body: concatBytes([head, params.bytes, tail]),
+    body: concatBytes([head, params.bytes, ...fieldParts]),
   }
 }
 
@@ -452,6 +475,24 @@ function chunkSegmentFileName(fileName: string, index: number, ext: string): str
   return (base + '-seg-' + String(index).padStart(3, '0') + '.' + ext).slice(0, 128)
 }
 
+/**
+ * [inc-392] 段间上下文条件化纯函数: 前段已得文本尾部 → prompt 文本。
+ * OpenAI /audio/transcriptions prompt 参数官方语义(haystack 文档活体 L182-184:
+ * guide the model style or continue a previous audio segment); whisper.cpp
+ * C API initial_prompt 先例(whisper.h L527-534: prepend 至解码窗口, 224 token
+ * 帽依据 whisper_n_text_ctx()/2)。
+ * 拼接尾部 → trim → 尾 CHUNKED_CONTEXT_MAX_CHARS 截断(inc-385 200 字符纪律同源);
+ * 空/全空白/非数组 → undefined(诚实缺位, prompt 不传)。
+ * 取拼接尾部而非仅末段: 末段空文本(中段静音正常, inc-386 allowEmptyText)时
+ * 自动回退更早非空段尾部。
+ */
+export function buildChunkedContextPrompt(texts: string[]): string | undefined {
+  if (!Array.isArray(texts) || texts.length === 0) return undefined
+  const joined = texts.join(' ').trim()
+  if (!joined) return undefined
+  return joined.slice(-CHUNKED_CONTEXT_MAX_CHARS)
+}
+
 /** [inc-386] 缺省分段实现: FfmpegMedia.segmentAudioForProvider(gbrain 生产先例融合) */
 async function defaultProviderSegment(params: {
   inputPath: string
@@ -476,6 +517,7 @@ async function uploadTranscriptionBytes(p: {
   fileName: string
   mime: string
   language?: string
+  prompt?: string
   normalizeFormat?: ProviderNormalizeFormat
   timeoutMs?: number
   fetchImpl?: typeof fetch
@@ -502,6 +544,7 @@ async function uploadTranscriptionBytes(p: {
     mime: p.mime,
     model: p.model,
     ...(p.language ? { language: p.language } : {}),
+    ...(p.prompt ? { prompt: p.prompt } : {}),
   })
   const timeoutMs = typeof p.timeoutMs === 'number' && Number.isFinite(p.timeoutMs) && p.timeoutMs > 0 ? Math.floor(p.timeoutMs) : AUDIO_TRANSCRIPTION_TIMEOUT_MS
   const controller = new AbortController()
@@ -559,7 +602,8 @@ async function uploadTranscriptionBytes(p: {
  * [inc-386] 分块上传转写(长语音面; gbrain transcribeLargeFile 生产先例融合):
  * 超限(大小或时长)音频 → ffmpeg segment muxer 分段 → 逐段上传转写 → 空格拼接。
  * 对标依据: zeroclaw#11764 超限静默丢弃痛点(openclaw 无分块: CLI 面截断/节点面跳过);
- * ankora audio-split 同痛点(OpenAI 25MB); whisperX VAD + 段间上下文方向挂账(inc-387)。
+ * ankora audio-split 同痛点(OpenAI 25MB); whisperX VAD 方向兑现(inc-387);
+ * [inc-392] 段间上下文条件化兑现(OpenAI prompt 参数: 前段尾部 → 后段条件化)。
  * 纪律: 失败诚实(任一段失败 → 整体 ok:false); [inc-388] 部分结果披露面: 已成功段的已得文本随失败披露(LlmResponse.partialContent);
  * 空文本段贡献 ''(非失败); 全空 → 拒绝; 暂存 finally 确定性清理。
  */
@@ -704,6 +748,9 @@ async function transcribeChunkedViaProvider(
           texts.join(' '),
         )
       }
+      // [inc-392] 段间上下文条件化: 前段已得文本尾部 → prompt(OpenAI prompt 参数
+      // 语义: continue a previous audio segment); i = 0 恒无前文, 不传(诚实缺位)
+      const contextPrompt = i > 0 ? buildChunkedContextPrompt(texts) : undefined
       const up = await uploadTranscriptionBytes({
         config,
         provider: ctx.provider,
@@ -713,6 +760,7 @@ async function transcribeChunkedViaProvider(
         fileName: chunkSegmentFileName(params.fileName, index, meta.ext),
         mime: meta.mime,
         ...(language ? { language } : {}),
+        ...(contextPrompt ? { prompt: contextPrompt } : {}),
         normalizeFormat: opts.normalizeFormat,
         timeoutMs: opts.timeoutMs,
         fetchImpl: opts.fetchImpl,
