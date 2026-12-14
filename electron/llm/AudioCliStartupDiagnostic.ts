@@ -13,6 +13,8 @@
  *     fresh 已提交结果同步记入历史面(尽力而为, 失败不影响诊断与缓存)。
  *   - 来源标签(inc-356): options.source 携带触发来源(startup/recheck/pull),
  *     recorder 随条目落盘 provenance 维度(k8s Event Source/ReportingController 等价)。
+ *   - 时间戳面(inc-369): 缓存提交时刻 storedAt(Date.now())随结果落盘; peekStartupAudioCliDiagnosticAt
+ *     暴露; IPC 信封 ranAt 伴随维度(data 契约不变, openclaw ScanResult.checkedAt 等价)。
  *
  * diagnoseAudioCli 永不抛(findCliOnPath 吞全部 spawn 失败); 此处防御仅覆盖
  * 失败清缓存路径, 不吞不改错误 —— 错误信封由 handler 侧承载。
@@ -34,6 +36,9 @@ export interface StartupDiagnosticOptions {
 }
 
 let stored: AudioCliDiagnostic | null = null
+
+/** inc-369: 缓存提交时刻(epoch ms; 未成功提交为 null) —— IPC 信封 ranAt 来源。 */
+let storedAt: number | null = null
 let inflight: Promise<AudioCliDiagnostic> | null = null
 
 /** inc-353: 代际计数 —— reset(测试隔离 / 配置变更失效)递增;
@@ -57,6 +62,7 @@ export function setAudioCliDiagnosticHistoryRecorder(
  * - 在飞 → 共享同一 Promise(并发调用只跑一次);
  * - 未跑 → 跑一次; 成功缓存; 失败清在飞标记(可重试)并原样上抛。
  * - 代际守卫(inc-353): reset 后旧代际在飞结果晚到不入缓存, 自动以最新世代重试。
+ * - inc-369: 成功提交缓存时打点 storedAt(诊断完成时刻); 失败/作废不打点(诚实)。
  */
 export function runStartupAudioCliDiagnostic(
   opts: StartupDiagnosticOptions = {},
@@ -75,6 +81,7 @@ export function runStartupAudioCliDiagnostic(
           return runStartupAudioCliDiagnostic(opts)
         }
         stored = d
+        storedAt = Date.now()
         if (historyRecorder) {
           try {
             historyRecorder(d, opts.source ?? 'pull')
@@ -99,11 +106,17 @@ export function peekStartupAudioCliDiagnostic(): AudioCliDiagnostic | null {
   return stored
 }
 
+/** inc-369: 读取缓存提交时刻(epoch ms; 未成功提交为 null); 不触发运行。 */
+export function peekStartupAudioCliDiagnosticAt(): number | null {
+  return storedAt
+}
+
 /** 清空进程级缓存(测试隔离; inc-353 配置变更失效的生产接线复用此入口)。
  *  代际递增: 旧代际在飞结果晚到自动作废, 不回写缓存。 */
 export function resetStartupAudioCliDiagnostic(): void {
   generation++
   stored = null
+  storedAt = null
   inflight = null
 }
 

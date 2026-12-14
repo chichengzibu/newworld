@@ -44,7 +44,8 @@ export const nova = {
     diagnoseAudioCli: (): Promise<IpcResponse<AudioCliDiagnostic>> =>
       ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_DIAGNOSE),
     // ========== inc-348 启动音频 CLI 自动诊断: Settings 启动警示行拉取面 ==========
-    getAudioCliStartupDiagnostic: (): Promise<IpcResponse<AudioCliDiagnostic>> =>
+    // inc-369: ranAt 为信封级伴随字段(缓存提交时刻); data 契约不变, 旧渲染端前向兼容。
+    getAudioCliStartupDiagnostic: (): Promise<IpcResponse<AudioCliDiagnostic> & { ranAt?: number | null }> =>
       ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_STARTUP),
     // ========== inc-355 诊断历史对比面: 启动诊断历史读取侧 ==========
     getAudioCliDiagnosticHistory: (): Promise<IpcResponse<AudioCliDiagnosticHistoryEntry[]>> =>

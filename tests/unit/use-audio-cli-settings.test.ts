@@ -1382,3 +1382,39 @@ describe('[inc-368] docsUrl 字段面: 视图镜像原样贯穿', () => {
     expect(m.cliDiagnostic.value?.findings[0].docsUrl).toBeUndefined()
   })
 })
+
+describe('[inc-369] 启动诊断时间戳面: 信封 ranAt 贯穿与防御', () => {
+  it('ranAt 数值贯穿: cliStartupDiagnosticAt 填充', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({
+      success: true,
+      data: { configured: true, command: 'whisper-cli', commandFound: true, commandPath: 'C:/tools/whisper-cli.exe', wavRequired: false, ffmpegFound: true, findings: [] },
+      ranAt: 1734192000000,
+    })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnosticAt.value).toBe(1734192000000)
+  })
+
+  it('旧信封无 ranAt → null(前向兼容不伪报新鲜度)', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({
+      success: true,
+      data: { configured: true, command: 'whisper-cli', commandFound: true, commandPath: null, wavRequired: false, ffmpegFound: false, findings: [] },
+    })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).not.toBeNull()
+    expect(m.cliStartupDiagnosticAt.value).toBeNull()
+  })
+
+  it('ranAt 非数值 → null(形状防御)', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({
+      success: true,
+      data: { configured: false, command: null, commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, findings: [] },
+      ranAt: 'not-a-number',
+    })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).not.toBeNull()
+    expect(m.cliStartupDiagnosticAt.value).toBeNull()
+  })
+})

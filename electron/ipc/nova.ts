@@ -17,7 +17,7 @@ import { ipcMain } from 'electron'
 import { ConfigStore } from '../core/ConfigStore'
 import { getWebSearchSettings, setWebSearchEnabled } from '../llm/webSearchSettings'
 import { diagnoseAudioCli } from '../llm/AudioCliDetection'
-import { runStartupAudioCliDiagnostic } from '../llm/AudioCliStartupDiagnostic'
+import { runStartupAudioCliDiagnostic, peekStartupAudioCliDiagnosticAt } from '../llm/AudioCliStartupDiagnostic'
 import { AudioCliDiagnosticHistory } from '../llm/AudioCliDiagnosticHistory'
 import fs from 'node:fs'
 import { novaChannels } from './channelRegistry'
@@ -155,7 +155,9 @@ export function registerNovaIpc(ctx: IpcContext): void {
       // runStartupAudioCliDiagnostic 进程级重入守卫与结果缓存, 两处调用共享同一结果。
       ipcMain.handle(novaChannels.audioCliStartup, async () => {
         try {
-          return { success: true, data: await runStartupAudioCliDiagnostic() };
+          const d = await runStartupAudioCliDiagnostic();
+          // inc-369: ranAt 为信封级新鲜度维度(data 契约不变; 旧渲染端忽略新字段, 前向兼容)。
+          return { success: true, data: d, ranAt: peekStartupAudioCliDiagnosticAt() };
         } catch (error) {
           return { success: false, error: String(error as Error) };
         }

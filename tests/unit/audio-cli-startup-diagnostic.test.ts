@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import {
   runStartupAudioCliDiagnostic,
   peekStartupAudioCliDiagnostic,
+  peekStartupAudioCliDiagnosticAt,
   resetStartupAudioCliDiagnostic,
   isAudioCliDiagnosticConfigKey,
   setAudioCliDiagnosticHistoryRecorder,
@@ -320,5 +321,47 @@ describe('[inc-356] 来源标签(source 贯穿 recorder)', () => {
     expect(res.command).toBe('fresh')
     expect(seen.length).toBe(1)
     expect(seen[0]).toEqual(['fresh', 'recheck'])
+  })
+})
+
+describe('[inc-369] 启动诊断时间戳面: storedAt 打点与暴露', () => {
+  beforeEach(() => {
+    resetStartupAudioCliDiagnostic()
+  })
+
+  it('peek at 初始为 null(无缓存无新鲜度)', () => {
+    expect(peekStartupAudioCliDiagnosticAt()).toBeNull()
+  })
+
+  it('成功提交后 at 为 [before, now] 区间内有限数', async () => {
+    const before = Date.now()
+    await runStartupAudioCliDiagnostic({ runner: async () => makeDiagnostic() })
+    const at = peekStartupAudioCliDiagnosticAt()
+    expect(at).not.toBeNull()
+    if (at !== null) {
+      expect(at).toBeGreaterThanOrEqual(before)
+      expect(at).toBeLessThanOrEqual(Date.now())
+    }
+  })
+
+  it('缓存命中原提交时刻不重打', async () => {
+    await runStartupAudioCliDiagnostic({ runner: async () => makeDiagnostic() })
+    const at1 = peekStartupAudioCliDiagnosticAt()
+    await runStartupAudioCliDiagnostic({ runner: async () => makeDiagnostic() })
+    expect(peekStartupAudioCliDiagnosticAt()).toBe(at1)
+  })
+
+  it('reset 清空时刻: 无缓存无新鲜度', async () => {
+    await runStartupAudioCliDiagnostic({ runner: async () => makeDiagnostic() })
+    expect(peekStartupAudioCliDiagnosticAt()).not.toBeNull()
+    resetStartupAudioCliDiagnostic()
+    expect(peekStartupAudioCliDiagnosticAt()).toBeNull()
+  })
+
+  it('失败不缓存: 不打点时刻(诚实重试)', async () => {
+    await expect(
+      runStartupAudioCliDiagnostic({ runner: async () => { throw new Error('boom') } }),
+    ).rejects.toThrow('boom')
+    expect(peekStartupAudioCliDiagnosticAt()).toBeNull()
   })
 })

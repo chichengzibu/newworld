@@ -26,6 +26,8 @@
  * (count 具名插值, 不符形态回退原串) + fixHint 静态键。
  * inc-368 docsUrl 字段面: AudioCliFindingView.docsUrl 可选镜像(主进程 checkId → 调研报告映射);
  * IPC 数据原样流经无需逐字段拷贝; 渲染端 v-if 前向兼容(旧条目无该字段)。
+ * inc-369 启动诊断时间戳面: cliStartupDiagnosticAt 缓存提交时刻 ref(信封 ranAt 形状防御贯穿;
+ * 旧信封无字段为 null; 来源标签伴随新鲜度呈现, openclaw ScanResult.checkedAt 等价)。
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -87,7 +89,8 @@ export interface AudioCliHistoryRow {
 /** inc-347 nova 诊断通道投影(d.ts nova 属渐进迁移兜底 unknown; 渲染端经本地接口转型访问, 循 voice.ts IpcVoiceApi 惯例)。 */
 interface IpcNovaAudioCliApi {
   diagnoseAudioCli?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
-  getAudioCliStartupDiagnostic?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
+  // inc-369: ranAt 为信封级伴随字段(缓存提交时刻, epoch ms); data 契约不变, 旧信封无字段前向兼容。
+  getAudioCliStartupDiagnostic?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string; ranAt?: number | null }>;
   getAudioCliDiagnosticHistory?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticHistoryEntryView[]; error?: string }>;
   exportAudioCliDiagnosticHistory?: (req: { path: string }) => Promise<{ success: boolean; data?: { path: string; entryCount: number }; error?: string }>;
 }
@@ -151,6 +154,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
       // 并防抖复核; 渲染端同步清空本地启动结果并重拉(pull-or-run 与复核
       // 在飞共享), 面板单一结果面不再呈现陈旧启动结果。
       cliStartupDiagnostic.value = null
+      cliStartupDiagnosticAt.value = null
       void loadAudioCliStartupDiagnostic()
     } catch (e) {
       ElMessage.error(t('models.cliSaveFail', { error: String(e) }));
@@ -181,6 +185,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
 
   // ===== inc-348 启动音频 CLI 自动诊断(openclaw doctor 启动等价) =====
   const cliStartupDiagnostic = ref<AudioCliDiagnosticView | null>(null);
+  /** inc-369: 启动诊断缓存提交时刻(epoch ms; 无结果或旧信封为 null) —— 来源标签伴随新鲜度。 */
+  const cliStartupDiagnosticAt = ref<number | null>(null);
 
   async function loadAudioCliStartupDiagnostic() {
     try {
@@ -188,6 +194,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
       const res = await w.electronAPI?.nova?.getAudioCliStartupDiagnostic?.();
       if (res?.success && res.data && Array.isArray(res.data.findings)) {
         cliStartupDiagnostic.value = res.data;
+        // inc-369: ranAt 形状防御 —— 仅数值贯穿; 旧信封/损坏形态为 null(诚实不伪报新鲜度)。
+        cliStartupDiagnosticAt.value = typeof res.ranAt === 'number' ? res.ranAt : null;
       }
     } catch {
       // 启动诊断读不到就静默(手动诊断按钮仍可用), 不阻塞设置页
@@ -601,6 +609,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     saveAudioCliSettings,
     runAudioCliDiagnostic,
     cliStartupDiagnostic,
+  cliStartupDiagnosticAt,
     loadAudioCliStartupDiagnostic,
     cliActiveDiagnostic,
     cliDiagnosticFromStartup,
