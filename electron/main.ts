@@ -34,6 +34,7 @@ import { AutoUpdater } from './core/AutoUpdater';
 import { ErrorLedger } from './core/ErrorLedger';
 import { CrashReportCollector } from './insight/CrashReport';
 import { runStartupAudioCliDiagnostic, resetStartupAudioCliDiagnostic, isAudioCliDiagnosticConfigKey, setAudioCliDiagnosticHistoryRecorder, setPendingStartupAudioCliRecheck } from './llm/AudioCliStartupDiagnostic';
+import { registerConfigDerivedState } from './core/ConfigDerivedStateRegistry';
 import type { AudioCliDiagnostic } from './llm/AudioCliDetection';
 import { AudioCliDiagnosticHistory } from './llm/AudioCliDiagnosticHistory';
 import { McpManager } from './mcp/McpManager';
@@ -363,33 +364,20 @@ app.whenReady().then(async () => {
       })
       .catch((e) => log.warn('[AudioCliStartup] startup diagnostic failed (non-fatal)', e));
 
-    // inc-353: 启动诊断配置变更失效面(ConfigStore 变更监听基座首次接线) ——
-    // nova.audio.cli.* 键变更(含 reset/importAll 差异键)时启动诊断结果陈旧:
-    // 立即失效(下次 pull-or-run 即反映最新配置)+ 防抖复核刷新缓存(窗口内多次
-    // 变更共享一次复核, 与渲染端重拉经 pull-or-run 在飞共享自然合并)。
-    // VS Code onDidChangeConfiguration 与 openclaw doctor repair-then-re-detect 同构。
-    let startupRecheckTimer: ReturnType<typeof setTimeout> | null = null
-    ConfigStore.getInstance().onDidChange((change) => {
-      if (!Array.from(change.affectedKeys).some(isAudioCliDiagnosticConfigKey)) return
-      resetStartupAudioCliDiagnostic()
-      if (startupRecheckTimer !== null) return
-      // inc-378: 待定防抖复核注册 —— 窗口内 IPC 拉取经 pullStartupAudioCliDiagnostic
-      // 共享此 Promise, 而非另起绕过防抖的运行(singleflight 窗口合并)。
-      let settlePending!: (d: AudioCliDiagnostic) => void
-      let failPending!: (e: unknown) => void
-      const pendingRecheck = new Promise<AudioCliDiagnostic>((resolve, reject) => {
-        settlePending = resolve
-        failPending = reject
-      })
-      // 无加入者时拒绝不打 unhandledRejection(加入者仍收原拒绝; 错误诚实上抛)。
-      pendingRecheck.catch(() => {})
-      setPendingStartupAudioCliRecheck(pendingRecheck)
-      startupRecheckTimer = setTimeout(() => {
-        startupRecheckTimer = null
-        setPendingStartupAudioCliRecheck(null)
-        void runStartupAudioCliDiagnostic({ source: 'recheck' })
+    // inc-379: 派生态刷新通用接线面 —— inc-353/378 手动接线迁移为 ConfigDerivedStateRegistry 首个注册者
+    // (行为契约等价: 命中即失效 + leading 窗口共享一次复核 + 待定注册/清除生命周期归接线)。
+    // VS Code IRegistry 重复 id 拒绝先例 + Spring Cloud RefreshScope 事件失效先例。
+    registerConfigDerivedState<AudioCliDiagnostic>({
+      name: 'audio-cli-startup-diagnostic',
+      matches: (change) => Array.from(change.affectedKeys).some(isAudioCliDiagnosticConfigKey),
+      invalidate: () => resetStartupAudioCliDiagnostic(),
+      refresh: () => runStartupAudioCliDiagnostic({ source: 'recheck' }),
+      onWindowOpen: (window) => {
+        // inc-378: 待定防抖复核注册 —— 窗口内 IPC 拉取经 pullStartupAudioCliDiagnostic
+        // 共享此 Promise, 而非另起绕过防抖的运行(singleflight 窗口合并)。
+        setPendingStartupAudioCliRecheck(window.refresh)
+        window.refresh
           .then((d) => {
-            settlePending(d)
             const attention = d.findings.filter((f) => f.severity === 'error')
             if (attention.length > 0) {
               log.warn('[AudioCliStartup] config changed, recheck found issues: ' + attention.map((f) => f.checkId + ': ' + f.message).join(' | '))
@@ -397,11 +385,9 @@ app.whenReady().then(async () => {
               log.info('[AudioCliStartup] config changed, recheck passed')
             }
           })
-          .catch((e) => {
-            failPending(e)
-            log.warn('[AudioCliStartup] config-change recheck failed (non-fatal)', e)
-          })
-      }, 300)
+          .catch((e) => log.warn('[AudioCliStartup] config-change recheck failed (non-fatal)', e))
+      },
+      onWindowClose: () => setPendingStartupAudioCliRecheck(null),
     })
 
     // inc-377: 配置文件监视面接线 —— userData 目录 config.json 外部变更
