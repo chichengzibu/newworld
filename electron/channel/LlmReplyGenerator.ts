@@ -230,10 +230,16 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
             {
               wavRequired: audioCliWavRequired,
               maxDurationSeconds: args.maxDurationSeconds,
+              // [inc-393] CLI 分块转写透传(inc-386 分块旋钮对等, 缺省启用)
+              chunkedUpload: args.chunkEnabled,
             },
           )
           if (cliRes.ok) return cliRes.content
-          throw new Error(cliRes.error || 'cli transcription failed')
+          // [inc-393] 部分结果披露对等(inc-388 纪律): 分块中途失败已得文本 → 挂错误披露
+          const cliFailure = new Error(cliRes.error || 'cli transcription failed')
+          const cliPartial = typeof cliRes.partialContent === 'string' ? cliRes.partialContent.trim() : ''
+          if (cliPartial) (cliFailure as { partialContent?: string }).partialContent = cliPartial
+          throw cliFailure
         }
         throw new Error('audio transcription failed')
       }

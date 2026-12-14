@@ -28,10 +28,10 @@
  * (纯模块不挂 LogManager 纪律; spawn 复用本模块 CliSpawnImpl 缝)。
  */
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { sanitizeTranscriptionFileName, isUint8ArrayBytes } from './AudioTranscription'
+import { sanitizeTranscriptionFileName, isUint8ArrayBytes, buildChunkedContextPrompt } from './AudioTranscription'
 import type { AudioCliEntry } from './audioCliSettings'
 import { expandTildePath, findCliOnPath, detectAudioCliCandidates } from './AudioCliDetection'
 
@@ -48,6 +48,8 @@ const STDOUT_MAX_CHARS = 1_000_000
 const SCRATCH_PREFIX = 'piclaw-audio-cli-'
 /** 暂存音频与输出文件的基名 */
 const OUTPUT_BASE = 'audio-0'
+/** [inc-393] CLI 分块段数帽(PROVIDER_SEGMENT_MAX_CHUNKS 对等; 防御性; 本地常量免 FfmpegMedia 导入) */
+const CLI_CHUNK_MAX_SEGMENTS = 30
 /** [inc-345] ffprobe 时长探测超时(FfmpegMedia MEDIA_FFPROBE_TIMEOUT_MS 等价) */
 const AUDIO_PROBE_TIMEOUT_MS = 10_000
 /** [inc-345] ffmpeg 归一转码超时(FfmpegMedia MEDIA_FFMPEG_TIMEOUT_MS 等价) */
@@ -64,6 +66,8 @@ export interface AudioCliResult {
   content: string
   durationMs: number
   error?: string
+  /** [inc-393] 部分结果披露(分块中途失败已得文本, inc-388 纪律对等; 仅非空时存在) */
+  partialContent?: string
 }
 
 /** 暂存布局: 一次性目录内的音频路径与输出基名 */
@@ -71,6 +75,8 @@ export interface AudioCliStaging {
   outputDir: string
   outputBase: string
   audioPath: string
+  /** [inc-393] 段间上下文条件化: 前段已得文本尾部({{ContextPrompt}} 占位); 缺省 → 占位符成对丢弃(inc-350 纪律) */
+  contextPrompt?: string
 }
 
 /** spawn 执行结果(执行器缝的返回契约) */
@@ -101,6 +107,7 @@ export type CliSpawnImpl = (
 export function buildCliInvocation(entry: AudioCliEntry, staging: AudioCliStaging): string[] {
   const language = entry.language ?? ''
   const prompt = entry.prompt ?? ''
+  const contextPrompt = staging.contextPrompt ?? ''
   const args = entry.args
   // [inc-350] 成对丢弃: 未配置占位符参数 + 其前导 '-' flag 参数一并丢弃(永不留悬挂 flag,
   // openclaw local-audio languageArgs 整对 omit 纪律对齐)
@@ -110,6 +117,7 @@ export function buildCliInvocation(entry: AudioCliEntry, staging: AudioCliStagin
     let dropThis = false
     if (arg.includes('{{Language}}') && language === '') dropThis = true
     if (arg.includes('{{Prompt}}') && prompt === '') dropThis = true
+    if (arg.includes('{{ContextPrompt}}') && contextPrompt === '') dropThis = true
     if (!dropThis) continue
     drop.add(i)
     if (i > 0 && args[i - 1].startsWith('-') && !drop.has(i - 1)) drop.add(i - 1)
@@ -123,6 +131,7 @@ export function buildCliInvocation(entry: AudioCliEntry, staging: AudioCliStagin
       .split('{{OutputBase}}').join(staging.outputBase)
     if (arg.includes('{{Language}}')) arg = arg.split('{{Language}}').join(language)
     if (arg.includes('{{Prompt}}')) arg = arg.split('{{Prompt}}').join(prompt)
+    if (arg.includes('{{ContextPrompt}}')) arg = arg.split('{{ContextPrompt}}').join(contextPrompt)
     out.push(arg)
   }
   return out
@@ -154,6 +163,145 @@ export function buildNormalizeArgs(inputPath: string, wavPath: string): string[]
     WAV_FORMAT,
     wavPath,
   ]
+}
+
+/**
+ * [inc-393] 构建 ffmpeg segment 分段参数(FfmpegMedia.segmentAudioForProvider 参数级交叉等价;
+ * inc-345 buildNormalizeArgs 先例 —— 本模块不直接 import FfmpegMedia, spawn 复用 CliSpawnImpl 缝):
+ * -hide_banner -loglevel error -y -i <in> -vn -sn -dn -ar 16000 -ac 1
+ * [-c:a pcm_s16le | -c:a libmp3lame -b:a 64k] -f segment -segment_time <N> <dir>/segment-%03d.<ext>
+ * v1 一律重编码(16kHz 单声道 ASR 最优); 容器按扩展名推断(pattern 必须带扩展名)。
+ */
+export function buildSegmentArgs(
+  inputPath: string,
+  outputDir: string,
+  segmentSeconds: number,
+  format: 'wav' | 'mp3',
+): string[] {
+  const isWav = format === 'wav'
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    inputPath,
+    '-vn',
+    '-sn',
+    '-dn',
+    '-ar',
+    String(WAV_SAMPLE_RATE_HZ),
+    '-ac',
+    String(WAV_CHANNELS),
+    ...(isWav ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'libmp3lame', '-b:a', '64k']),
+    '-f',
+    'segment',
+    '-segment_time',
+    String(segmentSeconds),
+    path.join(outputDir, 'segment-%03d.' + (isWav ? 'wav' : 'mp3')),
+  ]
+}
+
+/**
+ * [inc-393] CLI 分块转写内核(inc-386 provider 分块面同构, 执行器为 CLI):
+ * 超限音频 → ffmpeg segment 分段 → 逐段 CLI 调用 → 空格拼接。
+ * 段间上下文条件化: i > 0 → 前段已得文本尾部 → {{ContextPrompt}}(inc-392 buildChunkedContextPrompt 复用)。
+ * 纪律: 失败诚实(任一段失败 → 整体 ok:false + 部分文本随失败披露);
+ * 空文本段贡献 ''(中段静音正常); 全空 → 拒绝; ENOENT doctor 对等(inc-346)。
+ */
+async function runChunkedCli(p: {
+  entry: AudioCliEntry
+  command: string
+  outputDir: string
+  audioPath: string
+  durationMs: number
+  maxSeconds: number
+  startedAt: number
+  wavRequired: boolean
+  timeoutMs: number
+  spawnImpl: CliSpawnImpl
+  fail: (error: string, partial?: string) => AudioCliResult
+}): Promise<AudioCliResult> {
+  const durationSec = p.durationMs / 1000
+  const segmentSeconds = p.maxSeconds
+  const expectedChunks = Math.ceil(durationSec / segmentSeconds)
+  if (!(segmentSeconds > 0) || expectedChunks > CLI_CHUNK_MAX_SEGMENTS) {
+    return p.fail('audio requires ~' + expectedChunks + ' chunks, exceeds chunk cap ' + CLI_CHUNK_MAX_SEGMENTS)
+  }
+  const format = p.wavRequired ? 'wav' : 'mp3'
+  const segRes = await p.spawnImpl(
+    'ffmpeg',
+    buildSegmentArgs(p.audioPath, p.outputDir, segmentSeconds, format),
+    { timeoutMs: AUDIO_NORMALIZE_TIMEOUT_MS },
+  )
+  if (segRes.timedOut) return p.fail('audio segment timed out after ' + AUDIO_NORMALIZE_TIMEOUT_MS + 'ms')
+  if (segRes.spawnError) return p.fail('audio segment spawn failed: ' + segRes.spawnError)
+  if (typeof segRes.exitCode !== 'number' || segRes.exitCode !== 0) {
+    const detail = truncate(typeof segRes.stderr === 'string' ? segRes.stderr.trim() : '', ERROR_OUTPUT_MAX_CHARS)
+    return p.fail(
+      detail
+        ? 'audio segment exited with code ' + segRes.exitCode + ': ' + detail
+        : 'audio segment exited with code ' + segRes.exitCode,
+    )
+  }
+  const entries = await readdir(p.outputDir)
+  const segments = entries
+    .filter((f) => f.startsWith('segment-') && (f.endsWith('.wav') || f.endsWith('.mp3')))
+    .sort()
+  if (segments.length === 0) return p.fail('audio segmentation produced no segments')
+  const texts: string[] = []
+  for (let i = 0; i < segments.length; i += 1) {
+    const segOutputBase = OUTPUT_BASE + '-seg-' + String(i).padStart(3, '0')
+    const contextPrompt = i > 0 ? buildChunkedContextPrompt(texts) : undefined
+    const args = buildCliInvocation(p.entry, {
+      outputDir: p.outputDir,
+      outputBase: segOutputBase,
+      audioPath: path.join(p.outputDir, segments[i]),
+      contextPrompt,
+    })
+    const res = await p.spawnImpl(p.command, args, { timeoutMs: p.timeoutMs })
+    const chunkTag = ' (chunk ' + (i + 1) + '/' + segments.length + ')'
+    if (res.timedOut) {
+      return p.fail('cli transcription timed out after ' + p.timeoutMs + 'ms' + chunkTag, texts.join(' '))
+    }
+    if (res.spawnError) {
+      if (res.spawnError.toLowerCase().includes('enoent')) {
+        const recheck = await findCliOnPath(p.command, { spawnImpl: p.spawnImpl })
+        if (!recheck) {
+          let message =
+            'cli command not found: ' + p.command +
+            ' (check nova.audio.cli.command: place it in PATH or configure a full path)'
+          const report = await detectAudioCliCandidates({ spawnImpl: p.spawnImpl })
+          if (report.detected.length > 0) {
+            message += '; detected: ' + report.detected.map((c) => c.name + '@' + (c.path ?? '')).join(', ')
+          }
+          return p.fail(message + chunkTag, texts.join(' '))
+        }
+      }
+      return p.fail('cli spawn failed: ' + res.spawnError + chunkTag, texts.join(' '))
+    }
+    if (typeof res.exitCode !== 'number' || res.exitCode !== 0) {
+      const detail = truncate(typeof res.stderr === 'string' ? res.stderr.trim() : '', ERROR_OUTPUT_MAX_CHARS)
+      return p.fail(
+        detail
+          ? 'cli transcription exited with code ' + res.exitCode + ': ' + detail + chunkTag
+          : 'cli transcription exited with code ' + res.exitCode + chunkTag,
+        texts.join(' '),
+      )
+    }
+    let content = ''
+    try {
+      const txt = await readFile(path.join(p.outputDir, segOutputBase + '.txt'), 'utf8')
+      content = txt.trim()
+    } catch {
+      // 无输出文件 —— 回退 stdout(部分 CLI 只写标准输出)
+    }
+    if (!content) content = typeof res.stdout === 'string' ? res.stdout.trim() : ''
+    texts.push(content)
+  }
+  const joined = texts.join(' ')
+  if (!joined.trim()) return p.fail('cli transcription produced no text')
+  return { ok: true, content: joined, durationMs: Date.now() - p.startedAt }
 }
 
 /** 暂存音频扩展名: 文件名消毒后取 extname 小写; 无扩展名回落 .bin */
@@ -285,6 +433,8 @@ export interface TranscribeWithCliOptions {
   maxDurationSeconds?: number
   /** [inc-345] 时长探测缝(毫秒 | undefined), 缺省 defaultProbeDurationMs */
   probeImpl?: (filePath: string) => Promise<number | undefined>
+  /** [inc-393] 分块转写开关: 超限音频分段转写(缺省关 = 诚实拒绝, inc-345 行为保留) */
+  chunkedUpload?: boolean
 }
 
 /**
@@ -301,11 +451,13 @@ export async function transcribeWithCli(
   const startedAt = Date.now()
   const timeoutMs = opts.timeoutMs ?? AUDIO_CLI_TIMEOUT_MS
   const spawnImpl = opts.spawnImpl ?? defaultSpawnCli
-  const fail = (error: string): AudioCliResult => ({
+  const fail = (error: string, partial?: string): AudioCliResult => ({
     ok: false,
     content: '',
     durationMs: Date.now() - startedAt,
     error,
+    // [inc-393] 部分结果披露: 分块中途失败已得文本随错误披露(inc-388 对等, 仅非空时存在)
+    ...(partial && partial.trim() ? { partialContent: partial.trim() } : {}),
   })
 
   if (!entry || typeof entry.command !== 'string' || entry.command.trim() === '') {
@@ -338,6 +490,22 @@ export async function transcribeWithCli(
       const probe = opts.probeImpl ?? defaultProbeDurationMs
       const durationMs = await probe(staging.audioPath)
       if (typeof durationMs === 'number' && durationMs > maxSeconds * 1000) {
+        // [inc-393] 分块面: chunkedUpload 开启时限超限音频分段转写(缺省诚实拒绝, inc-345 行为零回归)
+        if (opts.chunkedUpload) {
+          return await runChunkedCli({
+            entry,
+            command,
+            outputDir,
+            audioPath: staging.audioPath,
+            durationMs,
+            maxSeconds,
+            startedAt,
+            wavRequired: opts.wavRequired === true,
+            timeoutMs,
+            spawnImpl,
+            fail,
+          })
+        }
         return fail(
           'audio duration ' + Math.round(durationMs / 1000) + 's exceeds transcription cap ' + maxSeconds + 's',
         )

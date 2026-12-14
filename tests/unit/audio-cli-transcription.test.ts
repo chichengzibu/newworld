@@ -15,10 +15,11 @@ import {
   AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS,
   buildCliInvocation,
   buildNormalizeArgs,
+  buildSegmentArgs,
   stagingExtension,
   transcribeWithCli,
 } from '../../electron/llm/AudioCliTranscription'
-import type { AudioCliEntry, CliSpawnResult } from '../../electron/llm/AudioCliTranscription'
+import type { AudioCliEntry, AudioCliStaging, CliSpawnResult } from '../../electron/llm/AudioCliTranscription'
 
 const fixtureEntry: AudioCliEntry = {
   command: 'whisper-cli',
@@ -522,5 +523,148 @@ describe('[inc-346] ~ 展开与 doctor 级 ENOENT 面', () => {
     expect(res.ok).toBe(false)
     expect(res.error).toBe('cli spawn failed: EACCES')
     expect(lookupCalls).toBe(0)
+  })
+})
+
+describe('[inc-393] buildSegmentArgs 分段参数', () => {
+  it('wav → pcm_s16le + segment + segment_time + segment-%03d.wav', () => {
+    const args = buildSegmentArgs('in.mp3', nodePath.join(os.tmpdir(), 'out'), 300, 'wav')
+    expect(args).toContain('pcm_s16le')
+    expect(args).toContain('-segment_time')
+    expect(args).toContain('300')
+    expect(args[args.length - 1].endsWith('segment-%03d.wav')).toBe(true)
+  })
+
+  it('mp3 → libmp3lame 64k + segment-%03d.mp3', () => {
+    const args = buildSegmentArgs('in.mp3', nodePath.join(os.tmpdir(), 'out'), 300, 'mp3')
+    expect(args).toContain('libmp3lame')
+    expect(args).toContain('64k')
+    expect(args[args.length - 1].endsWith('segment-%03d.mp3')).toBe(true)
+  })
+})
+
+describe('[inc-393] ContextPrompt 占位符成对丢弃', () => {
+  const baseEntry: AudioCliEntry = {
+    command: 'whisper-cli',
+    args: ['-m', 'model.bin', '-p', '{{ContextPrompt}}', '-f', '{{AudioPath}}'],
+  }
+  const staging: AudioCliStaging = { outputDir: '/x', outputBase: 'audio-0', audioPath: '/x/a.opus' }
+
+  it('contextPrompt 已配置 → 字面替换', () => {
+    const args = buildCliInvocation(baseEntry, { ...staging, contextPrompt: 'prev tail' })
+    expect(args).toContain('prev tail')
+    expect(args).toContain('-p')
+    expect(args.join(' ').includes('{{ContextPrompt}}')).toBe(false)
+  })
+
+  it('contextPrompt 缺省 → 整参数连同前导 -p flag 成对丢弃', () => {
+    const args = buildCliInvocation(baseEntry, staging)
+    expect(args.includes('-p')).toBe(false)
+    expect(args.join(' ').includes('{{ContextPrompt}}')).toBe(false)
+    expect(args).toContain('/x/a.opus')
+  })
+})
+
+describe('[inc-393] CLI 分块转写面', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc393-chunk-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const makeChunkedSpawn = (cfg: { segCount: number; segTexts: string[]; failAt?: number }) => {
+    const cliCalls: string[][] = []
+    const impl = async (command: string, args: string[], _o: { timeoutMs: number }): Promise<CliSpawnResult> => {
+      if (command === 'ffmpeg') {
+        const pattern = args[args.length - 1]
+        const dir = pattern.slice(0, pattern.lastIndexOf(nodePath.sep))
+        const ext = pattern.endsWith('.wav') ? 'wav' : 'mp3'
+        for (let i = 0; i < cfg.segCount; i += 1) {
+          await writeFile(nodePath.join(dir, 'segment-' + String(i).padStart(3, '0') + '.' + ext), new Uint8Array([1, 2]))
+        }
+        return okSpawn()
+      }
+      cliCalls.push(args)
+      const idx = cliCalls.length - 1
+      if (cfg.failAt !== undefined && idx === cfg.failAt) {
+        return okSpawn({ exitCode: 1, stderr: 'seg fail' })
+      }
+      return okSpawn({ stdout: cfg.segTexts[idx] ?? '' })
+    }
+    return { impl, cliCalls }
+  }
+
+  it('超限 + chunkedUpload → 分段 → 逐段 CLI → 空格拼接', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl } = makeChunkedSpawn({ segCount: 2, segTexts: ['hello', 'world'] })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.content).toBe('hello world')
+  })
+
+  it('段 2 经 {{ContextPrompt}} 携带段 1 文本尾部(段间条件化)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const carryEntry: AudioCliEntry = {
+      command: 'whisper-cli',
+      args: ['-p', '{{ContextPrompt}}', '-f', '{{AudioPath}}', '-of', '{{OutputBase}}'],
+    }
+    const { impl, cliCalls } = makeChunkedSpawn({ segCount: 2, segTexts: ['alpha', 'beta'] })
+    const res = await transcribeWithCli(
+      carryEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(true)
+    expect(cliCalls[0].includes('-p')).toBe(false)
+    expect(cliCalls[1].includes('-p')).toBe(true)
+    expect(cliCalls[1].includes('alpha')).toBe(true)
+  })
+
+  it('中段失败 → ok:false + partialContent 披露(inc-388 对等)', async () => {
+    const probe = vi.fn(async () => 3000_000)
+    const { impl } = makeChunkedSpawn({ segCount: 3, segTexts: ['a', 'b', 'c'], failAt: 1 })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error).toContain('chunk 2/3')
+      expect(res.partialContent).toBe('a')
+    }
+  })
+
+  it('段数超帽 → ffmpeg 前拒绝(防御性帽)', async () => {
+    const probe = vi.fn(async () => 37200_000)
+    const spawnImpl = vi.fn(async () => okSpawn())
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toContain('exceeds chunk cap 30')
+    expect(spawnImpl).not.toHaveBeenCalled()
+  })
+
+  it('全段空 → produced no text 拒绝', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl } = makeChunkedSpawn({ segCount: 2, segTexts: ['', ''] })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toBe('cli transcription produced no text')
   })
 })
