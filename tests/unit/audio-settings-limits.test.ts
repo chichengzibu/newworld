@@ -161,3 +161,68 @@ describe('inc-387: providerSegmentMode 旋钮', () => {
     expect(getAudioSettings().providerSegmentMode).toBe('vad')
   })
 })
+
+describe('inc-395: vadNoiseDb / vadMinSilenceSeconds 旋钮', () => {
+  const KEY_VAD_NOISE_DB = 'nova.audio.providerVadNoiseDb'
+  const KEY_VAD_MIN_SILENCE = 'nova.audio.providerVadMinSilenceSeconds'
+
+  it('未配置 → 双 undefined(跟随默认常量)', () => {
+    const s = getAudioSettings()
+    expect(s.vadNoiseDb).toBeUndefined()
+    expect(s.vadMinSilenceSeconds).toBeUndefined()
+  })
+
+  it('有效区间 → 原样透传(-35/0.3; 边界 -90/-5/10)', () => {
+    store.data.set(KEY_VAD_NOISE_DB, -35)
+    store.data.set(KEY_VAD_MIN_SILENCE, 0.3)
+    let s = getAudioSettings()
+    expect(s.vadNoiseDb).toBe(-35)
+    expect(s.vadMinSilenceSeconds).toBe(0.3)
+    store.data.set(KEY_VAD_NOISE_DB, -90)
+    store.data.set(KEY_VAD_MIN_SILENCE, 10)
+    s = getAudioSettings()
+    expect(s.vadNoiseDb).toBe(-90)
+    expect(s.vadMinSilenceSeconds).toBe(10)
+    store.data.set(KEY_VAD_NOISE_DB, -5)
+    s = getAudioSettings()
+    expect(s.vadNoiseDb).toBe(-5)
+  })
+
+  it('越界 / 垃圾值 → undefined(诚实归一: 0/-3/-91/11/-1/NaN/字符串)', () => {
+    store.data.set(KEY_VAD_NOISE_DB, 0)
+    store.data.set(KEY_VAD_MIN_SILENCE, 0)
+    let s = getAudioSettings()
+    expect(s.vadNoiseDb).toBeUndefined()
+    expect(s.vadMinSilenceSeconds).toBeUndefined()
+    store.data.set(KEY_VAD_NOISE_DB, -3)
+    store.data.set(KEY_VAD_MIN_SILENCE, 11)
+    s = getAudioSettings()
+    expect(s.vadNoiseDb).toBeUndefined()
+    expect(s.vadMinSilenceSeconds).toBeUndefined()
+    store.data.set(KEY_VAD_NOISE_DB, -91)
+    store.data.set(KEY_VAD_MIN_SILENCE, -1)
+    s = getAudioSettings()
+    expect(s.vadNoiseDb).toBeUndefined()
+    expect(s.vadMinSilenceSeconds).toBeUndefined()
+    store.data.set(KEY_VAD_NOISE_DB, NaN)
+    store.data.set(KEY_VAD_MIN_SILENCE, 'garbage')
+    s = getAudioSettings()
+    expect(s.vadNoiseDb).toBeUndefined()
+    expect(s.vadMinSilenceSeconds).toBeUndefined()
+  })
+
+  it('set 往返: -50/0.5 持久化; 未设 → 0 默认标记 → undefined', () => {
+    setAudioSettings({ provider: 'openai', model: 'm', vadNoiseDb: -50, vadMinSilenceSeconds: 0.5 })
+    expect(store.data.get(KEY_VAD_NOISE_DB)).toBe(-50)
+    expect(store.data.get(KEY_VAD_MIN_SILENCE)).toBe(0.5)
+    const s = getAudioSettings()
+    expect(s.vadNoiseDb).toBe(-50)
+    expect(s.vadMinSilenceSeconds).toBe(0.5)
+    setAudioSettings({ provider: 'openai', model: 'm' })
+    expect(store.data.get(KEY_VAD_NOISE_DB)).toBe(0)
+    expect(store.data.get(KEY_VAD_MIN_SILENCE)).toBe(0)
+    const s2 = getAudioSettings()
+    expect(s2.vadNoiseDb).toBeUndefined()
+    expect(s2.vadMinSilenceSeconds).toBeUndefined()
+  })
+})

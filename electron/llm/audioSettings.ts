@@ -27,6 +27,10 @@ const KEY_NORMALIZE_FORMAT = 'nova.audio.providerNormalizeFormat'
 const KEY_CHUNKED_UPLOAD = 'nova.audio.providerChunkedUpload'
 /** [inc-387] VAD 静音感知分段模式('time' = 仅固定时长分段; 其余值 = vad 缺省, 失败回退) */
 const KEY_SEGMENT_MODE = 'nova.audio.providerSegmentMode'
+/** [inc-395] VAD 噪声容差(dB)用户可配置面: 未设或越界 = 跟随默认常量(-35; whisperX vad_parameters 灵敏度可调先例) */
+const KEY_VAD_NOISE_DB = 'nova.audio.providerVadNoiseDb'
+/** [inc-395] VAD 最小静音时长(秒)用户可配置面: 未设或越界 = 跟随默认常量(0.3; whisperX min_silence_duration_ms 同方向) */
+const KEY_VAD_MIN_SILENCE_SECONDS = 'nova.audio.providerVadMinSilenceSeconds'
 
 export interface AudioSettings {
   /** 空 = 未配置(语音卸载不执行, 不回落文本 provider) */
@@ -45,6 +49,10 @@ export interface AudioSettings {
   providerChunkedUpload?: boolean
   /** [inc-387] VAD 静音感知分段模式; 未设 = vad(缺省, 静音中点切分严格更优于词切割, 失败回退固定分段); 'time' = 固定时长分段 */
   providerSegmentMode?: 'vad' | 'time'
+  /** [inc-395] VAD 噪声容差(dB); 未设或越界 [-90, -5] = 跟随默认常量(-35; 越负越严格, 仅更安静处算静音) */
+  vadNoiseDb?: number
+  /** [inc-395] VAD 最小静音时长(秒); 未设或越界 (0, 10] = 跟随默认常量(0.3; 越小越敏感) */
+  vadMinSilenceSeconds?: number
 }
 
 /** [inc-382] 正有限数透传; 0/负/NaN/非数 → undefined(跟随默认, 诚实归一) */
@@ -55,6 +63,20 @@ function positiveOrUndefined(value: unknown): number | undefined {
 /** [inc-383] 归一格式诚实归一: 'wav'/'mp3' 透传; 其余(空/垃圾/非字符串) → undefined */
 function normalizeFormatOrUndefined(value: unknown): ProviderNormalizeFormat | undefined {
   return value === 'wav' || value === 'mp3' ? value : undefined
+}
+
+/** [inc-395] VAD 噪声容差(dB)有效区间: -90 以下近乎全静音, -5 以上近乎全判语音切分 —— 诚实区间, 越界 = 跟随默认 */
+const VAD_NOISE_DB_MIN = -90
+const VAD_NOISE_DB_MAX = -5
+/** [inc-395] VAD 最小静音时长(秒)有效上界: 超 10 秒有整段误判静音风险(whisperX min_silence_duration 缺省 1000ms 同量级, 帽防御) */
+const VAD_MIN_SILENCE_SECONDS_MAX = 10
+/** [inc-395] VAD 噪声容差诚实归一: 有限数且区间内 → 值; 其余 → undefined(跟随默认) */
+function vadNoiseDbOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= VAD_NOISE_DB_MIN && value <= VAD_NOISE_DB_MAX ? value : undefined
+}
+/** [inc-395] VAD 最小静音时长诚实归一: 有限数且 (0, 10] 内 → 值; 其余 → undefined(跟随默认) */
+function vadMinSilenceOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= VAD_MIN_SILENCE_SECONDS_MAX ? value : undefined
 }
 
 export function getAudioSettings(): AudioSettings {
@@ -69,6 +91,8 @@ export function getAudioSettings(): AudioSettings {
       providerNormalizeFormat: normalizeFormatOrUndefined(cs.get(KEY_NORMALIZE_FORMAT)),
       providerChunkedUpload: cs.get(KEY_CHUNKED_UPLOAD) !== 'off',
       providerSegmentMode: cs.get(KEY_SEGMENT_MODE) === 'time' ? 'time' : 'vad',
+      vadNoiseDb: vadNoiseDbOrUndefined(cs.get(KEY_VAD_NOISE_DB)),
+      vadMinSilenceSeconds: vadMinSilenceOrUndefined(cs.get(KEY_VAD_MIN_SILENCE_SECONDS)),
     }
   } catch {
     return { provider: '', model: '' }
@@ -86,6 +110,8 @@ export function setAudioSettings(settings: AudioSettings): boolean {
     cs.set(KEY_NORMALIZE_FORMAT, settings.providerNormalizeFormat ?? '')
     cs.set(KEY_CHUNKED_UPLOAD, settings.providerChunkedUpload === false ? 'off' : '')
     cs.set(KEY_SEGMENT_MODE, settings.providerSegmentMode === 'time' ? 'time' : '')
+    cs.set(KEY_VAD_NOISE_DB, settings.vadNoiseDb ?? 0)
+    cs.set(KEY_VAD_MIN_SILENCE_SECONDS, settings.vadMinSilenceSeconds ?? 0)
     return true
   } catch {
     return false

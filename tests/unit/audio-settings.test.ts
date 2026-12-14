@@ -167,3 +167,42 @@ describe('useAudioSettings: inc-387 VAD 分段旋钮', () => {
     expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerSegmentMode', 'time')
   })
 })
+
+describe('useAudioSettings: inc-395 VAD 灵敏度参数旋钮', () => {
+  it('初始: 双 undefined(跟随默认)', () => {
+    const m = setup()
+    expect(m.audioVadNoiseDb.value).toBeUndefined()
+    expect(m.audioVadMinSilenceSeconds.value).toBeUndefined()
+  })
+
+  it('load: 有效值透传; 越界归一 undefined', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.providerVadNoiseDb' ? -50 : key === 'nova.audio.providerVadMinSilenceSeconds' ? 0.5 : 'whisper-1' }),
+    )
+    const m = setup()
+    await m.loadAudioSettings()
+    expect(m.audioVadNoiseDb.value).toBe(-50)
+    expect(m.audioVadMinSilenceSeconds.value).toBe(0.5)
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.providerVadNoiseDb' ? -3 : key === 'nova.audio.providerVadMinSilenceSeconds' ? 0 : 'whisper-1' }),
+    )
+    const m2 = setup()
+    await m2.loadAudioSettings()
+    expect(m2.audioVadNoiseDb.value).toBeUndefined()
+    expect(m2.audioVadMinSilenceSeconds.value).toBeUndefined()
+  })
+
+  it('save: 值原样写入; undefined 写 0(默认标记)', async () => {
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    m.audioVadNoiseDb.value = -50
+    m.audioVadMinSilenceSeconds.value = 0.5
+    await m.saveAudioSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerVadNoiseDb', -50)
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerVadMinSilenceSeconds', 0.5)
+    const m2 = setup()
+    await m2.saveAudioSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerVadNoiseDb', 0)
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerVadMinSilenceSeconds', 0)
+  })
+})

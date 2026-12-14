@@ -298,6 +298,10 @@ export async function transcribeAudioWithConfig(
       totalSeconds: number
       format: ProviderNormalizeFormat
     }) => Promise<string[]>
+    /** [inc-395] VAD 噪声容差(dB)透传; 未设 = 跟随默认常量(PROVIDER_VAD_NOISE_DB -35) */
+    vadNoiseDb?: number
+    /** [inc-395] VAD 最小静音时长(秒)透传; 未设 = 跟随默认常量(PROVIDER_VAD_MIN_SILENCE_SECONDS 0.3) */
+    vadMinSilenceSeconds?: number
   } = {},
 ): Promise<LlmResponse> {
   const started = Date.now()
@@ -633,6 +637,10 @@ async function transcribeChunkedViaProvider(
       totalSeconds: number
       format: ProviderNormalizeFormat
     }) => Promise<string[]>
+    /** [inc-395] VAD 噪声容差(dB)透传(来自 transcribeAudioWithConfig opts; 未设 = 跟随默认常量) */
+    vadNoiseDb?: number
+    /** [inc-395] VAD 最小静音时长(秒)透传(未设 = 跟随默认常量) */
+    vadMinSilenceSeconds?: number
   },
   ctx: {
     started: number
@@ -692,7 +700,12 @@ async function transcribeChunkedViaProvider(
     // 探测失败/无静音 → 回退固定时长 segment muxer(inc-386 路径, 诚实缺位回退);
     // 切点分段失败 → 诚实拒绝(段文件已写, 回退会命名冲突 —— 不 fallback 如实声明)。
     if (opts.segmentMode === 'vad') {
-      const detectImpl = opts.silenceDetectImpl ?? defaultProviderSilenceDetect
+      // [inc-395] 缺省探测实现闭包: 用户可配灵敏度参数透传 detectAudioSilences
+      // (未设 = 跟随 PROVIDER_VAD_* 默认常量, 诚实; DI 缝 silenceDetectImpl 优先)。
+      const detectImpl =
+        opts.silenceDetectImpl ??
+        ((inputPath: string) =>
+          defaultProviderSilenceDetect(inputPath, opts.vadNoiseDb, opts.vadMinSilenceSeconds))
       let silences: Array<{ start: number; end: number }> = []
       try {
         silences = await detectImpl(inputPath)
@@ -830,9 +843,14 @@ export function buildSilenceAlignedCutPoints(
   return cuts
 }
 
-/** [inc-387] 缺省 VAD 静音检测: FfmpegMedia.detectAudioSilences */
-async function defaultProviderSilenceDetect(inputPath: string): Promise<Array<{ start: number; end: number }>> {
-  return detectAudioSilences({ filePath: inputPath })
+/** [inc-387] 缺省 VAD 静音检测: FfmpegMedia.detectAudioSilences
+ *  [inc-395] noiseDb/minSilenceSeconds 可选透传(未设 = detectAudioSilences 内部跟随 PROVIDER_VAD_* 默认常量, 诚实) */
+async function defaultProviderSilenceDetect(
+  inputPath: string,
+  noiseDb?: number,
+  minSilenceSeconds?: number,
+): Promise<Array<{ start: number; end: number }>> {
+  return detectAudioSilences({ filePath: inputPath, noiseDb, minSilenceSeconds })
 }
 
 /** [inc-387] 缺省 VAD 切点分段: FfmpegMedia.sliceAudioSegments */

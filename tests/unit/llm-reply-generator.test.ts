@@ -965,6 +965,67 @@ describe('LG-14: VAD 分段模式透传(inc-387)', () => {
   })
 })
 
+describe('LG-19: VAD 灵敏度参数透传(inc-395)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeVoice = async (root: string) => {
+    await writeFile(nodePath.join(root, 'a.opus'), Buffer.alloc(2048, 65))
+  }
+
+  const voiceMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') },
+  ]
+
+  const cliEntry = { command: 'whisper-cli', args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}', '-otxt', '-of', '{{OutputBase}}'] }
+
+  it('provider 面: vadNoiseDb/vadMinSilenceSeconds → transcribeAudio params', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1', vadNoiseDb: -50, vadMinSilenceSeconds: 0.5 })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc395a-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(transcribeSpy).toHaveBeenCalledTimes(1)
+      expect(transcribeSpy.mock.calls[0][0].vadNoiseDb).toBe(-50)
+      expect(transcribeSpy.mock.calls[0][0].vadMinSilenceSeconds).toBe(0.5)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI 面: vadNoiseDb/vadMinSilenceSeconds → CLI opts', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue(cliEntry)
+    getAudioSettingsSpy.mockReturnValue({ vadNoiseDb: -20, vadMinSilenceSeconds: 1 })
+    cliSpy.mockResolvedValue({ ok: true, content: 'CLI 转写', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc395b-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(cliSpy).toHaveBeenCalledTimes(1)
+      expect(cliSpy.mock.calls[0][2].vadNoiseDb).toBe(-20)
+      expect(cliSpy.mock.calls[0][2].vadMinSilenceSeconds).toBe(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('LG-15: 部分结果披露面(inc-388)', () => {
   beforeEach(() => {
     getEnabledProviders.mockReturnValue([{

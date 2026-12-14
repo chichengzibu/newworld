@@ -210,6 +210,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
             chunkedUpload: args.chunkEnabled,
             // [inc-387] VAD 分段模式透传(旋钮; 缺省 vad, 失败回退固定切分)
             segmentMode: args.audio.providerSegmentMode,
+            // [inc-395] VAD 灵敏度参数透传(用户可配; 未设 = 跟随默认常量, 与 provider 面同源)
+            vadNoiseDb: args.audio.vadNoiseDb,
+            vadMinSilenceSeconds: args.audio.vadMinSilenceSeconds,
           })
           if (res.ok) return res.content ?? ''
           // [inc-388] 部分结果披露面: 分块中途失败已得文本 → 挂错误披露(告知行融合, 有界截断)
@@ -234,6 +237,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               chunkedUpload: args.chunkEnabled,
               // [inc-394] VAD 分段模式透传(inc-387 旋钮对等; CLI 面复用 providerSegmentMode 旋钮)
               segmentMode: args.audio.providerSegmentMode,
+              // [inc-395] VAD 灵敏度参数透传(用户可配; 未设回退 PROVIDER_VAD_* 默认常量)
+              vadNoiseDb: args.audio.vadNoiseDb,
+              vadMinSilenceSeconds: args.audio.vadMinSilenceSeconds,
             },
           )
           if (cliRes.ok) return cliRes.content

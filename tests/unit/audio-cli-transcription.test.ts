@@ -858,3 +858,68 @@ describe('[inc-394] CLI VAD 分段面', () => {
     expect(sliceArgsList.length).toBe(0)
   })
 })
+
+describe('[inc-395] CLI VAD 灵敏度参数面', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc395-cli-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const makeDetectCaptureSpawn = (cfg: { detectStderr: string; segTexts: string[] }) => {
+    const detectArgsList: string[][] = []
+    const cliCalls: string[][] = []
+    const impl = async (command: string, args: string[], _o: { timeoutMs: number }): Promise<CliSpawnResult> => {
+      if (command === 'ffmpeg') {
+        if (args.includes('-af') && args.some((a) => a.includes('silencedetect'))) {
+          detectArgsList.push(args)
+          return okSpawn({ stderr: cfg.detectStderr })
+        }
+        if (args.includes('-ss')) {
+          await writeFile(args[args.length - 1], new Uint8Array([1, 2]))
+          return okSpawn()
+        }
+      }
+      cliCalls.push(args)
+      return okSpawn({ stdout: cfg.segTexts[cliCalls.length - 1] ?? '' })
+    }
+    return { impl, detectArgsList }
+  }
+
+  const SILENCE_LINE = [
+    '[silencedetect @ 0x1] silence_start: 1100',
+    '[silencedetect @ 0x1] silence_end: 1110 | silence_duration: 10',
+  ].join(String.fromCharCode(10))
+
+  it('vadNoiseDb/vadMinSilenceSeconds → detect args noise=-50dB:d=0.5(用户可配值优先)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl, detectArgsList } = makeDetectCaptureSpawn({ detectStderr: SILENCE_LINE, segTexts: ['a', 'b'] })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true, segmentMode: 'vad', vadNoiseDb: -50, vadMinSilenceSeconds: 0.5 },
+    )
+    expect(res.ok).toBe(true)
+    expect(detectArgsList.length).toBe(1)
+    const afIdx = detectArgsList[0].indexOf('-af')
+    expect(detectArgsList[0][afIdx + 1]).toBe('silencedetect=noise=-50dB:d=0.5')
+  })
+
+  it('未设 → PROVIDER_VAD_* 默认常量(noise=-35dB:d=0.3, 零回归)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl, detectArgsList } = makeDetectCaptureSpawn({ detectStderr: SILENCE_LINE, segTexts: ['a', 'b'] })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true, segmentMode: 'vad' },
+    )
+    expect(res.ok).toBe(true)
+    expect(detectArgsList.length).toBe(1)
+    const afIdx = detectArgsList[0].indexOf('-af')
+    expect(detectArgsList[0][afIdx + 1]).toBe('silencedetect=noise=-35dB:d=0.3')
+  })
+})

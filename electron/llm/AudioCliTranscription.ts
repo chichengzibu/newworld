@@ -217,7 +217,7 @@ export function buildSegmentArgs(
 /**
  * [inc-394] ffmpeg silencedetect 静音探测参数(FfmpegMedia.detectAudioSilences 参数级
  * 交叉等价; spawn 复用 CliSpawnImpl 缝): 探测输出走 stderr, -f null - 不产文件; 噪声
- * 容差/最小静音时长由调用方传 PROVIDER_VAD_* 常量(与 provider 面同源)。
+ * 容差/最小静音时长由调用方传入(inc-395: 用户可配值优先, 未设回退 PROVIDER_VAD_* 常量, 与 provider 面同源)。
  */
 export function buildSilenceDetectArgs(
   inputPath: string,
@@ -293,6 +293,9 @@ async function runChunkedCli(p: {
   timeoutMs: number
   /** [inc-394] VAD 分段模式('vad' = 静音探测 + 切点分段; 缺省/其他 = 固定时长分段) */
   segmentMode?: 'vad' | 'time'
+  /** [inc-395] VAD 灵敏度参数(用户可配; 未设 = 跟随 PROVIDER_VAD_* 默认常量, 与 provider 面同源) */
+  vadNoiseDb?: number
+  vadMinSilenceSeconds?: number
   spawnImpl: CliSpawnImpl
   fail: (error: string, partial?: string) => AudioCliResult
 }): Promise<AudioCliResult> {
@@ -311,7 +314,7 @@ async function runChunkedCli(p: {
     try {
       const detRes = await p.spawnImpl(
         'ffmpeg',
-        buildSilenceDetectArgs(p.audioPath, PROVIDER_VAD_NOISE_DB, PROVIDER_VAD_MIN_SILENCE_SECONDS),
+        buildSilenceDetectArgs(p.audioPath, p.vadNoiseDb ?? PROVIDER_VAD_NOISE_DB, p.vadMinSilenceSeconds ?? PROVIDER_VAD_MIN_SILENCE_SECONDS),
         { timeoutMs: AUDIO_NORMALIZE_TIMEOUT_MS },
       )
       if (!detRes.timedOut && !detRes.spawnError && typeof detRes.exitCode === 'number' && detRes.exitCode === 0) {
@@ -556,6 +559,10 @@ export interface TranscribeWithCliOptions {
   chunkedUpload?: boolean
   /** [inc-394] VAD 分段模式透传('vad' = 静音探测 + 切点分段, 探测失败回退固定切分; 缺省 = 固定时长分段, inc-393 行为保留) */
   segmentMode?: 'vad' | 'time'
+  /** [inc-395] VAD 噪声容差(dB)透传; 未设 = 跟随默认常量(PROVIDER_VAD_NOISE_DB -35, 与 provider 面同源) */
+  vadNoiseDb?: number
+  /** [inc-395] VAD 最小静音时长(秒)透传; 未设 = 跟随默认常量(PROVIDER_VAD_MIN_SILENCE_SECONDS 0.3) */
+  vadMinSilenceSeconds?: number
 }
 
 /**
@@ -624,6 +631,8 @@ export async function transcribeWithCli(
             wavRequired: opts.wavRequired === true,
             timeoutMs,
             segmentMode: opts.segmentMode,
+            vadNoiseDb: opts.vadNoiseDb,
+            vadMinSilenceSeconds: opts.vadMinSilenceSeconds,
             spawnImpl,
             fail,
           })

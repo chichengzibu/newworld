@@ -14,6 +14,16 @@ function positiveNumberOrUndefined(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
+/** [inc-395] VAD 噪声容差诚实归一: 有限数且 [-90, -5] 内 → 值; 其余 undefined(与主进程 audioSettings 同区间, 0 = 跟随默认)。 */
+function vadNoiseDbOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= -90 && value <= -5 ? value : undefined;
+}
+
+/** [inc-395] VAD 最小静音时长诚实归一: 有限数且 (0, 10] 内 → 值; 其余 undefined(与主进程 audioSettings 同区间)。 */
+function vadMinSilenceOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 10 ? value : undefined;
+}
+
 export interface UseAudioSettingsOptions {
   /** i18n 翻译函数(与 Settings.vue 同一 t 实例)。 */
   t: (key: string, named?: Record<string, unknown>) => string;
@@ -39,10 +49,13 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
   const audioProviderChunkedUpload = ref<string>('auto');
   // [inc-387] VAD 静音感知分段('auto' = 缺省 vad, 失败回退; 'time' = 固定时长分段)
   const audioProviderSegmentMode = ref<string>('auto');
+  // [inc-395] VAD 灵敏度参数可调面: 噪声容差(dB) / 最小静音时长(秒); 空 = 跟随默认(-35dB / 0.3s)
+  const audioVadNoiseDb = ref<number | undefined>(undefined);
+  const audioVadMinSilenceSeconds = ref<number | undefined>(undefined);
 
   async function loadAudioSettings() {
     try {
-    const [p, m, d, s, c, n, k, v] = await Promise.all([
+    const [p, m, d, s, c, n, k, v, vadDb, vadSec] = await Promise.all([
         window.electronAPI?.config?.get?.('nova.audio.provider'),
         window.electronAPI?.config?.get?.('nova.audio.model'),
         window.electronAPI?.config?.get?.('nova.audio.maxDurationSeconds'),
@@ -51,6 +64,8 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.get?.('nova.audio.providerNormalizeFormat'),
         window.electronAPI?.config?.get?.('nova.audio.providerChunkedUpload'),
         window.electronAPI?.config?.get?.('nova.audio.providerSegmentMode'),
+        window.electronAPI?.config?.get?.('nova.audio.providerVadNoiseDb'),
+        window.electronAPI?.config?.get?.('nova.audio.providerVadMinSilenceSeconds'),
       ]);
       audioProvider.value = typeof p?.data === 'string' ? p.data : '';
       audioModel.value = typeof m?.data === 'string' ? m.data : '';
@@ -60,6 +75,8 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
       audioProviderNormalizeFormat.value = typeof n?.data === 'string' && (n.data === 'wav' || n.data === 'mp3') ? n.data : '';
       audioProviderChunkedUpload.value = k?.data === 'off' ? 'off' : 'auto';
       audioProviderSegmentMode.value = v?.data === 'time' ? 'time' : 'auto';
+      audioVadNoiseDb.value = vadNoiseDbOrUndefined(vadDb?.data);
+      audioVadMinSilenceSeconds.value = vadMinSilenceOrUndefined(vadSec?.data);
     } catch {
       // 读不到就用空(语音卸载不执行, 事实行兜底), 不阻塞设置页
     }
@@ -76,6 +93,8 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.set?.('nova.audio.providerNormalizeFormat', audioProviderNormalizeFormat.value),
         window.electronAPI?.config?.set?.('nova.audio.providerChunkedUpload', audioProviderChunkedUpload.value === 'off' ? 'off' : ''),
         window.electronAPI?.config?.set?.('nova.audio.providerSegmentMode', audioProviderSegmentMode.value === 'time' ? 'time' : ''),
+        window.electronAPI?.config?.set?.('nova.audio.providerVadNoiseDb', audioVadNoiseDb.value ?? 0),
+        window.electronAPI?.config?.set?.('nova.audio.providerVadMinSilenceSeconds', audioVadMinSilenceSeconds.value ?? 0),
       ]);
       ElMessage.success(t('models.audioSaved'));
     } catch (e) {
@@ -93,6 +112,8 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
     audioProviderNormalizeFormat,
     audioProviderChunkedUpload,
     audioProviderSegmentMode,
+    audioVadNoiseDb,
+    audioVadMinSilenceSeconds,
     loadAudioSettings,
     saveAudioSettings,
   };

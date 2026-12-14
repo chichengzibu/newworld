@@ -266,6 +266,10 @@ export class LlmClient {
     chunkedUpload?: boolean
     /** [inc-387] VAD 分段模式透传; 未设 = 固定时长分段 */
     segmentMode?: 'vad' | 'time'
+    /** [inc-395] VAD 噪声容差(dB)透传; 未设 = 跟随默认常量(-35) */
+    vadNoiseDb?: number
+    /** [inc-395] VAD 最小静音时长(秒)透传; 未设 = 跟随默认常量(0.3) */
+    vadMinSilenceSeconds?: number
   }): Promise<LlmResponse> {
     const inline = params.config
     const provider =
@@ -317,6 +321,8 @@ export class LlmClient {
       normalizeFormat: params.normalizeFormat,
       chunkedUpload: params.chunkedUpload,
       segmentMode: params.segmentMode,
+      vadNoiseDb: params.vadNoiseDb,
+      vadMinSilenceSeconds: params.vadMinSilenceSeconds,
     })
   }
 }
