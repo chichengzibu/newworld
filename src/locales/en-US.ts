@@ -682,7 +682,7 @@ export default {
     cliDiagNotConfigured: 'Local CLI transcription is not configured; set the CLI executable and args to enable it.',
     cliDiagOk: 'No issues found: CLI configuration looks good.',
     cliDiagFail: 'CLI diagnosis failed',
-    cliStartupIssues: 'Startup diagnosis found {count} configuration issue(s); click Diagnose to review details.',
+    cliDiagSourceStartup: 'Startup auto-diagnosis result (cached at app start); configuration changes after startup may not be reflected. Click Diagnose to run again.',
     cliLanguagePlaceholder: 'Language code (e.g. zh / en / auto; leave empty to omit the language argument)',
     cliPromptPlaceholder: 'Initial prompt (whisper --prompt; leave empty to omit the prompt argument)',
     type: 'Type',

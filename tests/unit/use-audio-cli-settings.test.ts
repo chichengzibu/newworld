@@ -311,3 +311,75 @@ describe('[inc-350] language/prompt 配置面', () => {
     expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.prompt', '')
   })
 })
+
+describe('[inc-351] 启动诊断结果面板复用面', () => {
+  const notFoundFinding = {
+    checkId: 'audio-cli/command-not-found',
+    severity: 'error',
+    message: 'cli command not found: whisper-cli',
+    path: 'nova.audio.cli.command',
+    fixHint: 'place it in PATH (detection never changes configuration automatically)',
+    category: 'fix-now',
+  }
+  const startupDiag = (findings: unknown[]) => ({
+    configured: true,
+    command: 'whisper-cli',
+    commandFound: findings.length === 0,
+    commandPath: findings.length === 0 ? 'C:/tools/whisper-cli.exe' : null,
+    wavRequired: false,
+    ffmpegFound: false,
+    findings,
+  })
+  const onDemandHealthy = {
+    configured: true,
+    command: 'whisper-cli',
+    commandFound: true,
+    commandPath: 'C:/tools/whisper-cli.exe',
+    wavRequired: false,
+    ffmpegFound: false,
+    findings: [],
+  }
+
+  it('初始: cliActiveDiagnostic 为 null, cliDiagnosticFromStartup 为 false', () => {
+    const m = setup()
+    expect(m.cliActiveDiagnostic.value).toBeNull()
+    expect(m.cliDiagnosticFromStartup.value).toBe(false)
+  })
+
+  it('按需优先: 按需健康结果也呈现(显式请求即反馈, 不受启动静默纪律限制)', async () => {
+    novaApi.diagnoseAudioCli.mockResolvedValue({ success: true, data: onDemandHealthy })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    expect(m.cliActiveDiagnostic.value).toEqual(onDemandHealthy)
+    expect(m.cliDiagnosticFromStartup.value).toBe(false)
+  })
+
+  it('启动回退: 按需 null + 启动有 findings → active = 启动结果, fromStartup true', async () => {
+    const diag = startupDiag([notFoundFinding])
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: true, data: diag })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliActiveDiagnostic.value).toEqual(diag)
+    expect(m.cliDiagnosticFromStartup.value).toBe(true)
+  })
+
+  it('启动健康静默: 启动结果 findings 为空 → active 保持 null(健康态不被动报告)', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: true, data: startupDiag([]) })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).not.toBeNull()
+    expect(m.cliActiveDiagnostic.value).toBeNull()
+    expect(m.cliDiagnosticFromStartup.value).toBe(false)
+  })
+
+  it('按需覆盖启动: 两者并存 → active = 按需结果, fromStartup false', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: true, data: startupDiag([notFoundFinding]) })
+    novaApi.diagnoseAudioCli.mockResolvedValue({ success: true, data: onDemandHealthy })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliDiagnosticFromStartup.value).toBe(true)
+    await m.runAudioCliDiagnostic()
+    expect(m.cliActiveDiagnostic.value).toEqual(onDemandHealthy)
+    expect(m.cliDiagnosticFromStartup.value).toBe(false)
+  })
+})

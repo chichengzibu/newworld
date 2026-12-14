@@ -8,7 +8,7 @@
  * 否则错误提示不保存)。主进程 getAudioCliEntry 再次如实校验(解析失败按未配置)
  * —— 双层防御同口径。消息文案经 t 注入 —— i18n 同口径。
  */
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 
 export interface UseAudioCliSettingsOptions {
@@ -143,6 +143,21 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     }
   }
 
+  // ===== inc-351 启动诊断结果面板复用面: 按需与启动诊断共用单一结果面 =====
+  /**
+   * 激活诊断结果(单一结果面): 按需诊断优先(用户显式触发, 反映当前配置新鲜度);
+   * 否则回退启动自动诊断 —— 启动结果仅在 findings 非空时呈现
+   * (inc-348/349 健康静默纪律: 健康态不被动报告; 按需结果不受此限, 用户显式请求即反馈)。
+   */
+  const cliActiveDiagnostic = computed<AudioCliDiagnosticView | null>(() => {
+    if (cliDiagnostic.value !== null) return cliDiagnostic.value;
+    const startup = cliStartupDiagnostic.value;
+    if (startup !== null && startup.findings.length > 0) return startup;
+    return null;
+  });
+  /** 激活结果是否来自启动自动诊断(来源标签: 如实声明应用启动缓存新鲜度)。 */
+  const cliDiagnosticFromStartup = computed(() => cliDiagnostic.value === null && cliActiveDiagnostic.value !== null);
+
   return {
     cliCommand,
     cliArgs,
@@ -156,5 +171,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     runAudioCliDiagnostic,
     cliStartupDiagnostic,
     loadAudioCliStartupDiagnostic,
+    cliActiveDiagnostic,
+    cliDiagnosticFromStartup,
   };
 }

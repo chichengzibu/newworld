@@ -495,19 +495,16 @@
                 <el-input v-model="cliLanguage" :placeholder="t('models.cliLanguagePlaceholder')" style="width: 220px" />
                 <el-input v-model="cliPrompt" :placeholder="t('models.cliPromptPlaceholder')" style="width: 420px" />
               </div>
-              <!-- inc-347 音频 CLI 诊断(doctor 等价): 内联结果区; inc-349 结构化 findings(openclaw health-contract 等价)如实呈现 -->
-              <div v-if="cliDiagnostic" style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5;">
-                <div v-if="!cliDiagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</div>
-                <div v-else-if="cliDiagnostic.findings.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</div>
-                <template v-for="(finding, findingIdx) in cliDiagnostic.findings" :key="'cli-diag-finding-' + findingIdx">
+              <!-- inc-347 音频 CLI 诊断(doctor 等价): 内联结果区; inc-349 结构化 findings(openclaw health-contract 等价)如实呈现; inc-351 面板复用: 按需与启动诊断共用单一结果面(启动来源标签声明缓存新鲜度; 启动健康静默) -->
+              <div v-if="cliActiveDiagnostic" style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5;">
+                <div v-if="cliDiagnosticFromStartup" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagSourceStartup') }}</div>
+                <div v-if="!cliActiveDiagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</div>
+                <div v-else-if="cliActiveDiagnostic.findings.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</div>
+                <template v-for="(finding, findingIdx) in cliActiveDiagnostic.findings" :key="'cli-diag-finding-' + findingIdx">
                   <div :style="{ color: finding.severity === 'error' ? 'var(--el-color-danger)' : 'var(--el-text-color-regular)' }">{{ finding.message }}</div>
                   <div style="color: var(--el-text-color-secondary);">{{ finding.fixHint }}</div>
                 </template>
               </div>
-            </div>
-            <!-- inc-348 启动音频 CLI 自动诊断: 启动运行缓存结果; inc-349 仅 error 级 finding 存在时显示(doctor 纪律: 健康与纯建议不报告) -->
-            <div v-if="!cliDiagnostic && cliStartupAttentionCount > 0" style="margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--el-color-warning);">
-              {{ t('models.cliStartupIssues', { count: cliStartupAttentionCount }) }}
             </div>
 
             <div class="section-header">
@@ -1421,14 +1418,7 @@ const {
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnostic, cliDiagnosing, cliStartupDiagnostic, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic } = useAudioCliSettings({ t });
-
-// inc-349: 启动诊断 error 级 finding 计数(警示行仅在 error 级问题存在时显示; 纯 info 建议不报告)
-const cliStartupAttentionCount = computed(() => {
-  const d = cliStartupDiagnostic.value;
-  if (!d || !Array.isArray(d.findings)) return 0;
-  return d.findings.filter((f) => f.severity === 'error').length;
-});
+const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic } = useAudioCliSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑
