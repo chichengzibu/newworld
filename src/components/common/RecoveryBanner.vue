@@ -7,15 +7,15 @@
   >
     <el-icon class="recovery-icon" :size="19"><Warning /></el-icon>
     <div class="recovery-copy">
-      <strong>安全模式已启用</strong>
+      <strong>{{ t('recovery.safeModeTitle') }}</strong>
       <span>
-        网关、MCP、IM、用户技能和自动更新已跳过；本地数据与配置未删除。
+        {{ t('recovery.safeModeDesc') }}
       </span>
       <span v-if="appStore.recovery.consecutiveUncleanStarts > 0" class="recovery-detail">
-        检测到 {{ appStore.recovery.consecutiveUncleanStarts }} 次未完成的启动。
+        {{ t('recovery.uncleanStarts', { count: appStore.recovery.consecutiveUncleanStarts }) }}
       </span>
       <span v-if="appStore.recovery.lastFailureReason" class="recovery-detail">
-        上次启动失败: {{ appStore.recovery.lastFailureReason }}
+        {{ t('recovery.lastFailure', { reason: appStore.recovery.lastFailureReason }) }}
       </span>
     </div>
     <div class="recovery-actions">
@@ -29,11 +29,11 @@
         @click="rollbackUpdate"
       >
         <el-icon><RefreshLeft /></el-icon>
-        回滚并启动 v{{ appStore.recovery.updateRecovery.rollbackTargetVersion }}
+        {{ t('recovery.rollbackAction', { version: appStore.recovery.updateRecovery.rollbackTargetVersion }) }}
       </el-button>
       <el-button text size="small" @click="openSettings">
         <el-icon><Setting /></el-icon>
-        打开设置
+        {{ t('recovery.openSettings') }}
       </el-button>
       <el-button
         size="small"
@@ -43,7 +43,7 @@
         @click="restartNormal"
       >
         <el-icon><RefreshRight /></el-icon>
-        恢复正常启动
+        {{ t('recovery.restartNormalAction') }}
       </el-button>
     </div>
   </section>
@@ -52,12 +52,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshLeft, RefreshRight, Setting, Warning } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 
 const appStore = useAppStore()
 const router = useRouter()
+const { t } = useI18n()
 const restarting = ref(false)
 const rollingBack = ref(false)
 
@@ -68,11 +70,11 @@ function openSettings(): void {
 async function restartNormal(): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      '确认已修复导致启动失败的配置？应用将清除启动失败计数并重新启动。',
-      '恢复正常启动',
+      t('recovery.restartConfirmMessage'),
+      t('recovery.restartConfirmTitle'),
       {
-        confirmButtonText: '重新启动',
-        cancelButtonText: '取消',
+        confirmButtonText: t('recovery.restartConfirmOk'),
+        cancelButtonText: t('common.cancel'),
         type: 'warning',
       },
     )
@@ -85,7 +87,7 @@ async function restartNormal(): Promise<void> {
     const result = await appStore.restartNormal()
     if (!result.success) {
       restarting.value = false
-      ElMessage.error(result.error ?? '无法重新启动应用')
+      ElMessage.error(result.error ?? t('recovery.restartFail'))
     }
   } catch (error) {
     restarting.value = false
@@ -98,11 +100,11 @@ async function rollbackUpdate(): Promise<void> {
   if (!targetVersion) return
   try {
     await ElMessageBox.confirm(
-      `应用将退出并启动更新前保留的 v${targetVersion}。用户数据、配置和会话不会删除。`,
-      '回滚更新',
+      t('recovery.rollbackConfirmMessage', { version: targetVersion }),
+      t('recovery.rollbackConfirmTitle'),
       {
-        confirmButtonText: `启动 v${targetVersion}`,
-        cancelButtonText: '取消',
+        confirmButtonText: t('recovery.rollbackConfirmOk', { version: targetVersion }),
+        cancelButtonText: t('common.cancel'),
         type: 'warning',
       },
     )
@@ -115,10 +117,10 @@ async function rollbackUpdate(): Promise<void> {
     const result = await appStore.rollbackUpdate()
     if (!result.success) {
       rollingBack.value = false
-      ElMessage.error(result.error ?? '无法启动回滚版本')
+      ElMessage.error(result.error ?? t('recovery.rollbackFail'))
       return
     }
-    ElMessage.success(`正在启动 v${result.data?.targetVersion ?? targetVersion}`)
+    ElMessage.success(t('recovery.rollbackStarting', { version: result.data?.targetVersion ?? targetVersion }))
   } catch (error) {
     rollingBack.value = false
     ElMessage.error(String(error))
