@@ -33,7 +33,7 @@ import { PermissionConfig } from './permissions/PermissionConfig';
 import { AutoUpdater } from './core/AutoUpdater';
 import { ErrorLedger } from './core/ErrorLedger';
 import { CrashReportCollector } from './insight/CrashReport';
-import { runStartupAudioCliDiagnostic } from './llm/AudioCliStartupDiagnostic';
+import { runStartupAudioCliDiagnostic, resetStartupAudioCliDiagnostic, isAudioCliDiagnosticConfigKey } from './llm/AudioCliStartupDiagnostic';
 import { McpManager } from './mcp/McpManager';
 import { PluginManager } from './plugin/PluginManager';
 import { TrendAlertMonitor } from './insight/TrendAlertMonitor';
@@ -355,6 +355,31 @@ app.whenReady().then(async () => {
         }
       })
       .catch((e) => log.warn('[AudioCliStartup] startup diagnostic failed (non-fatal)', e));
+
+    // inc-353: 启动诊断配置变更失效面(ConfigStore 变更监听基座首次接线) ——
+    // nova.audio.cli.* 或整体替换(reset/importAll)发生时启动诊断结果陈旧:
+    // 立即失效(下次 pull-or-run 即反映最新配置)+ 防抖复核刷新缓存(窗口内多次
+    // 变更共享一次复核, 与渲染端重拉经 pull-or-run 在飞共享自然合并)。
+    // VS Code onDidChangeConfiguration 与 openclaw doctor repair-then-re-detect 同构。
+    let startupRecheckTimer: ReturnType<typeof setTimeout> | null = null
+    ConfigStore.getInstance().onDidChange((change) => {
+      if (!isAudioCliDiagnosticConfigKey(change.key)) return
+      resetStartupAudioCliDiagnostic()
+      if (startupRecheckTimer !== null) return
+      startupRecheckTimer = setTimeout(() => {
+        startupRecheckTimer = null
+        void runStartupAudioCliDiagnostic()
+          .then((d) => {
+            const attention = d.findings.filter((f) => f.severity === 'error')
+            if (attention.length > 0) {
+              log.warn('[AudioCliStartup] config changed, recheck found issues: ' + attention.map((f) => f.checkId + ': ' + f.message).join(' | '))
+            } else {
+              log.info('[AudioCliStartup] config changed, recheck passed')
+            }
+          })
+          .catch((e) => log.warn('[AudioCliStartup] config-change recheck failed (non-fatal)', e))
+      }, 300)
+    })
 
     // 【P0 工程规范】主进程兜底: 未捕获异常/未处理 rejection 不再静默 ——
     //   进 electron-log + 错误台账(main-uncaught / main-rejection 分类)。

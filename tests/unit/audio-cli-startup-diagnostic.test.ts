@@ -8,6 +8,7 @@ import {
   runStartupAudioCliDiagnostic,
   peekStartupAudioCliDiagnostic,
   resetStartupAudioCliDiagnostic,
+  isAudioCliDiagnosticConfigKey,
 } from '../../electron/llm/AudioCliStartupDiagnostic'
 import type { AudioCliDiagnostic } from '../../electron/llm/AudioCliDetection'
 import type { CliSpawnImpl } from '../../electron/llm/AudioCliTranscription'
@@ -111,5 +112,71 @@ describe('[inc-348] 启动音频 CLI 自动诊断', () => {
     })
     expect(seen?.spawnImpl).toBe(spawnImpl)
     expect(seen?.homeDir).toBe('C:/tools')
+  })
+})
+
+describe('[inc-353] 配置变更失效面(代际守卫 + 谓词)', () => {
+  beforeEach(() => {
+    resetStartupAudioCliDiagnostic()
+  })
+
+  it('isAudioCliDiagnosticConfigKey: nova.audio.cli. 前缀与 * 命中, 其他键不命中', () => {
+    expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.command')).toBe(true)
+    expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.args')).toBe(true)
+    expect(isAudioCliDiagnosticConfigKey('*')).toBe(true)
+    expect(isAudioCliDiagnosticConfigKey('nova.voice.settings')).toBe(false)
+    expect(isAudioCliDiagnosticConfigKey('gateway')).toBe(false)
+    expect(isAudioCliDiagnosticConfigKey('nova.audiocli.x')).toBe(false)
+  })
+
+  it('运行期间 reset: 旧代际结果作废, 自动以最新世代重试', async () => {
+    let calls = 0
+    let releaseFirst: (() => void) | null = null
+    const gate = new Promise<void>((resolve) => { releaseFirst = resolve })
+    const runner = async () => {
+      calls += 1
+      if (calls === 1) {
+        await gate
+        return makeDiagnostic({ command: 'stale' })
+      }
+      return makeDiagnostic({ command: 'fresh' })
+    }
+    const pending = runStartupAudioCliDiagnostic({ runner })
+    resetStartupAudioCliDiagnostic()
+    releaseFirst?.()
+    const res = await pending
+    expect(res.command).toBe('fresh')
+    expect(peekStartupAudioCliDiagnostic()?.command).toBe('fresh')
+    expect(calls).toBe(2)
+  })
+
+  it('旧代际完成不误清新一代在飞: 晚到旧结果作废并共享新跑', async () => {
+    let calls = 0
+    let releaseFirst: (() => void) | null = null
+    let releaseSecond: (() => void) | null = null
+    const gate1 = new Promise<void>((resolve) => { releaseFirst = resolve })
+    const gate2 = new Promise<void>((resolve) => { releaseSecond = resolve })
+    const runner = async () => {
+      calls += 1
+      if (calls === 1) {
+        await gate1
+        return makeDiagnostic({ command: 'stale' })
+      }
+      await gate2
+      return makeDiagnostic({ command: 'fresh' })
+    }
+    const p1 = runStartupAudioCliDiagnostic({ runner })
+    resetStartupAudioCliDiagnostic()
+    const p2 = runStartupAudioCliDiagnostic({ runner })
+    expect(calls).toBe(2)
+    releaseFirst?.()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // 旧跑结果作废: 重试路径共享 p2, 不起第三次跑
+    expect(calls).toBe(2)
+    releaseSecond?.()
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1.command).toBe('fresh')
+    expect(r2.command).toBe('fresh')
+    expect(peekStartupAudioCliDiagnostic()?.command).toBe('fresh')
   })
 })

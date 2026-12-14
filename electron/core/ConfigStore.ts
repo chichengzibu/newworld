@@ -23,6 +23,12 @@ import {
 export const CONFIG_SCHEMA_VERSION = 2
 const BLOCKED_CONFIG_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 
+/** inc-353: 配置变更记录 —— key 为变更的配置键; '*' 表整体替换(reset/importAll)。
+ *  (VS Code IConfigurationChangeEvent.affectsConfiguration 等价: 键级过滤基座)。 */
+export interface ConfigChangeRecord {
+  key: string
+}
+
 export class ConfigStore {
   // 单例实例
   private static instance: ConfigStore;
@@ -39,6 +45,10 @@ export class ConfigStore {
   private writeBlocked = false
 
   private health: PersistenceHealth | null = null
+
+  // inc-353: 配置变更监听基座(VS Code onDidChangeConfiguration 等价) ——
+  // set/delete/reset/importAll 变更成功后触发; 单监听器异常 catch 后单独记日志。
+  private changeListeners = new Set<(change: ConfigChangeRecord) => void>()
 
   // 私有构造函数（单例模式）
   private constructor() {
@@ -300,6 +310,31 @@ export class ConfigStore {
 
     target[keys[keys.length - 1]] = sanitizeJsonValue(value, `配置项 ${key}`);
     this.saveConfig();
+    this.emitChange(key);
+  }
+
+  /**
+   * inc-353: 配置变更监听基座 —— set/delete/reset/importAll 变更成功并持久化后
+   * 触发; 返回退订函数。单监听器异常 catch 后单独记日志, 不阻塞其他监听器与
+   * 配置写入本身。
+   */
+  public onDidChange(listener: (change: ConfigChangeRecord) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private emitChange(key: string): void {
+    if (this.changeListeners.size === 0) return;
+    const change: ConfigChangeRecord = { key };
+    for (const listener of [...this.changeListeners]) {
+      try {
+        listener(change);
+      } catch (error) {
+        this.log.warn('配置变更监听器异常', error);
+      }
+    }
   }
 
   /** 删除配置项。用于敏感数据迁出后清除旧明文。 */
@@ -317,6 +352,7 @@ export class ConfigStore {
     if (!Object.prototype.hasOwnProperty.call(target, last)) return;
     delete target[last];
     this.saveConfig();
+    this.emitChange(key);
   }
 
   private parseConfigKey(key: string): string[] {
@@ -347,6 +383,7 @@ export class ConfigStore {
     const normalized = this.normalizeSnapshot(data)
     this.config = normalized
     this.saveConfig();
+    this.emitChange('*');
     this.log.info('配置已从本地备份恢复');
   }
 
@@ -366,6 +403,7 @@ export class ConfigStore {
   public reset(): void {
     this.config = this.getDefaultConfig();
     this.saveConfig();
+    this.emitChange('*');
     this.log.info('配置已重置');
   }
 

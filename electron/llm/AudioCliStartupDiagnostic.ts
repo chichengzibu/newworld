@@ -7,6 +7,8 @@
  *     在飞共享同一 Promise, 启动 wire(main.ts)与 IPC 拉取面共享同一结果;
  *   - 成功缓存, 失败不缓存(在飞标记清除, 下次可重试 —— 诚实重试语义, 不吞错误);
  *   - runner 注入缝: 单测注入可控诊断实现, 无需 vi.mock 真实检测模块。
+ *   - 配置变更失效(inc-353): generation 代际计数; reset(测试隔离 / 生产失效接线)
+ *     递增, 旧代际在飞结果晚到自动作废不回写缓存(k8s observedGeneration 等价)。
  *
  * diagnoseAudioCli 永不抛(findCliOnPath 吞全部 spawn 失败); 此处防御仅覆盖
  * 失败清缓存路径, 不吞不改错误 —— 错误信封由 handler 侧承载。
@@ -26,28 +28,42 @@ export interface StartupDiagnosticOptions {
 let stored: AudioCliDiagnostic | null = null
 let inflight: Promise<AudioCliDiagnostic> | null = null
 
+/** inc-353: 代际计数 —— reset(测试隔离 / 配置变更失效)递增;
+ * 旧代际在飞结果晚到自动作废, 不回写缓存(k8s observedGeneration 等价)。 */
+let generation = 0
+
 /**
  * 跑一次启动诊断(进程级缓存 + 重入守卫):
  * - 有缓存 → 直接回;
  * - 在飞 → 共享同一 Promise(并发调用只跑一次);
  * - 未跑 → 跑一次; 成功缓存; 失败清在飞标记(可重试)并原样上抛。
+ * - 代际守卫(inc-353): reset 后旧代际在飞结果晚到不入缓存, 自动以最新世代重试。
  */
 export function runStartupAudioCliDiagnostic(
   opts: StartupDiagnosticOptions = {},
 ): Promise<AudioCliDiagnostic> {
   if (stored) return Promise.resolve(stored)
   if (!inflight) {
+    const gen = generation
     const runner = opts.runner ?? diagnoseAudioCli
-    inflight = runner({ spawnImpl: opts.spawnImpl, homeDir: opts.homeDir }).then(
+    let run: Promise<AudioCliDiagnostic> | null = null
+    run = runner({ spawnImpl: opts.spawnImpl, homeDir: opts.homeDir }).then(
       (d) => {
+        if (generation !== gen) {
+          // inc-353: 运行期间配置变更(generation 已递增) —— 本结果已陈旧:
+          // 不入缓存, 以最新世代重试(抖动停止时收敛)。
+          if (inflight === run) inflight = null
+          return runStartupAudioCliDiagnostic(opts)
+        }
         stored = d
         return d
       },
       (err: unknown) => {
-        inflight = null
+        if (inflight === run) inflight = null
         throw err
       },
     )
+    inflight = run
   }
   return inflight
 }
@@ -57,8 +73,19 @@ export function peekStartupAudioCliDiagnostic(): AudioCliDiagnostic | null {
   return stored
 }
 
-/** 清空进程级缓存(测试隔离; 未来配置变更失效面)。 */
+/** 清空进程级缓存(测试隔离; inc-353 配置变更失效的生产接线复用此入口)。
+ *  代际递增: 旧代际在飞结果晚到自动作废, 不回写缓存。 */
 export function resetStartupAudioCliDiagnostic(): void {
+  generation++
   stored = null
   inflight = null
+}
+
+/** inc-353: 音频 CLI 诊断配置键前缀 —— 该前缀下任一键变更都影响启动诊断结果。 */
+export const AUDIO_CLI_CONFIG_KEY_PREFIX = 'nova.audio.cli.'
+
+/** inc-353: 配置变更是否影响启动音频 CLI 诊断('*' 整体替换亦影响;
+ * 键过滤与 VS Code IConfigurationChangeEvent.affectsConfiguration 同构)。 */
+export function isAudioCliDiagnosticConfigKey(key: string): boolean {
+  return key === '*' || key.startsWith(AUDIO_CLI_CONFIG_KEY_PREFIX)
 }

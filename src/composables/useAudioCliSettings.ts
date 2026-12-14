@@ -101,6 +101,11 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
         window.electronAPI?.config?.set?.('nova.audio.cli.prompt', cliPrompt.value.trim()),
       ]);
       ElMessage.success(t('models.cliSaved'));
+      // inc-353: 配置变更失效面 —— 主进程经 ConfigStore 监听已失效启动诊断缓存
+      // 并防抖复核; 渲染端同步清空本地启动结果并重拉(pull-or-run 与复核
+      // 在飞共享), 面板单一结果面不再呈现陈旧启动结果。
+      cliStartupDiagnostic.value = null
+      void loadAudioCliStartupDiagnostic()
     } catch (e) {
       ElMessage.error(t('models.cliSaveFail', { error: String(e) }));
     }

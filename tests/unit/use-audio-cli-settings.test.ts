@@ -383,3 +383,67 @@ describe('[inc-351] 启动诊断结果面板复用面', () => {
     expect(m.cliDiagnosticFromStartup.value).toBe(false)
   })
 })
+
+describe('[inc-353] 保存触发启动诊断失效与重拉', () => {
+  const staleDiag = {
+    configured: true,
+    command: 'old-cli',
+    commandFound: false,
+    commandPath: null,
+    wavRequired: false,
+    ffmpegFound: false,
+    findings: [{
+      checkId: 'audio-cli/command-not-found',
+      severity: 'error',
+      message: 'cli command not found: old-cli',
+      path: 'nova.audio.cli.command',
+      fixHint: 'place it in PATH (detection never changes configuration automatically)',
+      category: 'fix-now',
+    }],
+  }
+  const freshDiag = {
+    configured: true,
+    command: 'new-cli',
+    commandFound: true,
+    commandPath: 'C:/tools/new-cli.exe',
+    wavRequired: false,
+    ffmpegFound: false,
+    findings: [{
+      checkId: 'audio-cli/placeholder-unset',
+      severity: 'info',
+      message: 'language placeholder not set',
+      path: 'nova.audio.cli.language',
+      fixHint: 'set it in settings',
+      category: 'recommended',
+    }],
+  }
+
+  it('save 成功: 清空本地启动结果并重拉(新结果回填)', async () => {
+    novaApi.getAudioCliStartupDiagnostic
+      .mockResolvedValueOnce({ success: true, data: staleDiag })
+      .mockResolvedValueOnce({ success: true, data: freshDiag })
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).toEqual(staleDiag)
+    await m.saveAudioCliSettings()
+    // 保存后: 渲染端同步清空本地结果并重拉(pull-or-run 与主进程防抖复核共享)
+    expect(novaApi.getAudioCliStartupDiagnostic).toHaveBeenCalledTimes(2)
+    // 瞬态清空不可观测: 重拉 mock 在微任务内即解析回填新结果(见下方 freshDiag 断言)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(m.cliStartupDiagnostic.value).toEqual(freshDiag)
+    expect(m.cliActiveDiagnostic.value).toEqual(freshDiag)
+    expect(m.cliDiagnosticFromStartup.value).toBe(true)
+  })
+
+  it('save 失败: 启动结果保持不动(配置未保存, 结果仍有效)', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: true, data: staleDiag })
+    configApi.set.mockRejectedValue(new Error('ipc fail'))
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    await m.saveAudioCliSettings()
+    expect(m.cliStartupDiagnostic.value).toEqual(staleDiag)
+    expect(novaApi.getAudioCliStartupDiagnostic).toHaveBeenCalledTimes(1)
+    expect(ui.errors.length).toBe(1)
+  })
+})
