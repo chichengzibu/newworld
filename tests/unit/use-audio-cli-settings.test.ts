@@ -971,3 +971,70 @@ describe('[inc-362] finding category 显示名映射面', () => {
     expect(calls).toEqual([])
   })
 })
+
+describe('[inc-363] category 过滤面', () => {
+  const findingFixNow = { checkId: 'audio-cli/command-not-found', severity: 'error', message: 'm-err', path: 'nova.audio.cli.command', fixHint: 'h1', category: 'fix-now' }
+  const findingRec = { checkId: 'audio-cli/candidates-detected', severity: 'info', message: 'm-info', path: null, fixHint: 'h2', category: 'recommended' }
+  const findingFuture = { checkId: 'audio-cli/legacy-config', severity: 'info', message: 'm-future', path: null, fixHint: 'h3', category: 'deprecated-key' }
+
+  async function runWithFindings(findings: unknown[]) {
+    novaApi.diagnoseAudioCli.mockResolvedValue({
+      success: true,
+      data: { configured: true, command: 'whisper-cli', commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, findings },
+    })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    return m
+  }
+
+  it('默认: category 全部, 面板全量, 选项按出现顺序去重', async () => {
+    const m = await runWithFindings([findingFixNow, findingRec, findingFuture])
+    expect(m.cliFindingCategoryFilter.value).toBe('')
+    expect(m.cliPanelFindings.value).toHaveLength(3)
+    expect(m.cliFindingCategoryOptions.value).toEqual(['fix-now', 'recommended', 'deprecated-key'])
+  })
+
+  it('category 单选 only: 仅看该优先级档; 空串回全量', async () => {
+    const m = await runWithFindings([findingFixNow, findingRec, findingFuture])
+    m.cliFindingCategoryFilter.value = 'recommended'
+    expect(m.cliPanelFindings.value).toHaveLength(1)
+    expect(m.cliPanelFindings.value[0].message).toBe('m-info')
+    m.cliFindingCategoryFilter.value = ''
+    expect(m.cliPanelFindings.value).toHaveLength(3)
+  })
+
+  it('组合语义 AND: checkId 匹配但 category 不匹配亦不呈现', async () => {
+    const m = await runWithFindings([findingFixNow, findingRec])
+    m.cliFindingCheckIdFilter.value = 'audio-cli/command-not-found'
+    m.cliFindingCategoryFilter.value = 'recommended'
+    expect(m.cliPanelFindings.value).toHaveLength(0)
+    m.cliFindingCategoryFilter.value = 'fix-now'
+    expect(m.cliPanelFindings.value).toHaveLength(1)
+  })
+
+  it('未来优先级档: 自动入选项且可过滤(未知值原串回退)', async () => {
+    const m = await runWithFindings([findingFuture])
+    expect(m.cliFindingCategoryOptions.value).toEqual(['deprecated-key'])
+    m.cliFindingCategoryFilter.value = 'deprecated-key'
+    expect(m.cliPanelFindings.value).toHaveLength(1)
+    expect(m.formatFindingCategory('deprecated-key')).toBe('deprecated-key')
+  })
+
+  it('过滤状态跨诊断重跑保持(无隐藏自动重置)', async () => {
+    const m = await runWithFindings([findingFixNow, findingRec])
+    m.cliFindingCategoryFilter.value = 'recommended'
+    novaApi.diagnoseAudioCli.mockResolvedValue({
+      success: true,
+      data: { configured: true, command: 'whisper-cli', commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, findings: [findingFuture] },
+    })
+    await m.runAudioCliDiagnostic()
+    expect(m.cliFindingCategoryFilter.value).toBe('recommended')
+    expect(m.cliPanelFindings.value).toHaveLength(0)
+  })
+
+  it('无激活诊断: category 选项空', () => {
+    const m = setup()
+    expect(m.cliFindingCategoryOptions.value).toEqual([])
+    expect(m.cliPanelFindings.value).toEqual([])
+  })
+})

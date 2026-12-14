@@ -735,6 +735,7 @@ export default {
     cliFindingCategoryFixNow: '立即修复',
     cliFindingCategoryRecommended: '建议修复',
     cliFindingCategoryHistorical: '历史参考',
+    cliFindingCategoryFilterAll: '全部类别',
     cliLanguagePlaceholder: '语言代码(如 zh / en / auto; 留空则不传语言参数)',
     cliPromptPlaceholder: '初始提示词(whisper --prompt; 留空则不传提示参数)',
     type: '类型',
