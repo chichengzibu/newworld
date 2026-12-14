@@ -6,6 +6,7 @@
  * electronAPI.config 全替身, ElMessage 深路径桩, t 为键直通桩(named.error 拼入)。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 const ui = vi.hoisted(() => ({
   success: [] as string[],
@@ -1036,5 +1037,92 @@ describe('[inc-363] category 过滤面', () => {
     const m = setup()
     expect(m.cliFindingCategoryOptions.value).toEqual([])
     expect(m.cliPanelFindings.value).toEqual([])
+  })
+})
+
+describe('useAudioCliSettings: inc-364 过滤配置会话持久化面', () => {
+  it('加载恢复: severity 与过滤键逐键恢复', async () => {
+    configApi.get.mockImplementation((key: string) => {
+      if (key === 'nova.audio.cli.filter.severityInfo') return Promise.resolve({ data: false })
+      if (key === 'nova.audio.cli.filter.checkId') return Promise.resolve({ data: 'audio-cli/command-not-found' })
+      if (key === 'nova.audio.cli.filter.category') return Promise.resolve({ data: 'fix-now' })
+      return Promise.resolve(undefined)
+    })
+    const m = setup()
+    await m.loadAudioCliFilterSettings()
+    expect(m.cliFindingSeverityShown.value.info).toBe(false)
+    expect(m.cliFindingSeverityShown.value.warning).toBe(true)
+    expect(m.cliFindingSeverityShown.value.error).toBe(true)
+    expect(m.cliFindingCheckIdFilter.value).toBe('audio-cli/command-not-found')
+    expect(m.cliFindingCategoryFilter.value).toBe('fix-now')
+  })
+
+  it('无持久化值: 默认全显与全类别', async () => {
+    const m = setup()
+    await m.loadAudioCliFilterSettings()
+    expect(m.cliFindingSeverityShown.value).toEqual({ info: true, warning: true, error: true })
+    expect(m.cliFindingCheckIdFilter.value).toBe('')
+    expect(m.cliFindingCategoryFilter.value).toBe('')
+  })
+
+  it('损坏值逐键回退: severity 非布尔回 true, 过滤键非字符串回空串', async () => {
+    configApi.get.mockImplementation((key: string) => {
+      if (key === 'nova.audio.cli.filter.severityWarning') return Promise.resolve({ data: 'yes' })
+      if (key === 'nova.audio.cli.filter.checkId') return Promise.resolve({ data: 42 })
+      return Promise.resolve(undefined)
+    })
+    const m = setup()
+    await m.loadAudioCliFilterSettings()
+    expect(m.cliFindingSeverityShown.value.warning).toBe(true)
+    expect(m.cliFindingCheckIdFilter.value).toBe('')
+    expect(m.cliFindingCategoryFilter.value).toBe('')
+  })
+
+  it('load 后写回: severity 切换写三布尔键', async () => {
+    const m = setup()
+    await m.loadAudioCliFilterSettings()
+    m.cliFindingSeverityShown.value.error = false
+    await nextTick()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.filter.severityError', false)
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.filter.severityInfo', true)
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.filter.severityWarning', true)
+  })
+
+  it('load 后写回: checkId 与 category 变更各自写回', async () => {
+    const m = setup()
+    await m.loadAudioCliFilterSettings()
+    m.cliFindingCheckIdFilter.value = 'audio-cli/command-not-found'
+    m.cliFindingCategoryFilter.value = 'fix-now'
+    await nextTick()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.filter.checkId', 'audio-cli/command-not-found')
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.filter.category', 'fix-now')
+  })
+
+  it('load 前不写回: 恢复完成前的变更不写回', async () => {
+    const m = setup()
+    m.cliFindingCheckIdFilter.value = 'audio-cli/command-not-found'
+    m.cliFindingCategoryFilter.value = 'fix-now'
+    await nextTick()
+    expect(configApi.set).not.toHaveBeenCalled()
+  })
+
+  it('load 赋值本身不触发写回: 每次挂载无冗余落盘', async () => {
+    configApi.get.mockImplementation((key: string) => {
+      if (key === 'nova.audio.cli.filter.severityInfo') return Promise.resolve({ data: false })
+      return Promise.resolve(undefined)
+    })
+    const m = setup()
+    await m.loadAudioCliFilterSettings()
+    expect(configApi.set).not.toHaveBeenCalled()
+  })
+
+  it('持久化失败 fail-open: 写回异常不崩, 会话内状态保留', async () => {
+    configApi.set.mockRejectedValue(new Error('boom'))
+    const m = setup()
+    await m.loadAudioCliFilterSettings()
+    m.cliFindingCheckIdFilter.value = 'audio-cli/command-not-found'
+    await nextTick()
+    expect(configApi.set).toHaveBeenCalledTimes(1)
+    expect(m.cliFindingCheckIdFilter.value).toBe('audio-cli/command-not-found')
   })
 })

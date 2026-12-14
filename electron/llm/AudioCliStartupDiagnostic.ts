@@ -107,11 +107,20 @@ export function resetStartupAudioCliDiagnostic(): void {
   inflight = null
 }
 
-/** inc-353: 音频 CLI 诊断配置键前缀 —— 该前缀下任一键变更都影响启动诊断结果。 */
+/** inc-353: 音频 CLI 诊断配置键前缀 —— 该前缀下任一键变更都影响启动诊断结果
+ * (除过滤视图态子路径外, inc-364 精化)。 */
 export const AUDIO_CLI_CONFIG_KEY_PREFIX = 'nova.audio.cli.'
 
+/** inc-364: 过滤视图态键子路径 —— 纯渲染端视图态, 诊断从不读取,
+ * 变更不触发启动诊断缓存失效与防抖复核。 */
+export const AUDIO_CLI_FILTER_KEY_PREFIX = 'nova.audio.cli.filter.'
+
 /** inc-353: 配置变更是否影响启动音频 CLI 诊断('*' 整体替换亦影响;
- * 键过滤与 VS Code IConfigurationChangeEvent.affectsConfiguration 同构)。 */
+ * 键过滤与 VS Code IConfigurationChangeEvent.affectsConfiguration 同构;
+ * inc-364: 排除过滤视图态子路径 —— 该子路径键为纯视图态, 诊断从不读取,
+ * 变更触发失效与复核属语义误触)。 */
 export function isAudioCliDiagnosticConfigKey(key: string): boolean {
-  return key === '*' || key.startsWith(AUDIO_CLI_CONFIG_KEY_PREFIX)
+  if (key === '*') return true;
+  if (!key.startsWith(AUDIO_CLI_CONFIG_KEY_PREFIX)) return false;
+  return !key.startsWith(AUDIO_CLI_FILTER_KEY_PREFIX);
 }

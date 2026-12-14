@@ -128,6 +128,12 @@ describe('[inc-353] 配置变更失效面(代际守卫 + 谓词)', () => {
     expect(isAudioCliDiagnosticConfigKey('nova.voice.settings')).toBe(false)
     expect(isAudioCliDiagnosticConfigKey('gateway')).toBe(false)
     expect(isAudioCliDiagnosticConfigKey('nova.audiocli.x')).toBe(false)
+    // inc-364: 过滤视图态子路径排除(纯渲染端视图态, 诊断从不读取, 变更不触发失效与复核)
+    expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.filter.severityInfo')).toBe(false)
+    expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.filter.severityWarning')).toBe(false)
+    expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.filter.severityError')).toBe(false)
+    expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.filter.checkId')).toBe(false)
+    expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.filter.category')).toBe(false)
   })
 
   it('运行期间 reset: 旧代际结果作废, 自动以最新世代重试', async () => {

@@ -16,8 +16,10 @@
  * inc-361 本地化映射面: finding message/fixHint 经 checkId 身份键 -> i18n 模板映射(具名插值承载 command/token/path/candidates 动态数据); 未知 checkId 原串降级回退(未来检查项前向兼容)。
  * inc-362 category 显示面: finding.category 操作者优先级显示名映射(fix-now/recommended/historical 身份键 -> i18n, 未知值原串回退), 两渲染环消息行前缀标签; 差分行摘要串不携带(可读性优先)。
  * inc-363 category 过滤面: 操作者优先级过滤轴(单选下拉 全部/去重, 选项显示名循 inc-362 映射); cliPanelFindings AND 语义扩展; 仅作用活动面板(inc-359 纪律)。
+ * inc-364 过滤配置会话持久化面: 三轴过滤态 ConfigStore 五键持久化 + 启动恢复逐键防御
+ * + watch 写回 nextTick 消解 + fail-open; 谓词精化排除 filter 子路径防误触诊断复核。
  */
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { diffFindingsByCheckId } from '../utils/audioCliHistoryDiff';
 
@@ -248,6 +250,59 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     return d.findings.filter((f) => shown[f.severity] && (cid === '' || f.checkId === cid) && (cat === '' || f.category === cat));
   });
 
+  // ===== inc-364 过滤配置会话持久化面: 三轴过滤态 ConfigStore 五键持久化 =====
+  /** inc-364: 写回门 —— 恢复完成前的变更不写回(load 赋值触发 watch, 须被门挡住)。 */
+  let cliFilterLoaded = false;
+
+  /** inc-364: 写回单个过滤键(fail-open: 持久化失败不影响会话内过滤状态)。 */
+  function persistAudioCliFilter(key: string, value: unknown): void {
+    if (!cliFilterLoaded) return;
+    try {
+      void Promise.resolve(window.electronAPI?.config?.set?.(key, value)).catch(() => {});
+    } catch {
+      // fail-open: 持久化失败不阻塞会话内过滤
+    }
+  }
+
+  watch(cliFindingSeverityShown, (shown) => {
+    persistAudioCliFilter('nova.audio.cli.filter.severityInfo', shown.info === true);
+    persistAudioCliFilter('nova.audio.cli.filter.severityWarning', shown.warning === true);
+    persistAudioCliFilter('nova.audio.cli.filter.severityError', shown.error === true);
+  }, { deep: true });
+  watch(cliFindingCheckIdFilter, (cid) => {
+    persistAudioCliFilter('nova.audio.cli.filter.checkId', cid);
+  });
+  watch(cliFindingCategoryFilter, (cat) => {
+    persistAudioCliFilter('nova.audio.cli.filter.category', cat);
+  });
+
+  /** inc-364: 启动恢复三轴过滤态(逐键 typeof 防御: severity 非布尔回 true, 过滤键非字符串回空串)。 */
+  async function loadAudioCliFilterSettings(): Promise<void> {
+    try {
+      const [si, sw, se, cid, cat] = await Promise.all([
+        window.electronAPI?.config?.get?.('nova.audio.cli.filter.severityInfo'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.filter.severityWarning'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.filter.severityError'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.filter.checkId'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.filter.category'),
+      ]);
+      cliFindingSeverityShown.value = {
+        info: typeof si?.data === 'boolean' ? si.data : true,
+        warning: typeof sw?.data === 'boolean' ? sw.data : true,
+        error: typeof se?.data === 'boolean' ? se.data : true,
+      };
+      cliFindingCheckIdFilter.value = typeof cid?.data === 'string' ? cid.data : '';
+      cliFindingCategoryFilter.value = typeof cat?.data === 'string' ? cat.data : '';
+      // 写回时序消解: load 赋值触发 watch(pre flush 微任务在 finally 之后执行),
+      // 等 load 触发的 watcher flush 完成后再开放写回门, 避免每次挂载 5 次冗余落盘。
+      await nextTick();
+    } catch {
+      // 读不到就用默认(全显/全类别), 不阻塞设置页
+    } finally {
+      cliFilterLoaded = true;
+    }
+  }
+
   // ===== inc-355 诊断历史对比面: 历史读取 + 时间线 + 相邻条目差分 =====
   /** null = 尚未加载(按需按钮触发前的诚实状态); 空数组 = 已加载但无历史。 */
   const cliDiagnosticHistory = ref<AudioCliDiagnosticHistoryEntryView[] | null>(null);
@@ -464,5 +519,6 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     cliFindingCategoryFilter,
     cliFindingCategoryOptions,
     cliPanelFindings,
+    loadAudioCliFilterSettings,
   };
 }
