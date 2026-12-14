@@ -1,0 +1,188 @@
+import { describe, it, expect } from 'vitest'
+import {
+  buildTranscriptionForm,
+  sanitizeTranscriptionFileName,
+  transcribeAudioWithConfig,
+  AUDIO_TRANSCRIPTION_TIMEOUT_MS,
+} from '../../electron/llm/AudioTranscription'
+import type { LlmConfig } from '../../electron/llm/types'
+
+/**
+ * inc-343: 转写内核单元测试 —— multipart 纯函数(字节级确定性) + provider 门控 +
+ * URL 拼接/超时/响应解析纪律。fetchImpl 缝注入替身(无真实网络)。
+ */
+
+const CRLF = String.fromCharCode(13, 10)
+const DQ = String.fromCharCode(34)
+
+const baseConfig: LlmConfig = {
+  provider: 'openai-compatible',
+  apiKey: 'test-key',
+  apiBaseUrl: 'http://asr.local/v1',
+  enabled: true,
+  updatedAt: 0,
+}
+
+const audioParams = { bytes: new Uint8Array([65, 66]), fileName: 'a.opus', mime: 'audio/ogg' }
+
+describe('inc-343: sanitizeTranscriptionFileName 文件名消毒', () => {
+  it('控制字符/引号/反斜杠/路径分隔符剔除; 常规名保留', () => {
+    expect(sanitizeTranscriptionFileName('voice message.opus')).toBe('voice message.opus')
+    expect(sanitizeTranscriptionFileName('a' + DQ + '; x.opus')).toBe('a; x.opus')
+    expect(sanitizeTranscriptionFileName('a' + String.fromCharCode(92) + 'b.opus')).toBe('ab.opus')
+    expect(sanitizeTranscriptionFileName('a' + String.fromCharCode(0) + 'b.opus')).toBe('ab.opus')
+    const pathy = sanitizeTranscriptionFileName('../../etc/passwd.opus')
+    expect(pathy.includes('/')).toBe(false)
+    expect(pathy.includes(String.fromCharCode(92))).toBe(false)
+  })
+
+  it('空/非字符串回落 audio.bin; 超长截断 128', () => {
+    expect(sanitizeTranscriptionFileName('')).toBe('audio.bin')
+    expect(sanitizeTranscriptionFileName('   ')).toBe('audio.bin')
+    expect(sanitizeTranscriptionFileName(null)).toBe('audio.bin')
+    expect(sanitizeTranscriptionFileName(undefined)).toBe('audio.bin')
+    expect(sanitizeTranscriptionFileName('x'.repeat(200) + '.opus').length).toBe(128)
+  })
+})
+
+describe('inc-343: buildTranscriptionForm multipart 纯函数', () => {
+  const bytes = new Uint8Array([1, 2, 3, 4])
+
+  it('结构: 边界起始 + model 字段 + file 字段(文件名+Content-Type) + 原始字节 + 边界收尾', () => {
+    const form = buildTranscriptionForm({ bytes, fileName: 'a.opus', mime: 'audio/ogg', model: 'whisper-1' })
+    expect(form.contentType).toContain('multipart/form-data; boundary=')
+    const boundary = form.contentType.split('boundary=')[1]
+    const text = new TextDecoder().decode(form.body)
+    expect(text.startsWith('--' + boundary + CRLF)).toBe(true)
+    expect(text).toContain('Content-Disposition: form-data; name=' + DQ + 'model' + DQ + CRLF + CRLF + 'whisper-1' + CRLF)
+    expect(text).toContain('Content-Disposition: form-data; name=' + DQ + 'file' + DQ + '; filename=' + DQ + 'a.opus' + DQ + CRLF)
+    expect(text).toContain('Content-Type: audio/ogg' + CRLF + CRLF + String.fromCharCode(1, 2, 3, 4))
+    expect(text.trimEnd().endsWith('--' + boundary + '--')).toBe(true)
+  })
+
+  it('language 可选: 缺省无 language 字段; 显式传入则含字段与值(openclaw language 提示等价)', () => {
+    const without = new TextDecoder().decode(buildTranscriptionForm({ bytes, fileName: 'a.opus', mime: 'audio/ogg', model: 'whisper-1' }).body)
+    expect(without.includes('name=' + DQ + 'language' + DQ)).toBe(false)
+    const withLang = new TextDecoder().decode(buildTranscriptionForm({ bytes, fileName: 'a.opus', mime: 'audio/ogg', model: 'whisper-1', language: 'zh' }).body)
+    expect(withLang.includes('name=' + DQ + 'language' + DQ + CRLF + CRLF + 'zh' + CRLF)).toBe(true)
+  })
+})
+
+describe('inc-343: transcribeAudioWithConfig 转写内核', () => {
+  it('默认超时 60s(openclaw audio timeoutSeconds 60 等价)', () => {
+    expect(AUDIO_TRANSCRIPTION_TIMEOUT_MS).toBe(60_000)
+  })
+
+  it('provider 门控: anthropic → 不支持, 不发请求', async () => {
+    let called = false
+    const fakeFetch = async () => {
+      called = true
+      throw new Error('should not fetch')
+    }
+    const r = await transcribeAudioWithConfig({ ...baseConfig, provider: 'anthropic' }, { ...audioParams, model: 'whisper-1' }, { fetchImpl: fakeFetch as unknown as typeof fetch })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('provider unsupported')
+    expect(called).toBe(false)
+  })
+
+  it('成功路径: URL 拼接(尾斜杠剥离) + Authorization + multipart 体 + { text } 解析', async () => {
+    const calls: Array<{ url: string; headers: Record<string, string>; body: Uint8Array }> = []
+    const fakeFetch = async (url: unknown, init: unknown) => {
+      const i = init as { headers: Record<string, string>; body: Uint8Array }
+      calls.push({ url: String(url), headers: i.headers, body: i.body })
+      return { ok: true, json: async () => ({ text: '今天下午三点开会' }), text: async () => '' } as unknown as Response
+    }
+    const r = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'whisper-1' }, { fetchImpl: fakeFetch as unknown as typeof fetch })
+    expect(r.ok).toBe(true)
+    if (!r.ok) throw new Error('expected ok')
+    expect(r.content).toBe('今天下午三点开会')
+    expect(r.provider).toBe('openai-compatible')
+    expect(r.model).toBe('whisper-1')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('http://asr.local/v1/audio/transcriptions')
+    expect(calls[0].headers['Content-Type']).toContain('multipart/form-data')
+    expect(calls[0].headers['Authorization']).toBe('Bearer test-key')
+    const text = new TextDecoder().decode(calls[0].body)
+    expect(text.includes('whisper-1')).toBe(true)
+    const r2 = await transcribeAudioWithConfig({ ...baseConfig, apiBaseUrl: 'http://asr.local/v1//' }, { ...audioParams, model: 'whisper-1' }, { fetchImpl: fakeFetch as unknown as typeof fetch })
+    expect(r2.ok).toBe(true)
+    expect(calls[1].url).toBe('http://asr.local/v1/audio/transcriptions')
+  })
+
+  it('模型回落 defaultModel; 皆空 → 诚实报错(不发请求)', async () => {
+    let calls = 0
+    const fakeFetch = async (_url: unknown, init: unknown) => {
+      calls += 1
+      const i = init as { body: Uint8Array }
+      const text = new TextDecoder().decode(i.body)
+      expect(text.includes('whisper-large')).toBe(true)
+      return { ok: true, json: async () => ({ text: 'x' }), text: async () => '' } as unknown as Response
+    }
+    const r = await transcribeAudioWithConfig({ ...baseConfig, defaultModel: 'whisper-large' }, audioParams, { fetchImpl: fakeFetch as unknown as typeof fetch })
+    expect(r.ok).toBe(true)
+    expect(calls).toBe(1)
+    const r2 = await transcribeAudioWithConfig(baseConfig, audioParams, { fetchImpl: fakeFetch as unknown as typeof fetch })
+    expect(r2.ok).toBe(false)
+    if (!r2.ok) expect(r2.error).toContain('model required')
+    expect(calls).toBe(1)
+  })
+
+  it('HTTP !ok → 状态码 + 截断 body; body 不可读 → 仅状态码', async () => {
+    const rateFetch = async () => {
+      return { ok: false, status: 429, text: async () => 'rate limited by upstream' } as unknown as Response
+    }
+    const r = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: rateFetch as unknown as typeof fetch })
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error).toContain('HTTP 429')
+      expect(r.error).toContain('rate limited by upstream')
+    }
+    const noBodyFetch = async () => {
+      return { ok: false, status: 500, text: async () => { throw new Error('body gone') } } as unknown as Response
+    }
+    const r2 = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: noBodyFetch as unknown as typeof fetch })
+    expect(r2.ok).toBe(false)
+    if (!r2.ok) expect(r2.error).toContain('HTTP 500')
+  })
+
+  it('非 JSON 响应 / 缺 text 字段 → 诚实报错', async () => {
+    const badJsonFetch = async () => {
+      return { ok: true, json: async () => { throw new Error('bad json') }, text: async () => '' } as unknown as Response
+    }
+    const r = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: badJsonFetch as unknown as typeof fetch })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('not JSON')
+    const noTextFetch = async () => {
+      return { ok: true, json: async () => ({}), text: async () => '' } as unknown as Response
+    }
+    const r2 = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: noTextFetch as unknown as typeof fetch })
+    expect(r2.ok).toBe(false)
+    if (!r2.ok) expect(r2.error).toContain('has no text')
+  })
+
+  it('超时 → abort 转明确报错; 空 bytes 防御守卫', async () => {
+    const slowFetch = (_url: unknown, init: unknown) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = (init as { signal: AbortSignal }).signal
+        signal.addEventListener('abort', () => reject(new Error('aborted')))
+      })
+    }
+    const r = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: slowFetch as unknown as typeof fetch, timeoutMs: 30 })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('timed out after 30ms')
+    const r2 = await transcribeAudioWithConfig(baseConfig, { bytes: new Uint8Array(0), fileName: 'a.opus', mime: 'audio/ogg', model: 'm' }, { fetchImpl: slowFetch as unknown as typeof fetch })
+    expect(r2.ok).toBe(false)
+    if (!r2.ok) expect(r2.error).toContain('bytes missing')
+  })
+
+  it('无 apiKey → 不发 Authorization 头(诚实缺位)', async () => {
+    let sawAuth = false
+    const fakeFetch = async (_url: unknown, init: unknown) => {
+      sawAuth = 'Authorization' in (init as { headers: Record<string, string> }).headers
+      return { ok: true, json: async () => ({ text: 'x' }), text: async () => '' } as unknown as Response
+    }
+    const r = await transcribeAudioWithConfig({ ...baseConfig, apiKey: '' }, { ...audioParams, model: 'm' }, { fetchImpl: fakeFetch as unknown as typeof fetch })
+    expect(r.ok).toBe(true)
+    expect(sawAuth).toBe(false)
+  })
+})

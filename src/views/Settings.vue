@@ -464,6 +464,20 @@
               </div>
             </div>
 
+            <!-- inc-343 入站语音转写配置：OpenAI 兼容转写面；走通用 config IPC -->
+            <div class="vision-config">
+              <div class="vision-config__head">{{ t('models.audioTitle') }}</div>
+              <div class="vision-config__desc">{{ t('models.audioDesc') }}</div>
+              <div class="vision-config__row">
+                <el-select v-model="audioProvider" :placeholder="t('models.audioProvider')" style="width: 200px">
+                  <el-option :label="t('models.audioProviderNone')" value="" />
+                  <el-option v-for="p in audioProviderOptions" :key="p.value" :label="p.label" :value="p.value" />
+                </el-select>
+                <el-input v-model="audioModel" :placeholder="t('models.audioModelPlaceholder')" style="width: 260px" />
+                <el-button @click="saveAudioSettings">{{ t('common.save') }}</el-button>
+              </div>
+            </div>
+
             <div class="section-header">
               <div class="section-info">
                 <span class="provider-count">{{ modelsStore.enabledCount }}/{{ modelsStore.totalCount }} {{ t('models.enabled') }}</span>
@@ -1232,6 +1246,7 @@ import { useProviderManager } from '@/composables/useProviderManager';
 import { useMcpServers } from '@/composables/useMcpServers';
 import { useSandboxApproval } from '@/composables/useSandboxApproval'
 import { useVisionSettings } from '@/composables/useVisionSettings';
+import { useAudioSettings } from '@/composables/useAudioSettings';
 import { useEmbeddingConfig } from '@/composables/useEmbeddingConfig';
 import { useShortcutConfig } from '@/composables/useShortcutConfig';
 import { useCoreMemory } from '@/composables/useCoreMemory';
@@ -1368,6 +1383,9 @@ const {
   loadVisionSettings,
   saveVisionSettings,
 } = useVisionSettings({ t });
+
+// 入站语音转写配置簇(useAudioSettings, inc-343):OpenAI 兼容转写面 provider+model
+const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑
@@ -1514,6 +1532,7 @@ onMounted(async () => {
   bindAutoUpdaterEvents();
   void refreshBackupList();
   void loadVisionSettings();
+  void loadAudioSettings();
 });
 </script>
 

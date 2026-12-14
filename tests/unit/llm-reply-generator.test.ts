@@ -6,19 +6,22 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { chatSpy, visionSpy, getEnabledProviders, getLastProvider, getLastModel, getActive, getVisionSettingsSpy, hasVisionConfigSpy } = vi.hoisted(() => ({
+const { chatSpy, visionSpy, transcribeSpy, getEnabledProviders, getLastProvider, getLastModel, getActive, getVisionSettingsSpy, hasVisionConfigSpy, getAudioSettingsSpy, hasAudioConfigSpy } = vi.hoisted(() => ({
   chatSpy: vi.fn(),
   visionSpy: vi.fn(),
+  transcribeSpy: vi.fn(),
   getEnabledProviders: vi.fn(() => [] as any[]),
   getLastProvider: vi.fn(() => null as string | null),
   getLastModel: vi.fn(() => null as string | null),
   getActive: vi.fn(() => undefined as any),
   getVisionSettingsSpy: vi.fn(() => ({ provider: '', model: '' })),
   hasVisionConfigSpy: vi.fn(() => false),
+  getAudioSettingsSpy: vi.fn(() => ({ provider: '', model: '' })),
+  hasAudioConfigSpy: vi.fn(() => false),
 }))
 
 vi.mock('../../electron/llm/LlmClient', () => ({
-  LlmClient: { getInstance: () => ({ chat: chatSpy, visionComplete: visionSpy }) },
+  LlmClient: { getInstance: () => ({ chat: chatSpy, visionComplete: visionSpy, transcribeAudio: transcribeSpy }) },
 }))
 vi.mock('../../electron/llm/LlmConfigStore', () => ({
   LlmConfigStore: { getInstance: () => ({ getActive }) },
@@ -35,6 +38,10 @@ vi.mock('../../electron/models/ModelManager', () => ({
 vi.mock('../../electron/llm/visionSettings', () => ({
   getVisionSettings: getVisionSettingsSpy,
   hasVisionConfig: hasVisionConfigSpy,
+}))
+vi.mock('../../electron/llm/audioSettings', () => ({
+  getAudioSettings: getAudioSettingsSpy,
+  hasAudioConfig: hasAudioConfigSpy,
 }))
 
 import { createLlmReplyGenerator, NoModelConfiguredError } from '../../electron/channel/LlmReplyGenerator'
@@ -62,6 +69,9 @@ beforeEach(() => {
   hasVisionConfigSpy.mockReturnValue(false)
   getVisionSettingsSpy.mockReturnValue({ provider: '', model: '' })
   visionSpy.mockResolvedValue({ ok: true, content: '视觉描述占位', durationMs: 5 })
+  hasAudioConfigSpy.mockReturnValue(false)
+  getAudioSettingsSpy.mockReturnValue({ provider: '', model: '' })
+  transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
 })
 
 describe('LG-1: provider 解析', () => {
@@ -335,5 +345,95 @@ describe('LG-7: 理解卸载面(inc-342)', () => {
     const sys = chatSpy.mock.calls[0][0].messages[0].content
     expect(sys).toContain('[入站媒体理解]')
     expect(sys).toContain('不得冒充对原图的直接观察')
+  })
+})
+
+describe('LG-8: 入站语音转写面(inc-343)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeVoice = async (root: string) => {
+    await writeFile(nodePath.join(root, 'a.opus'), Buffer.alloc(2048, 65))
+  }
+
+  const voiceMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') },
+  ]
+
+  it('已配置转写模型 → 转写文本并入理解行(provider/model 显式透传)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'gpt-4o-mini-transcribe' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '今天下午三点开会', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc343-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站语音理解] 语音 a.opus: 今天下午三点开会')
+      expect(transcribeSpy).toHaveBeenCalledTimes(1)
+      const tArgs = transcribeSpy.mock.calls[0][0]
+      expect(tArgs.fileName).toBe('a.opus')
+      expect(tArgs.mime).toBe('audio/ogg')
+      expect(Object.prototype.toString.call(tArgs.bytes)).toBe('[object Uint8Array]')
+      expect(tArgs.provider).toBe('openai')
+      expect(tArgs.model).toBe('gpt-4o-mini-transcribe')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('转写模型未显式配置 → 不转写不生成理解行(事实行兜底)', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc343-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(transcribeSpy).not.toHaveBeenCalled()
+      expect(req.messages[1].content).not.toContain('[入站语音理解]')
+      expect(req.messages[1].content).toContain('[入站媒体] 语音 a.opus(已下载)')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('转写失败 → 诚实跳过, 主回复不受影响', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    transcribeSpy.mockResolvedValue({ ok: false, provider: 'openai', model: 'whisper-1', content: '', durationMs: 1, error: 'transcription down' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc343-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(chatSpy).toHaveBeenCalledOnce()
+      expect(req.messages[1].content).not.toContain('[入站语音理解]')
+      expect(req.messages[1].content).toContain('听一下这条语音')
+      expect(req.messages[1].content).toContain('语音 a.opus(已下载)')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('系统提示声明转写理解行语义(非人工听录, 不得编造)', async () => {
+    await createLlmReplyGenerator()(ctx)
+    const sys = chatSpy.mock.calls[0][0].messages[0].content
+    expect(sys).toContain('[入站语音理解]')
+    expect(sys).toContain('不得编造语音内容')
   })
 })

@@ -1,0 +1,192 @@
+/**
+ * New World - electron/llm/AudioTranscription (inc-343 入站语音理解面)
+ * ═══════════════════════════════════════════════════════════════
+ * OpenAI 兼容转写面内核 —— buildTranscriptionForm 纯函数(字节级确定性, 单测可断言);
+ * transcribeAudioWithConfig 复用 LlmConfig 密钥面(URL 拼接/超时纪律与 adapters 同构)。
+ *
+ * 【对标取证(openclaw media-understanding 文档, .tmp-build-logs 归档)】
+ *  - provider 优先: openclaw audio provider(如 openai gpt-4o-mini-transcribe)优先 →
+ *    本地 whisper CLI 回退; 本方首轮为 provider 面(显式 audioSettings 门控), 本地 CLI 面挂账;
+ *  - 格式兼容: OpenAI 兼容端点收 ogg/opus, mp3, wav, m4a, flac, webm —— 本方原样字节投递
+ *    (白名单见 InboundAudioOffload); wav 转码面挂账(ffmpeg 预归一);
+ *  - 响应面: OpenAI 转写响应 { text } —— 本方取 content=text; 非该形态诚实 ok:false。
+ *
+ * 【安全纪律】Authorization Bearer 复用 LlmConfigStore 已配密钥(不新存密钥);
+ * 超时 AbortController + timer 清理; !ok 取 status + 截断 body(不回显全量);
+ * 文件名消毒(控制字符/引号/反斜杠/路径分隔符剔除, 空回落 audio.bin)。
+ */
+import type { LlmConfig, LlmProvider, LlmResponse } from './types'
+import { DEFAULT_API_BASE } from './types'
+
+/** 转写请求默认超时(openclaw audio timeoutSeconds 60 等价) */
+export const AUDIO_TRANSCRIPTION_TIMEOUT_MS = 60_000
+
+/** 错误 body 截断长度(不回显全量 —— 提示注入面收敛) */
+const ERROR_BODY_MAX_CHARS = 300
+
+/** multipart 边界(单请求单用; 字节级确定性便于纯函数测试) */
+const BOUNDARY = '----nw-audio-boundary'
+
+const CRLF = String.fromCharCode(13, 10)
+const DQ = String.fromCharCode(34)
+
+// undici BodyInit (tsconfig.node.json has no DOM lib) rejects Uint8Array<ArrayBufferLike>;
+// it accepts only non-shared ArrayBuffer views; Uint8Array<ArrayBuffer> passes empirically
+// (probe-bodyinit-inc343). new Uint8Array(total) is already an ArrayBuffer-backed view.
+function concatBytes(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  let total = 0
+  for (const p of parts) total += p.length
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const p of parts) {
+    out.set(p, offset)
+    offset += p.length
+  }
+  return out
+}
+
+/** 文件名消毒: 控制字符/引号/反斜杠/路径分隔符剔除; 空回落 audio.bin; 截断 128 */
+export function sanitizeTranscriptionFileName(name: unknown): string {
+  const raw = typeof name === 'string' ? name.trim() : ''
+  let out = ''
+  for (const ch of raw) {
+    const code = ch.charCodeAt(0)
+    if (code >= 32 && code !== 127 && code !== 34 && code !== 92 && code !== 47) out += ch
+  }
+  const cleaned = out.trim()
+  return cleaned.length > 0 ? cleaned.slice(0, 128) : 'audio.bin'
+}
+
+export interface TranscriptionForm {
+  contentType: string
+  body: Uint8Array<ArrayBuffer>
+}
+
+/**
+ * 构造 multipart/form-data 请求体(纯函数): model 必填 / file 二进制 / language 可选
+ * (openclaw language 提示等价; 缺省自动检测, 不编造语言)。
+ */
+export function buildTranscriptionForm(params: {
+  bytes: Uint8Array
+  fileName: string
+  mime: string
+  model: string
+  language?: string
+}): TranscriptionForm {
+  const enc = new TextEncoder()
+  const fileName = sanitizeTranscriptionFileName(params.fileName)
+  const mime = typeof params.mime === 'string' && params.mime.trim() ? params.mime.trim() : 'application/octet-stream'
+  const model = typeof params.model === 'string' ? params.model.trim() : ''
+  const language = typeof params.language === 'string' ? params.language.trim() : ''
+  const head = enc.encode(
+    '--' + BOUNDARY + CRLF +
+    'Content-Disposition: form-data; name=' + DQ + 'model' + DQ + CRLF + CRLF +
+    model + CRLF +
+    '--' + BOUNDARY + CRLF +
+    'Content-Disposition: form-data; name=' + DQ + 'file' + DQ + '; filename=' + DQ + fileName + DQ + CRLF +
+    'Content-Type: ' + mime + CRLF + CRLF,
+  )
+  const tail = language
+    ? enc.encode(
+        CRLF + '--' + BOUNDARY + CRLF +
+        'Content-Disposition: form-data; name=' + DQ + 'language' + DQ + CRLF + CRLF +
+        language + CRLF + '--' + BOUNDARY + '--' + CRLF,
+      )
+    : enc.encode(CRLF + '--' + BOUNDARY + '--' + CRLF)
+  return {
+    contentType: 'multipart/form-data; boundary=' + BOUNDARY,
+    body: concatBytes([head, params.bytes, tail]),
+  }
+}
+
+/** 转写面同构的 provider(openai 兼容 /audio/transcriptions); anthropic/zhipu 面挂账 */
+const TRANSCRIPTION_PROVIDERS: ReadonlyArray<LlmProvider> = ['openai', 'openai-compatible']
+
+export interface TranscribeAudioParams {
+  bytes: Uint8Array
+  fileName: string
+  mime: string
+  model?: string
+  language?: string
+}
+/**
+ * Realm-safe Uint8Array check: in the jsdom test realm the global Uint8Array and the
+ * node-realm Buffer are cross-realm, so instanceof empirically fails; the internal-slot
+ * tag of Object.prototype.toString is realm-independent (probe-strings-inc343).
+ */
+function isUint8ArrayBytes(value: unknown): value is Uint8Array {
+  return value instanceof Uint8Array || Object.prototype.toString.call(value) === '[object Uint8Array]'
+}
+
+
+/**
+ * 以 LlmConfig 密钥面发起转写: provider 门控 → URL 拼接 → multipart POST → { text } 解析。
+ * 不抛 —— 任何失败形态 ok:false + error(调用方诚实降级)。fetchImpl 注入缝(单测)。
+ */
+export async function transcribeAudioWithConfig(
+  config: LlmConfig,
+  params: TranscribeAudioParams,
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<LlmResponse> {
+  const started = Date.now()
+  const provider = config.provider
+  const model = typeof params.model === 'string' && params.model.trim() ? params.model.trim() : (config.defaultModel ?? '')
+  if (!TRANSCRIPTION_PROVIDERS.includes(provider)) {
+    return { ok: false, provider, content: '', model, durationMs: 0, error: 'transcription provider unsupported (openai/openai-compatible only)' }
+  }
+  if (!model) {
+    return { ok: false, provider, content: '', model, durationMs: 0, error: 'transcription model required (set the audio model first)' }
+  }
+  if (!isUint8ArrayBytes(params.bytes) || params.bytes.length === 0) {
+    return { ok: false, provider, content: '', model, durationMs: 0, error: 'transcription audio bytes missing' }
+  }
+  // Empirical: String.prototype.trimEnd with an argument is a no-op in this runtime
+  // (probe-strings-inc343); strip tail slashes one by one via charAt/slice instead.
+  let baseUrl = config.apiBaseUrl || DEFAULT_API_BASE[provider]
+  while (baseUrl.length > 0 && baseUrl.charAt(baseUrl.length - 1) === '/') {
+    baseUrl = baseUrl.slice(0, -1)
+  }
+  const url = baseUrl + '/audio/transcriptions'
+  const form = buildTranscriptionForm({
+    bytes: params.bytes,
+    fileName: params.fileName,
+    mime: params.mime,
+    model,
+    ...(typeof params.language === 'string' && params.language.trim() ? { language: params.language.trim() } : {}),
+  })
+  const timeoutMs = typeof opts.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? Math.floor(opts.timeoutMs) : AUDIO_TRANSCRIPTION_TIMEOUT_MS
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const fetchImpl = opts.fetchImpl ?? fetch
+  let res: Response
+  try {
+    const headers: Record<string, string> = { 'Content-Type': form.contentType }
+    if (config.apiKey) headers.Authorization = 'Bearer ' + config.apiKey
+    res = await fetchImpl(url, { method: 'POST', headers, body: form.body, signal: controller.signal })
+  } catch (e) {
+    const detail = controller.signal.aborted ? 'transcription timed out after ' + timeoutMs + 'ms' : 'transcription request failed: ' + String(e)
+    return { ok: false, provider, content: '', model, durationMs: Date.now() - started, error: detail }
+  } finally {
+    clearTimeout(timer)
+  }
+  if (!res.ok) {
+    let detail = ''
+    try {
+      detail = (await res.text()).slice(0, ERROR_BODY_MAX_CHARS)
+    } catch {
+      // body 不可读 → 仅状态码(诚实缺位)
+    }
+    return { ok: false, provider, content: '', model, durationMs: Date.now() - started, error: 'transcription HTTP ' + res.status + (detail ? ': ' + detail : '') }
+  }
+  let json: unknown
+  try {
+    json = await res.json()
+  } catch {
+    return { ok: false, provider, content: '', model, durationMs: Date.now() - started, error: 'transcription response is not JSON' }
+  }
+  const text = (json as { text?: unknown } | null)?.text
+  if (typeof text !== 'string' || !text.trim()) {
+    return { ok: false, provider, content: '', model, durationMs: Date.now() - started, error: 'transcription response has no text' }
+  }
+  return { ok: true, provider, content: text, model, durationMs: Date.now() - started }
+}

@@ -1,0 +1,216 @@
+/**
+ * New World - electron/channel/InboundAudioOffload (inc-343 入站语音理解面)
+ * ═══════════════════════════════════════════════════════════════
+ * openclaw 入站语音转写纪律的融合等价(取证 inc324-openclaw-media-understanding-doc.md):
+ *  - provider 优先: openclaw audio provider 优先 → 本地 whisper CLI 回退; 本方首轮为
+ *    provider 面(显式 audioSettings 门控), 本地 CLI 面挂账;
+ *  - 空/损坏守卫: openclaw 音频 <1024 字节视为空/损坏直接跳过(固定占位转写); 本方
+ *    reader 同量级拒绝(success:false), 事实行覆盖信息面, 不伪造占位转写;
+ *  - 保守封顶: maxBytes 20MB / timeoutSeconds 60 / 张数封顶 —— openclaw audio 按能力
+ *    键同口径; maxChars: openclaw audio 未设, 本方保守取 500(与 inc-342 图片面同口径, 如实声明);
+ *  - 诚实降级: 转写失败/超时/空文本 → 跳过(事实行兜底), 永不编造转写内容。
+ *
+ * 【设计】纯函数 + 注入缝: reader 根守卫 + 白名单 + 字节界; split 单读单遍(零双读);
+ * transcribe 逐项超时(Promise.race); format 文本化。语言提示 / wav 转码 / echoTranscript 挂账。
+ * 超时助手与 positiveIntOr 为 inc-342 InboundMediaOffload 同构重复(跨模块小助手如实重复)。
+ */
+
+import { readFile, stat } from 'node:fs/promises'
+import * as path from 'node:path'
+import { resolveInboundMediaPath } from './InboundMediaReader'
+import { mediaFactLabel } from './InboundMediaUnderstanding'
+
+/** 音频扩展名白名单 → mime(OpenAI 兼容转写面兼容格式; .silk/.amr 等挂账, 如实排除) */
+const AUDIO_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
+  '.oga': 'audio/ogg',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.webm': 'audio/webm',
+}
+
+/** 空/损坏守卫下限(openclaw audio <1024 字节跳过等价) */
+export const INBOUND_AUDIO_MIN_BYTES = 1024
+/** 单文件字节上限(openclaw audio maxBytes 20MB 等价) */
+export const INBOUND_AUDIO_MAX_BYTES = 20 * 1024 * 1024
+/** 卸载转写张数上限(inc-342 图片面同纪律) */
+export const INBOUND_AUDIO_OFFLOAD_MAX_COUNT = 3
+/** 单文件转写超时(openclaw audio timeoutSeconds 60 等价) */
+export const INBOUND_AUDIO_OFFLOAD_TIMEOUT_MS = 60_000
+/** 转写文本上限(openclaw audio maxChars 未设; 保守取 500, 如实声明) */
+export const INBOUND_AUDIO_OFFLOAD_MAX_CHARS = 500
+
+export interface InboundAudioReadOk {
+  success: true
+  data: { bytes: Uint8Array; fileName: string; mime: string; size: number }
+}
+export interface InboundAudioReadErr {
+  success: false
+  error: string
+}
+export type InboundAudioReadResult = InboundAudioReadOk | InboundAudioReadErr
+
+/**
+ * 入站语音读取: 根守卫 → 音频白名单 → 常规文件 → 字节界 [MIN, MAX] → bytes。
+ * 全部拒绝形态 success:false + error(不抛) —— <1024B 视为空/损坏(openclaw 等价)。
+ */
+export async function readInboundAudioFile(params: { root: string; filePath: string }): Promise<InboundAudioReadResult> {
+  const target = resolveInboundMediaPath(params.root, params.filePath)
+  if (!target) return { success: false, error: 'path is outside the inbound media root' }
+  const ext = path.extname(target).toLowerCase()
+  const mime = AUDIO_MIME_BY_EXTENSION[ext]
+  if (!mime) return { success: false, error: 'unsupported audio type for transcription' }
+  try {
+    const info = await stat(target)
+    if (!info.isFile()) return { success: false, error: 'not a regular file' }
+    if (info.size < INBOUND_AUDIO_MIN_BYTES) return { success: false, error: 'audio below minimum size (empty or corrupt)' }
+    if (info.size > INBOUND_AUDIO_MAX_BYTES) return { success: false, error: 'audio exceeds transcription size limit' }
+    const bytes = await readFile(target)
+    if (bytes.length < INBOUND_AUDIO_MIN_BYTES) return { success: false, error: 'audio below minimum size (empty or corrupt)' }
+    if (bytes.length > INBOUND_AUDIO_MAX_BYTES) return { success: false, error: 'audio exceeds transcription size limit' }
+    return { success: true, data: { bytes, fileName: path.basename(target), mime, size: bytes.length } }
+  } catch {
+    return { success: false, error: 'audio file is not readable' }
+  }
+}
+
+/** 卸载候选(未转写语音: label 展示面 + bytes 转写面) */
+export interface InboundAudioOffloadCandidate {
+  label: string
+  bytes: Uint8Array
+  fileName: string
+  mime: string
+}
+
+export interface SplitInboundAudioResult {
+  /** 卸载候选集(按读取顺序; 封顶 INBOUND_AUDIO_OFFLOAD_MAX_COUNT, 提前退出) */
+  candidates: InboundAudioOffloadCandidate[]
+}
+
+function positiveIntOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
+}
+
+/**
+ * 单读单遍采集(openclaw 附件选择纪律等价): 语音事实逐张读取(根守卫 + 白名单 + 字节界),
+ * 读取成功 → 候选; 读取失败诚实跳过(不占额); 非语音/缺 path 忽略; 张数封顶提前退出。
+ */
+export async function splitInboundAudio(params: {
+  media: unknown
+  root?: string
+  maxCount?: number
+  read?: typeof readInboundAudioFile
+}): Promise<SplitInboundAudioResult> {
+  const out: InboundAudioOffloadCandidate[] = []
+  const root = typeof params.root === 'string' ? params.root.trim() : ''
+  if (!root || !Array.isArray(params.media)) return { candidates: out }
+  const maxCount = Math.min(
+    positiveIntOr(params.maxCount, INBOUND_AUDIO_OFFLOAD_MAX_COUNT),
+    INBOUND_AUDIO_OFFLOAD_MAX_COUNT,
+  )
+  const read = params.read ?? readInboundAudioFile
+  for (const item of params.media) {
+    if (out.length >= maxCount) break
+    if (item === null || typeof item !== 'object') continue
+    const fact = item as Record<string, unknown>
+    if (fact.kind !== 'audio') continue
+    const p = typeof fact.path === 'string' ? fact.path.trim() : ''
+    if (!p) continue
+    const result = await read({ root, filePath: p })
+    if (!result.success) continue
+    out.push({
+      label: mediaFactLabel(fact),
+      bytes: result.data.bytes,
+      fileName: result.data.fileName,
+      mime: result.data.mime,
+    })
+  }
+  return { candidates: out }
+}
+
+/** 转写执行器缝: 候选 → 转写文本(单测 DI; 生产接线 LlmClient.transcribeAudio) */
+export type InboundAudioTranscriber = (candidate: InboundAudioOffloadCandidate) => Promise<string>
+
+function withOffloadTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('入站语音转写超时 ' + ms + 'ms')), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
+/**
+ * Realm-safe Uint8Array check: in the jsdom test realm the global Uint8Array and the
+ * node-realm Buffer are cross-realm, so instanceof empirically fails; the internal-slot
+ * tag of Object.prototype.toString is realm-independent (probe-strings-inc343).
+ * Cross-module helper honestly duplicated with AudioTranscription (inc-343 discipline).
+ */
+function isUint8ArrayBytes(value: unknown): value is Uint8Array {
+  return value instanceof Uint8Array || Object.prototype.toString.call(value) === '[object Uint8Array]'
+}
+
+/**
+ * 逐项转写(openclaw 模型失败/超时回退纪律等价): 失败/超时/空转写 → 诚实跳过;
+ * maxChars 截断; maxCount 封顶; 不抛(调用方拿到的永远是可用结果)。
+ */
+export async function transcribeInboundAudio(params: {
+  candidates: InboundAudioOffloadCandidate[]
+  transcribe: InboundAudioTranscriber
+  timeoutMs?: number
+  maxChars?: number
+  maxCount?: number
+}): Promise<Array<{ label: string; transcript: string }>> {
+  const out: Array<{ label: string; transcript: string }> = []
+  if (!Array.isArray(params.candidates)) return out
+  const timeoutMs = positiveIntOr(params.timeoutMs, INBOUND_AUDIO_OFFLOAD_TIMEOUT_MS)
+  const maxChars = positiveIntOr(params.maxChars, INBOUND_AUDIO_OFFLOAD_MAX_CHARS)
+  const maxCount = Math.min(
+    positiveIntOr(params.maxCount, INBOUND_AUDIO_OFFLOAD_MAX_COUNT),
+    INBOUND_AUDIO_OFFLOAD_MAX_COUNT,
+  )
+  for (const candidate of params.candidates) {
+    if (out.length >= maxCount) break
+    if (candidate === null || typeof candidate !== 'object') continue
+    const bytes = candidate.bytes
+    if (!isUint8ArrayBytes(bytes) || bytes.length === 0) continue
+    try {
+      const raw = await withOffloadTimeout(params.transcribe(candidate), timeoutMs)
+      const text = typeof raw === 'string' ? raw.trim() : ''
+      if (!text) continue
+      out.push({
+        label:
+          typeof candidate.label === 'string' && candidate.label.trim() ? candidate.label.trim() : '未知资源',
+        transcript: text.slice(0, maxChars),
+      })
+    } catch {
+      // 失败/超时/空转写 → 诚实跳过(事实行兜底), 永不编造
+    }
+  }
+  return out
+}
+
+/**
+ * 转写结果 → 理解行(纯函数): 空结果 → 空串(诚实不编造)。
+ * 形态: [入站语音理解] 语音 a.opus: 转写文本 / ...
+ */
+export function formatInboundAudioUnderstanding(
+  results: Array<{ label: string; transcript: string }>,
+): string {
+  if (!Array.isArray(results) || results.length === 0) return ''
+  const parts: string[] = []
+  for (const item of results) {
+    if (item === null || typeof item !== 'object') continue
+    const transcript = typeof item.transcript === 'string' ? item.transcript.trim() : ''
+    if (!transcript) continue
+    const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : '未知资源'
+    parts.push('语音 ' + label + ': ' + transcript)
+  }
+  if (parts.length === 0) return ''
+  return '[入站语音理解] ' + parts.join(' / ')
+}

@@ -26,6 +26,12 @@ import {
   formatInboundMediaUnderstanding,
 } from './InboundMediaOffload'
 import { getVisionSettings, hasVisionConfig } from '../llm/visionSettings'
+import {
+  splitInboundAudio,
+  transcribeInboundAudio,
+  formatInboundAudioUnderstanding,
+} from './InboundAudioOffload'
+import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
 
 const SYSTEM_PROMPT =
   '你是 New World 桌面 AI 助手，正在通过 IM 即时消息通道回复用户。' +
@@ -35,6 +41,7 @@ const SYSTEM_PROMPT =
   '回复可携带投递指令标签 [[reply_to_current]] 或 [[reply_to:<消息id>]]: 它们为投递元数据, 投递前自动剥离, 用户不可见; 需要原生回复当前消息时以 [[reply_to_current]] 开头; 仅当确知消息 id 时使用 [[reply_to:<id>]]; 通道回复治理(replyToMode off)会剥离显式参照。' +
   '入站消息可能携带 [入站媒体] 事实行与图片: 图片是用户发来的入站附件原图(仅已下载图片送达), 应结合图片内容作答; 非图片或待下载媒体无法查看, 如实说明, 不编造图片内容。' +
   '[入站媒体理解] 行是超出内联上限图片的卸载描述(视觉模型生成, 非原图直读): 可如实转述作为辅助理解, 不得冒充对原图的直接观察。' +
+  '[入站语音理解] 行是入站语音的转写文本(ASR 模型生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造语音内容。' +
   '用户要求发送本地文件时可附加附件指令标签 [[attach:<绝对路径>]]: 路径必须位于允许根(入站媒体目录或用户配置的附件根)内的已存在文件, 根外或不存在的路径会被自动丢弃; 单条回复至多 3 个附件; 附件指令为投递元数据, 投递前自动剥离, 永不向用户展示标签本身。'
 
 /** IM 单轮回复的硬超时，避免桥接被慢模型永久挂住 */
@@ -134,7 +141,33 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
       })
       understandingText = formatInboundMediaUnderstanding(results)
     }
-    const textParts = [ctx.cleanContent, factsText, understandingText].filter((p) => p && p.trim())
+    // [inc-343] inbound voice transcription face: explicit audioSettings gate (isomorphic to
+    // visionSettings, no fallback to the text provider); failure/timeout/empty skipped honestly,
+    // fact lines remain the information backstop.
+    let audioUnderstandingText = ''
+    const audioSplit = await splitInboundAudio({
+      media: mediaFacts,
+      root: opts?.mediaRoot ? opts.mediaRoot() : '',
+    })
+    if (audioSplit.candidates.length > 0 && hasAudioConfig()) {
+      const audio = getAudioSettings()
+      const audioResults = await transcribeInboundAudio({
+        candidates: audioSplit.candidates,
+        transcribe: async (candidate) => {
+          const res = await LlmClient.getInstance().transcribeAudio({
+            bytes: candidate.bytes,
+            fileName: candidate.fileName,
+            mime: candidate.mime,
+            ...(audio.provider ? { provider: audio.provider } : {}),
+            ...(audio.model ? { model: audio.model } : {}),
+          })
+          if (!res.ok) throw new Error(res.error || 'audio transcription failed')
+          return res.content ?? ''
+        },
+      })
+      audioUnderstandingText = formatInboundAudioUnderstanding(audioResults)
+    }
+    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, understandingText].filter((p) => p && p.trim())
     const userContent =
       ctx.historyContext ??
       [ctx.envelope, ...textParts].filter((p) => p && p.trim()).join(' ')

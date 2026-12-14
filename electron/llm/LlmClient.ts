@@ -21,6 +21,7 @@ import type { LlmConfig, LlmRequest, LlmResponse, LlmProvider, LlmStreamChunk, L
 import { hasImages } from './multimodal'
 import { createAbortLease } from './abortLease'
 import { isProviderReadyForRequest } from './providerCredentials'
+import { transcribeAudioWithConfig } from './AudioTranscription'
 
 const DEFAULT_LLM_TIMEOUT_MS = 60_000
 
@@ -237,6 +238,68 @@ export class LlmClient {
       config: opts.config,
       maxTokens: opts.maxTokens ?? 1024,
       temperature: opts.temperature ?? 0.2,
+    })
+  }
+
+  /**
+   * [inc-343] inbound voice transcription entry: offload auxiliary face isomorphic to visionComplete.
+   * provider resolution isomorphic to chat() (inline config or LlmConfigStore active item);
+   * API Key reuses the key already configured for that provider - no duplicate key storage.
+   * Transcription face is openai / openai-compatible only (kernel gate); anthropic/zhipu faces on the books.
+   * No bus event face (offload auxiliary chain, honestly declared in the report).
+   */
+  async transcribeAudio(params: {
+    bytes: Uint8Array
+    fileName: string
+    mime: string
+    provider?: LlmProvider
+    model?: string
+    config?: LlmRequest['config']
+  }): Promise<LlmResponse> {
+    const inline = params.config
+    const provider =
+      inline?.provider ?? params.provider ?? this.configStore.getActive()?.provider
+    if (!provider) {
+      return {
+        ok: false,
+        provider: 'openai',
+        content: '',
+        model: params.model ?? '',
+        durationMs: 0,
+        error: 'no LLM provider configured (set via LlmConfig UI)',
+      }
+    }
+    let config: LlmConfig
+    if (inline) {
+      config = {
+        provider: inline.provider,
+        apiKey: inline.apiKey ?? '',
+        apiBaseUrl: inline.apiBaseUrl,
+        apiFlavor: inline.apiFlavor,
+        contextWindow: inline.contextWindow,
+        timeoutMs: inline.timeoutMs,
+        enabled: true,
+        updatedAt: Date.now(),
+      }
+    } else {
+      const stored = this.configStore.get(provider)
+      if (!stored || !isProviderReadyForRequest(stored)) {
+        return {
+          ok: false,
+          provider,
+          content: '',
+          model: params.model ?? '',
+          durationMs: 0,
+          error: 'provider ' + provider + ' not enabled or apiKey missing',
+        }
+      }
+      config = stored
+    }
+    return transcribeAudioWithConfig(config, {
+      bytes: params.bytes,
+      fileName: params.fileName,
+      mime: params.mime,
+      ...(params.model ? { model: params.model } : {}),
     })
   }
 }
