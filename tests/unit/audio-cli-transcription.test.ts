@@ -16,6 +16,8 @@ import {
   buildCliInvocation,
   buildNormalizeArgs,
   buildSegmentArgs,
+  buildSilenceDetectArgs,
+  buildSliceArgs,
   stagingExtension,
   transcribeWithCli,
 } from '../../electron/llm/AudioCliTranscription'
@@ -666,5 +668,193 @@ describe('[inc-393] CLI 分块转写面', () => {
     )
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.error).toBe('cli transcription produced no text')
+  })
+})
+
+describe('[inc-394] buildSilenceDetectArgs / buildSliceArgs 分段参数', () => {
+  it('buildSilenceDetectArgs: silencedetect 探测参数(FfmpegMedia.detectAudioSilences 交叉等价)', () => {
+    const args = buildSilenceDetectArgs('in.mp3', -35, 0.3)
+    expect(args).toEqual([
+      '-hide_banner',
+      '-loglevel',
+      'info',
+      '-i',
+      'in.mp3',
+      '-vn',
+      '-af',
+      'silencedetect=noise=-35dB:d=0.3',
+      '-f',
+      'null',
+      '-',
+    ])
+  })
+
+  it('buildSliceArgs wav: -ss 输入侧 + -t 时长 + pcm_s16le + 16kHz 单声道', () => {
+    const out = nodePath.join(os.tmpdir(), 'segment-000.wav')
+    const args = buildSliceArgs('in.mp3', out, 12.5, 100, 'wav')
+    expect(args).toEqual([
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-ss',
+      '12.5',
+      '-i',
+      'in.mp3',
+      '-vn',
+      '-sn',
+      '-dn',
+      '-ar',
+      '16000',
+      '-ac',
+      '1',
+      '-c:a',
+      'pcm_s16le',
+      '-t',
+      '100',
+      out,
+    ])
+  })
+
+  it('buildSliceArgs mp3: libmp3lame 64k', () => {
+    const args = buildSliceArgs('in.mp3', 'segment-000.mp3', 0, 50, 'mp3')
+    expect(args).toEqual([
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-ss',
+      '0',
+      '-i',
+      'in.mp3',
+      '-vn',
+      '-sn',
+      '-dn',
+      '-ar',
+      '16000',
+      '-ac',
+      '1',
+      '-c:a',
+      'libmp3lame',
+      '-b:a',
+      '64k',
+      '-t',
+      '50',
+      'segment-000.mp3',
+    ])
+  })
+})
+
+describe('[inc-394] CLI VAD 分段面', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc394-vad-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const makeVadSpawn = (cfg: {
+    detectStderr?: string | null
+    segTexts?: string[]
+    failSliceAt?: number
+  }) => {
+    const cliCalls: string[][] = []
+    const sliceArgsList: string[][] = []
+    const impl = async (command: string, args: string[], _o: { timeoutMs: number }): Promise<CliSpawnResult> => {
+      if (command === 'ffmpeg') {
+        if (args.includes('-af') && args.some((a) => a.includes('silencedetect'))) {
+          if (cfg.detectStderr === null) return okSpawn({ exitCode: 1, stderr: 'detect boom' })
+          return okSpawn({ stderr: cfg.detectStderr ?? '' })
+        }
+        if (args.includes('-ss')) {
+          sliceArgsList.push(args)
+          if (cfg.failSliceAt !== undefined && sliceArgsList.length - 1 === cfg.failSliceAt) {
+            return okSpawn({ exitCode: 1, stderr: 'slice boom' })
+          }
+          await writeFile(args[args.length - 1], new Uint8Array([1, 2]))
+          return okSpawn()
+        }
+        if (args.includes('-f') && args.includes('segment')) {
+          const pattern = args[args.length - 1]
+          const dir = pattern.slice(0, pattern.lastIndexOf(nodePath.sep))
+          const ext = pattern.endsWith('.wav') ? 'wav' : 'mp3'
+          const count = cfg.segTexts ? cfg.segTexts.length : 0
+          for (let i = 0; i < count; i += 1) {
+            await writeFile(nodePath.join(dir, 'segment-' + String(i).padStart(3, '0') + '.' + ext), new Uint8Array([1, 2]))
+          }
+          return okSpawn()
+        }
+      }
+      cliCalls.push(args)
+      const idx = cliCalls.length - 1
+      return okSpawn({ stdout: cfg.segTexts ? (cfg.segTexts[idx] ?? '') : '' })
+    }
+    return { impl, cliCalls, sliceArgsList }
+  }
+
+  const SILENCE_NEAR_1105 = [
+    '[silencedetect @ 0x1] silence_start: 1100',
+    '[silencedetect @ 0x1] silence_end: 1110 | silence_duration: 10',
+  ].join(String.fromCharCode(10))
+
+  it('VAD 成功: 静音对齐切点(非精确目标) -> 切片 -> 逐段 CLI -> 拼接', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl, cliCalls, sliceArgsList } = makeVadSpawn({ detectStderr: SILENCE_NEAR_1105, segTexts: ['hello', 'world'] })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true, segmentMode: 'vad' },
+    )
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.content).toBe('hello world')
+    expect(cliCalls.length).toBe(2)
+    expect(sliceArgsList.length).toBe(2)
+    expect(sliceArgsList[0][sliceArgsList[0].indexOf('-ss') + 1]).toBe('0')
+    expect(sliceArgsList[0][sliceArgsList[0].indexOf('-t') + 1]).toBe('1105')
+    expect(sliceArgsList[1][sliceArgsList[1].indexOf('-ss') + 1]).toBe('1105')
+    expect(sliceArgsList[1][sliceArgsList[1].indexOf('-t') + 1]).toBe('395')
+  })
+
+  it('VAD 探测失败 -> 精确切点切片(诚实降级, 仍成功)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl, sliceArgsList } = makeVadSpawn({ detectStderr: null, segTexts: ['a', 'b'] })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true, segmentMode: 'vad' },
+    )
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.content).toBe('a b')
+    expect(sliceArgsList.length).toBe(2)
+    expect(sliceArgsList[0][sliceArgsList[0].indexOf('-t') + 1]).toBe('1200')
+    expect(sliceArgsList[1][sliceArgsList[1].indexOf('-ss') + 1]).toBe('1200')
+  })
+
+  it('VAD 切片失败 -> 诚实拒绝(不 fallback)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl } = makeVadSpawn({ detectStderr: SILENCE_NEAR_1105, segTexts: ['a'], failSliceAt: 0 })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true, segmentMode: 'vad' },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toContain('VAD slice')
+  })
+
+  it('segmentMode time -> 固定分段 muxer(VAD 不介入, inc-393 行为保留)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl, sliceArgsList } = makeVadSpawn({ segTexts: ['x', 'y'] })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true, segmentMode: 'time' },
+    )
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.content).toBe('x y')
+    expect(sliceArgsList.length).toBe(0)
   })
 })

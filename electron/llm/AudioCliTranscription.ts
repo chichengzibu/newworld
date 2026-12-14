@@ -24,14 +24,26 @@
  *
  * 与 AudioTranscription.ts(inc-343 provider 转写内核)同构: 共用文件名消毒与
  * 字节守卫; 结果类型 AudioCliResult 独立于 LlmResponse(provider 联合类型不适配 CLI)。
- * ffmpeg/ffprobe 纪律与 FfmpegMedia.ts(inc-339)参数级交叉等价, 但不直接 import
- * (纯模块不挂 LogManager 纪律; spawn 复用本模块 CliSpawnImpl 缝)。
+ * ffmpeg/ffprobe 纪律与 FfmpegMedia.ts(inc-339)参数级交叉等价; spawn 一律复用本模块
+ * CliSpawnImpl 缝。[inc-394] 例外如实声明: VAD 纯函数(parseSilencedetectOutput 与
+ * PROVIDER_VAD_* 常量)直接 import 自 FfmpegMedia; 该模块本经 AudioTranscription
+ * 传递依赖已在模块图内, 复用已测解析免双份维护; 检测/切片 spawn 仍走 CliSpawnImpl。
  */
 import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { sanitizeTranscriptionFileName, isUint8ArrayBytes, buildChunkedContextPrompt } from './AudioTranscription'
+import {
+  sanitizeTranscriptionFileName,
+  isUint8ArrayBytes,
+  buildChunkedContextPrompt,
+  buildSilenceAlignedCutPoints,
+} from './AudioTranscription'
+import {
+  parseSilencedetectOutput,
+  PROVIDER_VAD_NOISE_DB,
+  PROVIDER_VAD_MIN_SILENCE_SECONDS,
+} from '../core/media/FfmpegMedia'
 import type { AudioCliEntry } from './audioCliSettings'
 import { expandTildePath, findCliOnPath, detectAudioCliCandidates } from './AudioCliDetection'
 
@@ -203,6 +215,66 @@ export function buildSegmentArgs(
 }
 
 /**
+ * [inc-394] ffmpeg silencedetect 静音探测参数(FfmpegMedia.detectAudioSilences 参数级
+ * 交叉等价; spawn 复用 CliSpawnImpl 缝): 探测输出走 stderr, -f null - 不产文件; 噪声
+ * 容差/最小静音时长由调用方传 PROVIDER_VAD_* 常量(与 provider 面同源)。
+ */
+export function buildSilenceDetectArgs(
+  inputPath: string,
+  noiseDb: number,
+  minSilenceSeconds: number,
+): string[] {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'info',
+    '-i',
+    inputPath,
+    '-vn',
+    '-af',
+    'silencedetect=noise=' + noiseDb + 'dB:d=' + minSilenceSeconds,
+    '-f',
+    'null',
+    '-',
+  ]
+}
+
+/**
+ * [inc-394] ffmpeg 切点分段单段参数(FfmpegMedia.sliceAudioSegments 逐段配方交叉等价;
+ * -ss 输入侧 seek + -t 输出时长 = 无歧义; 重编码配方与 buildSegmentArgs 同源)。
+ */
+export function buildSliceArgs(
+  inputPath: string,
+  outputPath: string,
+  start: number,
+  duration: number,
+  format: 'wav' | 'mp3',
+): string[] {
+  const isWav = format === 'wav'
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-ss',
+    String(start),
+    '-i',
+    inputPath,
+    '-vn',
+    '-sn',
+    '-dn',
+    '-ar',
+    String(WAV_SAMPLE_RATE_HZ),
+    '-ac',
+    String(WAV_CHANNELS),
+    ...(isWav ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'libmp3lame', '-b:a', '64k']),
+    '-t',
+    String(duration),
+    outputPath,
+  ]
+}
+
+/**
  * [inc-393] CLI 分块转写内核(inc-386 provider 分块面同构, 执行器为 CLI):
  * 超限音频 → ffmpeg segment 分段 → 逐段 CLI 调用 → 空格拼接。
  * 段间上下文条件化: i > 0 → 前段已得文本尾部 → {{ContextPrompt}}(inc-392 buildChunkedContextPrompt 复用)。
@@ -219,6 +291,8 @@ async function runChunkedCli(p: {
   startedAt: number
   wavRequired: boolean
   timeoutMs: number
+  /** [inc-394] VAD 分段模式('vad' = 静音探测 + 切点分段; 缺省/其他 = 固定时长分段) */
+  segmentMode?: 'vad' | 'time'
   spawnImpl: CliSpawnImpl
   fail: (error: string, partial?: string) => AudioCliResult
 }): Promise<AudioCliResult> {
@@ -229,20 +303,65 @@ async function runChunkedCli(p: {
     return p.fail('audio requires ~' + expectedChunks + ' chunks, exceeds chunk cap ' + CLI_CHUNK_MAX_SEGMENTS)
   }
   const format = p.wavRequired ? 'wav' : 'mp3'
-  const segRes = await p.spawnImpl(
-    'ffmpeg',
-    buildSegmentArgs(p.audioPath, p.outputDir, segmentSeconds, format),
-    { timeoutMs: AUDIO_NORMALIZE_TIMEOUT_MS },
-  )
-  if (segRes.timedOut) return p.fail('audio segment timed out after ' + AUDIO_NORMALIZE_TIMEOUT_MS + 'ms')
-  if (segRes.spawnError) return p.fail('audio segment spawn failed: ' + segRes.spawnError)
-  if (typeof segRes.exitCode !== 'number' || segRes.exitCode !== 0) {
-    const detail = truncate(typeof segRes.stderr === 'string' ? segRes.stderr.trim() : '', ERROR_OUTPUT_MAX_CHARS)
-    return p.fail(
-      detail
-        ? 'audio segment exited with code ' + segRes.exitCode + ': ' + detail
-        : 'audio segment exited with code ' + segRes.exitCode,
+  // [inc-394] VAD 静音感知分段(provider inc-387 同构): 探测静音 / 构建切点 / 切点切片。
+  // 探测失败或无静音 -> 切点退化为精确目标或空 -> 回退固定时长分段(诚实); 切片失败 -> 诚实拒绝(段文件已写, 不 fallback)。
+  let vadSliced = false
+  if (p.segmentMode === 'vad') {
+    let silences: Array<{ start: number; end: number }> = []
+    try {
+      const detRes = await p.spawnImpl(
+        'ffmpeg',
+        buildSilenceDetectArgs(p.audioPath, PROVIDER_VAD_NOISE_DB, PROVIDER_VAD_MIN_SILENCE_SECONDS),
+        { timeoutMs: AUDIO_NORMALIZE_TIMEOUT_MS },
+      )
+      if (!detRes.timedOut && !detRes.spawnError && typeof detRes.exitCode === 'number' && detRes.exitCode === 0) {
+        silences = parseSilencedetectOutput(detRes.stderr)
+      }
+    } catch {
+      silences = []
+    }
+    const cutPoints = buildSilenceAlignedCutPoints(silences, durationSec, segmentSeconds)
+    if (cutPoints.length > 0) {
+      const bounds = [0].concat(cutPoints, [durationSec])
+      for (let i = 0; i + 1 < bounds.length; i += 1) {
+        const start = bounds[i]
+        const duration = bounds[i + 1] - bounds[i]
+        const segPath = path.join(p.outputDir, 'segment-' + String(i).padStart(3, '0') + '.' + (format === 'wav' ? 'wav' : 'mp3'))
+        const sliceRes = await p.spawnImpl(
+          'ffmpeg',
+          buildSliceArgs(p.audioPath, segPath, start, duration, format),
+          { timeoutMs: AUDIO_NORMALIZE_TIMEOUT_MS },
+        )
+        if (sliceRes.timedOut) return p.fail('audio VAD slice timed out after ' + AUDIO_NORMALIZE_TIMEOUT_MS + 'ms')
+        if (sliceRes.spawnError) return p.fail('audio VAD slice spawn failed: ' + sliceRes.spawnError)
+        if (typeof sliceRes.exitCode !== 'number' || sliceRes.exitCode !== 0) {
+          const detail = truncate(typeof sliceRes.stderr === 'string' ? sliceRes.stderr.trim() : '', ERROR_OUTPUT_MAX_CHARS)
+          return p.fail(
+            detail
+              ? 'audio VAD slice exited with code ' + sliceRes.exitCode + ': ' + detail
+              : 'audio VAD slice exited with code ' + sliceRes.exitCode,
+          )
+        }
+      }
+      vadSliced = true
+    }
+  }
+  if (!vadSliced) {
+    const segRes = await p.spawnImpl(
+      'ffmpeg',
+      buildSegmentArgs(p.audioPath, p.outputDir, segmentSeconds, format),
+      { timeoutMs: AUDIO_NORMALIZE_TIMEOUT_MS },
     )
+    if (segRes.timedOut) return p.fail('audio segment timed out after ' + AUDIO_NORMALIZE_TIMEOUT_MS + 'ms')
+    if (segRes.spawnError) return p.fail('audio segment spawn failed: ' + segRes.spawnError)
+    if (typeof segRes.exitCode !== 'number' || segRes.exitCode !== 0) {
+      const detail = truncate(typeof segRes.stderr === 'string' ? segRes.stderr.trim() : '', ERROR_OUTPUT_MAX_CHARS)
+      return p.fail(
+        detail
+          ? 'audio segment exited with code ' + segRes.exitCode + ': ' + detail
+          : 'audio segment exited with code ' + segRes.exitCode,
+      )
+    }
   }
   const entries = await readdir(p.outputDir)
   const segments = entries
@@ -435,6 +554,8 @@ export interface TranscribeWithCliOptions {
   probeImpl?: (filePath: string) => Promise<number | undefined>
   /** [inc-393] 分块转写开关: 超限音频分段转写(缺省关 = 诚实拒绝, inc-345 行为保留) */
   chunkedUpload?: boolean
+  /** [inc-394] VAD 分段模式透传('vad' = 静音探测 + 切点分段, 探测失败回退固定切分; 缺省 = 固定时长分段, inc-393 行为保留) */
+  segmentMode?: 'vad' | 'time'
 }
 
 /**
@@ -502,6 +623,7 @@ export async function transcribeWithCli(
             startedAt,
             wavRequired: opts.wavRequired === true,
             timeoutMs,
+            segmentMode: opts.segmentMode,
             spawnImpl,
             fail,
           })

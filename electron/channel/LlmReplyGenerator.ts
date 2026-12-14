@@ -232,6 +232,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               maxDurationSeconds: args.maxDurationSeconds,
               // [inc-393] CLI 分块转写透传(inc-386 分块旋钮对等, 缺省启用)
               chunkedUpload: args.chunkEnabled,
+              // [inc-394] VAD 分段模式透传(inc-387 旋钮对等; CLI 面复用 providerSegmentMode 旋钮)
+              segmentMode: args.audio.providerSegmentMode,
             },
           )
           if (cliRes.ok) return cliRes.content

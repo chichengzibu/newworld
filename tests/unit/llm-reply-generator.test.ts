@@ -521,6 +521,27 @@ describe('LG-9: 本地 CLI 转写回退面(inc-344)', () => {
     }
   })
 
+  it('segmentMode 透传(inc-394): 旋钮 vad -> CLI opts.segmentMode vad', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue(cliEntry)
+    getAudioSettingsSpy.mockReturnValue({ providerSegmentMode: 'vad' })
+    cliSpy.mockResolvedValue({ ok: true, content: 'CLI VAD 转写', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc394a-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(cliSpy).toHaveBeenCalledTimes(1)
+      expect(cliSpy.mock.calls[0][2].segmentMode).toBe('vad')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('provider 已配置但转写失败 + CLI 已配置 → 级联 CLI 成功', async () => {
     hasAudioConfigSpy.mockReturnValue(true)
     getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'gpt-4o-mini-transcribe' })
