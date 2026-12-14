@@ -16,6 +16,23 @@ export interface UseAudioCliSettingsOptions {
   t: (key: string, named?: Record<string, unknown>) => string;
 }
 
+/** inc-347 音频 CLI 诊断结果视图(镜像主进程 AudioCliDiagnostic 形状; 渲染端不 import electron 类型, 循 voice.ts 本地接口惯例)。 */
+export interface AudioCliDiagnosticView {
+  configured: boolean;
+  command: string | null;
+  commandFound: boolean;
+  commandPath: string | null;
+  wavRequired: boolean;
+  ffmpegFound: boolean;
+  issues: string[];
+  suggestions: string[];
+}
+
+/** inc-347 nova 诊断通道投影(d.ts nova 属渐进迁移兜底 unknown; 渲染端经本地接口转型访问, 循 voice.ts IpcVoiceApi 惯例)。 */
+interface IpcNovaAudioCliApi {
+  diagnoseAudioCli?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
+}
+
 export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   const { t } = options;
 
@@ -67,11 +84,36 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     }
   }
 
+  // ===== inc-347 音频 CLI 诊断(doctor 等价) =====
+  const cliDiagnostic = ref<AudioCliDiagnosticView | null>(null);
+  const cliDiagnosing = ref(false);
+
+  async function runAudioCliDiagnostic() {
+    cliDiagnosing.value = true;
+    cliDiagnostic.value = null;
+    try {
+      const w = window as unknown as { electronAPI?: { nova?: IpcNovaAudioCliApi } };
+      const res = await w.electronAPI?.nova?.diagnoseAudioCli?.();
+      if (res?.success && res.data) {
+        cliDiagnostic.value = res.data;
+      } else {
+        ElMessage.error(res?.error ?? t('models.cliDiagFail'));
+      }
+    } catch (e) {
+      ElMessage.error(t('models.cliDiagFail', { error: String(e) }));
+    } finally {
+      cliDiagnosing.value = false;
+    }
+  }
+
   return {
     cliCommand,
     cliArgs,
     cliWavRequired,
+    cliDiagnostic,
+    cliDiagnosing,
     loadAudioCliSettings,
     saveAudioCliSettings,
+    runAudioCliDiagnostic,
   };
 }

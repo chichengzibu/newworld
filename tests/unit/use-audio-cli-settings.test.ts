@@ -24,6 +24,10 @@ const configApi = vi.hoisted(() => ({
   set: vi.fn(),
 }))
 
+const novaApi = vi.hoisted(() => ({
+  diagnoseAudioCli: vi.fn(),
+}))
+
 import { useAudioCliSettings } from '../../src/composables/useAudioCliSettings'
 
 const t = (key: string, named?: Record<string, unknown>) => {
@@ -39,8 +43,9 @@ beforeEach(() => {
   ui.success = []
   ui.errors = []
   for (const fn of Object.values(configApi)) fn.mockReset()
+  for (const fn of Object.values(novaApi)) fn.mockReset()
   ;(globalThis as any).window = (globalThis as any).window || {}
-  ;(globalThis as any).window.electronAPI = { config: configApi }
+  ;(globalThis as any).window.electronAPI = { config: configApi, nova: novaApi }
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -154,5 +159,61 @@ describe('useAudioCliSettings: [inc-345] wavRequired', () => {
     await m.saveAudioCliSettings()
     expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.wavRequired', true)
     expect(ui.success).toEqual(['models.cliSaved'])
+  })
+})
+
+describe('useAudioCliSettings: [inc-347] 音频 CLI 诊断', () => {
+  it('初始: cliDiagnostic 为 null, cliDiagnosing 为 false', () => {
+    const m = setup()
+    expect(m.cliDiagnostic.value).toBe(null)
+    expect(m.cliDiagnosing.value).toBe(false)
+  })
+
+  it('runAudioCliDiagnostic 成功: 填充诊断结果', async () => {
+    const diag = { configured: true, command: 'whisper-cli', commandFound: true, commandPath: 'C:/tools/whisper-cli.exe', wavRequired: false, ffmpegFound: false, issues: [], suggestions: [] }
+    novaApi.diagnoseAudioCli.mockResolvedValue({ success: true, data: diag })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    expect(m.cliDiagnostic.value).toEqual(diag)
+    expect(m.cliDiagnosing.value).toBe(false)
+    expect(ui.errors).toEqual([])
+  })
+
+  it('runAudioCliDiagnostic 缺位诊断: issues/suggestions 呈现', async () => {
+    const diag = { configured: true, command: 'whisper-cli', commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, issues: ['cli command not found: whisper-cli'], suggestions: ['detected local CLIs: whisper @ C:/tools/whisper.exe'] }
+    novaApi.diagnoseAudioCli.mockResolvedValue({ success: true, data: diag })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    expect(m.cliDiagnostic.value?.issues).toEqual(['cli command not found: whisper-cli'])
+    expect(m.cliDiagnostic.value?.suggestions.length).toBe(1)
+  })
+
+  it('runAudioCliDiagnostic 失败响应: 错误提示且 cliDiagnostic 保持 null', async () => {
+    novaApi.diagnoseAudioCli.mockResolvedValue({ success: false, error: 'boom' })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    expect(m.cliDiagnostic.value).toBe(null)
+    expect(m.cliDiagnosing.value).toBe(false)
+    expect(ui.errors).toEqual(['boom'])
+  })
+
+  it('runAudioCliDiagnostic 无 nova 通道: 错误提示 cliDiagFail', async () => {
+    ;(globalThis as any).window.electronAPI = { config: configApi }
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    expect(m.cliDiagnostic.value).toBe(null)
+    expect(ui.errors.length).toBe(1)
+    expect(ui.errors[0]).toContain('models.cliDiagFail')
+  })
+
+  it('runAudioCliDiagnostic 异常: 失败提示携带错误信息', async () => {
+    novaApi.diagnoseAudioCli.mockRejectedValue(new Error('net down'))
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    expect(m.cliDiagnostic.value).toBe(null)
+    expect(m.cliDiagnosing.value).toBe(false)
+    expect(ui.errors.length).toBe(1)
+    expect(ui.errors[0]).toContain('models.cliDiagFail')
+    expect(ui.errors[0]).toContain('net down')
   })
 })

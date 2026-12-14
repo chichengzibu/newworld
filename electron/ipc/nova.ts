@@ -16,6 +16,7 @@
 import { ipcMain } from 'electron'
 import { ConfigStore } from '../core/ConfigStore'
 import { getWebSearchSettings, setWebSearchEnabled } from '../llm/webSearchSettings'
+import { diagnoseAudioCli } from '../llm/AudioCliDetection'
 import { novaChannels } from './channelRegistry'
 import type { NovaVoiceSettingsPatch } from './channelRegistry'
 import type { IpcContext } from './types'
@@ -134,6 +135,16 @@ export function registerNovaIpc(ctx: IpcContext): void {
       } catch (error) {
     return { success: false, error: String(error as Error) };
       }
+      });
+
+    // ========== inc-347 音频 CLI 诊断(doctor 等价): Settings 诊断按钮, openclaw doctor 纪律 ==========
+    // diagnoseAudioCli 永不抛; 此处仍防御性信封包裹, 与域内其余 handler 口径一致。
+      ipcMain.handle(novaChannels.audioCliDiagnose, async () => {
+        try {
+          return { success: true, data: await diagnoseAudioCli() };
+        } catch (error) {
+          return { success: false, error: String(error as Error) };
+        }
       });
 
       ipcMain.handle(novaChannels.voiceSetSettings, async (_: unknown, patch: NovaVoiceSettingsPatch) => {

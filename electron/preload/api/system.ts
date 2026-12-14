@@ -9,6 +9,7 @@ import { IpcChannels } from '../channels';
 import type { IpcCallback, IpcResponse } from '../types';
 
 import type { VoiceSettings } from '../../core/voice/index';
+import type { AudioCliDiagnostic } from '../../llm/AudioCliDetection';
 
 // ========== NOVA #003-C · M2 — Boot handshake(第②笔, 纯追加) ==========
 //   渲染端 Chat 壳首帧后 → window.electronAPI.nova.notifyRendererReady()
@@ -38,6 +39,9 @@ export const nova = {
       ipcRenderer.invoke(IpcChannels.NOVA_VOICE_GET_SETTINGS),
     setSettings: (patch: Partial<VoiceSettings>): Promise<IpcResponse<VoiceSettings>> =>
       ipcRenderer.invoke(IpcChannels.NOVA_VOICE_SET_SETTINGS, patch),
+    // ========== inc-347 音频 CLI 诊断(doctor 等价): Settings 诊断按钮 ==========
+    diagnoseAudioCli: (): Promise<IpcResponse<AudioCliDiagnostic>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_DIAGNOSE),
 };
 
 // ========== Phase 4 Task 4: Auto-updater API ==========

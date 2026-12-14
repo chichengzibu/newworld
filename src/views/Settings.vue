@@ -488,6 +488,14 @@
                 <el-input v-model="cliArgs" :placeholder="t('models.cliArgsPlaceholder')" style="width: 420px" />
                 <span style="display: inline-flex; align-items: center; gap: 6px"><el-switch v-model="cliWavRequired" /><span>{{ t('models.cliWavRequired') }}</span></span>
                 <el-button @click="saveAudioCliSettings">{{ t('common.save') }}</el-button>
+                <el-button :loading="cliDiagnosing" @click="runAudioCliDiagnostic">{{ t('models.cliDiagnose') }}</el-button>
+              </div>
+              <!-- inc-347 音频 CLI 诊断(doctor 等价): 内联结果区, issues/suggestions 如实呈现 -->
+              <div v-if="cliDiagnostic" style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5;">
+                <div v-if="!cliDiagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</div>
+                <div v-else-if="cliDiagnostic.issues.length === 0 && cliDiagnostic.suggestions.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</div>
+                <div v-for="(issue, issueIdx) in cliDiagnostic.issues" :key="'cli-diag-issue-' + issueIdx" style="color: var(--el-color-warning);">{{ issue }}</div>
+                <div v-for="(sug, sugIdx) in cliDiagnostic.suggestions" :key="'cli-diag-sug-' + sugIdx" style="color: var(--el-text-color-secondary);">{{ sug }}</div>
               </div>
             </div>
 
@@ -1402,7 +1410,7 @@ const {
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, cliWavRequired, loadAudioCliSettings, saveAudioCliSettings } = useAudioCliSettings({ t });
+const { cliCommand, cliArgs, cliWavRequired, cliDiagnostic, cliDiagnosing, loadAudioCliSettings, saveAudioCliSettings, runAudioCliDiagnostic } = useAudioCliSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑
