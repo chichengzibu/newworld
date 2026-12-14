@@ -695,6 +695,7 @@ export default {
     cliDiagNotConfigured: '本地 CLI 转写未配置; 配置 CLI 可执行文件与参数后可用。',
     cliDiagOk: '未发现问题: CLI 配置就绪。',
     cliDiagFail: 'CLI 诊断失败',
+    cliStartupIssues: '启动诊断发现 {count} 项配置问题, 点击「诊断」查看明细并复核',
     type: '类型',
     addProvider: '添加提供商',
     editProvider: '编辑提供商',

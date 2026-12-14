@@ -498,6 +498,10 @@
                 <div v-for="(sug, sugIdx) in cliDiagnostic.suggestions" :key="'cli-diag-sug-' + sugIdx" style="color: var(--el-text-color-secondary);">{{ sug }}</div>
               </div>
             </div>
+            <!-- inc-348 启动音频 CLI 自动诊断: 启动运行缓存结果; 仅 issues 存在时显示(doctor 纪律: 健康不报告) -->
+            <div v-if="!cliDiagnostic && cliStartupDiagnostic && cliStartupDiagnostic.issues.length > 0" style="margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--el-color-warning);">
+              {{ t('models.cliStartupIssues', { count: cliStartupDiagnostic.issues.length }) }}
+            </div>
 
             <div class="section-header">
               <div class="section-info">
@@ -1410,7 +1414,7 @@ const {
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, cliWavRequired, cliDiagnostic, cliDiagnosing, loadAudioCliSettings, saveAudioCliSettings, runAudioCliDiagnostic } = useAudioCliSettings({ t });
+const { cliCommand, cliArgs, cliWavRequired, cliDiagnostic, cliDiagnosing, cliStartupDiagnostic, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic } = useAudioCliSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑
@@ -1559,6 +1563,7 @@ onMounted(async () => {
   void loadVisionSettings();
   void loadAudioSettings();
   void loadAudioCliSettings();
+  void loadAudioCliStartupDiagnostic();
 });
 </script>
 

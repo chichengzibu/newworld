@@ -31,6 +31,7 @@ export interface AudioCliDiagnosticView {
 /** inc-347 nova 诊断通道投影(d.ts nova 属渐进迁移兜底 unknown; 渲染端经本地接口转型访问, 循 voice.ts IpcVoiceApi 惯例)。 */
 interface IpcNovaAudioCliApi {
   diagnoseAudioCli?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
+  getAudioCliStartupDiagnostic?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
 }
 
 export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
@@ -106,6 +107,21 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     }
   }
 
+  // ===== inc-348 启动音频 CLI 自动诊断(openclaw doctor 启动等价) =====
+  const cliStartupDiagnostic = ref<AudioCliDiagnosticView | null>(null);
+
+  async function loadAudioCliStartupDiagnostic() {
+    try {
+      const w = window as unknown as { electronAPI?: { nova?: IpcNovaAudioCliApi } };
+      const res = await w.electronAPI?.nova?.getAudioCliStartupDiagnostic?.();
+      if (res?.success && res.data && Array.isArray(res.data.issues)) {
+        cliStartupDiagnostic.value = res.data;
+      }
+    } catch {
+      // 启动诊断读不到就静默(手动诊断按钮仍可用), 不阻塞设置页
+    }
+  }
+
   return {
     cliCommand,
     cliArgs,
@@ -115,5 +131,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     loadAudioCliSettings,
     saveAudioCliSettings,
     runAudioCliDiagnostic,
+    cliStartupDiagnostic,
+    loadAudioCliStartupDiagnostic,
   };
 }

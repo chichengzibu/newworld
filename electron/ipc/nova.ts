@@ -17,6 +17,7 @@ import { ipcMain } from 'electron'
 import { ConfigStore } from '../core/ConfigStore'
 import { getWebSearchSettings, setWebSearchEnabled } from '../llm/webSearchSettings'
 import { diagnoseAudioCli } from '../llm/AudioCliDetection'
+import { runStartupAudioCliDiagnostic } from '../llm/AudioCliStartupDiagnostic'
 import { novaChannels } from './channelRegistry'
 import type { NovaVoiceSettingsPatch } from './channelRegistry'
 import type { IpcContext } from './types'
@@ -142,6 +143,17 @@ export function registerNovaIpc(ctx: IpcContext): void {
       ipcMain.handle(novaChannels.audioCliDiagnose, async () => {
         try {
           return { success: true, data: await diagnoseAudioCli() };
+        } catch (error) {
+          return { success: false, error: String(error as Error) };
+        }
+      });
+
+      // ========== inc-348 启动音频 CLI 自动诊断(openclaw doctor 启动等价): pull-or-run ==========
+      // 启动 wire(main.ts)已触发过一次诊断; 此处取缓存结果, 缺缓存(未跑/早期拉取)时补跑一次 ——
+      // runStartupAudioCliDiagnostic 进程级重入守卫与结果缓存, 两处调用共享同一结果。
+      ipcMain.handle(novaChannels.audioCliStartup, async () => {
+        try {
+          return { success: true, data: await runStartupAudioCliDiagnostic() };
         } catch (error) {
           return { success: false, error: String(error as Error) };
         }

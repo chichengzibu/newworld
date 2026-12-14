@@ -33,6 +33,7 @@ import { PermissionConfig } from './permissions/PermissionConfig';
 import { AutoUpdater } from './core/AutoUpdater';
 import { ErrorLedger } from './core/ErrorLedger';
 import { CrashReportCollector } from './insight/CrashReport';
+import { runStartupAudioCliDiagnostic } from './llm/AudioCliStartupDiagnostic';
 import { McpManager } from './mcp/McpManager';
 import { PluginManager } from './plugin/PluginManager';
 import { TrendAlertMonitor } from './insight/TrendAlertMonitor';
@@ -340,6 +341,19 @@ app.whenReady().then(async () => {
     //   与 ErrorLedger 兜底并存:错误台账(kind 分类摘要)与 crash 报告(完整堆栈
     //   JSON)是两个独立存储/消费面,主进程崩溃时各自记录一次,如实并存。
     CrashReportCollector.getInstance().install();
+
+    // inc-348: 启动音频 CLI 自动诊断(openclaw doctor 启动等价) —— fire-and-forget 不阻塞启动;
+    // 结果进程级缓存, Settings 启动警示行经 nova:audio:cli:startup 拉取(重入守卫共享同一结果);
+    // issues 走 warn 日志, 健康走 info 日志(LogManager 为 electron-log 薄封装, 日志是真实出口)。
+    void runStartupAudioCliDiagnostic()
+      .then((d) => {
+        if (d.issues.length > 0) {
+          log.warn('[AudioCliStartup] audio CLI issues: ' + d.issues.join(' | '));
+        } else {
+          log.info('[AudioCliStartup] audio CLI check passed');
+        }
+      })
+      .catch((e) => log.warn('[AudioCliStartup] startup diagnostic failed (non-fatal)', e));
 
     // 【P0 工程规范】主进程兜底: 未捕获异常/未处理 rejection 不再静默 ——
     //   进 electron-log + 错误台账(main-uncaught / main-rejection 分类)。

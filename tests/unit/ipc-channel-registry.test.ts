@@ -63,7 +63,7 @@ const domains = [
     name: 'nova',
     mapName: 'novaChannels',
     channels: novaChannels,
-    expectedCount: 7,
+    expectedCount: 8,
     src: readFileSync(join(root, 'electron/ipc/nova.ts'), 'utf8'),
     // 不遵循 :on* 命名约定的事件通道显式排除:
     // nova:boot-event 是 main→splash 的 boot 日志流推送(ipcRenderer.on 订阅),

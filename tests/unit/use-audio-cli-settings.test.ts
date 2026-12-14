@@ -26,6 +26,7 @@ const configApi = vi.hoisted(() => ({
 
 const novaApi = vi.hoisted(() => ({
   diagnoseAudioCli: vi.fn(),
+  getAudioCliStartupDiagnostic: vi.fn(),
 }))
 
 import { useAudioCliSettings } from '../../src/composables/useAudioCliSettings'
@@ -215,5 +216,55 @@ describe('useAudioCliSettings: [inc-347] 音频 CLI 诊断', () => {
     expect(ui.errors.length).toBe(1)
     expect(ui.errors[0]).toContain('models.cliDiagFail')
     expect(ui.errors[0]).toContain('net down')
+  })
+})
+
+describe('[inc-348] 启动音频 CLI 自动诊断拉取', () => {
+  it('启动诊断成功: cliStartupDiagnostic 填充', async () => {
+    const diag = {
+      configured: true,
+      command: 'whisper-cli',
+      commandFound: false,
+      commandPath: null,
+      wavRequired: true,
+      ffmpegFound: false,
+      issues: ['cli command not found: whisper-cli (nova.audio.cli.command)'],
+      suggestions: [],
+    }
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: true, data: diag })
+    const m = setup()
+    expect(m.cliStartupDiagnostic.value).toBeNull()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).toEqual(diag)
+  })
+
+  it('启动诊断失败响应: 保持 null 且不弹错误(手动诊断面仍可用)', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: false, error: 'boom' })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).toBeNull()
+    expect(ui.errors).toHaveLength(0)
+  })
+
+  it('启动诊断 data 缺 issues: 保持 null', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: true, data: { configured: false } })
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).toBeNull()
+  })
+
+  it('无 nova 通道: 保持 null 不抛', async () => {
+    ;(globalThis as any).window.electronAPI = { config: configApi }
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).toBeNull()
+  })
+
+  it('启动诊断通道抛异常: 保持 null 不抛', async () => {
+    novaApi.getAudioCliStartupDiagnostic.mockRejectedValue(new Error('net down'))
+    const m = setup()
+    await m.loadAudioCliStartupDiagnostic()
+    expect(m.cliStartupDiagnostic.value).toBeNull()
+    expect(ui.errors).toHaveLength(0)
   })
 })

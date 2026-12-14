@@ -469,6 +469,7 @@ export const novaChannels = {
   voiceGetSettings: 'nova:voice:get-settings',
   voiceSetSettings: 'nova:voice:set-settings',
   audioCliDiagnose: 'nova:audio:cli:diagnose',
+  audioCliStartup: 'nova:audio:cli:startup',
 } as const
 
 export type NovaChannelKey = keyof typeof novaChannels
@@ -526,6 +527,10 @@ export interface NovaChannelSchemas {
     response: NovaVoiceSettings
   }
   audioCliDiagnose: {
+    request: never
+    response: AudioCliDiagnostic
+  }
+  audioCliStartup: {
     request: never
     response: AudioCliDiagnostic
   }

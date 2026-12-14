@@ -18,6 +18,7 @@ export const IpcChannels = {
   NOVA_VOICE_GET_SETTINGS: 'nova:voice:get-settings',
   NOVA_VOICE_SET_SETTINGS: 'nova:voice:set-settings',
   NOVA_AUDIO_CLI_DIAGNOSE: 'nova:audio:cli:diagnose',
+  NOVA_AUDIO_CLI_STARTUP: 'nova:audio:cli:startup',
 
   // 文件选择器
   DIALOG_OPEN_FILE: 'dialog:openFile',

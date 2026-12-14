@@ -270,7 +270,8 @@ describe('IPC 事件面桥接守卫', () => {
     // task:confirm-preview 两个损坏死通道)→287(inc-162 零消费者审计,移除 12 个零消费通道)→288(inc-165 新增 file:extract-office,office 附件内容提取,有真实渲染端消费者)→290(inc-169 新增 app:isAutoLaunch/app:setAutoLaunch,开机自启开关接线,有真实渲染端消费者)→292(inc-239 新增 channel:send-failure-ledger/channel:send-failure-resend,死信台账检视/重投,有真实渲染端消费者)→293(inc-240 新增 channel:send-guard-state,失败冷却态可视化,有真实渲染端消费者)→294(inc-287 新增 channel:thread-ownership-list,bot 线程所有权展示面,有真实渲染端消费者)→295(inc-294 新增 channel:message-react,消息反应操作面,有真实渲染端消费者)→296(inc-295 新增 channel:allowed-reactions,会话允许反应预取,有真实渲染端消费者)→297(inc-299 新增 channel:message-reactions,消息反应读取面,有真实渲染端消费者)→298(inc-301 新增 channel:reaction-remove-own,移除本 bot 全部反应,有真实渲染端消费者)→299(inc-302 新增 channel:message-action,消息动作面,有真实渲染端消费者)→300(inc-306 新增 channel:pinned-messages,置顶存量盘点,有真实渲染端消费者)→301(inc-307 新增 channel:reaction-events,入站反应事件留痕,有真实渲染端消费者)→302(inc-316 新增 channel:pin-events,入站置顶事件留痕,有真实渲染端消费者)→303(inc-323 新增 channel:read-inbound-media,入站媒体内联预览,有真实渲染端消费者)→304(inc-327 新增 channel:attach-delivery-ledger,附件投递台账可见面,有真实渲染端消费者)→305(inc-328 新增 channel:attach-delivery-resubmit,附件重投面,有真实渲染端消费者)→306(inc-332 新增 channel:attach-retry-status,附件自动重试观测面,有真实渲染端消费者)→307(inc-338 新增 channel:event-history,EventBus 历史面观测面,有真实渲染端消费者)。
     // 通道集变化时须在此同步确认,防无声漂移。
     // inc-347 新增 nova:audio:cli:diagnose, 音频 CLI 诊断暴露面(Settings 诊断按钮), 有真实渲染端消费者: 307→308。
-    expect(registryWires.size).toBe(308)
+    // inc-348 新增 nova:audio:cli:startup, 启动音频 CLI 自动诊断拉取面(Settings 启动警示行), 有真实渲染端消费者: 308→309。
+    expect(registryWires.size).toBe(309)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

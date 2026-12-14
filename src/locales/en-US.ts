@@ -682,6 +682,7 @@ export default {
     cliDiagNotConfigured: 'Local CLI transcription is not configured; set the CLI executable and args to enable it.',
     cliDiagOk: 'No issues found: CLI configuration looks good.',
     cliDiagFail: 'CLI diagnosis failed',
+    cliStartupIssues: 'Startup diagnosis found {count} configuration issue(s); click Diagnose to review details.',
     type: 'Type',
     addProvider: 'Add Provider',
     editProvider: 'Edit Provider',

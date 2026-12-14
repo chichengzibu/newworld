@@ -42,6 +42,9 @@ export const nova = {
     // ========== inc-347 音频 CLI 诊断(doctor 等价): Settings 诊断按钮 ==========
     diagnoseAudioCli: (): Promise<IpcResponse<AudioCliDiagnostic>> =>
       ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_DIAGNOSE),
+    // ========== inc-348 启动音频 CLI 自动诊断: Settings 启动警示行拉取面 ==========
+    getAudioCliStartupDiagnostic: (): Promise<IpcResponse<AudioCliDiagnostic>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_STARTUP),
 };
 
 // ========== Phase 4 Task 4: Auto-updater API ==========
