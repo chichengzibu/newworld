@@ -80,6 +80,8 @@ export interface AudioCliResult {
   error?: string
   /** [inc-393] 部分结果披露(分块中途失败已得文本, inc-388 纪律对等; 仅非空时存在) */
   partialContent?: string
+  /** [inc-397] 段间时间戳连续合并字幕(SRT/VTT 单调时间轴; 仅段级 CLI 产出结构化字幕输出时存在; 失败面不携带, 如实声明) */
+  subtitles?: string
 }
 
 /** 暂存布局: 一次性目录内的音频路径与输出基名 */
@@ -137,10 +139,14 @@ export function buildCliInvocation(entry: AudioCliEntry, staging: AudioCliStagin
   const out: string[] = []
   for (let i = 0; i < args.length; i++) {
     if (drop.has(i)) continue
+    // [inc-397] 裸 {{OutputBase}} 参数 → 绝对暂存路径: 此前解析为相对基名, CLI 把输出文件写到自身
+    // CWD 而读取侧在暂存目录找 → 输出文件面死信(仅 stdout 回退存活)。组合模板
+    // {{OutputDir}}/{{OutputBase}} 保持基名替换(合成绝对路径, 既有语义零回归)。
+    const bareOutputBase = args[i] === '{{OutputBase}}'
     let arg = args[i]
       .split('{{AudioPath}}').join(staging.audioPath)
       .split('{{OutputDir}}').join(staging.outputDir)
-      .split('{{OutputBase}}').join(staging.outputBase)
+      .split('{{OutputBase}}').join(bareOutputBase ? path.join(staging.outputDir, staging.outputBase) : staging.outputBase)
     if (arg.includes('{{Language}}')) arg = arg.split('{{Language}}').join(language)
     if (arg.includes('{{Prompt}}')) arg = arg.split('{{Prompt}}').join(prompt)
     if (arg.includes('{{ContextPrompt}}')) arg = arg.split('{{ContextPrompt}}').join(contextPrompt)
@@ -275,6 +281,140 @@ export function buildSliceArgs(
 }
 
 /**
+ * [inc-397] 字幕时间码 → 秒(whisper.cpp -osrt 族 HH:MM:SS,mmm 与 WebVTT HH:MM:SS.mmm / MM:SS.mmm 常见形态);
+ * 非法 → null(诚实不猜, 调用方原样透传)。
+ */
+const SUBTITLE_TIMECODE_FULL_RE = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{3})$/
+export function parseSubtitleTimecodeToSeconds(tc: string): number | null {
+  const m = SUBTITLE_TIMECODE_FULL_RE.exec(tc.trim())
+  if (!m) return null
+  const hours = m[1] ? Number(m[1]) : 0
+  const minutes = Number(m[2])
+  const seconds = Number(m[3])
+  const millis = Number(m[4])
+  if (minutes > 59 || seconds > 59) return null
+  return hours * 3600 + minutes * 60 + seconds + millis / 1000
+}
+
+/** [inc-397] 秒 → 时间码 HH:MM:SS + 分隔符 + mmm(分隔符随目标格式 srt=',' vtt='.'); 非有限/负 → 0; 毫秒取整。 */
+export function secondsToSubtitleTimecode(seconds: number, separator: ',' | '.'): string {
+  const total = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  const millisTotal = Math.round(total * 1000)
+  const pad = (n: number, w = 2) => String(n).padStart(w, '0')
+  return (
+    pad(Math.floor(millisTotal / 3600000)) + ':' +
+    pad(Math.floor((millisTotal % 3600000) / 60000)) + ':' +
+    pad(Math.floor((millisTotal % 60000) / 1000)) + separator +
+    pad(millisTotal % 1000, 3)
+  )
+}
+
+/** [inc-397] 字幕行内时间码(宽松形态, 用于 --> 行替换); 与全量锚定解析分工: 行内替换后逐一复核合法性。 */
+const SUBTITLE_ARROW_RE = /-->/
+const SUBTITLE_TIMECODE_IN_LINE_RE = /(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{3})/g
+
+/**
+ * [inc-397] 单段字幕偏移内核: 时间码行逐码 +offsetSeconds 并以目标格式分隔符重序列化;
+ * SRT  cue 序号(时间码行前紧邻纯整数行)从 renumberFrom 起连续重编; 非法时间码行原样透传(诚实不损坏)。
+ */
+function shiftSubtitleInternal(
+  content: string,
+  offsetSeconds: number,
+  targetFormat: 'srt' | 'vtt',
+  renumberFrom?: number,
+): { text: string; cueCount: number } {
+  const separator: ',' | '.' = targetFormat === 'srt' ? ',' : '.'
+  const lines = content.split(/\r?\n/)
+  const out: string[] = []
+  let cueCount = 0
+  let nextCue = renumberFrom
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (!SUBTITLE_ARROW_RE.test(line)) {
+      out.push(line)
+      continue
+    }
+    // [inc-397] 全有或全无纪律: 行内任一正则可匹配时间码解析失败 → 整行原样透传(诚实不损坏,
+    // 半行偏移产出畸形时间轴比不动更坏)。
+    const matches = line.match(SUBTITLE_TIMECODE_IN_LINE_RE)
+    if (!matches || matches.length === 0) {
+      out.push(line)
+      continue
+    }
+    let allParsed = true
+    for (const m of matches) {
+      if (parseSubtitleTimecodeToSeconds(m) === null) {
+        allParsed = false
+        break
+      }
+    }
+    if (!allParsed) {
+      out.push(line)
+      continue
+    }
+    const shifted = line.replace(SUBTITLE_TIMECODE_IN_LINE_RE, (match) => {
+      const sec = parseSubtitleTimecodeToSeconds(match)
+      return sec === null ? match : secondsToSubtitleTimecode(sec + offsetSeconds, separator)
+    })
+    out.push(shifted)
+    cueCount += 1
+    if (targetFormat === 'srt' && nextCue !== undefined && out.length >= 2 && /^\s*\d+\s*$/.test(out[out.length - 2])) {
+      out[out.length - 2] = String(nextCue)
+    }
+    if (nextCue !== undefined) nextCue += 1
+  }
+  return { text: out.join('\n'), cueCount }
+}
+
+/** [inc-397] 单段字幕偏移(导出纯函数面; 拼接内核 stitchSubtitleSegments 共用 shiftSubtitleInternal)。 */
+export function shiftSubtitleContent(content: string, offsetSeconds: number, format: 'srt' | 'vtt', renumberFrom?: number): string {
+  return shiftSubtitleInternal(content, offsetSeconds, format, renumberFrom).text
+}
+
+/**
+ * [inc-397] 多段字幕拼接(段间时间戳连续面): 首段格式为基准(混合格式如实声明: 时间码按基准格式分隔符
+ * 重序列化, 非时间码行原样), 逐段 +offsetSeconds, SRT cue 序号跨段连续重编; 第 2 段起剥离重复 WEBVTT
+ * 头行, 目标 vtt 时文档顶部单一 WEBVTT 头; 块间空行分隔。
+ */
+export function stitchSubtitleSegments(
+  segments: Array<{ content: string; offsetSeconds: number; format: 'srt' | 'vtt' }>,
+): string {
+  if (segments.length === 0) return ''
+  const targetFormat = segments[0].format
+  const blocks: string[] = []
+  let nextCue = 1
+  for (let i = 0; i < segments.length; i += 1) {
+    // [inc-397] 各段 WEBVTT 头行一律剥离(目标 vtt 时由文档顶部单一头提供; 目标 srt 时头行不入正文)
+    const content = segments[i].content
+      .split(/\r?\n/)
+      .filter((l) => l.trim() !== 'WEBVTT')
+      .join('\n')
+    const shifted = shiftSubtitleInternal(content, segments[i].offsetSeconds, targetFormat, nextCue)
+    blocks.push(shifted.text.trim())
+    nextCue += shifted.cueCount
+  }
+  const head = targetFormat === 'vtt' ? 'WEBVTT\n\n' : ''
+  return head + blocks.filter((b) => b !== '').join('\n\n')
+}
+
+/**
+ * [inc-397] 字幕 → 纯文本(段级 content 提取面): 去时间码行 / SRT cue 序号行 / WEBVTT 头行与空行,
+ * 余行 trim 空格连接; NOTE 块等其余行原样保留(如实声明, 不猜测语义)。
+ */
+export function subtitleContentToPlainText(content: string, format: 'srt' | 'vtt'): string {
+  const kept: string[] = []
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    if (SUBTITLE_ARROW_RE.test(trimmed)) continue
+    if (format === 'vtt' && trimmed.startsWith('WEBVTT')) continue
+    if (format === 'srt' && /^\d+$/.test(trimmed)) continue
+    kept.push(trimmed)
+  }
+  return kept.join(' ')
+}
+
+/**
  * [inc-393] CLI 分块转写内核(inc-386 provider 分块面同构, 执行器为 CLI):
  * 超限音频 → ffmpeg segment 分段 → 逐段 CLI 调用 → 空格拼接。
  * 段间上下文条件化: i > 0 → 前段已得文本尾部 → {{ContextPrompt}}(inc-392 buildChunkedContextPrompt 复用)。
@@ -308,6 +448,8 @@ async function runChunkedCli(p: {
   const format = p.wavRequired ? 'wav' : 'mp3'
   // [inc-394] VAD 静音感知分段(provider inc-387 同构): 探测静音 / 构建切点 / 切点切片。
   // 探测失败或无静音 -> 切点退化为精确目标或空 -> 回退固定时长分段(诚实); 切片失败 -> 诚实拒绝(段文件已写, 不 fallback)。
+  // [inc-397] 段起始偏移秒(VAD = 实际切片切点; 固定分段缺位时接线侧以名义 i*segmentSeconds 补齐)
+  const segStarts: number[] = []
   let vadSliced = false
   if (p.segmentMode === 'vad') {
     let silences: Array<{ start: number; end: number }> = []
@@ -329,6 +471,7 @@ async function runChunkedCli(p: {
       for (let i = 0; i + 1 < bounds.length; i += 1) {
         const start = bounds[i]
         const duration = bounds[i + 1] - bounds[i]
+        segStarts.push(start)
         const segPath = path.join(p.outputDir, 'segment-' + String(i).padStart(3, '0') + '.' + (format === 'wav' ? 'wav' : 'mp3'))
         const sliceRes = await p.spawnImpl(
           'ffmpeg',
@@ -372,6 +515,8 @@ async function runChunkedCli(p: {
     .sort()
   if (segments.length === 0) return p.fail('audio segmentation produced no segments')
   const texts: string[] = []
+  // [inc-397] 段级结构化字幕收集(.srt/.vtt 输出时; 原文 + 偏移 + 格式)
+  const subtitleParts: Array<{ content: string; offsetSeconds: number; format: 'srt' | 'vtt' }> = []
   for (let i = 0; i < segments.length; i += 1) {
     const segOutputBase = OUTPUT_BASE + '-seg-' + String(i).padStart(3, '0')
     const contextPrompt = i > 0 ? buildChunkedContextPrompt(texts) : undefined
@@ -412,18 +557,42 @@ async function runChunkedCli(p: {
       )
     }
     let content = ''
+    // [inc-397] 结构化字幕面: .txt 优先不变(零回归); 缺失时尝试 .srt / .vtt(whisper.cpp -osrt 族),
+    // 纯文本 = 时间码/cue 序号/头行剥离, 原文入 subtitleParts 待偏移拼接(段间时间戳连续)。
+    let subtitleRaw: { content: string; format: 'srt' | 'vtt' } | null = null
     try {
       const txt = await readFile(path.join(p.outputDir, segOutputBase + '.txt'), 'utf8')
       content = txt.trim()
     } catch {
-      // 无输出文件 —— 回退 stdout(部分 CLI 只写标准输出)
+      for (const ext of ['.srt', '.vtt'] as const) {
+        try {
+          const sub = await readFile(path.join(p.outputDir, segOutputBase + ext), 'utf8')
+          if (sub.trim()) {
+            subtitleRaw = { content: sub, format: ext === '.srt' ? 'srt' : 'vtt' }
+            break
+          }
+        } catch {
+          // 该格式文件不存在 —— 继续尝试下一格式(诚实缺位不报错)
+        }
+      }
+      if (subtitleRaw) content = subtitleContentToPlainText(subtitleRaw.content, subtitleRaw.format)
     }
     if (!content) content = typeof res.stdout === 'string' ? res.stdout.trim() : ''
     texts.push(content)
+    if (subtitleRaw) {
+      subtitleParts.push({
+        content: subtitleRaw.content,
+        // [inc-397] VAD 段 = 实际切点偏移; 缺位(固定分段 muxer 或发现不齐) = 名义 i*segmentSeconds(粒度如实声明)
+        offsetSeconds: i < segStarts.length ? segStarts[i] : i * segmentSeconds,
+        format: subtitleRaw.format,
+      })
+    }
   }
   const joined = texts.join(' ')
   if (!joined.trim()) return p.fail('cli transcription produced no text')
-  return { ok: true, content: joined, durationMs: Date.now() - p.startedAt }
+  // [inc-397] 段间时间戳连续合并字幕(仅存在结构化字幕输出时; 失败面不携带, 如实声明)
+  const subtitles = subtitleParts.length > 0 ? stitchSubtitleSegments(subtitleParts) : undefined
+  return { ok: true, content: joined, durationMs: Date.now() - p.startedAt, subtitles }
 }
 
 /** 暂存音频扩展名: 文件名消毒后取 extname 小写; 无扩展名回落 .bin */

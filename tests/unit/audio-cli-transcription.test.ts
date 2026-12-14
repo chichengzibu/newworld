@@ -20,6 +20,11 @@ import {
   buildSliceArgs,
   stagingExtension,
   transcribeWithCli,
+  parseSubtitleTimecodeToSeconds,
+  secondsToSubtitleTimecode,
+  shiftSubtitleContent,
+  stitchSubtitleSegments,
+  subtitleContentToPlainText,
 } from '../../electron/llm/AudioCliTranscription'
 import type { AudioCliEntry, AudioCliStaging, CliSpawnResult } from '../../electron/llm/AudioCliTranscription'
 
@@ -43,7 +48,7 @@ describe('AUDIO_CLI_TIMEOUT_MS', () => {
 })
 
 describe('buildCliInvocation', () => {
-  it('三面占位符字面替换(单参数多次出现全替换)', () => {
+  it('三面占位符字面替换(单参数多次出现全替换; inc-397 裸 {{OutputBase}} → 绝对暂存路径)', () => {
     const staging = { outputDir: '/stage/dir', outputBase: 'audio-0', audioPath: '/stage/dir/audio-0.opus' }
     const entry: AudioCliEntry = {
       command: 'x',
@@ -52,7 +57,8 @@ describe('buildCliInvocation', () => {
     expect(buildCliInvocation(entry, staging)).toEqual([
       '-f', '/stage/dir/audio-0.opus',
       '--out', '/stage/dir/audio-0.txt',
-      'audio-0',
+      // [inc-397] 裸参数绝对化(组合模板保持基名替换, 上行不变) —— 输出文件读取纪律真实生效
+      nodePath.join('/stage/dir', 'audio-0'),
     ])
   })
 
@@ -921,5 +927,213 @@ describe('[inc-395] CLI VAD 灵敏度参数面', () => {
     expect(detectArgsList.length).toBe(1)
     const afIdx = detectArgsList[0].indexOf('-af')
     expect(detectArgsList[0][afIdx + 1]).toBe('silencedetect=noise=-35dB:d=0.3')
+  })
+})
+
+
+describe('[inc-397] 字幕时间码纯函数面', () => {
+  it('parseSubtitleTimecodeToSeconds: SRT/VTT 常见形态 + 非法诚实 null', () => {
+    expect(parseSubtitleTimecodeToSeconds('00:00:01,500')).toBe(1.5)
+    expect(parseSubtitleTimecodeToSeconds('00:01:02.250')).toBe(62.25)
+    expect(parseSubtitleTimecodeToSeconds('01:02.500')).toBe(62.5)
+    expect(parseSubtitleTimecodeToSeconds('00:00.500')).toBe(0.5)
+    expect(parseSubtitleTimecodeToSeconds('01:23:45,678')).toBe(5025.678)
+    expect(parseSubtitleTimecodeToSeconds(' 00:00:03,000 ')).toBe(3)
+    expect(parseSubtitleTimecodeToSeconds('not a timecode')).toBeNull()
+    expect(parseSubtitleTimecodeToSeconds('00:61:02,000')).toBeNull()
+    expect(parseSubtitleTimecodeToSeconds('00:00:62,000')).toBeNull()
+    expect(parseSubtitleTimecodeToSeconds('1,500')).toBeNull()
+  })
+
+  it('secondsToSubtitleTimecode: 格式化 + 分隔符 + 负/NaN 钳 0', () => {
+    expect(secondsToSubtitleTimecode(1.5, ',')).toBe('00:00:01,500')
+    expect(secondsToSubtitleTimecode(3661.075, '.')).toBe('01:01:01.075')
+    expect(secondsToSubtitleTimecode(5025.678, ',')).toBe('01:23:45,678')
+    expect(secondsToSubtitleTimecode(-5, ',')).toBe('00:00:00,000')
+    expect(secondsToSubtitleTimecode(NaN, '.')).toBe('00:00:00.000')
+  })
+
+  it('shiftSubtitleContent: 偏移 + SRT cue 重编 + 非法行原样透传', () => {
+    const src = ['1', '00:00:00,000 --> 00:00:02,000', 'hello', '', '2', '00:00:02,500 --> 00:00:04,000', 'world'].join('\n')
+    const shifted = shiftSubtitleContent(src, 10, 'srt', 3)
+    const lines = shifted.split('\n')
+    expect(lines[0]).toBe('3')
+    expect(lines[1]).toBe('00:00:10,000 --> 00:00:12,000')
+    expect(lines[4]).toBe('4')
+    expect(lines[5]).toBe('00:00:12,500 --> 00:00:14,000')
+    // 非法时间码行原样透传(诚实不损坏; 全有或全无纪律: 行内任一码非法 → 整行不动)
+    const bad = ['1', '00:99:99,000 --> 00:00:02,000', 'keep me'].join('\n')
+    expect(shiftSubtitleContent(bad, 10, 'srt')).toContain('00:99:99,000 --> 00:00:02,000')
+  })
+
+  it('subtitleContentToPlainText: SRT/VTT → 纯文本(去时间码/cue 序号/头行)', () => {
+    const srt = ['1', '00:00:00,000 --> 00:00:02,000', 'hello', '', '2', '00:00:02,000 --> 00:00:04,000', 'world'].join('\n')
+    expect(subtitleContentToPlainText(srt, 'srt')).toBe('hello world')
+    const vtt = ['WEBVTT', '', '00:00:00.000 --> 00:00:02.000', 'hola'].join('\n')
+    expect(subtitleContentToPlainText(vtt, 'vtt')).toBe('hola')
+  })
+
+  it('stitchSubtitleSegments: 跨段连续编号 + 单调时间轴 + VTT 头去重', () => {
+    const seg0 = ['1', '00:00:00,000 --> 00:00:02,000', 'hello'].join('\n')
+    const seg1 = ['1', '00:00:00,000 --> 00:00:01,500', 'world'].join('\n')
+    const stitched = stitchSubtitleSegments([
+      { content: seg0, offsetSeconds: 0, format: 'srt' },
+      { content: seg1, offsetSeconds: 1200, format: 'srt' },
+    ])
+    expect(stitched).toContain('1\n00:00:00,000 --> 00:00:02,000\nhello')
+    expect(stitched).toContain('2\n00:20:00,000 --> 00:20:01,500\nworld')
+    // VTT 目标: 顶部单一 WEBVTT 头, 后段重复头剥离
+    const v0 = ['WEBVTT', '', '00:00:00.000 --> 00:00:02.000', 'hola'].join('\n')
+    const v1 = ['WEBVTT', '', '00:00:00.000 --> 00:00:01.000', 'mundo'].join('\n')
+    const stitchedVtt = stitchSubtitleSegments([
+      { content: v0, offsetSeconds: 0, format: 'vtt' },
+      { content: v1, offsetSeconds: 60, format: 'vtt' },
+    ])
+    expect(stitchedVtt.startsWith('WEBVTT')).toBe(true)
+    expect(stitchedVtt.split('WEBVTT').length - 1).toBe(1)
+    expect(stitchedVtt).toContain('00:01:00.000 --> 00:01:01.000')
+    // 混合格式: 首段格式为基准(如实声明), 时间码按基准分隔符重序列化
+    const mixed = stitchSubtitleSegments([
+      { content: seg0, offsetSeconds: 0, format: 'srt' },
+      { content: v1, offsetSeconds: 60, format: 'vtt' },
+    ])
+    expect(mixed).toContain('00:01:00,000 --> 00:01:01,000')
+    expect(mixed).not.toContain('WEBVTT')
+    expect(stitchSubtitleSegments([])).toBe('')
+  })
+})
+
+describe('[inc-397] CLI 分块结构化字幕面(段间时间戳连续)', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc397-srt-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const srtEntry: AudioCliEntry = {
+    command: 'whisper-cli',
+    args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}', '-osrt', '-of', '{{OutputDir}}/{{OutputBase}}'],
+  }
+
+  const makeSubtitleSpawn = (cfg: { segCount: number; segSrts: string[]; segTxts?: string[]; vad?: boolean; detectStderr?: string }) => {
+    const cliCalls: string[][] = []
+    const sliceArgsList: string[][] = []
+    const impl = async (command: string, args: string[], _o: { timeoutMs: number }): Promise<CliSpawnResult> => {
+      if (command === 'ffmpeg') {
+        if (args.includes('-af') && args.some((a) => a.includes('silencedetect'))) {
+          return okSpawn({ stderr: cfg.detectStderr ?? '' })
+        }
+        if (args.includes('-ss')) {
+          sliceArgsList.push(args)
+          await writeFile(args[args.length - 1], new Uint8Array([1, 2]))
+          return okSpawn()
+        }
+        if (args.includes('-f') && args.includes('segment')) {
+          const pattern = args[args.length - 1]
+          const dir = pattern.slice(0, pattern.lastIndexOf(nodePath.sep))
+          const ext = pattern.endsWith('.wav') ? 'wav' : 'mp3'
+          for (let i = 0; i < cfg.segCount; i += 1) {
+            await writeFile(nodePath.join(dir, 'segment-' + String(i).padStart(3, '0') + '.' + ext), new Uint8Array([1, 2]))
+          }
+          return okSpawn()
+        }
+      }
+      cliCalls.push(args)
+      const idx = cliCalls.length - 1
+      const ofIdx = args.lastIndexOf('-of')
+      if (ofIdx >= 0) {
+        const outBase = args[ofIdx + 1]
+        const dir = outBase.slice(0, outBase.lastIndexOf(nodePath.sep))
+        const base = outBase.slice(outBase.lastIndexOf(nodePath.sep) + 1)
+        if (cfg.segTxts && cfg.segTxts[idx] !== undefined) {
+          await writeFile(nodePath.join(dir, base + '.txt'), cfg.segTxts[idx])
+        }
+        if (cfg.segSrts[idx] !== undefined) {
+          await writeFile(nodePath.join(dir, base + '.srt'), cfg.segSrts[idx])
+        }
+      }
+      return okSpawn()
+    }
+    return { impl, cliCalls, sliceArgsList }
+  }
+
+  const SRT_0 = ['1', '00:00:00,000 --> 00:00:02,000', 'hello'].join(String.fromCharCode(10))
+  const SRT_1 = ['1', '00:00:00,000 --> 00:00:01,500', 'world'].join(String.fromCharCode(10))
+
+  it('固定分段 .srt 输出 → content 纯文本 + subtitles 名义偏移(0/1200)拼接连续', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl } = makeSubtitleSpawn({ segCount: 2, segSrts: [SRT_0, SRT_1] })
+    const res = await transcribeWithCli(
+      srtEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.content).toBe('hello world')
+    expect(res.subtitles).toContain('1' + String.fromCharCode(10) + '00:00:00,000 --> 00:00:02,000' + String.fromCharCode(10) + 'hello')
+    expect(res.subtitles).toContain('2' + String.fromCharCode(10) + '00:20:00,000 --> 00:20:01,500' + String.fromCharCode(10) + 'world')
+  })
+
+  it('VAD 分段 .srt 输出 → subtitles 偏移取实际切点(0/1105 非名义 1200)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const detectStderr = [
+      '[silencedetect @ 0x1] silence_start: 1100',
+      '[silencedetect @ 0x1] silence_end: 1110 | silence_duration: 10',
+    ].join(String.fromCharCode(10))
+    const { impl } = makeSubtitleSpawn({ segCount: 2, segSrts: [SRT_0, SRT_1], vad: true, detectStderr })
+    const res = await transcribeWithCli(
+      srtEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true, segmentMode: 'vad' },
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.content).toBe('hello world')
+    // 1105s = 00:18:25 —— 实际切点偏移而非名义 1200(00:20:00)
+    expect(res.subtitles).toContain('00:18:25,000 --> 00:18:26,500')
+    expect(res.subtitles).not.toContain('00:20:00,000')
+  })
+
+  it('.txt 优先纪律: txt 与 srt 并存 → txt 胜出, subtitles 缺位(零回归)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl } = makeSubtitleSpawn({ segCount: 2, segSrts: [SRT_0, SRT_1], segTxts: ['txt-a', 'txt-b'] })
+    const res = await transcribeWithCli(
+      srtEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.content).toBe('txt-a txt-b')
+    expect(res.subtitles).toBeUndefined()
+  })
+
+  it('纯 stdout 段(无输出文件) → subtitles 缺位(inc-393 行为零回归)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const spawnImpl = vi.fn(async (command: string, args: string[]): Promise<CliSpawnResult> => {
+      if (command === 'ffmpeg') {
+        const pattern = args[args.length - 1]
+        const dir = pattern.slice(0, pattern.lastIndexOf(nodePath.sep))
+        for (let i = 0; i < 2; i += 1) {
+          await writeFile(nodePath.join(dir, 'segment-' + String(i).padStart(3, '0') + '.mp3'), new Uint8Array([1, 2]))
+        }
+        return okSpawn()
+      }
+      return okSpawn({ stdout: 'plain' })
+    })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.content).toBe('plain plain')
+    expect(res.subtitles).toBeUndefined()
   })
 })
