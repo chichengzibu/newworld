@@ -723,6 +723,7 @@ export default {
     cliFindingSeverityInfo: '信息',
     cliFindingFilterAll: '全部检查',
     cliFindingFilteredEmpty: '全部问题已被过滤隐藏',
+    cliFindingPath: '配置路径',
     cliLanguagePlaceholder: '语言代码(如 zh / en / auto; 留空则不传语言参数)',
     cliPromptPlaceholder: '初始提示词(whisper --prompt; 留空则不传提示参数)',
     type: '类型',

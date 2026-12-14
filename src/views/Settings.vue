@@ -524,6 +524,7 @@
                   </div>
                   <template v-for="(finding, findingIdx) in cliPanelFindings" :key="'cli-diag-finding-' + findingIdx">
                     <div :style="{ color: finding.severity === 'error' ? 'var(--el-color-danger)' : 'var(--el-text-color-regular)' }">{{ finding.message }}</div>
+                    <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                     <div style="color: var(--el-text-color-secondary);">{{ finding.fixHint }}</div>
                   </template>
                   <div v-if="cliPanelFindings.length === 0" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingFilteredEmpty') }}</div>
@@ -556,6 +557,7 @@
                     <div v-if="cliHistoryExpandedRows.includes(rowIdx)" style="margin-top: 2px; display: flex; flex-direction: column; gap: 2px;">
                       <template v-for="(finding, findingIdx) in row.diagnostic.findings" :key="'cli-hist-finding-' + rowIdx + '-' + findingIdx">
                         <div :style="{ color: finding.severity === 'error' ? 'var(--el-color-danger)' : 'var(--el-text-color-regular)' }">{{ finding.message }}</div>
+                        <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                         <div style="color: var(--el-text-color-secondary);">{{ finding.fixHint }}</div>
                       </template>
                     </div>

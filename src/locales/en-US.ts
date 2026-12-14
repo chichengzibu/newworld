@@ -710,6 +710,7 @@ export default {
     cliFindingSeverityInfo: 'Info',
     cliFindingFilterAll: 'All checks',
     cliFindingFilteredEmpty: 'All issues hidden by filter',
+    cliFindingPath: 'Config path',
     cliLanguagePlaceholder: 'Language code (e.g. zh / en / auto; leave empty to omit the language argument)',
     cliPromptPlaceholder: 'Initial prompt (whisper --prompt; leave empty to omit the prompt argument)',
     type: 'Type',
