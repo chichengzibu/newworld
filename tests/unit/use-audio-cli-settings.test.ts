@@ -1471,3 +1471,101 @@ describe('[inc-370] 诊断历史导入面', () => {
     expect(ui.errors[0]).toContain('net down')
   })
 })
+
+
+describe('[inc-371] 导出/导入路径记忆面', () => {
+  it('导出无记忆: defaultPath 回退既有默认文件名', async () => {
+    dialogApi.saveFile.mockResolvedValue({ canceled: true })
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(dialogApi.saveFile).toHaveBeenCalledWith({
+      title: 'models.cliHistoryExport',
+      defaultPath: 'audio-cli-diagnostic-history.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    })
+  })
+
+  it('导出有记忆: defaultPath 预填记忆目录段 + 默认文件名', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      key === 'nova.audio.cli.historyLastExportPath'
+        ? Promise.resolve({ data: 'C:/evidence/old.json' })
+        : Promise.resolve(undefined),
+    )
+    dialogApi.saveFile.mockResolvedValue({ canceled: true })
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(dialogApi.saveFile).toHaveBeenCalledWith({
+      title: 'models.cliHistoryExport',
+      defaultPath: 'C:/evidence/audio-cli-diagnostic-history.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    })
+  })
+
+  it('导出成功: 记忆完整路径(仅成功时写)', async () => {
+    dialogApi.saveFile.mockResolvedValue({ canceled: false, filePath: 'C:/evidence/new.json' })
+    novaApi.exportAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: { path: 'C:/evidence/new.json', entryCount: 0 } })
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.historyLastExportPath', 'C:/evidence/new.json')
+  })
+
+  it('导出取消: 不记忆(诚实状态)', async () => {
+    dialogApi.saveFile.mockResolvedValue({ canceled: true })
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    const keys = configApi.set.mock.calls.map((c) => c[0])
+    expect(keys).not.toContain('nova.audio.cli.historyLastExportPath')
+  })
+
+  it('导入有记忆: openFile defaultPath 预填记忆目录段', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      key === 'nova.audio.cli.historyLastImportPath'
+        ? Promise.resolve({ data: 'C:/exchange/old.json' })
+        : Promise.resolve(undefined),
+    )
+    dialogApi.openFile.mockResolvedValue({ canceled: true, filePaths: [] })
+    const m = setup()
+    await m.importAudioCliDiagnosticHistory()
+    expect(dialogApi.openFile).toHaveBeenCalledWith({
+      title: 'models.cliHistoryImport',
+      defaultPath: 'C:/exchange',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+      properties: ['openFile'],
+    })
+  })
+
+  it('导入无记忆: defaultPath undefined(既有行为)', async () => {
+    dialogApi.openFile.mockResolvedValue({ canceled: true, filePaths: [] })
+    const m = setup()
+    await m.importAudioCliDiagnosticHistory()
+    expect(dialogApi.openFile).toHaveBeenCalledWith({
+      title: 'models.cliHistoryImport',
+      defaultPath: undefined,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+      properties: ['openFile'],
+    })
+  })
+
+  it('导入成功: 记忆完整路径 + 重拉历史', async () => {
+    dialogApi.openFile.mockResolvedValue({ canceled: false, filePaths: ['C:/exchange/new.json'] })
+    novaApi.importAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: { imported: 1, skipped: 0 } })
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: [] })
+    const m = setup()
+    await m.importAudioCliDiagnosticHistory()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.historyLastImportPath', 'C:/exchange/new.json')
+    expect(novaApi.getAudioCliDiagnosticHistory).toHaveBeenCalledTimes(1)
+  })
+
+  it('config 读抛异常: fail-open 回退默认行为, 不弹错误', async () => {
+    configApi.get.mockRejectedValue(new Error('cfg down'))
+    dialogApi.saveFile.mockResolvedValue({ canceled: true })
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(dialogApi.saveFile).toHaveBeenCalledWith({
+      title: 'models.cliHistoryExport',
+      defaultPath: 'audio-cli-diagnostic-history.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    })
+    expect(ui.errors).toHaveLength(0)
+  })
+})

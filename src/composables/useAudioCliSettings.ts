@@ -30,10 +30,13 @@
  * 旧信封无字段为 null; 来源标签伴随新鲜度呈现, openclaw ScanResult.checkedAt 等价)。
  * inc-370 导入面: 历史块一键导入诊断历史信封(dialog.openFile 分离模式循导出面;
  * filePaths 数组形状归一; 成功后重拉历史刷新时间线)。
+ * inc-371 导出/导入路径记忆面: 最近一次成功交换路径 ConfigStore 双键记忆(fail-open),
+ * 对话框预填目录段(unabara lastExportPath/lastImportPath 对称先例; 避免默认覆写旧文件)。
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { diffFindingsByCheckId } from '../utils/audioCliHistoryDiff';
+import { deriveDialogDirectory } from '../utils/dialogPathMemory';
 
 export interface UseAudioCliSettingsOptions {
   /** i18n 翻译函数(与 Settings.vue 同一 t 实例)。 */
@@ -429,6 +432,26 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
       cliHistoryLoading.value = false;
     }
   }
+  // ===== inc-371 导出/导入路径记忆面: 最近一次成功交换路径记忆, 对话框预填目录段 =====
+  /** inc-371: 读记忆路径(fail-open: 读失败/非字符串/空串回 null, 对话框回退既有默认行为)。 */
+  async function readDialogMemoryPath(key: string): Promise<string | null> {
+    try {
+      const res = await window.electronAPI?.config?.get?.(key);
+      return typeof res?.data === 'string' && res.data !== '' ? res.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** inc-371: 写记忆路径(fail-open fire-and-forget: 记忆是便利性非契约, 循 inc-364 写纪律)。 */
+  function writeDialogMemoryPath(key: string, value: string): void {
+    try {
+      void Promise.resolve(window.electronAPI?.config?.set?.(key, value)).catch(() => {});
+    } catch {
+      // fail-open: 记忆写失败不阻塞导出/导入流程
+    }
+  }
+
   /** inc-358: 诊断历史导出面(附证导出; 分离模式循备份面: dialog.saveFile 选路径 -> 主进程写信封盘)。 */
   async function exportAudioCliDiagnosticHistory(): Promise<void> {
     cliHistoryExporting.value = true;
@@ -445,9 +468,15 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
           };
         };
       };
+      // inc-371: 记忆预填 —— 记忆目录段 + 默认文件名(仅目录段, 避免默认覆写旧文件)。
+      const rememberedExport = await readDialogMemoryPath('nova.audio.cli.historyLastExportPath');
+      const rememberedExportDir = rememberedExport !== null ? deriveDialogDirectory(rememberedExport) : null;
       const picked = await w.electronAPI?.dialog?.saveFile?.({
         title: t('models.cliHistoryExport'),
-        defaultPath: 'audio-cli-diagnostic-history.json',
+        defaultPath:
+          rememberedExportDir !== null
+            ? rememberedExportDir + '/audio-cli-diagnostic-history.json'
+            : 'audio-cli-diagnostic-history.json',
         filters: [{ name: 'JSON', extensions: ['json'] }],
       });
       // 用户取消(或未返回路径): 静默, 循备份面纪律。
@@ -455,6 +484,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
       const r = await w.electronAPI?.nova?.exportAudioCliDiagnosticHistory?.({ path: picked.filePath });
       if (r?.success) {
         ElMessage.success(t('models.cliHistoryExported', { path: r.data?.path ?? picked.filePath }));
+        // inc-371: 仅成功时记忆(取消/失败不记忆, 诚实状态)。
+        writeDialogMemoryPath('nova.audio.cli.historyLastExportPath', picked.filePath);
       } else {
         ElMessage.error(r?.error ?? t('models.cliHistoryExportFail'));
       }
@@ -475,14 +506,19 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
           dialog?: {
             openFile?: (options: {
               title?: string;
+              defaultPath?: string;
               filters?: Array<{ name: string; extensions: string[] }>;
               properties?: string[];
             }) => Promise<{ canceled?: boolean; filePaths?: string[] } | undefined>;
           };
         };
       };
+      // inc-371: 记忆预填 —— 记忆目录段(打开对话框无文件名预填概念)。
+      const rememberedImport = await readDialogMemoryPath('nova.audio.cli.historyLastImportPath');
+      const rememberedImportDir = rememberedImport !== null ? deriveDialogDirectory(rememberedImport) : null;
       const picked = await w.electronAPI?.dialog?.openFile?.({
         title: t('models.cliHistoryImport'),
+        defaultPath: rememberedImportDir ?? undefined,
         filters: [{ name: 'JSON', extensions: ['json'] }],
         properties: ['openFile'],
       });
@@ -499,6 +535,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
             skipped: r.data?.skipped ?? 0,
           }),
         );
+        // inc-371: 仅成功时记忆(取消/失败/错误信封不记忆, 诚实状态)。
+        writeDialogMemoryPath('nova.audio.cli.historyLastImportPath', filePath);
         // 导入成功: 重拉历史(时间线刷新 + 展开集清空循加载纪律)。
         await loadAudioCliDiagnosticHistory();
       } else {
