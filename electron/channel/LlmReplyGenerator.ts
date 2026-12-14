@@ -32,8 +32,8 @@ import {
   formatInboundAudioUnderstanding,
 } from './InboundAudioOffload'
 import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
-import { getAudioCliEntry, hasAudioCliConfig } from '../llm/audioCliSettings'
-import { transcribeWithCli } from '../llm/AudioCliTranscription'
+import { getAudioCliEntry, hasAudioCliConfig, getAudioCliWavRequired } from '../llm/audioCliSettings'
+import { transcribeWithCli, AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS } from '../llm/AudioCliTranscription'
 
 const SYSTEM_PROMPT =
   '你是 New World 桌面 AI 助手，正在通过 IM 即时消息通道回复用户。' +
@@ -150,6 +150,7 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     // provider face is unconfigured or fails, a user-configured whisper-family CLI runs on the
     // staged audio; result prefers the CLI output file, falls back to stdout.
     const audioCli = hasAudioCliConfig() ? getAudioCliEntry() : null
+    const audioCliWavRequired = getAudioCliWavRequired()
     let audioUnderstandingText = ''
     const audioSplit = await splitInboundAudio({
       media: mediaFacts,
@@ -172,10 +173,17 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
             if (!audioCli) throw new Error(res.error || 'audio transcription failed')
           }
           if (audioCli) {
-            const cliRes = await transcribeWithCli(audioCli, {
-              bytes: candidate.bytes,
-              fileName: candidate.fileName,
-            })
+            const cliRes = await transcribeWithCli(
+              audioCli,
+              {
+                bytes: candidate.bytes,
+                fileName: candidate.fileName,
+              },
+              {
+                wavRequired: audioCliWavRequired,
+                maxDurationSeconds: AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS,
+              },
+            )
             if (cliRes.ok) return cliRes.content
             throw new Error(cliRes.error || 'cli transcription failed')
           }

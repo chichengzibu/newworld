@@ -127,3 +127,32 @@ describe('useAudioCliSettings: 保存', () => {
     expect(ui.errors[0]).toContain('disk full')
   })
 })
+
+describe('useAudioCliSettings: [inc-345] wavRequired', () => {
+  it('load 填充布尔值', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.cli.wavRequired' ? true : 'x' }),
+    )
+    const m = setup()
+    await m.loadAudioCliSettings()
+    expect(m.cliWavRequired.value).toBe(true)
+  })
+
+  it('load 非布尔回退 false', async () => {
+    configApi.get.mockResolvedValue({ data: 42 })
+    const m = setup()
+    await m.loadAudioCliSettings()
+    expect(m.cliWavRequired.value).toBe(false)
+  })
+
+  it('save 成功: 三键写入(含 wavRequired 严格布尔)', async () => {
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    m.cliCommand.value = 'whisper-cli'
+    m.cliArgs.value = '["-m"]'
+    m.cliWavRequired.value = true
+    await m.saveAudioCliSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.wavRequired', true)
+    expect(ui.success).toEqual(['models.cliSaved'])
+  })
+})

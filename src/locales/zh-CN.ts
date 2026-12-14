@@ -689,6 +689,8 @@ export default {
     cliArgsInvalid: '参数须为 JSON 字符串数组',
     cliSaved: 'CLI 转写配置已保存',
     cliSaveFail: '保存失败',
+    cliWavRequired: '预归一为 16-bit WAV(whisper.cpp 兼容)',
+    cliWavRequiredDesc: 'whisper-cli 仅接受 16-bit WAV 输入; 开启后暂存音频先经 ffmpeg 转为 16kHz 单声道 16-bit WAV 再转写(需 PATH 中有 ffmpeg); 关闭时原样直传 CLI。',
     type: '类型',
     addProvider: '添加提供商',
     editProvider: '编辑提供商',

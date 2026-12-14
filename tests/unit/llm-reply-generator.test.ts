@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { chatSpy, visionSpy, transcribeSpy, cliSpy, getEnabledProviders, getLastProvider, getLastModel, getActive, getVisionSettingsSpy, hasVisionConfigSpy, getAudioSettingsSpy, hasAudioConfigSpy, hasAudioCliConfigSpy, getAudioCliEntrySpy } = vi.hoisted(() => ({
+const { chatSpy, visionSpy, transcribeSpy, cliSpy, getEnabledProviders, getLastProvider, getLastModel, getActive, getVisionSettingsSpy, hasVisionConfigSpy, getAudioSettingsSpy, hasAudioConfigSpy, hasAudioCliConfigSpy, getAudioCliEntrySpy, getAudioCliWavRequiredSpy } = vi.hoisted(() => ({
   chatSpy: vi.fn(),
   visionSpy: vi.fn(),
   transcribeSpy: vi.fn(),
@@ -21,6 +21,7 @@ const { chatSpy, visionSpy, transcribeSpy, cliSpy, getEnabledProviders, getLastP
   hasAudioConfigSpy: vi.fn(() => false),
   hasAudioCliConfigSpy: vi.fn(() => false),
   getAudioCliEntrySpy: vi.fn(() => null as { command: string; args: string[] } | null),
+  getAudioCliWavRequiredSpy: vi.fn(() => false),
 }))
 
 vi.mock('../../electron/llm/LlmClient', () => ({
@@ -49,10 +50,12 @@ vi.mock('../../electron/llm/audioSettings', () => ({
 vi.mock('../../electron/llm/audioCliSettings', () => ({
   getAudioCliEntry: getAudioCliEntrySpy,
   hasAudioCliConfig: hasAudioCliConfigSpy,
+  getAudioCliWavRequired: getAudioCliWavRequiredSpy,
 }))
 vi.mock('../../electron/llm/AudioCliTranscription', () => ({
   transcribeWithCli: cliSpy,
   AUDIO_CLI_TIMEOUT_MS: 60000,
+  AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS: 1200,
 }))
 
 import { createLlmReplyGenerator, NoModelConfiguredError } from '../../electron/channel/LlmReplyGenerator'
@@ -86,6 +89,7 @@ beforeEach(() => {
   hasAudioCliConfigSpy.mockReturnValue(false)
   getAudioCliEntrySpy.mockReturnValue(null)
   cliSpy.mockResolvedValue({ ok: true, content: 'CLI 转写占位', durationMs: 5 })
+  getAudioCliWavRequiredSpy.mockReturnValue(false)
 })
 
 describe('LG-1: provider 解析', () => {
@@ -489,6 +493,29 @@ describe('LG-9: 本地 CLI 转写回退面(inc-344)', () => {
       expect(cliSpy).toHaveBeenCalledTimes(1)
       expect(cliSpy.mock.calls[0][0].command).toBe('whisper-cli')
       expect(cliSpy.mock.calls[0][1].fileName).toBe('a.opus')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('wavRequired on → 归一开关与时长上限随 opts 透传', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue(cliEntry)
+    getAudioCliWavRequiredSpy.mockReturnValue(true)
+    cliSpy.mockResolvedValue({ ok: true, content: '归一转写文本', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc345-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(cliSpy).toHaveBeenCalledTimes(1)
+      const opts = cliSpy.mock.calls[0][2]
+      expect(opts.wavRequired).toBe(true)
+      expect(opts.maxDurationSeconds).toBe(1200)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

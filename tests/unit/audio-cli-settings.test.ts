@@ -24,6 +24,8 @@ import {
   getAudioCliEntry,
   setAudioCliEntry,
   hasAudioCliConfig,
+  getAudioCliWavRequired,
+  setAudioCliWavRequired,
 } from '../../electron/llm/audioCliSettings'
 
 const KEY_COMMAND = 'nova.audio.cli.command'
@@ -119,5 +121,30 @@ describe('setAudioCliEntry', () => {
       throw new Error('disk full')
     })
     expect(setAudioCliEntry('whisper-cli', ['-m'])).toBe(false)
+  })
+})
+
+describe('[inc-345] wavRequired 面', () => {
+  it('未配置 → false', () => {
+    expect(getAudioCliWavRequired()).toBe(false)
+  })
+
+  it('set true → 存储 true → 读回 true', () => {
+    expect(setAudioCliWavRequired(true)).toBe(true)
+    expect(store.data.get('nova.audio.cli.wavRequired')).toBe(true)
+    expect(getAudioCliWavRequired()).toBe(true)
+  })
+
+  it('非 true 值 → 存储 false(严格布尔不猜测)', () => {
+    setAudioCliWavRequired('yes' as unknown as boolean)
+    expect(store.data.get('nova.audio.cli.wavRequired')).toBe(false)
+    expect(getAudioCliWavRequired()).toBe(false)
+  })
+
+  it('ConfigStore 抛错 → false 不上抛', () => {
+    getSpy.mockImplementation(() => {
+      throw new Error('boom')
+    })
+    expect(getAudioCliWavRequired()).toBe(false)
   })
 })

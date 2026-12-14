@@ -676,6 +676,8 @@ export default {
     cliArgsInvalid: 'Args must be a JSON array of strings',
     cliSaved: 'CLI transcription settings saved',
     cliSaveFail: 'Save failed',
+    cliWavRequired: 'Pre-normalize to 16-bit WAV (whisper.cpp compatibility)',
+    cliWavRequiredDesc: 'whisper-cli only accepts 16-bit WAV input. When enabled, staged audio is converted to 16kHz mono 16-bit WAV via ffmpeg before transcription (ffmpeg must be on PATH); when disabled, the original audio is passed to the CLI directly.',
     type: 'Type',
     addProvider: 'Add Provider',
     editProvider: 'Edit Provider',

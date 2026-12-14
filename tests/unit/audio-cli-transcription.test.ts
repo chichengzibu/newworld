@@ -12,7 +12,9 @@ import * as os from 'node:os'
 import * as nodePath from 'node:path'
 import {
   AUDIO_CLI_TIMEOUT_MS,
+  AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS,
   buildCliInvocation,
+  buildNormalizeArgs,
   stagingExtension,
   transcribeWithCli,
 } from '../../electron/llm/AudioCliTranscription'
@@ -215,5 +217,192 @@ describe('transcribeWithCli', () => {
     expect(r3.ok).toBe(false)
     expect(r3.error).toBe('cli entry invalid (command missing)')
     expect(spawnImpl).not.toHaveBeenCalled()
+  })
+})
+
+describe('[inc-345] wavRequired 预归一面', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc345-cli-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('buildNormalizeArgs 参数逐项等价(whisper.cpp 官方配方)', () => {
+    expect(buildNormalizeArgs('/stage/a.opus', '/stage/audio-0.wav')).toEqual([
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', '/stage/a.opus',
+      '-vn', '-sn', '-dn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 'wav', '/stage/audio-0.wav',
+    ])
+  })
+
+  it('wavRequired on: ffmpeg 归一先行, CLI 收到归一产物后成功', async () => {
+    const cmds: string[] = []
+    const spawnImpl = vi.fn(async (cmd: string, args: string[]) => {
+      cmds.push(cmd)
+      if (cmd === 'ffmpeg') {
+        await writeFile(args[args.length - 1], Buffer.alloc(128, 0))
+        return okSpawn()
+      }
+      return okSpawn({ stdout: '归一转写结果' })
+    })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, wavRequired: true },
+    )
+    expect(res.ok).toBe(true)
+    expect(res.content).toBe('归一转写结果')
+    expect(cmds).toEqual(['ffmpeg', 'whisper-cli'])
+    expect(await readdir(root)).toEqual([])
+  })
+
+  it('wavRequired on: CLI 占位符收到归一产物路径(audio-0.wav)', async () => {
+    let cliAudioPath = ''
+    const spawnImpl = vi.fn(async (cmd: string, args: string[]) => {
+      if (cmd === 'ffmpeg') {
+        await writeFile(args[args.length - 1], Buffer.alloc(128, 0))
+        return okSpawn()
+      }
+      cliAudioPath = args[3]
+      return okSpawn({ stdout: 'ok' })
+    })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, wavRequired: true },
+    )
+    expect(res.ok).toBe(true)
+    expect(nodePath.basename(cliAudioPath)).toBe('audio-0.wav')
+  })
+
+  it('wavRequired on + ffmpeg 非零退出: CLI 不调用, 诚实点名', async () => {
+    const spawnImpl = vi.fn(async (cmd: string) => {
+      if (cmd === 'ffmpeg') return okSpawn({ exitCode: 1, stderr: 'unknown decoder' })
+      return okSpawn({ stdout: '不应到达' })
+    })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, wavRequired: true },
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('audio normalize exited with code 1')
+    expect(res.error).toContain('unknown decoder')
+    expect(await readdir(root)).toEqual([])
+  })
+
+  it('wavRequired on + ffmpeg 缺位(ENOENT): 诚实点名不静默回退', async () => {
+    const spawnImpl = vi.fn(async () => okSpawn({ exitCode: -1, spawnError: 'spawn ffmpeg ENOENT' }))
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, wavRequired: true },
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('audio normalize spawn failed')
+    expect(res.error).toContain('ENOENT')
+  })
+
+  it('wavRequired off: ffmpeg 不调用, CLI 收到原样暂存文件(inc-344 行为保留)', async () => {
+    const cmds: string[] = []
+    let cliAudioPath = ''
+    const spawnImpl = vi.fn(async (cmd: string, args: string[]) => {
+      cmds.push(cmd)
+      cliAudioPath = args[3]
+      return okSpawn({ stdout: '原样直传' })
+    })
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl },
+    )
+    expect(res.ok).toBe(true)
+    expect(res.content).toBe('原样直传')
+    expect(cmds).toEqual(['whisper-cli'])
+    expect(nodePath.extname(cliAudioPath)).toBe('.opus')
+  })
+})
+
+describe('[inc-345] 时长上限面', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc345-cap-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS 为 20 分钟(openclaw 等价)', () => {
+    expect(AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS).toBe(20 * 60)
+  })
+
+  it('超上限: 探测超限 → 诚实拒绝不截断, CLI 不调用, 暂存清理', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const spawnImpl = vi.fn(async () => okSpawn({ stdout: '不应到达' }))
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, probeImpl: probe, maxDurationSeconds: AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS },
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toBe('audio duration 1500s exceeds transcription cap 1200s')
+    expect(spawnImpl).not.toHaveBeenCalled()
+    expect(await readdir(root)).toEqual([])
+  })
+
+  it('上限内: 正常转写', async () => {
+    const probe = vi.fn(async () => 60_000)
+    const spawnImpl = vi.fn(async () => okSpawn({ stdout: 'ok' }))
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, probeImpl: probe, maxDurationSeconds: AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS },
+    )
+    expect(res.ok).toBe(true)
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('探测失败/未知(undefined): 诚实继续, CLI 调用', async () => {
+    const probe = vi.fn(async () => undefined)
+    const spawnImpl = vi.fn(async () => okSpawn({ stdout: 'ok' }))
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, probeImpl: probe, maxDurationSeconds: AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS },
+    )
+    expect(res.ok).toBe(true)
+    expect(spawnImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('maxDurationSeconds 未设: 探测不调用(inc-344 行为保留)', async () => {
+    const probe = vi.fn(async () => 999_999)
+    const spawnImpl = vi.fn(async () => okSpawn({ stdout: 'ok' }))
+    const res = await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, probeImpl: probe },
+    )
+    expect(res.ok).toBe(true)
+    expect(probe).not.toHaveBeenCalled()
+  })
+
+  it('探测收到暂存原始音频路径', async () => {
+    let probedPath = ''
+    const probe = vi.fn(async (filePath: string) => {
+      probedPath = filePath
+      return undefined
+    })
+    const spawnImpl = vi.fn(async () => okSpawn({ stdout: 'ok' }))
+    await transcribeWithCli(
+      fixtureEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl, probeImpl: probe, maxDurationSeconds: 1200 },
+    )
+    expect(nodePath.extname(probedPath)).toBe('.opus')
   })
 })

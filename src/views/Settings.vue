@@ -482,9 +482,11 @@
             <div class="vision-config">
               <div class="vision-config__head">{{ t('models.cliTitle') }}</div>
               <div class="vision-config__desc">{{ t('models.cliDesc') }}</div>
+              <div class="vision-config__desc">{{ t('models.cliWavRequiredDesc') }}</div>
               <div class="vision-config__row">
                 <el-input v-model="cliCommand" :placeholder="t('models.cliCommandPlaceholder')" style="width: 220px" />
                 <el-input v-model="cliArgs" :placeholder="t('models.cliArgsPlaceholder')" style="width: 420px" />
+                <span style="display: inline-flex; align-items: center; gap: 6px"><el-switch v-model="cliWavRequired" /><span>{{ t('models.cliWavRequired') }}</span></span>
                 <el-button @click="saveAudioCliSettings">{{ t('common.save') }}</el-button>
               </div>
             </div>
@@ -1400,7 +1402,7 @@ const {
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, loadAudioCliSettings, saveAudioCliSettings } = useAudioCliSettings({ t });
+const { cliCommand, cliArgs, cliWavRequired, loadAudioCliSettings, saveAudioCliSettings } = useAudioCliSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑
