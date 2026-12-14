@@ -31,6 +31,7 @@ import { RocketChatPoller } from './RocketChatPoller'
 import { QQGatewayReceiver } from './QQGatewayReceiver'
 import { InboundBridge } from './InboundBridge'
 import { createLlmReplyGenerator } from './LlmReplyGenerator'
+import { createAttachDelivery } from './AttachDelivery'
 import { IMWebhookConfigStore } from './IMWebhookConfigStore'
 import { IMWebhookServer, type IMWebhookServerStatus } from './IMWebhookServer'
 import {
@@ -182,7 +183,11 @@ function registerEnabledChannels(): number {
 /** 入站 → 回复闭环，全局只启动一次 */
 function ensureBridge(): void {
   // 【inc-324】回复生成器接媒体根(视觉图片读取; resolveInboundMediaRoot 惰性求值 —— setInboundMediaRoot 之后生效)
-  const bridge = InboundBridge.getInstance({ replyGenerator: createLlmReplyGenerator({ mediaRoot: resolveInboundMediaRoot }) })
+  // 【inc-326】附件投递面接线: 根守卫(入站媒体根 + 通道配置 attachAllowedRoots)+ 平台映射上传
+  const bridge = InboundBridge.getInstance({
+    replyGenerator: createLlmReplyGenerator({ mediaRoot: resolveInboundMediaRoot }),
+    attachDelivery: createAttachDelivery({ resolveRoot: resolveInboundMediaRoot }),
+  })
   if (!bridge.isStarted()) bridge.start()
 }
 

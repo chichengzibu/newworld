@@ -66,6 +66,11 @@ export interface IMConfig {
   userId?: string
   channelIds?: string[]
   /**
+   * 【inc-326】附件投递允许根 —— [[attach:<path>]] 指令路径根守卫的显式扩展面:
+   * 入站媒体根恒在允许列表; 此字段为用户显式追加的多根; 根外路径诚实丢弃。
+   */
+  attachAllowedRoots?: string[]
+  /**
    * 【inc-23 企业微信回调端点】
    *   · callbackToken          —— 回调 URL 验证 / 消息签名的 token。
    *   · callbackEncodingAesKey —— 43 位 EncodingAESKey(回调消息加密密钥)。

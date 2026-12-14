@@ -41,6 +41,8 @@ import { isBotThreadOwned } from './BotThreadOwnership'
 import { resolveReplyToMode } from './ReplyToMode'
 import { buildTelegramNativeQuoteCandidate } from './TelegramNativeQuote'
 import { parseReplyDirectives } from './ReplyDirectives'
+import { parseAttachDirectives } from './ReplyAttachDirectives'
+import type { AttachDeliveryFn } from './AttachDelivery'
 import {
   FailureNoticeGuard,
   makeFailureNoticeScopeKey,
@@ -87,6 +89,8 @@ export interface InboundBridgeOptions {
   replyGenerator?: ReplyGenerator
   /** 单条回复最大长度（Telegram 单消息上限 4096 字符） */
   maxReplyLength?: number
+  /** 【inc-326】附件投递面([[attach:<path>]] 根守卫 + 上传编排; 缺位 = 附件指令诚实丢弃) */
+  attachDelivery?: AttachDeliveryFn
 }
 
 const DEFAULT_MAX_REPLY_LENGTH = 4000
@@ -101,6 +105,8 @@ export class InboundBridge {
   private router = ChannelRouter.getInstance()
   private replyGenerator: ReplyGenerator
   private maxReplyLength: number
+  /** 【inc-326】附件投递函数(缺位 null = 附件指令诚实丢弃) */
+  private attachDelivery: AttachDeliveryFn | null = null
   /** 【inc-263】失败通知治理状态机(生成失败 / 发送失败回执去重 + 冷却 + 阈值; 内存态, 时钟缺省 Date.now) */
   private failureNoticeGuard = new FailureNoticeGuard()
   private unsubscribe: Unsubscribe | null = null
@@ -109,11 +115,13 @@ export class InboundBridge {
   private constructor(opts: InboundBridgeOptions = {}) {
     this.replyGenerator = opts.replyGenerator ?? echoGenerator
     this.maxReplyLength = opts.maxReplyLength ?? DEFAULT_MAX_REPLY_LENGTH
+    this.attachDelivery = opts.attachDelivery ?? null
   }
 
   public static getInstance(opts: InboundBridgeOptions = {}): InboundBridge {
     if (!InboundBridge.instance) InboundBridge.instance = new InboundBridge(opts)
     else if (opts.replyGenerator) InboundBridge.instance.replyGenerator = opts.replyGenerator
+    else if (opts.attachDelivery) InboundBridge.instance.attachDelivery = opts.attachDelivery
     return InboundBridge.instance
   }
 
@@ -374,8 +382,12 @@ export class InboundBridge {
     // 模型可携带 [[reply_to_current]] / [[reply_to:<id>]] 投递指令标签,
     // 投递前剥离(卫生: 标签永不抵达 IM 用户; replyToMode off 显式参照同剥离)。
     const directives = parseReplyDirectives(reply)
-    if (!directives.text) {
-      // 回复仅为指令标签 → 无可投递正文, 不发空消息(诚实)
+    // 【inc-326】附件指令解析(独立标签面: 附件参照与投递指令语义不同; 围栏代码块内不消费)
+    const attachParsed = parseAttachDirectives(directives.text)
+    const attachPaths = attachParsed.paths
+    if (!attachParsed.text) {
+      // 回复仅为指令/附件标签 → 有附件独立投递; 无正文不发空消息(诚实)
+      if (attachPaths.length > 0) await this.deliverAttachments(ev, attachPaths)
       this.log.info(
         'InboundBridge: reply contains only directive tags, skipping empty send (channel=' + ev.channelId + ')',
       )
@@ -386,7 +398,7 @@ export class InboundBridge {
     const outbound: ChannelMessage = {
       to: target.to,
       from: 'new-world',
-      text: directives.text.slice(0, this.maxReplyLength),
+      text: attachParsed.text.slice(0, this.maxReplyLength),
     }
     // 【inc-253】引用回复接线(openclaw defaultReplyTargetMessageId 等价):
     // 回原通道时携带入站消息 id —— 飞书/Lark 族发送编排经 reply 端点引用回复,
@@ -449,6 +461,9 @@ export class InboundBridge {
       this.failureNoticeGuard.markReceiptUndelivered(noticeScopeKey, result.error ?? 'unknown')
       this.log.warn('InboundBridge: 生成失败回执发送失败(非致命, 已记未送达追踪): ' + (result.error ?? 'unknown'))
     }
+    // 【inc-326】附件投递 —— 与文本正文独立(附件失败仅记日志, 不影响已送达文本与已报失败)
+    if (attachPaths.length > 0) await this.deliverAttachments(ev, attachPaths)
+
     // inc-244: 回复路径已结束 —— 移除 ack 反应(仅附加真正成功才移除, openclaw removeAckReactionAfterReply 纪律; 非致命)
     removeAckReactionAfterReply({
       removeAfterReply: true,
@@ -456,6 +471,29 @@ export class InboundBridge {
       onError: (err) =>
         this.log.warn('InboundBridge: ack 反应移除失败(非致命): ' + (err instanceof Error ? err.message : String(err))),
     })
+  }
+
+  /**
+   * 【inc-326】附件投递(非致命): 投递面异常仅记日志 —— 附件是回复的附加物,
+   * 永不反噬已送达的文本正文与既有失败治理。
+   */
+  private async deliverAttachments(ev: InboundEvent, paths: string[]): Promise<void> {
+    if (paths.length === 0) return
+    if (!this.attachDelivery) {
+      // 未接投递面 → 附件指令诚实丢弃(留痕, 不假装已发送)
+      this.log.info('InboundBridge: 附件指令被诚实丢弃(未接投递面; channel=' + ev.channelId + ')')
+      return
+    }
+    try {
+      await this.attachDelivery({
+        channelKind: ev.channelKind,
+        channelId: ev.channelId,
+        targetUserId: ev.message.from ?? '',
+        paths,
+      })
+    } catch (error) {
+      this.log.warn('InboundBridge: 附件投递失败(非致命): ' + (error instanceof Error ? error.message : String(error)))
+    }
   }
 
   /**

@@ -1117,3 +1117,54 @@ describe('IB-M: 入站媒体消费面(inc-324)', () => {
     expect(history[history.length - 1].body).toBe('[入站媒体] 图片 img_1(待下载)')
   })
 })
+
+describe('IB-A: 回复附件指令面(inc-326)', () => {
+  it('正文 + 附件: 正文正常发送, 附件独立交投递面', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const attachSpy = vi.fn(async () => [])
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => '这是附件\n[[attach:/tmp/x/photo.png]]',
+      attachDelivery: attachSpy,
+    })
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledTimes(1)
+    const sent = sendSpy.mock.calls[0][0] as ChannelMessage
+    expect(sent.text).toBe('这是附件')
+    expect(attachSpy).toHaveBeenCalledTimes(1)
+    expect(attachSpy).toHaveBeenCalledWith({
+      channelKind: 'im-telegram',
+      channelId: 'im-telegram',
+      targetUserId: 'user-555',
+      paths: ['/tmp/x/photo.png'],
+    })
+  })
+
+  it('仅附件无正文: 不发空消息, 附件独立投递', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const attachSpy = vi.fn(async () => [])
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => '[[attach:/a.png]]',
+      attachDelivery: attachSpy,
+    })
+    await bridge.handle(inbound())
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(attachSpy).toHaveBeenCalledTimes(1)
+    expect(attachSpy.mock.calls[0][0].paths).toEqual(['/a.png'])
+  })
+
+  it('投递面缺位: 附件指令诚实丢弃, 正文剥离后正常发送不崩', async () => {
+    const sendSpy = vi.fn(async () => {})
+    const router = ChannelRouter.getInstance()
+    router.register(stubChannel('im-telegram', sendSpy), meta('im-telegram', 'im-telegram'))
+    const bridge = InboundBridge.getInstance({
+      replyGenerator: async () => '正文\n[[attach:/a.png]]',
+    })
+    await bridge.handle(inbound())
+    expect(sendSpy).toHaveBeenCalledTimes(1)
+    expect((sendSpy.mock.calls[0][0] as ChannelMessage).text).toBe('正文')
+  })
+})
