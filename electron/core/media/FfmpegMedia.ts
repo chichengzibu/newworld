@@ -583,3 +583,67 @@ export async function sliceAudioSegments(params: {
   if (segments.length === 0) throw new Error('segmentation produced no segments')
   return segments
 }
+
+/**
+ * [inc-389] 视频抽帧(均匀采样理解面): fps 滤镜官方语法(filters.texi L14855 活体:
+ * fps 参数接受表达式, 缺省 25)+ -frames:v 帧数帽(生态 236544 命中, inc389-search-frames-v.txt):
+ * 探测时长 → fps = maxFrames / durationSec(探测失败 → 1fps 诚实缺位);
+ * -hide_banner -nostdin -loglevel error -y -i <in> -vf fps=<fps> -frames:v <N> <out>/frame-%03d.jpg;
+ * 超时缺省 MEDIA_SEGMENT_TIMEOUT_MS(fps 全解码同量级); 非零/超时 → throw(调用方诚实跳过);
+ * readdir 前缀过滤 + sort; 空 → throw。fps 4 位小数舍入(确定性)。
+ */
+export async function extractVideoFrames(params: {
+  inputPath: string
+  outputDir: string
+  maxFrames: number
+  /** [inc-389] 显式帧率覆盖(单测); 缺省探测时长计算 maxFrames/durationSec */
+  fps?: number
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+  probeImpl?: (filePath: string) => Promise<number | undefined>
+}): Promise<string[]> {
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_SEGMENT_TIMEOUT_MS
+  if (!Number.isInteger(params.maxFrames) || params.maxFrames <= 0) {
+    throw new Error('extractVideoFrames maxFrames must be a positive integer')
+  }
+  let fps = 0
+  if (typeof params.fps === 'number' && Number.isFinite(params.fps) && params.fps > 0) {
+    fps = params.fps
+  } else {
+    const probe = params.probeImpl ?? ((filePath: string) => probeMediaDurationMs({ filePath, runner }))
+    const probedMs = await probe(params.inputPath)
+    const durationSec = typeof probedMs === 'number' && Number.isFinite(probedMs) ? probedMs / 1000 : 0
+    fps = durationSec > 0 ? params.maxFrames / durationSec : 1
+  }
+  fps = Math.round(fps * 10000) / 10000
+  if (!(fps > 0)) fps = 0.0001
+  const args = [
+    '-hide_banner',
+    '-nostdin',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    params.inputPath,
+    '-vf',
+    'fps=' + String(fps),
+    '-frames:v',
+    String(params.maxFrames),
+    path.join(params.outputDir, 'frame-%03d.jpg'),
+  ]
+  const result = await runner('ffmpeg', args, { timeoutMs })
+  if (result.timedOut) {
+    throw new Error('ffmpeg frame extraction timed out after ' + timeoutMs + 'ms')
+  }
+  if (result.code !== 0) {
+    throw new Error(result.stderr.slice(0, 300) || 'ffmpeg exited ' + (result.code ?? 'unknown'))
+  }
+  const entries = await fs.promises.readdir(params.outputDir)
+  const frames = entries
+    .filter((name) => /^frame-[0-9]{3}[.]/.test(name))
+    .sort()
+    .map((name) => path.join(params.outputDir, name))
+  if (frames.length === 0) throw new Error('frame extraction produced no frames')
+  return frames
+}

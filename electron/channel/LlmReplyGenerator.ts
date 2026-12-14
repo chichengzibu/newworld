@@ -34,6 +34,14 @@ import {
   INBOUND_AUDIO_OFFLOAD_CHUNKED_TIMEOUT_MS,
 } from './InboundAudioOffload'
 import type { InboundAudioFailure } from './InboundAudioOffload'
+import {
+  splitInboundVideos,
+  offloadInboundVideoDescriptions,
+  formatInboundVideoUnderstanding,
+  videoFramePathsToDataUrls,
+  INBOUND_VIDEO_OFFLOAD_FRAMES_PER_VIDEO,
+} from './InboundVideoOffload'
+import { extractVideoFrames as extractVideoFramesKernel } from '../core/media/FfmpegMedia'
 import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
 import { getAudioCliEntry, hasAudioCliConfig, getAudioCliWavRequired } from '../llm/audioCliSettings'
 import { transcribeWithCli, AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS } from '../llm/AudioCliTranscription'
@@ -49,6 +57,7 @@ const SYSTEM_PROMPT =
   '[入站媒体理解] 行是超出内联上限图片的卸载描述(视觉模型生成, 非原图直读): 可如实转述作为辅助理解, 不得冒充对原图的直接观察。' +
   '[入站语音理解] 行是入站语音的转写文本(ASR 模型生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造语音内容。' +
   '[入站语音失败提示] 行是入站语音转写失败的告知(ASR 端点或本地 CLI 报告): 应如实向用户转述哪条语音未能转写与原因, 行内给出可行建议时一并转述; 不得编造语音内容, 不得假装已收到并理解语音。' +
+  '[入站视频理解] 行是入站视频均匀抽帧的视觉模型描述(帧集生成, 非完整视频直读): 可如实转述作为辅助理解; 抽帧可能遗漏画面, 不得编造视频内容。' +
   '用户要求发送本地文件时可附加附件指令标签 [[attach:<绝对路径>]]: 路径必须位于允许根(入站媒体目录或用户配置的附件根)内的已存在文件, 根外或不存在的路径会被自动丢弃; 单条回复至多 3 个附件; 附件指令为投递元数据, 投递前自动剥离, 永不向用户展示标签本身。'
 
 /** IM 单轮回复的硬超时，避免桥接被慢模型永久挂住 */
@@ -113,6 +122,8 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 export interface LlmReplyGeneratorOptions {
   /** 【inc-324】入站媒体根(视觉图片读取根; 惰性读取 —— main.ts 注入持久化目录后生效) */
   mediaRoot?: () => string
+  /** [inc-389] 视频抽帧注入缝(单测 DI); 缺省 FfmpegMedia.extractVideoFrames(fps 均匀采样) */
+  extractVideoFrames?: (inputPath: string, outputDir: string, maxFrames: number) => Promise<string[]>
 }
 
 export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyGenerator {
@@ -229,7 +240,41 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
       audioUnderstandingText = formatInboundAudioUnderstanding(audioResults)
       audioFailureText = formatInboundAudioFailureNotice(audioFailures)
     }
-    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, audioFailureText, understandingText].filter((p) => p && p.trim())
+    // [inc-389] 视频抽帧理解面: 视频 → 均匀抽帧 → 帧集入视觉模型 → 理解行
+    // (openclaw video 能力方向融合; 抽帧路径不依赖 video_url 端点, 通用视觉模型兼容)。
+    // 失败/超时/空描述诚实跳过(事实行兜底)。
+    let videoUnderstandingText = ''
+    const videoSplit = await splitInboundVideos({
+      media: mediaFacts,
+      root: opts?.mediaRoot ? opts.mediaRoot() : '',
+    })
+    if (videoSplit.candidates.length > 0 && hasVisionConfig()) {
+      const vision = getVisionSettings()
+      const videoResults = await offloadInboundVideoDescriptions({
+        candidates: videoSplit.candidates,
+        extractFrames: async (inputPath, outputDir) => {
+          const custom = opts?.extractVideoFrames
+          if (custom) return custom(inputPath, outputDir, INBOUND_VIDEO_OFFLOAD_FRAMES_PER_VIDEO)
+          return extractVideoFramesKernel({ inputPath, outputDir, maxFrames: INBOUND_VIDEO_OFFLOAD_FRAMES_PER_VIDEO })
+        },
+        describeFrames: async (framePaths) => {
+          const dataUrls = await videoFramePathsToDataUrls(framePaths)
+          const res = await LlmClient.getInstance().visionComplete(
+            '以下是用户通过即时通讯通道发来的视频均匀抽取的帧。请客观描述视频内容(主体/动作/文字/场景), 供助手理解后回复用户; 不要编造无法确认的细节。',
+            dataUrls.map((dataUrl) => ({ dataUrl })),
+            {
+              ...(vision.provider ? { provider: vision.provider } : {}),
+              ...(vision.model ? { model: vision.model } : {}),
+              maxTokens: 512,
+            },
+          )
+          if (!res.ok) throw new Error(res.error || 'vision offload failed')
+          return res.content ?? ''
+        },
+      })
+      videoUnderstandingText = formatInboundVideoUnderstanding(videoResults)
+    }
+    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, audioFailureText, understandingText, videoUnderstandingText].filter((p) => p && p.trim())
     const userContent =
       ctx.historyContext ??
       [ctx.envelope, ...textParts].filter((p) => p && p.trim()).join(' ')

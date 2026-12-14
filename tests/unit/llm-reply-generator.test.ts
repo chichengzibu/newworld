@@ -1023,3 +1023,102 @@ describe('LG-15: 部分结果披露面(inc-388)', () => {
     }
   })
 })
+
+describe('LG-16: 视频抽帧理解面(inc-389)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  it('视频 + vision 配置 → 帧集入视觉模型 → 理解行', async () => {
+    hasVisionConfigSpy.mockReturnValue(true)
+    getVisionSettingsSpy.mockReturnValue({})
+    visionSpy.mockResolvedValue({ ok: true, content: '视频描述占位' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc389a-'))
+    try {
+      const file = nodePath.join(root, 'a.mp4')
+      await writeFile(file, Buffer.alloc(64, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractVideoFrames: async (_inputPath, outputDir, maxFrames) => {
+          expect(maxFrames).toBe(4)
+          const p1 = nodePath.join(outputDir, 'frame-000.jpg')
+          const p2 = nodePath.join(outputDir, 'frame-001.jpg')
+          await writeFile(p1, Buffer.from('f1'))
+          await writeFile(p2, Buffer.from('f2'))
+          return [p1, p2]
+        },
+      })({
+        ...ctx,
+        cleanContent: '看这个视频',
+        media: [{ kind: 'video', fileName: 'a.mp4', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站视频理解] 视频 a.mp4: 视频描述占位')
+      expect(visionSpy).toHaveBeenCalledOnce()
+      const frames = visionSpy.mock.calls[0][1]
+      expect(frames).toHaveLength(2)
+      expect(frames[0].dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('vision 未配置 → 诚实跳过(事实行兜底)', async () => {
+    hasVisionConfigSpy.mockReturnValue(false)
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc389b-'))
+    try {
+      const file = nodePath.join(root, 'a.mp4')
+      await writeFile(file, Buffer.alloc(64, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractVideoFrames: async () => {
+          throw new Error('must not extract')
+        },
+      })({
+        ...ctx,
+        cleanContent: '看这个视频',
+        media: [{ kind: 'video', fileName: 'a.mp4', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).not.toContain('[入站视频理解]')
+      expect(visionSpy).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('抽帧失败 → 诚实跳过(永不编造)', async () => {
+    hasVisionConfigSpy.mockReturnValue(true)
+    getVisionSettingsSpy.mockReturnValue({})
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc389c-'))
+    try {
+      const file = nodePath.join(root, 'a.mp4')
+      await writeFile(file, Buffer.alloc(64, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractVideoFrames: async () => {
+          throw new Error('ffmpeg missing')
+        },
+      })({
+        ...ctx,
+        cleanContent: '看这个视频',
+        media: [{ kind: 'video', fileName: 'a.mp4', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).not.toContain('[入站视频理解]')
+      expect(visionSpy).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('系统提示登记视频理解 marker 语义', async () => {
+    await createLlmReplyGenerator()(ctx)
+    const sys = chatSpy.mock.calls[0][0].messages[0].content
+    expect(sys).toContain('[入站视频理解]')
+    expect(sys).toContain('帧集生成, 非完整视频直读')
+  })
+})

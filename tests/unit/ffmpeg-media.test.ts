@@ -19,6 +19,7 @@ import {
   parseSilencedetectOutput,
   detectAudioSilences,
   sliceAudioSegments,
+  extractVideoFrames,
   defaultMediaCommandRunner,
   MEDIA_FFPROBE_TIMEOUT_MS,
   MEDIA_FFMPEG_TIMEOUT_MS,
@@ -674,6 +675,80 @@ describe('inc-387: sliceAudioSegments(VAD 切点分段内核)', () => {
       await expect(sliceAudioSegments({ inputPath: 'i', outputDir: dir2, cutPoints: [10], totalSeconds: 20, format: 'mp3', runner: okRunner })).rejects.toThrow('segmentation produced no segments')
     } finally {
       await rm(dir2, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('inc-389: extractVideoFrames(视频抽帧内核)', () => {
+  it('参数逐项等价(fps = maxFrames/durationSec + -frames:v 帽 + pattern)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc389-frames-'))
+    try {
+      await writeFile(path.join(dir, 'frame-000.jpg'), Buffer.from('a'))
+      await writeFile(path.join(dir, 'frame-001.jpg'), Buffer.from('b'))
+      await writeFile(path.join(dir, 'notes.txt'), Buffer.from('junk'))
+      const out = await extractVideoFrames({
+        inputPath: 'in.mp4',
+        outputDir: dir,
+        maxFrames: 4,
+        runner,
+        probeImpl: async () => 8000,
+      })
+      expect(calls).toHaveLength(1)
+      expect(calls[0].bin).toBe('ffmpeg')
+      expect(calls[0].args).toEqual([
+        '-hide_banner', '-nostdin', '-loglevel', 'error', '-y', '-i', 'in.mp4', '-vf', 'fps=0.5',
+        '-frames:v', '4',
+        path.join(dir, 'frame-%03d.jpg'),
+      ])
+      expect(calls[0].timeoutMs).toBe(MEDIA_SEGMENT_TIMEOUT_MS)
+      expect(out).toEqual([path.join(dir, 'frame-000.jpg'), path.join(dir, 'frame-001.jpg')])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('探测失败 → 1fps 诚实缺位; 显式 fps 覆盖', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc389-fps-'))
+    try {
+      await writeFile(path.join(dir, 'frame-000.jpg'), Buffer.from('a'))
+      await extractVideoFrames({ inputPath: 'in.mp4', outputDir: dir, maxFrames: 4, runner, probeImpl: async () => undefined })
+      expect(calls[0].args).toContain('fps=1')
+      await extractVideoFrames({ inputPath: 'in.mp4', outputDir: dir, maxFrames: 4, fps: 2, runner })
+      expect(calls[1].args).toContain('fps=2')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('maxFrames 非正 → throw', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    await expect(extractVideoFrames({ inputPath: 'i', outputDir: 'd', maxFrames: 0, runner })).rejects.toThrow('maxFrames must be a positive integer')
+  })
+
+  it('非零退出 / 超时 → 诚实 throw', async () => {
+    const failRunner: MediaCommandRunner = async () => ({ stdout: '', stderr: 'frame bad', code: 1, timedOut: false })
+    await expect(extractVideoFrames({ inputPath: 'i', outputDir: 'd', maxFrames: 4, runner: failRunner })).rejects.toThrow('frame bad')
+    const timeoutRunner: MediaCommandRunner = async () => ({ stdout: '', stderr: '', code: null, timedOut: true })
+    await expect(extractVideoFrames({ inputPath: 'i', outputDir: 'd', maxFrames: 4, runner: timeoutRunner })).rejects.toThrow('ffmpeg frame extraction timed out after 300000ms')
+  })
+
+  it('零帧 → throw', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc389-empty-'))
+    try {
+      await expect(extractVideoFrames({ inputPath: 'i', outputDir: dir, maxFrames: 4, runner })).rejects.toThrow('frame extraction produced no frames')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })

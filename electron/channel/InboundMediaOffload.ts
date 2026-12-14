@@ -10,7 +10,7 @@
  *    "image attachments are preserved as offloaded refs so a configured image model
  *    can still inspect them instead of losing the attachment");
  *  - 诚实降级: 执行器失败/超时/空描述 → 跳过(事实行兜底), 永不编造描述;
- *  - 音频转写/视频抽帧执行器另行挂账(backlog: 音频转写 / 视频抽帧理解面)。
+ *  - 音频转写执行器已兑现(inc-343/344 InboundAudioOffload); 视频抽帧执行器已兑现(inc-389 InboundVideoOffload)。
  *
  * 【设计】纯函数 + 注入缝: split 单读单遍(inline/offload 精确分拆, 零双读);
  * offload 逐项超时(Promise.race) + maxChars 截断 + 张数封顶(openclaw
