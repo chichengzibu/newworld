@@ -60,6 +60,8 @@ describe('getAudioCliEntry', () => {
     expect(getAudioCliEntry()).toEqual({
       command: 'whisper-cli',
       args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}'],
+      language: '',
+      prompt: '',
     })
     expect(hasAudioCliConfig()).toBe(true)
   })
@@ -106,6 +108,8 @@ describe('setAudioCliEntry', () => {
     expect(getAudioCliEntry()).toEqual({
       command: 'whisper-cli',
       args: ['-m', 'models/ggml-base.bin'],
+      language: '',
+      prompt: '',
     })
   })
 
@@ -146,5 +150,34 @@ describe('[inc-345] wavRequired 面', () => {
       throw new Error('boom')
     })
     expect(getAudioCliWavRequired()).toBe(false)
+  })
+})
+
+
+describe('[inc-350] language/prompt 读取与归一', () => {
+  it('language 归一主语言子标签 + prompt trim(openclaw local-audio 纪律)', () => {
+    store.data.set(KEY_COMMAND, 'whisper-cli')
+    store.data.set(KEY_ARGS, '["-m"]')
+    store.data.set('nova.audio.cli.language', '  zh-CN  ')
+    store.data.set('nova.audio.cli.prompt', '  meeting notes  ')
+    const e = getAudioCliEntry()
+    expect(e?.language).toBe('zh')
+    expect(e?.prompt).toBe('meeting notes')
+    store.data.set('nova.audio.cli.language', '  en_US  ')
+    expect(getAudioCliEntry()?.language).toBe('en')
+  })
+
+  it('language/prompt 未配置 → 空串(如实缺省)', () => {
+    store.data.set(KEY_COMMAND, 'whisper-cli')
+    store.data.set(KEY_ARGS, '["-m"]')
+    expect(getAudioCliEntry()?.language).toBe('')
+    expect(getAudioCliEntry()?.prompt).toBe('')
+  })
+
+  it('language 非字符串 → 空串(诚实兜底)', () => {
+    store.data.set(KEY_COMMAND, 'whisper-cli')
+    store.data.set(KEY_ARGS, '["-m"]')
+    store.data.set('nova.audio.cli.language', 123)
+    expect(getAudioCliEntry()?.language).toBe('')
   })
 })

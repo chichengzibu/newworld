@@ -11,18 +11,34 @@
  * 解析失败按未配置如实处理, 不猜测不补救。wavRequired 缺省 false(inc-344 原样直传
  * 行为; 开启需 PATH 有 ffmpeg —— whisper.cpp 仅 16-bit WAV 输入的兼容面)。
  * 与 audioSettings(inc-343)同构同纪律。
+ * [inc-350] 语言提示 + 初始提示词面: nova.audio.cli.language / nova.audio.cli.prompt
+ * (读取时归一: language 循 openclaw local-audio 主语言子标签纪律 zh-CN → zh)。
  */
 import { ConfigStore } from '../core/ConfigStore'
 
 const KEY_COMMAND = 'nova.audio.cli.command'
 const KEY_ARGS = 'nova.audio.cli.args'
 const KEY_WAV_REQUIRED = 'nova.audio.cli.wavRequired'
+const KEY_LANGUAGE = 'nova.audio.cli.language'
+const KEY_PROMPT = 'nova.audio.cli.prompt'
 
 export interface AudioCliEntry {
   /** CLI 可执行文件(PATH 名或完整路径) */
   command: string
-  /** 参数模板; 支持 {{AudioPath}} / {{OutputDir}} / {{OutputBase}} 占位符字面替换 */
+  /** 参数模板; 支持 {{AudioPath}} / {{OutputDir}} / {{OutputBase}} / {{Language}} / {{Prompt}} 占位符字面替换 */
   args: string[]
+  /** [inc-350] 语言提示(读取时归一主语言子标签, openclaw local-audio 纪律: zh-CN → zh); 空串 = 未配置 */
+  language?: string
+  /** [inc-350] 初始提示词(whisper --prompt 面); 空串 = 未配置 */
+  prompt?: string
+}
+
+/** [inc-350] 语言归一(openclaw local-audio 纪律): trim + 主语言子标签(zh-CN → zh; en_US → en); 不改大小写。非字符串/空 → 空串。 */
+function normalizeLanguage(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (trimmed === '') return ''
+  return trimmed.split(/[-_]/, 1)[0]
 }
 
 export function getAudioCliEntry(): AudioCliEntry | null {
@@ -40,7 +56,10 @@ export function getAudioCliEntry(): AudioCliEntry | null {
     }
     if (!Array.isArray(parsed) || parsed.length === 0) return null
     if (!parsed.every((a) => typeof a === 'string')) return null
-    return { command: command.trim(), args: parsed as string[] }
+    const language = normalizeLanguage(cs.get(KEY_LANGUAGE))
+    const promptRaw = cs.get(KEY_PROMPT)
+    const prompt = typeof promptRaw === 'string' ? promptRaw.trim() : ''
+    return { command: command.trim(), args: parsed as string[], language, prompt }
   } catch {
     return null
   }

@@ -92,14 +92,40 @@ export type CliSpawnImpl = (
 /**
  * 构建 CLI 调用参数: 占位符字面替换(split/join 非正则, 单参数多次出现全替换)。
  * 未知 token 原样保留 —— 偏离 openclaw 未设占位符置空 quirks, 如实声明。
+ *
+ * [inc-350] {{Language}} / {{Prompt}}(openclaw local-audio languageArgs omit 纪律):
+ * 已配置(非空) → 字面替换; 未配置(空) → 丢弃含占位符的整参数, 并成对丢弃其前导
+ * '-' flag 参数(永不留悬挂 flag, openclaw local-audio 整对 omit 对齐)。
+ * 单参数同时含两占位符且其一未配置 → 整参数丢弃(含成对 flag)。单遍字面替换不递归。
  */
 export function buildCliInvocation(entry: AudioCliEntry, staging: AudioCliStaging): string[] {
-  return entry.args.map((arg) =>
-    arg
+  const language = entry.language ?? ''
+  const prompt = entry.prompt ?? ''
+  const args = entry.args
+  // [inc-350] 成对丢弃: 未配置占位符参数 + 其前导 '-' flag 参数一并丢弃(永不留悬挂 flag,
+  // openclaw local-audio languageArgs 整对 omit 纪律对齐)
+  const drop = new Set<number>()
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    let dropThis = false
+    if (arg.includes('{{Language}}') && language === '') dropThis = true
+    if (arg.includes('{{Prompt}}') && prompt === '') dropThis = true
+    if (!dropThis) continue
+    drop.add(i)
+    if (i > 0 && args[i - 1].startsWith('-') && !drop.has(i - 1)) drop.add(i - 1)
+  }
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    if (drop.has(i)) continue
+    let arg = args[i]
       .split('{{AudioPath}}').join(staging.audioPath)
       .split('{{OutputDir}}').join(staging.outputDir)
-      .split('{{OutputBase}}').join(staging.outputBase),
-  )
+      .split('{{OutputBase}}').join(staging.outputBase)
+    if (arg.includes('{{Language}}')) arg = arg.split('{{Language}}').join(language)
+    if (arg.includes('{{Prompt}}')) arg = arg.split('{{Prompt}}').join(prompt)
+    out.push(arg)
+  }
+  return out
 }
 
 /**

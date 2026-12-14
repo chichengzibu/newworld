@@ -53,17 +53,24 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   const cliCommand = ref<string>('');
   const cliArgs = ref<string>('');
   const cliWavRequired = ref<boolean>(false);
+  // [inc-350] 语言提示 + 初始提示词面(whisper --language / --prompt 配置面; 主进程读取时归一)
+  const cliLanguage = ref<string>('');
+  const cliPrompt = ref<string>('');
 
   async function loadAudioCliSettings() {
     try {
-      const [c, a, w] = await Promise.all([
+      const [c, a, w, l, p] = await Promise.all([
         window.electronAPI?.config?.get?.('nova.audio.cli.command'),
         window.electronAPI?.config?.get?.('nova.audio.cli.args'),
         window.electronAPI?.config?.get?.('nova.audio.cli.wavRequired'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.language'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.prompt'),
       ]);
       cliCommand.value = typeof c?.data === 'string' ? c.data : '';
       cliArgs.value = typeof a?.data === 'string' ? a.data : '';
       cliWavRequired.value = typeof w?.data === 'boolean' ? w.data : false;
+      cliLanguage.value = typeof l?.data === 'string' ? l.data : '';
+      cliPrompt.value = typeof p?.data === 'string' ? p.data : '';
     } catch {
       // 读不到就用空(CLI 回退不执行, 事实行兜底), 不阻塞设置页
     }
@@ -90,6 +97,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
         window.electronAPI?.config?.set?.('nova.audio.cli.command', command),
         window.electronAPI?.config?.set?.('nova.audio.cli.args', argsRaw),
         window.electronAPI?.config?.set?.('nova.audio.cli.wavRequired', cliWavRequired.value === true),
+        window.electronAPI?.config?.set?.('nova.audio.cli.language', cliLanguage.value.trim()),
+        window.electronAPI?.config?.set?.('nova.audio.cli.prompt', cliPrompt.value.trim()),
       ]);
       ElMessage.success(t('models.cliSaved'));
     } catch (e) {
@@ -138,6 +147,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     cliCommand,
     cliArgs,
     cliWavRequired,
+    cliLanguage,
+    cliPrompt,
     cliDiagnostic,
     cliDiagnosing,
     loadAudioCliSettings,

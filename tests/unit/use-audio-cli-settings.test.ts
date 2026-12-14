@@ -276,3 +276,38 @@ describe('[inc-348] 启动音频 CLI 自动诊断拉取', () => {
     expect(ui.errors).toHaveLength(0)
   })
 })
+
+describe('[inc-350] language/prompt 配置面', () => {
+  it('load: language/prompt 填充', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({
+        data:
+          key === 'nova.audio.cli.language' ? 'zh-CN'
+          : key === 'nova.audio.cli.prompt' ? 'meeting notes'
+          : key === 'nova.audio.cli.wavRequired' ? false
+          : key === 'nova.audio.cli.command' ? 'whisper-cli'
+          : '["-m"]',
+      })
+    )
+    const m = setup()
+    await m.loadAudioCliSettings()
+    expect(m.cliLanguage.value).toBe('zh-CN')
+    expect(m.cliPrompt.value).toBe('meeting notes')
+  })
+
+  it('save: language/prompt trim 后写入', async () => {
+    const m = setup()
+    m.cliLanguage.value = '  zh  '
+    m.cliPrompt.value = '  notes  '
+    await m.saveAudioCliSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.language', 'zh')
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.prompt', 'notes')
+  })
+
+  it('save: 空 language/prompt 写入空串(主进程读取侧归一缺省)', async () => {
+    const m = setup()
+    await m.saveAudioCliSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.language', '')
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.prompt', '')
+  })
+})

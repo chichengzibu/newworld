@@ -12,6 +12,7 @@
  * spawn 纪律复用 AudioCliTranscription 的 CliSpawnImpl 缝(不重复实现);
  * inc-349: issues/suggestions 升级为结构化 findings(openclaw health-contract 等价:
  *   checkId/severity/message/path/fixHint/category; 替换而非并存, 单一真源)。
+ * inc-350: placeholder-unset doctor 检查(args 引用 {{Language}}/{{Prompt}} 但未配置 → info finding)。
  * type-only import + 函数声明调用期解析, 循环 import 安全。
  * 生产暴露面(Settings 诊断按钮 / 启动检查)需 IPC 注册 —— 与三守卫登记面
  * 一并挂账; 本轮为已测试的主进程面 + 转写执行路径的 doctor 级错误增强。
@@ -135,7 +136,6 @@ export async function detectAudioCliCandidates(
 }
 
 /**
-/**
  * CLI 诊断(doctor 等价): 读当前配置 → 命令在位检测 → wavRequired 时 ffmpeg 在位检测
  * → 结构化 findings(checkId + severity + message + path + fixHint + category)。只报告,
  * 不修改配置。永不抛。
@@ -184,6 +184,32 @@ export async function diagnoseAudioCli(
         path: 'nova.audio.cli.wavRequired',
         fixHint: 'install ffmpeg on PATH or disable nova.audio.cli.wavRequired (detection never changes configuration automatically)',
         category: 'fix-now',
+      })
+    }
+  }
+
+  // [inc-350] 占位符未配置检查: args 引用 {{Language}}/{{Prompt}} 但配置为空 → info finding
+  // (转写时含占位符的整参数将被丢弃, openclaw languageArgs omit 纪律; doctor 点名精确配置键)
+  if (entry) {
+    const argsText = entry.args.join(' ')
+    if (argsText.includes('{{Language}}') && (entry.language ?? '') === '') {
+      findings.push({
+        checkId: 'audio-cli/placeholder-unset',
+        severity: 'info',
+        message: 'args template references {{Language}} but nova.audio.cli.language is not set (the argument will be dropped at transcription time)',
+        path: 'nova.audio.cli.language',
+        fixHint: 'set nova.audio.cli.language (e.g. zh / en / auto) or remove {{Language}} from the args template (detection never changes configuration automatically)',
+        category: 'recommended',
+      })
+    }
+    if (argsText.includes('{{Prompt}}') && (entry.prompt ?? '') === '') {
+      findings.push({
+        checkId: 'audio-cli/placeholder-unset',
+        severity: 'info',
+        message: 'args template references {{Prompt}} but nova.audio.cli.prompt is not set (the argument will be dropped at transcription time)',
+        path: 'nova.audio.cli.prompt',
+        fixHint: 'set nova.audio.cli.prompt or remove {{Prompt}} from the args template (detection never changes configuration automatically)',
+        category: 'recommended',
       })
     }
   }

@@ -696,6 +696,8 @@ export default {
     cliDiagOk: '未发现问题: CLI 配置就绪。',
     cliDiagFail: 'CLI 诊断失败',
     cliStartupIssues: '启动诊断发现 {count} 项配置问题, 点击「诊断」查看明细并复核',
+    cliLanguagePlaceholder: '语言代码(如 zh / en / auto; 留空则不传语言参数)',
+    cliPromptPlaceholder: '初始提示词(whisper --prompt; 留空则不传提示参数)',
     type: '类型',
     addProvider: '添加提供商',
     editProvider: '编辑提供商',

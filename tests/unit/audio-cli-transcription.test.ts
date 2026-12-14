@@ -55,11 +55,29 @@ describe('buildCliInvocation', () => {
 
   it('未知 token 原样保留(不猜测不置空)', () => {
     const staging = { outputDir: '/stage/dir', outputBase: 'audio-0', audioPath: '/stage/dir/audio-0.opus' }
-    const entry: AudioCliEntry = { command: 'x', args: ['{{Language}}', '{{Unknown}}', '-f', '{{AudioPath}}'] }
+    const entry: AudioCliEntry = { command: 'x', args: ['{{Unknown}}', '-f', '{{AudioPath}}'] }
     const out = buildCliInvocation(entry, staging)
-    expect(out[0]).toBe('{{Language}}')
-    expect(out[1]).toBe('{{Unknown}}')
-    expect(out[3]).toBe('/stage/dir/audio-0.opus')
+    expect(out[0]).toBe('{{Unknown}}')
+    expect(out[1]).toBe('-f')
+    expect(out[2]).toBe('/stage/dir/audio-0.opus')
+  })
+
+  it('{{Language}}/{{Prompt}} 已配置 → 字面替换(inc-350)', () => {
+    const staging = { outputDir: '/stage/dir', outputBase: 'audio-0', audioPath: '/stage/dir/audio-0.opus' }
+    const entry: AudioCliEntry = { command: 'x', args: ['-l', '{{Language}}', '--prompt', '{{Prompt}}', '-f', '{{AudioPath}}'], language: 'zh', prompt: 'meeting notes' }
+    expect(buildCliInvocation(entry, staging)).toEqual(['-l', 'zh', '--prompt', 'meeting notes', '-f', '/stage/dir/audio-0.opus'])
+  })
+
+  it('{{Language}}/{{Prompt}} 未配置 → 丢弃含占位符的整参数(openclaw languageArgs omit 纪律)', () => {
+    const staging = { outputDir: '/stage/dir', outputBase: 'audio-0', audioPath: '/stage/dir/audio-0.opus' }
+    const entry: AudioCliEntry = { command: 'x', args: ['-l', '{{Language}}', '-f', '{{AudioPath}}'] }
+    expect(buildCliInvocation(entry, staging)).toEqual(['-f', '/stage/dir/audio-0.opus'])
+  })
+
+  it('单参数同含 {{Language}}(已配置) 与 {{Prompt}}(未配置) → 整参数丢弃', () => {
+    const staging = { outputDir: '/stage/dir', outputBase: 'audio-0', audioPath: '/stage/dir/audio-0.opus' }
+    const entry: AudioCliEntry = { command: 'x', args: ['-lwpt', '{{Language}} {{Prompt}}', '-f', '{{AudioPath}}'], language: 'zh' }
+    expect(buildCliInvocation(entry, staging)).toEqual(['-f', '/stage/dir/audio-0.opus'])
   })
 
   it('无占位符参数直传', () => {
