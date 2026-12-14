@@ -50,12 +50,23 @@ export interface AttachAutoRetry {
   pending: () => number
   /** 【inc-331】持久化恢复 —— 窗内(now-atMs ≤ maxDelayMs)失败条目重新入自动重试窗, 返回排期数 */
   resume: (entries: readonly AttachDeliveryLedgerEntry[], now?: number) => number
+  /** 【inc-332】观测面 —— 当前调度快照(id/attempt/下次重试时刻/在途) */
+  status: () => AttachAutoRetryStatusView[]
+}
+
+/** 【inc-332】自动重试调度状态视图(与 registry AttachRetryStatusView 同构; openclaw nextRetryAt 可观测纪律等价) */
+export interface AttachAutoRetryStatusView {
+  id: string
+  attempt: number
+  running: boolean
+  nextRetryAt?: number
 }
 
 interface RetryState {
   attempt: number
   timer: ReturnType<typeof setTimeout> | null
   running: boolean
+  nextRetryAt?: number
 }
 
 /** 创建附件自动重试调度器(openclaw createPublicationRetry 退避/互斥/unref 纪律等价) */
@@ -78,10 +89,13 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
     )
 
   const arm = (id: string, state: RetryState): void => {
+    const delay = delayFor(state.attempt)
+    state.nextRetryAt = Date.now() + delay
     state.timer = setTimeout(() => {
       state.timer = null
+      state.nextRetryAt = undefined
       void fire(id, state)
-    }, delayFor(state.attempt))
+    }, delay)
     // 不阻止进程退出(openclaw timer.unref 纪律等价)
     ;(state.timer as { unref?: () => void }).unref?.()
   }
@@ -144,6 +158,14 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
         if (states.size > before) scheduled += 1
       }
       return scheduled
+    },
+    status(): AttachAutoRetryStatusView[] {
+      return [...states.entries()].map(([id, st]) => ({
+        id,
+        attempt: st.attempt,
+        running: st.running,
+        ...(st.nextRetryAt !== undefined ? { nextRetryAt: st.nextRetryAt } : {}),
+      }))
     },
   }
 }

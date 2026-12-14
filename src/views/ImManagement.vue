@@ -238,21 +238,29 @@
           </el-table>
         </div>
 
-        <!-- 【inc-327】附件投递台账 —— 逐路径诚实结果可见(openclaw dead-letter 可见性纪律等价:
-             有界台账 + 空态诚实 + 失败可见可解释); 内存面, 不跨重启(如实声明)。 -->
+        <!-- 【inc-327/inc-332】附件投递台账 —— 逐路径诚实结果可见(openclaw dead-letter 可见性纪律等价:
+             有界台账 + 空态诚实 + 失败可见可解释); 持久化面, 跨重启可恢复;
+             失败附件支持手动重投与 5 分钟窗自动重试(开关与调度快照在此)。 -->
         <div class="deadletter-panel">
           <div class="inbound-head">
             <div>
               <h3>附件投递台账</h3>
               <p class="inbound-hint">
-                回复附件指令([[attach:]] 标签)的投递结果记录, 有界保留最近 100 条(内存面, 不跨重启)。
+                回复附件指令([[attach:]] 标签)的投递结果记录, 有界保留最近 100 条(持久化, 跨重启可恢复)。
                 根守卫丢弃 / 无上传面平台 / 上传失败均如实入账 —— 失败可见可解释, 不静默吞。
-                本面只读: 附件为本地文件引用, 重投需文件仍存在(重投面挂账)。
+                失败附件可手动重投或 5 分钟窗内自动重试; 重投需文件仍存在, 缺位诚实失败回报。
               </p>
             </div>
-            <el-button size="small" :loading="attachLedgerLoading" @click="refreshAttachLedger">
-              刷新台账
-            </el-button>
+            <div class="attach-retry-controls">
+              <span v-if="attachRetryStatus.length > 0" class="muted">
+                自动重试中 {{ attachRetryStatus.length }} 项{{ attachRetryNextHint }}
+              </span>
+              <span class="muted">自动重试</span>
+              <el-switch :model-value="attachAutoRetryEnabled" @change="handleAttachAutoRetryToggle" />
+              <el-button size="small" :loading="attachLedgerLoading" @click="refreshAttachLedger">
+                刷新台账
+              </el-button>
+            </div>
           </div>
           <el-table
             :data="attachLedger"
@@ -1981,6 +1989,8 @@ async function refreshAttachLedger(): Promise<void> {
   } finally {
     attachLedgerLoading.value = false
   }
+  // 【inc-332】台账刷新联动读取开关与调度快照(同频不加独立定时器)
+  void loadAttachRetryState()
 }
 
 /** 台账行成功投递条数(结果标签判定依据) */
@@ -2027,6 +2037,47 @@ async function handleResubmitAttach(row: any): Promise<void> {
     ElMessage.error('重投失败: ' + String(e))
   } finally {
     attachResubmittingId.value = ''
+  }
+}
+
+// ---------- 【inc-332】附件自动重试开关与调度观测 ----------
+const attachAutoRetryEnabled = ref(true)
+const attachRetryStatus = ref<any[]>([])
+
+/** 【inc-332】下次自动重试时刻提示(最快一项; 快照随台账刷新同步, 不加独立定时器) */
+const attachRetryNextHint = computed(() => {
+  const times = attachRetryStatus.value
+    .map((s: any) => s?.nextRetryAt)
+    .filter((t: unknown): t is number => typeof t === 'number')
+  if (times.length === 0) return ''
+  return '，下次 ' + new Date(Math.min(...times)).toLocaleTimeString()
+})
+
+/** 【inc-332】读取开关与调度快照(随台账刷新同 fetch; 配置面缺位保持默认启用同主进程语义) */
+async function loadAttachRetryState(): Promise<void> {
+  try {
+    const cfg = await window.electronAPI.config.get('attachAutoRetryEnabled')
+    if (cfg?.success) attachAutoRetryEnabled.value = cfg.data !== false
+  } catch {
+    // 配置面缺位: 保持默认启用(与主进程缺位=启用同语义, 诚实退化)
+  }
+  try {
+    const res = await window.electronAPI.channel.attachRetryStatus()
+    attachRetryStatus.value = res?.success && res.data ? res.data : []
+  } catch {
+    attachRetryStatus.value = []
+  }
+}
+
+/** 【inc-332】开关切换 —— 持久化到 ConfigStore(主进程缺位/非 false = 启用) */
+async function handleAttachAutoRetryToggle(value: unknown): Promise<void> {
+  const next = value === true
+  attachAutoRetryEnabled.value = next
+  try {
+    await window.electronAPI.config.set('attachAutoRetryEnabled', next)
+    ElMessage.success(next ? '已启用附件自动重试(失败附件 5 分钟窗内自动重投)' : '已停用附件自动重试(失败附件仅可手动重投)')
+  } catch (e) {
+    ElMessage.error('保存自动重试开关失败：' + String(e))
   }
 }
 
@@ -3111,6 +3162,13 @@ onUnmounted(() => {
   border: 1px solid var(--border-color, #e4e7ed);
 }
 /* inc-239: 发送失败台账面板 —— 与入站连通性同族形态(监控/健康面) */
+.attach-retry-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .deadletter-panel {
   margin-bottom: 20px;
   padding: 16px;

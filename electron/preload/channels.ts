@@ -334,6 +334,7 @@ export const IpcChannels = {
   CHANNEL_SEND_FAILURE_LEDGER: 'channel:send-failure-ledger',
   CHANNEL_ATTACH_DELIVERY_LEDGER: 'channel:attach-delivery-ledger',
   CHANNEL_ATTACH_DELIVERY_RESUBMIT: 'channel:attach-delivery-resubmit',
+  CHANNEL_ATTACH_RETRY_STATUS: 'channel:attach-retry-status',
   CHANNEL_SEND_FAILURE_RESEND: 'channel:send-failure-resend',
   CHANNEL_SEND_GUARD_STATE: 'channel:send-guard-state',
   CHANNEL_THREAD_OWNERSHIP_LIST: 'channel:thread-ownership-list',

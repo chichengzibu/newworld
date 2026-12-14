@@ -1739,6 +1739,7 @@ export const channelChannels = {
   readInboundMedia: 'channel:read-inbound-media',
   attachDeliveryLedger: 'channel:attach-delivery-ledger',
   attachDeliveryResubmit: 'channel:attach-delivery-resubmit',
+  attachRetryStatus: 'channel:attach-retry-status',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1820,6 +1821,14 @@ export type AttachResubmitView = {
   id: string
   outcomes?: Array<{ path: string; ok: boolean; error?: string; messageId?: string }>
   error?: string
+}
+
+/** 【inc-332】附件自动重试调度状态视图 —— 与 AttachAutoRetry.AttachAutoRetryStatusView 同构(观测面) */
+export type AttachRetryStatusView = {
+  id: string
+  attempt: number
+  running: boolean
+  nextRetryAt?: number
 }
 
 /** 【inc-294】消息反应操作请求(openclaw message action react 等价消费面) —— 平台消息 id + 会话参照锚定,
@@ -2075,6 +2084,11 @@ export interface ChannelChannelSchemas {
   attachDeliveryResubmit: {
     request: { id: string }
     response: AttachResubmitView
+  }
+  /** 【inc-332】附件自动重试观测面 —— 调度快照(id/attempt/下次重试/在途) */
+  attachRetryStatus: {
+    request: never
+    response: AttachRetryStatusView[]
   }
   sendFailureResend: {
     request: { id: string }

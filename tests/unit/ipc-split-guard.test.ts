@@ -291,7 +291,7 @@ describe('IpcServer 拆分完整性', () => {
       // P1-9 多维下钻追加 agent-runs:breakdown 后是 11 + 1 = 12。
       // P1-6 预算预测追加 agent-runs:budget-forecast 后是 12 + 1 = 13。
       // inc-88 路由证据追加 agent-runs:routing-evidence 后是 13 + 1 = 14。
-      'sandbox.ts': 4, 'insight.ts': 14, 'nova.ts': 6, 'channel.ts': 27,
+      'sandbox.ts': 4, 'insight.ts': 14, 'nova.ts': 6, 'channel.ts': 28,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const src = readFileSync(join(ipcDir, file), 'utf8')

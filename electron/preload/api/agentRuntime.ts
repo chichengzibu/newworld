@@ -56,6 +56,10 @@ export const channel = {
     // 【inc-328】附件重投面 —— 失败附件重新投递(kind 状态机诚实拒绝; 重投尝试入账血缘)
     attachDeliveryResubmit: (id: string): Promise<IpcResponse<any>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_ATTACH_DELIVERY_RESUBMIT, { id }),
+
+    // 【inc-332】附件自动重试观测面 —— 调度快照(id/attempt/下次重试/在途)
+    attachRetryStatus: (): Promise<IpcResponse<any[]>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_ATTACH_RETRY_STATUS),
     sendFailureResend: (id: string): Promise<IpcResponse<{ ok: boolean; kind: string; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_SEND_FAILURE_RESEND, { id }),
 

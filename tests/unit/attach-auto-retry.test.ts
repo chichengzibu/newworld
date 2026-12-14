@@ -165,3 +165,30 @@ describe('inc-331: resume 持久化恢复', () => {
     expect(calls).toHaveLength(0)
   })
 })
+
+describe('inc-332: status 调度快照', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('排期后快照含 id/attempt/nextRetryAt; stop 后为空', () => {
+    const { retry } = mkHarness({ kind: 'resubmitted', id: 'att-1' })
+    expect(retry.status()).toEqual([])
+    retry.consider('att-1')
+    const snap = retry.status()
+    expect(snap).toHaveLength(1)
+    expect(snap[0]).toMatchObject({ id: 'att-1', attempt: 1, running: false })
+    expect(typeof snap[0].nextRetryAt).toBe('number')
+    retry.stop()
+    expect(retry.status()).toEqual([])
+  })
+
+  it('退避续排后 attempt 递增且快照同步', async () => {
+    const { retry } = mkHarness({ kind: 'upload-failed', id: 'att-1' })
+    retry.consider('att-1')
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(retry.status()).toHaveLength(1)
+    expect(retry.status()[0]).toMatchObject({ id: 'att-1', attempt: 2 })
+    expect(typeof retry.status()[0].nextRetryAt).toBe('number')
+    retry.stop()
+  })
+})
