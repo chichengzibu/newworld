@@ -33,7 +33,8 @@ import { PermissionConfig } from './permissions/PermissionConfig';
 import { AutoUpdater } from './core/AutoUpdater';
 import { ErrorLedger } from './core/ErrorLedger';
 import { CrashReportCollector } from './insight/CrashReport';
-import { runStartupAudioCliDiagnostic, resetStartupAudioCliDiagnostic, isAudioCliDiagnosticConfigKey, setAudioCliDiagnosticHistoryRecorder } from './llm/AudioCliStartupDiagnostic';
+import { runStartupAudioCliDiagnostic, resetStartupAudioCliDiagnostic, isAudioCliDiagnosticConfigKey, setAudioCliDiagnosticHistoryRecorder, setPendingStartupAudioCliRecheck } from './llm/AudioCliStartupDiagnostic';
+import type { AudioCliDiagnostic } from './llm/AudioCliDetection';
 import { AudioCliDiagnosticHistory } from './llm/AudioCliDiagnosticHistory';
 import { McpManager } from './mcp/McpManager';
 import { PluginManager } from './plugin/PluginManager';
@@ -372,10 +373,23 @@ app.whenReady().then(async () => {
       if (!Array.from(change.affectedKeys).some(isAudioCliDiagnosticConfigKey)) return
       resetStartupAudioCliDiagnostic()
       if (startupRecheckTimer !== null) return
+      // inc-378: 待定防抖复核注册 —— 窗口内 IPC 拉取经 pullStartupAudioCliDiagnostic
+      // 共享此 Promise, 而非另起绕过防抖的运行(singleflight 窗口合并)。
+      let settlePending!: (d: AudioCliDiagnostic) => void
+      let failPending!: (e: unknown) => void
+      const pendingRecheck = new Promise<AudioCliDiagnostic>((resolve, reject) => {
+        settlePending = resolve
+        failPending = reject
+      })
+      // 无加入者时拒绝不打 unhandledRejection(加入者仍收原拒绝; 错误诚实上抛)。
+      pendingRecheck.catch(() => {})
+      setPendingStartupAudioCliRecheck(pendingRecheck)
       startupRecheckTimer = setTimeout(() => {
         startupRecheckTimer = null
+        setPendingStartupAudioCliRecheck(null)
         void runStartupAudioCliDiagnostic({ source: 'recheck' })
           .then((d) => {
+            settlePending(d)
             const attention = d.findings.filter((f) => f.severity === 'error')
             if (attention.length > 0) {
               log.warn('[AudioCliStartup] config changed, recheck found issues: ' + attention.map((f) => f.checkId + ': ' + f.message).join(' | '))
@@ -383,7 +397,10 @@ app.whenReady().then(async () => {
               log.info('[AudioCliStartup] config changed, recheck passed')
             }
           })
-          .catch((e) => log.warn('[AudioCliStartup] config-change recheck failed (non-fatal)', e))
+          .catch((e) => {
+            failPending(e)
+            log.warn('[AudioCliStartup] config-change recheck failed (non-fatal)', e)
+          })
       }, 300)
     })
 

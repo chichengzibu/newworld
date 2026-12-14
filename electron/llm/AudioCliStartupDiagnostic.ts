@@ -15,6 +15,9 @@
  *     recorder 随条目落盘 provenance 维度(k8s Event Source/ReportingController 等价)。
  *   - 时间戳面(inc-369): 缓存提交时刻 storedAt(Date.now())随结果落盘; peekStartupAudioCliDiagnosticAt
  *     暴露; IPC 信封 ranAt 伴随维度(data 契约不变, openclaw ScanResult.checkedAt 等价)。
+ *   - 防抖窗口拉取语义面(inc-378): 待定防抖复核注册接缝 + 窗口感知拉取 —— 窗口内拉取
+ *     共享待定复核而非另起绕过防抖的运行(singleflight duplicate caller 窗口合并);
+ *     reset 不清除待定(窗口幸存失效, 加入者经代际守卫重试透传收敛)。
  *
  * diagnoseAudioCli 永不抛(findCliOnPath 吞全部 spawn 失败); 此处防御仅覆盖
  * 失败清缓存路径, 不吞不改错误 —— 错误信封由 handler 侧承载。
@@ -112,12 +115,43 @@ export function peekStartupAudioCliDiagnosticAt(): number | null {
 }
 
 /** 清空进程级缓存(测试隔离; inc-353 配置变更失效的生产接线复用此入口)。
- *  代际递增: 旧代际在飞结果晚到自动作废, 不回写缓存。 */
+ *  代际递增: 旧代际在飞结果晚到自动作废, 不回写缓存。 inc-378: 不清除待定防抖复核(接线生命周期; 窗口幸存失效)。 */
 export function resetStartupAudioCliDiagnostic(): void {
   generation++
   stored = null
   storedAt = null
   inflight = null
+}
+
+/** inc-378: 待定防抖复核接缝 —— 接线注册防抖定时器将触发的复核 Promise;
+ * 防抖窗口内拉取经 pullStartupAudioCliDiagnostic 共享之, 而非起绕过防抖的运行
+ * (singleflight 窗口合并)。生命周期归接线所有: 调度时注册, 定时器触发时清除;
+ * reset 不清除(窗口幸存失效; 加入者经代际守卫重试透传收敛)。 */
+let pendingRecheck: Promise<AudioCliDiagnostic> | null = null
+
+/** inc-378: 注册/清除待定防抖复核(传 null 清除; 生产接线与测试隔离共用此入口)。 */
+export function setPendingStartupAudioCliRecheck(
+  p: Promise<AudioCliDiagnostic> | null,
+): void {
+  pendingRecheck = p
+}
+
+/**
+ * inc-378: 防抖窗口感知拉取 —— pull-or-run 的窗口补齐(singleflight 语义):
+ * - 有缓存 -> 直接回;
+ * - 窗口内有待定防抖复核 -> 共享之(避免窗口内拉取另起绕过防抖的运行, 对突发中途
+ *   配置跑检测且结果可能被代际守卫作废 —— singleflight: duplicate caller waits
+ *   for the original and receives the same results);
+ * - 否则 -> 标准 pull-or-run 补跑。
+ * 加入者收敛经代际守卫重试透传: 共享复核运行期间 reset, 旧代际结果作废并以最新
+ * 世代重试, 共享 Promise 最终回最新世代结果(k8s observedGeneration 等价)。
+ */
+export function pullStartupAudioCliDiagnostic(
+  opts: StartupDiagnosticOptions = {},
+): Promise<AudioCliDiagnostic> {
+  if (stored) return Promise.resolve(stored)
+  if (pendingRecheck) return pendingRecheck
+  return runStartupAudioCliDiagnostic(opts)
 }
 
 /** inc-353: 音频 CLI 诊断配置键前缀 —— 该前缀下任一键变更都影响启动诊断结果

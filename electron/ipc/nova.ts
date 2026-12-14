@@ -17,7 +17,7 @@ import { ipcMain } from 'electron'
 import { ConfigStore } from '../core/ConfigStore'
 import { getWebSearchSettings, setWebSearchEnabled } from '../llm/webSearchSettings'
 import { diagnoseAudioCli } from '../llm/AudioCliDetection'
-import { runStartupAudioCliDiagnostic, peekStartupAudioCliDiagnosticAt } from '../llm/AudioCliStartupDiagnostic'
+import { pullStartupAudioCliDiagnostic, peekStartupAudioCliDiagnosticAt } from '../llm/AudioCliStartupDiagnostic'
 import { AudioCliDiagnosticHistory } from '../llm/AudioCliDiagnosticHistory'
 import fs from 'node:fs'
 import { novaChannels } from './channelRegistry'
@@ -152,10 +152,11 @@ export function registerNovaIpc(ctx: IpcContext): void {
 
       // ========== inc-348 启动音频 CLI 自动诊断(openclaw doctor 启动等价): pull-or-run ==========
       // 启动 wire(main.ts)已触发过一次诊断; 此处取缓存结果, 缺缓存(未跑/早期拉取)时补跑一次 ——
-      // runStartupAudioCliDiagnostic 进程级重入守卫与结果缓存, 两处调用共享同一结果。
+      // pullStartupAudioCliDiagnostic 窗口感知拉取(inc-378): 缓存命中直接回; 防抖窗口内共享待定防抖复核
+      // (singleflight 窗口合并); 窗口外 pull-or-run 补跑, 与启动 wire 共享同一在飞结果。
       ipcMain.handle(novaChannels.audioCliStartup, async () => {
         try {
-          const d = await runStartupAudioCliDiagnostic();
+          const d = await pullStartupAudioCliDiagnostic();
           // inc-369: ranAt 为信封级新鲜度维度(data 契约不变; 旧渲染端忽略新字段, 前向兼容)。
           return { success: true, data: d, ranAt: peekStartupAudioCliDiagnosticAt() };
         } catch (error) {

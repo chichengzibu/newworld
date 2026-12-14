@@ -3,7 +3,7 @@
  * 覆盖: peek 初始 null / 成功缓存 / 二次命中缓存 / 并发在飞共享 /
  * 失败不缓存可重试 / reset 清空 / 选项透传。假路径一律正斜杠形态。
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
   runStartupAudioCliDiagnostic,
   peekStartupAudioCliDiagnostic,
@@ -11,6 +11,8 @@ import {
   resetStartupAudioCliDiagnostic,
   isAudioCliDiagnosticConfigKey,
   setAudioCliDiagnosticHistoryRecorder,
+  pullStartupAudioCliDiagnostic,
+  setPendingStartupAudioCliRecheck,
 } from '../../electron/llm/AudioCliStartupDiagnostic'
 import type { AudioCliDiagnostic } from '../../electron/llm/AudioCliDetection'
 import type { CliSpawnImpl } from '../../electron/llm/AudioCliTranscription'
@@ -363,5 +365,121 @@ describe('[inc-369] 启动诊断时间戳面: storedAt 打点与暴露', () => {
       runStartupAudioCliDiagnostic({ runner: async () => { throw new Error('boom') } }),
     ).rejects.toThrow('boom')
     expect(peekStartupAudioCliDiagnosticAt()).toBeNull()
+  })
+})
+
+describe('[inc-378] 防抖窗口内拉取语义面(窗口 singleflight)', () => {
+  beforeEach(() => {
+    resetStartupAudioCliDiagnostic()
+    setPendingStartupAudioCliRecheck(null)
+    setAudioCliDiagnosticHistoryRecorder(null)
+  })
+
+  afterEach(() => {
+    setPendingStartupAudioCliRecheck(null)
+  })
+
+  it('缓存命中: pull 直接回缓存, 不加入待定复核', async () => {
+    const d = makeDiagnostic({ command: 'cached' })
+    await runStartupAudioCliDiagnostic({ runner: async () => d })
+    setPendingStartupAudioCliRecheck(new Promise<AudioCliDiagnostic>(() => {}))
+    const res = await pullStartupAudioCliDiagnostic()
+    expect(res.command).toBe('cached')
+  })
+
+  it('窗口内拉取共享待定复核: 两次 pull 同一结果且 runner 只跑一次', async () => {
+    let calls = 0
+    const d = makeDiagnostic({ command: 'recheck-result' })
+    const pendingRun = runStartupAudioCliDiagnostic({
+      runner: async () => {
+        calls += 1
+        return d
+      },
+    })
+    setPendingStartupAudioCliRecheck(pendingRun)
+    const [r1, r2] = await Promise.all([
+      pullStartupAudioCliDiagnostic(),
+      pullStartupAudioCliDiagnostic(),
+    ])
+    expect(calls).toBe(1)
+    expect(r1.command).toBe('recheck-result')
+    expect(r2).toBe(r1)
+  })
+
+  it('无待定复核: pull 回退标准 pull-or-run 补跑', async () => {
+    let calls = 0
+    const d = makeDiagnostic({ command: 'pulled' })
+    const res = await pullStartupAudioCliDiagnostic({
+      runner: async () => {
+        calls += 1
+        return d
+      },
+    })
+    expect(res.command).toBe('pulled')
+    expect(calls).toBe(1)
+    expect(peekStartupAudioCliDiagnostic()?.command).toBe('pulled')
+  })
+
+  it('待定复核失败: pull 收到原拒绝(诚实上抛), 清除后重试可成功', async () => {
+    const failing = runStartupAudioCliDiagnostic({
+      runner: async () => {
+        throw new Error('recheck-boom')
+      },
+    })
+    setPendingStartupAudioCliRecheck(failing)
+    await expect(pullStartupAudioCliDiagnostic()).rejects.toThrow('recheck-boom')
+    setPendingStartupAudioCliRecheck(null)
+    const d = makeDiagnostic({ command: 'recovered' })
+    const res = await pullStartupAudioCliDiagnostic({ runner: async () => d })
+    expect(res.command).toBe('recovered')
+  })
+
+  it('reset 不清除待定复核: 窗口幸存失效, pull 仍共享', async () => {
+    const d = makeDiagnostic({ command: 'windowed' })
+    let settle!: (v: AudioCliDiagnostic) => void
+    const windowed = new Promise<AudioCliDiagnostic>((resolve) => {
+      settle = resolve
+    })
+    setPendingStartupAudioCliRecheck(windowed)
+    resetStartupAudioCliDiagnostic()
+    settle(d)
+    const res = await pullStartupAudioCliDiagnostic()
+    expect(res.command).toBe('windowed')
+  })
+
+  it('代际守卫重试透传: 共享复核中途失效, 加入者收敛到最新世代结果', async () => {
+    let calls = 0
+    let releaseFirst: (() => void) | null = null
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    const runner = async () => {
+      calls += 1
+      if (calls === 1) {
+        await gate
+        return makeDiagnostic({ command: 'stale' })
+      }
+      return makeDiagnostic({ command: 'fresh' })
+    }
+    const pendingRun = runStartupAudioCliDiagnostic({ runner })
+    setPendingStartupAudioCliRecheck(pendingRun)
+    const pulling = pullStartupAudioCliDiagnostic()
+    resetStartupAudioCliDiagnostic()
+    releaseFirst?.()
+    const res = await pulling
+    expect(res.command).toBe('fresh')
+    expect(calls).toBe(2)
+  })
+
+  it('清除待定复核后: pull 不再共享, 起新跑', async () => {
+    const d1 = makeDiagnostic({ command: 'first' })
+    const windowed = new Promise<AudioCliDiagnostic>((resolve) => {
+      resolve(d1)
+    })
+    setPendingStartupAudioCliRecheck(windowed)
+    setPendingStartupAudioCliRecheck(null)
+    const d2 = makeDiagnostic({ command: 'second' })
+    const res = await pullStartupAudioCliDiagnostic({ runner: async () => d2 })
+    expect(res.command).toBe('second')
   })
 })
