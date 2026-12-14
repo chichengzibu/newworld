@@ -8,6 +8,9 @@ import {
   transcriptionFailureHint,
 } from '../../electron/llm/AudioTranscription'
 import type { LlmConfig } from '../../electron/llm/types'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { mkdtemp, writeFile, rm, readdir } from 'node:fs/promises'
 
 /**
  * inc-343: 转写内核单元测试 —— multipart 纯函数(字节级确定性) + provider 门控 +
@@ -206,6 +209,8 @@ describe('inc-380: provider 转写面时长上限探测', () => {
       {
         fetchImpl: fakeFetch as unknown as typeof fetch,
         maxDurationSeconds: 1200,
+        // inc-386: 本例钉旧拒绝契约 → 显式关闭分块(零回归)
+        chunkedUpload: false,
         probeImpl: async () => 2000_000,
       },
     )
@@ -328,6 +333,8 @@ describe('inc-380: provider 转写面时长上限探测', () => {
       {
         fetchImpl: okFetch as unknown as typeof fetch,
         maxDurationSeconds: 1200,
+        // inc-386: 本例钉超限拒绝暂存契约 → 显式关闭分块(零回归)
+        chunkedUpload: false,
         probeImpl: async () => 2000_000,
         stagingRoot: root,
       },
@@ -452,6 +459,8 @@ describe('inc-381: provider 转写面字节大小守卫', () => {
         fetchImpl: okFetch as unknown as typeof fetch,
         maxBytes: 1200,
         maxDurationSeconds: 1200,
+        // inc-386: 本例钉大小守卫优先契约 → 显式关闭分块(零回归)
+        chunkedUpload: false,
         probeImpl: async () => {
           probed = true
           return 10_000
@@ -558,5 +567,306 @@ describe('inc-384: transcribeAudioWithConfig 分类接线', () => {
     const r500 = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: mk(500, 'server_error') })
     expect(r500.ok).toBe(false)
     expect(r500.error).toBe('transcription HTTP 500: server_error')
+  })
+})
+
+describe('inc-386: provider 转写面长语音分块上传', () => {
+  const okFetch = async () => {
+    return { ok: true, json: async () => ({ text: 'x' }), text: async () => '' } as unknown as Response
+  }
+
+  /** 假分段实现: 在 outputDir 内写入 count 个 segment-NNN.mp3 假段文件并返回路径 */
+  const makeSegments = async (outputDir: string, count: number, byteLength = 8) => {
+    const paths: string[] = []
+    for (let i = 0; i < count; i += 1) {
+      const p = path.join(outputDir, 'segment-' + String(i).padStart(3, '0') + '.mp3')
+      await writeFile(p, new Uint8Array(byteLength).fill(65))
+      paths.push(p)
+    }
+    return paths
+  }
+
+  it('大小超限 + 分块缺省启用 → 分段逐段转写空格拼接(zeroclaw 丢弃痛点正面解决)', async () => {
+    const calls: string[] = []
+    const fetchImpl = (async () => {
+      calls.push('x')
+      return { ok: true, json: async () => ({ text: 'seg' + String(calls.length) }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const seen: Array<{ segmentSeconds: number; format: string }> = []
+    const segmentImpl = async (params: { inputPath: string; outputDir: string; segmentSeconds: number; format: string }) => {
+      seen.push({ segmentSeconds: params.segmentSeconds, format: params.format })
+      return makeSegments(params.outputDir, 2)
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        segmentImpl,
+      },
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.content).toBe('seg1 seg2')
+    expect(calls.length).toBe(2)
+    expect(seen.length).toBe(1)
+    expect(seen[0].format).toBe('mp3')
+    // 0.8 安全系数公式: floor(1000 * 0.8 / (2000 bytes / 10s)) = floor(800/200) = 4
+    expect(seen[0].segmentSeconds).toBe(4)
+  })
+
+  it('时长超限 + 分块缺省启用 → 分块成功(时长帽入 segmentSeconds 帽收敛)', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 1),
+      },
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.content).toBe('x')
+  })
+
+  it('chunkedUpload false → 时长超限旧拒绝文本逐字节不变(零回归)', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        chunkedUpload: false,
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('audio duration 2s exceeds transcription cap 1s')
+  })
+
+  it('chunkedUpload false → 大小超限旧拒绝文本逐字节不变(零回归)', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        chunkedUpload: false,
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('audio size 2000 bytes exceeds transcription cap 1000 bytes')
+  })
+
+  it('探测失败 + 大小超限 → 诚实拒绝(旧 size 拒绝文本, 分段需已知时长)', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => undefined,
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('audio size 2000 bytes exceeds transcription cap 1000 bytes')
+  })
+
+  it('期望段数超帽 → ffmpeg 前拒绝(段数帽 30)', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxDurationSeconds: 60,
+        probeImpl: async () => 3000_000,
+        segmentImpl: async () => {
+          throw new Error('must not segment')
+        },
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('audio requires ~50 chunks, exceeds chunk cap 30')
+  })
+
+  it('分段 throw → 诚实拒绝点名 segmentation', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async () => {
+          throw new Error('boom')
+        },
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('provider audio segmentation failed')
+    if (!r.ok) expect(r.error).toContain('boom')
+  })
+
+  it('分段零段 → 拒绝 produced no segments', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async () => [],
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('segmentation produced no segments')
+  })
+
+  it('逐段失败 → 整体诚实失败点名段号(segment i/n)', async () => {
+    let n = 0
+    const fetchImpl = (async () => {
+      n += 1
+      if (n === 2) {
+        return { ok: false, status: 400, json: async () => ({}), text: async () => 'bad' } as unknown as Response
+      }
+      return { ok: true, json: async () => ({ text: 'seg' + String(n) }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 3),
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error).toBe('chunked transcription failed at segment 2/3: transcription HTTP 400: bad')
+    }
+  })
+
+  it('空文本段贡献空串非失败(中段静音正常)', async () => {
+    let n = 0
+    const fetchImpl = (async () => {
+      n += 1
+      return { ok: true, json: async () => ({ text: n === 1 ? '' : '后' }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 2),
+      },
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.content).toBe(' 后')
+  })
+
+  it('全空文本 → 整体拒绝 produced no text', async () => {
+    const fetchImpl = (async () => {
+      return { ok: true, json: async () => ({ text: '' }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 2),
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('chunked transcription produced no text')
+  })
+
+  it('逐段大小复检: 段越帽 → 拒绝点名 chunk i/n size', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 1, 1500),
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('chunk 1/1 size 1500 bytes exceeds transcription cap 1000 bytes')
+  })
+
+  it('音频过密(大小帽推得 segmentSeconds <= 0) → 诚实拒绝', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 1000,
+        segmentImpl: async () => {
+          throw new Error('must not segment')
+        },
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('audio too dense for chunked upload under size cap')
+  })
+
+  it('归一旋钮 wav → 分块格式跟随(wav 段上传)', async () => {
+    const seen: Array<{ format: string }> = []
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        normalizeFormat: 'wav',
+        segmentImpl: async (params: { outputDir: string; format: string }) => {
+          seen.push({ format: params.format })
+          const p = path.join(params.outputDir, 'segment-000.wav')
+          await writeFile(p, new Uint8Array(8).fill(66))
+          return [p]
+        },
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(seen.length).toBe(1)
+    expect(seen[0].format).toBe('wav')
+  })
+
+  it('暂存确定性清理: 分块完成后 chunkStagingRoot 无残留', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc386-staging-'))
+    try {
+      const r = await transcribeAudioWithConfig(
+        baseConfig,
+        { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+        {
+          fetchImpl: okFetch as unknown as typeof fetch,
+          maxBytes: 1000,
+          maxDurationSeconds: 1200,
+          probeImpl: async () => 10_000,
+          chunkStagingRoot: root,
+          segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 2),
+        },
+      )
+      expect(r.ok).toBe(true)
+      const entries = await readdir(root)
+      expect(entries).toHaveLength(0)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

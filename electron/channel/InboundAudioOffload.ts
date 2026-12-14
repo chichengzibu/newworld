@@ -48,6 +48,8 @@ export const INBOUND_AUDIO_OFFLOAD_MAX_CHARS = 500
 export const INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS = 200
 /** [inc-385] 失败告知行数上限(openclaw MAX_SKIPPED_FILE_MARKERS 预算纪律等价; 本模块 maxCount 3 即天花板, 溢出折叠中性汇总) */
 export const INBOUND_AUDIO_FAILURE_NOTICE_MAX = 3
+/** [inc-386] 分块面候选超时(分块逐段转写需超 60s 单候选 race 的余量; gbrain 长音频处理同量级, 如实声明偏离) */
+export const INBOUND_AUDIO_OFFLOAD_CHUNKED_TIMEOUT_MS = 300_000
 
 export interface InboundAudioReadOk {
   success: true

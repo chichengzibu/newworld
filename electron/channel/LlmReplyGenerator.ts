@@ -31,6 +31,7 @@ import {
   transcribeInboundAudio,
   formatInboundAudioUnderstanding,
   formatInboundAudioFailureNotice,
+  INBOUND_AUDIO_OFFLOAD_CHUNKED_TIMEOUT_MS,
 } from './InboundAudioOffload'
 import type { InboundAudioFailure } from './InboundAudioOffload'
 import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
@@ -165,6 +166,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     })
     if (audioSplit.candidates.length > 0 && (hasAudioConfig() || audioCli)) {
       const audio = getAudioSettings()
+      // [inc-386] 分块上传旋钮解析(缺省启用; 'off' → false → 旧拒绝行为零回归)
+      const chunkEnabled = audio.providerChunkedUpload !== false
       // [inc-382] 用户可配置限制面单点解析: 正值覆盖默认常量(get 侧已归一 undefined); CLI 面与 provider 面时长同源。
       const maxDurationSeconds = audio.maxDurationSeconds ?? AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS
       const maxBytes = audio.maxBytesMb ? audio.maxBytesMb * 1024 * 1024 : AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES
@@ -172,6 +175,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
         candidates: audioSplit.candidates,
         // [inc-382] 用户可配置转写字数上限; 未设(undefined) → 内部默认 INBOUND_AUDIO_OFFLOAD_MAX_CHARS
         maxChars: audio.maxChars,
+        // [inc-386] 分块面候选超时余量(分块逐段转写耗时超 60s 缺省; 关闭 → undefined → 60s 缺省零回归)
+        timeoutMs: chunkEnabled ? INBOUND_AUDIO_OFFLOAD_CHUNKED_TIMEOUT_MS : undefined,
         // [inc-385] 失败披露缝: 收集失败事实 → 告知行(openclaw marker 纪律等价)
         onFailure: (failure) => {
           audioFailures.push(failure)
@@ -189,6 +194,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               maxBytes: maxBytes,
               // [inc-383] provider 面预归一格式(用户可配置; 未设 = 原样直传)
               normalizeFormat: audio.providerNormalizeFormat,
+              // [inc-386] 分块上传透传(缺省启用; 内核侧超限分块面)
+              chunkedUpload: chunkEnabled,
             })
             if (res.ok) return res.content ?? ''
             if (!audioCli) throw new Error(res.error || 'audio transcription failed')

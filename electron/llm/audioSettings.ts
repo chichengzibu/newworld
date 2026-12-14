@@ -23,6 +23,8 @@ const KEY_MAX_BYTES_MB = 'nova.audio.maxBytesMb'
 const KEY_MAX_CHARS = 'nova.audio.maxChars'
 /** [inc-383] provider 面预归一格式('' 或缺失 = 原样直传; riffado#383 端点格式挑剔证据) */
 const KEY_NORMALIZE_FORMAT = 'nova.audio.providerNormalizeFormat'
+/** [inc-386] 超限音频分块上传开关('off' = 关闭; 其余值 = 启用缺省 —— zeroclaw#11764 超限丢弃痛点) */
+const KEY_CHUNKED_UPLOAD = 'nova.audio.providerChunkedUpload'
 
 export interface AudioSettings {
   /** 空 = 未配置(语音卸载不执行, 不回落文本 provider) */
@@ -37,6 +39,8 @@ export interface AudioSettings {
   maxChars?: number
   /** [inc-383] provider 面预归一格式; 未设 = 原样直传(零回归, 显式门控) */
   providerNormalizeFormat?: ProviderNormalizeFormat
+  /** [inc-386] 超限音频分块上传开关; 未设 = 启用(缺省, 超限分段转写严格更优于丢弃); false = 关闭(旧拒绝行为, 零回归) */
+  providerChunkedUpload?: boolean
 }
 
 /** [inc-382] 正有限数透传; 0/负/NaN/非数 → undefined(跟随默认, 诚实归一) */
@@ -59,6 +63,7 @@ export function getAudioSettings(): AudioSettings {
       maxBytesMb: positiveOrUndefined(cs.get(KEY_MAX_BYTES_MB)),
       maxChars: positiveOrUndefined(cs.get(KEY_MAX_CHARS)),
       providerNormalizeFormat: normalizeFormatOrUndefined(cs.get(KEY_NORMALIZE_FORMAT)),
+      providerChunkedUpload: cs.get(KEY_CHUNKED_UPLOAD) !== 'off',
     }
   } catch {
     return { provider: '', model: '' }
@@ -74,6 +79,7 @@ export function setAudioSettings(settings: AudioSettings): boolean {
     cs.set(KEY_MAX_BYTES_MB, settings.maxBytesMb ?? 0)
     cs.set(KEY_MAX_CHARS, settings.maxChars ?? 0)
     cs.set(KEY_NORMALIZE_FORMAT, settings.providerNormalizeFormat ?? '')
+    cs.set(KEY_CHUNKED_UPLOAD, settings.providerChunkedUpload === false ? 'off' : '')
     return true
   } catch {
     return false

@@ -830,3 +830,63 @@ describe('LG-12: 失败披露面(inc-385)', () => {
     expect(sys).toContain('不得假装已收到并理解语音')
   })
 })
+
+describe('LG-13: 分块上传旋钮透传(inc-386)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeVoice = async (root: string) => {
+    await writeFile(nodePath.join(root, 'a.opus'), Buffer.alloc(2048, 65))
+  }
+
+  const voiceMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') },
+  ]
+
+  it('旋钮未配置 → chunkedUpload true(缺省启用)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc386a-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const tArgs = transcribeSpy.mock.calls[0][0]
+      expect(tArgs.chunkedUpload).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it("旋钮 off → chunkedUpload false(旧拒绝行为)", async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1', providerChunkedUpload: false })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc386b-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const tArgs = transcribeSpy.mock.calls[0][0]
+      expect(tArgs.chunkedUpload).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('分块面候选超时常量钉死 300_000', async () => {
+    const mod = await import('../../electron/channel/InboundAudioOffload')
+    expect(mod.INBOUND_AUDIO_OFFLOAD_CHUNKED_TIMEOUT_MS).toBe(300_000)
+  })
+})

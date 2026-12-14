@@ -347,3 +347,70 @@ export async function normalizeAudioForProvider(params: {
   }
   return params.outputPath
 }
+
+/** [inc-386] 分块分段超时(长音频重编码分段; gbrain transcribeLargeFile 生产先例同量级) */
+export const MEDIA_SEGMENT_TIMEOUT_MS = 300_000
+/** [inc-386] 分块段数上限(防御性: 期望段数超限 → ffmpeg 前拒绝; gbrain 无上限, 本方加帽如实声明) */
+export const PROVIDER_SEGMENT_MAX_CHUNKS = 30
+/** [inc-386] 段大小安全系数(gbrain 20MB 目标 / 25MB 上限 = 0.8 等价) */
+export const PROVIDER_SEGMENT_SIZE_SAFETY = 0.8
+
+/**
+ * [inc-386] provider 面长音频分块分段(路径版; gbrain transcribeLargeFile 生产先例融合):
+ * 重编码配方与 normalizeAudioForProvider 同源(16kHz 单声道), 经 ffmpeg segment muxer 切分 ——
+ * -hide_banner -loglevel error -y -i <in> -vn -sn -dn -ar 16000 -ac 1
+ * [-c:a pcm_s16le | -c:a libmp3lame -b:a 64k] -f segment -segment_time <N> <dir>/segment-%03d.<ext>
+ * v1 一律重编码(gbrain -c copy 无损分段挂账 inc-387): 规避 copy 模式容器推断与端点兼容问题。
+ * 返回按名排序的段文件路径; 空结果/超时/非零退出 → throw(调用方诚实降级)。
+ * ffmpeg segment muxer 纪律(官方文档 inc385-ffmpeg-formats.html): splitting 非帧精确,
+ * 每段自关键帧起; 容器格式按文件名扩展名推断(故 pattern 必须带扩展名)。
+ */
+export async function segmentAudioForProvider(params: {
+  inputPath: string
+  outputDir: string
+  segmentSeconds: number
+  format: ProviderNormalizeFormat
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+}): Promise<string[]> {
+  if (!(params.segmentSeconds > 0)) throw new Error('segmentSeconds must be positive')
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_SEGMENT_TIMEOUT_MS
+  const isWav = params.format === 'wav'
+  const ext = isWav ? 'wav' : 'mp3'
+  const args = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    params.inputPath,
+    '-vn',
+    '-sn',
+    '-dn',
+    '-ar',
+    String(PROVIDER_NORMALIZE_SAMPLE_RATE_HZ),
+    '-ac',
+    String(PROVIDER_NORMALIZE_CHANNELS),
+    ...(isWav ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'libmp3lame', '-b:a', PROVIDER_NORMALIZE_MP3_BITRATE]),
+    '-f',
+    'segment',
+    '-segment_time',
+    String(params.segmentSeconds),
+    path.join(params.outputDir, 'segment-%03d.' + ext),
+  ]
+  const result = await runner('ffmpeg', args, { timeoutMs })
+  if (result.timedOut) {
+    throw new Error('ffmpeg segmentation timed out after ' + timeoutMs + 'ms')
+  }
+  if (result.code !== 0) {
+    throw new Error(result.stderr.slice(0, 300) || 'ffmpeg exited ' + (result.code ?? 'unknown'))
+  }
+  const entries = await fs.promises.readdir(params.outputDir)
+  const segments = entries
+    .filter((name) => /^segment-[0-9]{3}[.]/.test(name))
+    .sort()
+    .map((name) => path.join(params.outputDir, name))
+  if (segments.length === 0) throw new Error('segmentation produced no segments')
+  return segments
+}

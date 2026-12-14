@@ -35,16 +35,19 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
   const audioMaxChars = ref<number | undefined>(undefined);
   // [inc-383] provider 面预归一格式('' = 关闭/原样直传; 'wav' | 'mp3')
   const audioProviderNormalizeFormat = ref<string>('');
+  // [inc-386] 超限音频分块上传('auto' = 缺省启用; 'off' = 关闭 → 旧拒绝行为)
+  const audioProviderChunkedUpload = ref<string>('auto');
 
   async function loadAudioSettings() {
     try {
-      const [p, m, d, s, c, n] = await Promise.all([
+    const [p, m, d, s, c, n, k] = await Promise.all([
         window.electronAPI?.config?.get?.('nova.audio.provider'),
         window.electronAPI?.config?.get?.('nova.audio.model'),
         window.electronAPI?.config?.get?.('nova.audio.maxDurationSeconds'),
         window.electronAPI?.config?.get?.('nova.audio.maxBytesMb'),
         window.electronAPI?.config?.get?.('nova.audio.maxChars'),
         window.electronAPI?.config?.get?.('nova.audio.providerNormalizeFormat'),
+        window.electronAPI?.config?.get?.('nova.audio.providerChunkedUpload'),
       ]);
       audioProvider.value = typeof p?.data === 'string' ? p.data : '';
       audioModel.value = typeof m?.data === 'string' ? m.data : '';
@@ -52,6 +55,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
       audioMaxBytesMb.value = positiveNumberOrUndefined(s?.data);
       audioMaxChars.value = positiveNumberOrUndefined(c?.data);
       audioProviderNormalizeFormat.value = typeof n?.data === 'string' && (n.data === 'wav' || n.data === 'mp3') ? n.data : '';
+      audioProviderChunkedUpload.value = k?.data === 'off' ? 'off' : 'auto';
     } catch {
       // 读不到就用空(语音卸载不执行, 事实行兜底), 不阻塞设置页
     }
@@ -66,6 +70,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.set?.('nova.audio.maxBytesMb', audioMaxBytesMb.value ?? 0),
         window.electronAPI?.config?.set?.('nova.audio.maxChars', audioMaxChars.value ?? 0),
         window.electronAPI?.config?.set?.('nova.audio.providerNormalizeFormat', audioProviderNormalizeFormat.value),
+        window.electronAPI?.config?.set?.('nova.audio.providerChunkedUpload', audioProviderChunkedUpload.value === 'off' ? 'off' : ''),
       ]);
       ElMessage.success(t('models.audioSaved'));
     } catch (e) {
@@ -81,6 +86,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
     audioMaxBytesMb,
     audioMaxChars,
     audioProviderNormalizeFormat,
+    audioProviderChunkedUpload,
     loadAudioSettings,
     saveAudioSettings,
   };

@@ -262,6 +262,8 @@ export class LlmClient {
     maxBytes?: number
     /** [inc-383] provider 面预归一格式透传; 缺省 = 原样直传 */
     normalizeFormat?: ProviderNormalizeFormat
+    /** [inc-386] 超限音频分块上传透传; 未设 = 启用缺省 */
+    chunkedUpload?: boolean
   }): Promise<LlmResponse> {
     const inline = params.config
     const provider =
@@ -311,6 +313,7 @@ export class LlmClient {
       maxDurationSeconds: params.maxDurationSeconds,
       maxBytes: params.maxBytes,
       normalizeFormat: params.normalizeFormat,
+      chunkedUpload: params.chunkedUpload,
     })
   }
 }

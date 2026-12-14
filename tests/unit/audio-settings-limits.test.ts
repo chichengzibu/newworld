@@ -109,3 +109,29 @@ describe('setAudioSettings', () => {
     expect(setAudioSettings({ provider: 'openai', model: 'm' })).toBe(false)
   })
 })
+
+describe('inc-386: providerChunkedUpload 旋钮', () => {
+  const KEY_CHUNKED = 'nova.audio.providerChunkedUpload'
+
+  it('未配置 → true(缺省启用, 超限分段转写严格更优于丢弃)', () => {
+    expect(getAudioSettings().providerChunkedUpload).toBe(true)
+  })
+
+  it('垃圾值 → true(诚实归一: 仅 off 视为关闭)', () => {
+    store.data.set(KEY_CHUNKED, 'garbage')
+    expect(getAudioSettings().providerChunkedUpload).toBe(true)
+  })
+
+  it('off → false', () => {
+    store.data.set(KEY_CHUNKED, 'off')
+    expect(getAudioSettings().providerChunkedUpload).toBe(false)
+  })
+
+  it('set false → off 持久化; 未设 → 空串(默认标记)', () => {
+    setAudioSettings({ provider: 'openai', model: 'm', providerChunkedUpload: false })
+    expect(store.data.get(KEY_CHUNKED)).toBe('off')
+    setAudioSettings({ provider: 'openai', model: 'm' })
+    expect(store.data.get(KEY_CHUNKED)).toBe('')
+    expect(getAudioSettings().providerChunkedUpload).toBe(true)
+  })
+})

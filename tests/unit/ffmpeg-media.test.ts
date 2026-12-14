@@ -8,12 +8,14 @@
 import { describe, it, expect } from 'vitest'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import {
   extractVideoCoverFrame,
   isOggOpusAudio,
   probeMediaDurationMs,
   transcodeAudioToOpus,
   normalizeAudioForProvider,
+  segmentAudioForProvider,
   defaultMediaCommandRunner,
   MEDIA_FFPROBE_TIMEOUT_MS,
   MEDIA_FFMPEG_TIMEOUT_MS,
@@ -23,6 +25,9 @@ import {
   OPUS_DEFAULT_BITRATE,
   OPUS_DEFAULT_CHANNELS,
   VIDEO_COVER_SCALE_FILTER,
+  MEDIA_SEGMENT_TIMEOUT_MS,
+  PROVIDER_SEGMENT_MAX_CHUNKS,
+  PROVIDER_SEGMENT_SIZE_SAFETY,
   type MediaCommandResult,
   type MediaCommandRunner,
 } from '../../electron/core/media/FfmpegMedia'
@@ -397,5 +402,121 @@ describe('inc-383: normalizeAudioForProvider(provider 面预归一)', () => {
     await expect(
       normalizeAudioForProvider({ inputPath: 'a', outputPath: 'b', format: 'mp3', runner }),
     ).rejects.toThrow(/Unknown encoder/)
+  })
+})
+
+describe('inc-386: segmentAudioForProvider(provider 面分块分段)', () => {
+  it('常量钉死: 300s 超时 / 30 段帽 / 0.8 安全系数', () => {
+    expect(MEDIA_SEGMENT_TIMEOUT_MS).toBe(300_000)
+    expect(PROVIDER_SEGMENT_MAX_CHUNKS).toBe(30)
+    expect(PROVIDER_SEGMENT_SIZE_SAFETY).toBe(0.8)
+  })
+
+  it('wav → 参数逐项等价(16kHz 单声道 pcm_s16le + segment muxer + pattern 带扩展名)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc386-wav-'))
+    try {
+      await writeFile(path.join(dir, 'segment-000.wav'), Buffer.from('a'))
+      await writeFile(path.join(dir, 'segment-001.wav'), Buffer.from('b'))
+      await writeFile(path.join(dir, 'notes.txt'), Buffer.from('ignore'))
+      const out = await segmentAudioForProvider({ inputPath: 'in.opus', outputDir: dir, segmentSeconds: 120, format: 'wav', runner })
+      expect(calls).toHaveLength(1)
+      expect(calls[0].bin).toBe('ffmpeg')
+      expect(calls[0].timeoutMs).toBe(MEDIA_SEGMENT_TIMEOUT_MS)
+      expect(calls[0].args).toEqual([
+        '-hide_banner', '-loglevel', 'error', '-y', '-i', 'in.opus', '-vn', '-sn', '-dn', '-ar', '16000', '-ac', '1',
+        '-c:a', 'pcm_s16le', '-f', 'segment', '-segment_time', '120',
+        path.join(dir, 'segment-%03d.wav'),
+      ])
+      expect(out).toEqual([path.join(dir, 'segment-000.wav'), path.join(dir, 'segment-001.wav')])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('mp3 → libmp3lame 64k 参数逐项等价', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc386-mp3-'))
+    try {
+      await writeFile(path.join(dir, 'segment-000.mp3'), Buffer.from('a'))
+      await segmentAudioForProvider({ inputPath: 'in.opus', outputDir: dir, segmentSeconds: 60, format: 'mp3', runner })
+      expect(calls[0].args).toEqual([
+        '-hide_banner', '-loglevel', 'error', '-y', '-i', 'in.opus', '-vn', '-sn', '-dn', '-ar', '16000', '-ac', '1',
+        '-c:a', 'libmp3lame', '-b:a', '64k', '-f', 'segment', '-segment_time', '60',
+        path.join(dir, 'segment-%03d.mp3'),
+      ])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('排序稳定(segment-010 在 segment-002 后)且非段文件被过滤', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc386-sort-'))
+    try {
+      await writeFile(path.join(dir, 'segment-010.mp3'), Buffer.from('a'))
+      await writeFile(path.join(dir, 'segment-002.mp3'), Buffer.from('b'))
+      await writeFile(path.join(dir, 'segment_list.csv'), Buffer.from('ignore'))
+      const out = await segmentAudioForProvider({ inputPath: 'in.opus', outputDir: dir, segmentSeconds: 60, format: 'mp3', runner })
+      expect(out.map((p) => path.basename(p))).toEqual(['segment-002.mp3', 'segment-010.mp3'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('零段 → throw produced no segments', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc386-empty-'))
+    try {
+      await expect(
+        segmentAudioForProvider({ inputPath: 'in.opus', outputDir: dir, segmentSeconds: 60, format: 'mp3', runner }),
+      ).rejects.toThrow('segmentation produced no segments')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('超时 → throw segmentation timed out', async () => {
+    const runner: MediaCommandRunner = async () => ({ stdout: '', stderr: '', code: null, timedOut: true })
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc386-timeout-'))
+    try {
+      await expect(
+        segmentAudioForProvider({ inputPath: 'in.opus', outputDir: dir, segmentSeconds: 60, format: 'mp3', runner }),
+      ).rejects.toThrow('ffmpeg segmentation timed out after 300000ms')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('非零退出 → throw stderr 截断点名', async () => {
+    const runner: MediaCommandRunner = async () => ({ stdout: '', stderr: 'invalid data', code: 1, timedOut: false })
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc386-fail-'))
+    try {
+      await expect(
+        segmentAudioForProvider({ inputPath: 'in.opus', outputDir: dir, segmentSeconds: 60, format: 'mp3', runner }),
+      ).rejects.toThrow('invalid data')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('非正 segmentSeconds → 诚实 throw', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc386-bad-'))
+    try {
+      await expect(
+        segmentAudioForProvider({ inputPath: 'in.opus', outputDir: dir, segmentSeconds: 0, format: 'mp3', runner }),
+      ).rejects.toThrow('segmentSeconds must be positive')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -107,3 +107,33 @@ describe('useAudioSettings: 保存', () => {
     expect(ui.errors[0]).toContain('disk full')
   })
 })
+
+describe('useAudioSettings: inc-386 分块上传旋钮', () => {
+  it('初始缺省 auto', () => {
+    const m = setup()
+    expect(m.audioProviderChunkedUpload.value).toBe('auto')
+  })
+
+  it('load off → off; 其他值 → auto', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.providerChunkedUpload' ? 'off' : 'whisper-1' }),
+    )
+    const m = setup()
+    await m.loadAudioSettings()
+    expect(m.audioProviderChunkedUpload.value).toBe('off')
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.providerChunkedUpload' ? 'auto' : 'whisper-1' }),
+    )
+    const m2 = setup()
+    await m2.loadAudioSettings()
+    expect(m2.audioProviderChunkedUpload.value).toBe('auto')
+  })
+
+  it('save off → 写入 off', async () => {
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    m.audioProviderChunkedUpload.value = 'off'
+    await m.saveAudioSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerChunkedUpload', 'off')
+  })
+})
