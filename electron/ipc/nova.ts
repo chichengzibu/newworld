@@ -184,9 +184,38 @@ export function registerNovaIpc(ctx: IpcContext): void {
         }
         try {
           const entries = new AudioCliDiagnosticHistory().list();
-          const envelope = { exportedAt: Date.now(), entryCount: entries.length, entries };
+          // inc-370: version 为信封 schema 版本(导入面校验接受; 无字段旧导出按 v1 形状)。
+          const envelope = { version: 1, exportedAt: Date.now(), entryCount: entries.length, entries };
           fs.writeFileSync(target, JSON.stringify(envelope, null, 2), 'utf8');
           return { success: true, data: { path: target, entryCount: entries.length } };
+        } catch (error) {
+          return { success: false, error: String(error as Error) };
+        }
+      });
+
+      // ========== inc-370 诊断历史导入面: 导出对称面(信封合并导入) ==========
+      // 分离模式循导出面: 渲染端先经通用 dialog.openFile 选文件, 本 handler 只负责合并;
+      // path 经系统对话框选定, 与 dialog 通道同级信任。
+      ipcMain.handle(novaChannels.audioCliHistoryImport, async (_: unknown, req: { path?: string }) => {
+        const target = typeof req?.path === 'string' ? req.path.trim() : '';
+        if (!target) {
+          return { success: false, error: 'path 必填(非空字符串)' };
+        }
+        try {
+          const parsed: unknown = JSON.parse(fs.readFileSync(target, 'utf8'));
+          if (
+            parsed === null ||
+            typeof parsed !== 'object' ||
+            !Array.isArray((parsed as Record<string, unknown>).entries)
+          ) {
+            return { success: false, error: 'invalid envelope shape (entries must be an array)' };
+          }
+          // 未知版本不猜语义(前向兼容诚实): 仅接受 v1 与无 version 字段的旧信封。
+          const raw = parsed as { version?: unknown; entries: unknown[] };
+          if (raw.version !== undefined && raw.version !== 1) {
+            return { success: false, error: 'unsupported envelope version: ' + String(raw.version) };
+          }
+          return { success: true, data: new AudioCliDiagnosticHistory().importEntries(raw.entries) };
         } catch (error) {
           return { success: false, error: String(error as Error) };
         }

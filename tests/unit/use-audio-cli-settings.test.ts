@@ -30,10 +30,12 @@ const novaApi = vi.hoisted(() => ({
   getAudioCliStartupDiagnostic: vi.fn(),
   getAudioCliDiagnosticHistory: vi.fn(),
   exportAudioCliDiagnosticHistory: vi.fn(),
+  importAudioCliDiagnosticHistory: vi.fn(),
 }))
 
 const dialogApi = vi.hoisted(() => ({
   saveFile: vi.fn(),
+  openFile: vi.fn(),
 }))
 
 import { useAudioCliSettings, type AudioCliFindingView, type AudioCliDiagnosticView } from '../../src/composables/useAudioCliSettings'
@@ -1416,5 +1418,56 @@ describe('[inc-369] 启动诊断时间戳面: 信封 ranAt 贯穿与防御', () 
     await m.loadAudioCliStartupDiagnostic()
     expect(m.cliStartupDiagnostic.value).not.toBeNull()
     expect(m.cliStartupDiagnosticAt.value).toBeNull()
+  })
+})
+
+
+describe('[inc-370] 诊断历史导入面', () => {
+  it('用户取消: 静默, 不发起 IPC', async () => {
+    dialogApi.openFile.mockResolvedValue({ canceled: true, filePaths: [] })
+    const m = setup()
+    await m.importAudioCliDiagnosticHistory()
+    expect(novaApi.importAudioCliDiagnosticHistory).not.toHaveBeenCalled()
+    expect(ui.success).toHaveLength(0)
+    expect(ui.errors).toHaveLength(0)
+    expect(m.cliHistoryImporting.value).toBe(false)
+  })
+
+  it('filePaths 为空数组(未选文件): 静默', async () => {
+    dialogApi.openFile.mockResolvedValue({ canceled: false, filePaths: [] })
+    const m = setup()
+    await m.importAudioCliDiagnosticHistory()
+    expect(novaApi.importAudioCliDiagnosticHistory).not.toHaveBeenCalled()
+    expect(ui.errors).toHaveLength(0)
+  })
+
+  it('导入成功: 计数提示 + 历史重拉刷新', async () => {
+    dialogApi.openFile.mockResolvedValue({ canceled: false, filePaths: ['C:/tools/import.json'] })
+    novaApi.importAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: { imported: 3, skipped: 1 } })
+    novaApi.getAudioCliDiagnosticHistory.mockResolvedValue({ success: true, data: [] })
+    const m = setup()
+    await m.importAudioCliDiagnosticHistory()
+    expect(novaApi.importAudioCliDiagnosticHistory).toHaveBeenCalledWith({ path: 'C:/tools/import.json' })
+    expect(ui.success[0]).toContain('models.cliHistoryImported')
+    expect(novaApi.getAudioCliDiagnosticHistory).toHaveBeenCalledTimes(1)
+    expect(m.cliHistoryImporting.value).toBe(false)
+  })
+
+  it('失败响应: 错误提示带主进程 error, 不重拉历史', async () => {
+    dialogApi.openFile.mockResolvedValue({ canceled: false, filePaths: ['C:/tools/import.json'] })
+    novaApi.importAudioCliDiagnosticHistory.mockResolvedValue({ success: false, error: 'bad envelope' })
+    const m = setup()
+    await m.importAudioCliDiagnosticHistory()
+    expect(ui.errors[0]).toContain('bad envelope')
+    expect(novaApi.getAudioCliDiagnosticHistory).not.toHaveBeenCalled()
+  })
+
+  it('通道抛异常: 错误消息拼入异常信息', async () => {
+    dialogApi.openFile.mockResolvedValue({ canceled: false, filePaths: ['C:/tools/import.json'] })
+    novaApi.importAudioCliDiagnosticHistory.mockRejectedValue(new Error('net down'))
+    const m = setup()
+    await m.importAudioCliDiagnosticHistory()
+    expect(ui.errors[0]).toContain('models.cliHistoryImportFail')
+    expect(ui.errors[0]).toContain('net down')
   })
 })

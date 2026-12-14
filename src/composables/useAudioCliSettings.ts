@@ -28,6 +28,8 @@
  * IPC 数据原样流经无需逐字段拷贝; 渲染端 v-if 前向兼容(旧条目无该字段)。
  * inc-369 启动诊断时间戳面: cliStartupDiagnosticAt 缓存提交时刻 ref(信封 ranAt 形状防御贯穿;
  * 旧信封无字段为 null; 来源标签伴随新鲜度呈现, openclaw ScanResult.checkedAt 等价)。
+ * inc-370 导入面: 历史块一键导入诊断历史信封(dialog.openFile 分离模式循导出面;
+ * filePaths 数组形状归一; 成功后重拉历史刷新时间线)。
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -93,6 +95,7 @@ interface IpcNovaAudioCliApi {
   getAudioCliStartupDiagnostic?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string; ranAt?: number | null }>;
   getAudioCliDiagnosticHistory?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticHistoryEntryView[]; error?: string }>;
   exportAudioCliDiagnosticHistory?: (req: { path: string }) => Promise<{ success: boolean; data?: { path: string; entryCount: number }; error?: string }>;
+  importAudioCliDiagnosticHistory?: (req: { path: string }) => Promise<{ success: boolean; data?: { imported: number; skipped: number }; error?: string }>;
 }
 
 export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
@@ -399,6 +402,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   /** inc-357: 展开行索引集合(历史行展开完整 findings 面; 加载成功清空 —— 行被替换旧索引失效)。 */
   const cliHistoryExpandedRows = ref<number[]>([]);
   const cliHistoryExporting = ref(false);
+  const cliHistoryImporting = ref(false);
 
   async function loadAudioCliDiagnosticHistory() {
     cliHistoryLoading.value = true;
@@ -458,6 +462,52 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
       ElMessage.error(t('models.cliHistoryExportFail', { error: String(e) }));
     } finally {
       cliHistoryExporting.value = false;
+    }
+  }
+
+  /** inc-370: 诊断历史导入面(导出对称面; 分离模式循导出面: dialog.openFile 选信封文件 -> 主进程合并导入)。 */
+  async function importAudioCliDiagnosticHistory(): Promise<void> {
+    cliHistoryImporting.value = true;
+    try {
+      const w = window as unknown as {
+        electronAPI?: {
+          nova?: IpcNovaAudioCliApi;
+          dialog?: {
+            openFile?: (options: {
+              title?: string;
+              filters?: Array<{ name: string; extensions: string[] }>;
+              properties?: string[];
+            }) => Promise<{ canceled?: boolean; filePaths?: string[] } | undefined>;
+          };
+        };
+      };
+      const picked = await w.electronAPI?.dialog?.openFile?.({
+        title: t('models.cliHistoryImport'),
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+        properties: ['openFile'],
+      });
+      // openFile 返回 Electron 原形状(不走信封): filePaths 为数组(与 saveFile 单数 filePath 不同)。
+      const filePaths = picked?.filePaths;
+      const filePath = Array.isArray(filePaths) && filePaths.length > 0 ? filePaths[0] : null;
+      // 用户取消(或未返回路径): 静默, 循备份面纪律。
+      if (!picked || picked.canceled || !filePath) return;
+      const r = await w.electronAPI?.nova?.importAudioCliDiagnosticHistory?.({ path: filePath });
+      if (r?.success) {
+        ElMessage.success(
+          t('models.cliHistoryImported', {
+            imported: r.data?.imported ?? 0,
+            skipped: r.data?.skipped ?? 0,
+          }),
+        );
+        // 导入成功: 重拉历史(时间线刷新 + 展开集清空循加载纪律)。
+        await loadAudioCliDiagnosticHistory();
+      } else {
+        ElMessage.error(r?.error ?? t('models.cliHistoryImportFail'));
+      }
+    } catch (e) {
+      ElMessage.error(t('models.cliHistoryImportFail', { error: String(e) }));
+    } finally {
+      cliHistoryImporting.value = false;
     }
   }
 
@@ -627,6 +677,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     toggleCliHistoryRow,
     cliHistoryExporting,
     exportAudioCliDiagnosticHistory,
+    cliHistoryImporting,
+    importAudioCliDiagnosticHistory,
     cliFindingSeverityShown,
     cliFindingCheckIdFilter,
     cliFindingSeverityCounts,

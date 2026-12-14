@@ -53,6 +53,10 @@ export const nova = {
     // ========== inc-358 诊断历史导出面: Settings 历史块导出按钮 ==========
     exportAudioCliDiagnosticHistory: (req: { path: string }): Promise<IpcResponse<{ path: string; entryCount: number }>> =>
       ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_HISTORY_EXPORT, req),
+    // ========== inc-370 诊断历史导入面: Settings 历史块导入按钮 ==========
+    // 分离模式循导出面: 渲染端经 dialog.openFile 选信封文件 -> 主进程合并导入。
+    importAudioCliDiagnosticHistory: (req: { path: string }): Promise<IpcResponse<{ imported: number; skipped: number }>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_HISTORY_IMPORT, req),
 };
 
 // ========== Phase 4 Task 4: Auto-updater API ==========

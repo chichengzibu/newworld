@@ -21,6 +21,7 @@ export const IpcChannels = {
   NOVA_AUDIO_CLI_STARTUP: 'nova:audio:cli:startup',
   NOVA_AUDIO_CLI_HISTORY: 'nova:audio:cli:history',
   NOVA_AUDIO_CLI_HISTORY_EXPORT: 'nova:audio:cli:history:export',
+  NOVA_AUDIO_CLI_HISTORY_IMPORT: 'nova:audio:cli:history:import',
 
   // 文件选择器
   DIALOG_OPEN_FILE: 'dialog:openFile',

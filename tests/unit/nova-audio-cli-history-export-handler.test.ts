@@ -51,11 +51,13 @@ describe('[inc-358] nova:audio:cli:history:export handler', () => {
     expect(res.data?.path).toBe(target)
     expect(res.data?.entryCount).toBe(1)
     const written = JSON.parse(fs.readFileSync(target, 'utf8')) as {
+      version?: number
       exportedAt: number
       entryCount: number
       entries: { source?: string; diagnostic: AudioCliDiagnostic }[]
     }
     expect(typeof written.exportedAt).toBe('number')
+    expect(written.version).toBe(1)
     expect(written.entryCount).toBe(1)
     expect(written.entries[0].diagnostic.command).toBe('whisper-cli')
     expect(written.entries[0].source).toBe('startup')

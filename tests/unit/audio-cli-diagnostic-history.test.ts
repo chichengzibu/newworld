@@ -144,3 +144,103 @@ describe('[inc-356] 来源标签(provenance 维度)', () => {
     expect(mixed[1].source).toBe('recheck')
   })
 })
+
+
+describe('[inc-370] 诊断历史导入面 importEntries', () => {
+  beforeEach(() => {
+    setHost(new TestHost())
+  })
+
+  it('有效条目合并: 保留原 recordedAt 时间线排序 + 跨实例持久化', () => {
+    const history = new AudioCliDiagnosticHistory()
+    history.append(makeDiagnostic('local-cli'))
+    const res = history.importEntries([
+      { recordedAt: 1700000000000, diagnostic: makeDiagnostic('imported-a') },
+      { recordedAt: 1600000000000, diagnostic: makeDiagnostic('imported-b') },
+    ])
+    expect(res.imported).toBe(2)
+    expect(res.skipped).toBe(0)
+    const list = history.list()
+    expect(list.length).toBe(3)
+    // 时间线排序: 导入条目保留原 recordedAt, 最旧在前(本地条目为当前时刻最晚)
+    expect(list[0].recordedAt).toBe(1600000000000)
+    expect(list[0].diagnostic.command).toBe('imported-b')
+    expect(list[1].recordedAt).toBe(1700000000000)
+    expect(list[1].diagnostic.command).toBe('imported-a')
+    expect(list[2].diagnostic.command).toBe('local-cli')
+    // 跨实例持久化: 新实例重读
+    const reopened = new AudioCliDiagnosticHistory()
+    expect(reopened.list().length).toBe(3)
+  })
+
+  it('recordedAt 身份键去重: 重复导入幂等', () => {
+    const history = new AudioCliDiagnosticHistory()
+    const entry = { recordedAt: 1600000000000, diagnostic: makeDiagnostic('dup') }
+    const first = history.importEntries([entry])
+    expect(first.imported).toBe(1)
+    const second = history.importEntries([
+      entry,
+      { recordedAt: 1700000000000, diagnostic: makeDiagnostic('new') },
+    ])
+    expect(second.imported).toBe(1)
+    expect(second.skipped).toBe(1)
+    expect(history.list().length).toBe(2)
+  })
+
+  it('非法条目逐条跳过: 非对象/recordedAt 非数/diagnostic 非法/findings 非数组', () => {
+    const history = new AudioCliDiagnosticHistory()
+    const res = history.importEntries([
+      null,
+      42,
+      'text',
+      { recordedAt: 'nope', diagnostic: makeDiagnostic('a') },
+      { recordedAt: 1600000000000, diagnostic: null },
+      { recordedAt: 1600000001000, diagnostic: { findings: 'nope' } },
+      { recordedAt: 1600000000000, diagnostic: makeDiagnostic('valid') },
+    ])
+    expect(res.imported).toBe(1)
+    expect(res.skipped).toBe(6)
+    expect(history.list().length).toBe(1)
+    expect(history.list()[0].diagnostic.command).toBe('valid')
+  })
+
+  it('source 非法值剥离: 条目仍有效; 合法值保留', () => {
+    const history = new AudioCliDiagnosticHistory()
+    const res = history.importEntries([
+      { recordedAt: 1600000000000, diagnostic: makeDiagnostic('a'), source: 'bogus' },
+      { recordedAt: 1600000001000, diagnostic: makeDiagnostic('b'), source: 'recheck' },
+    ])
+    expect(res.imported).toBe(2)
+    const list = history.list()
+    expect(list[0].source).toBeUndefined()
+    expect(list[1].source).toBe('recheck')
+  })
+
+  it('FIFO 封顶 + 诚实计数: 被裁切候选不计入 imported', () => {
+    const history = new AudioCliDiagnosticHistory()
+    for (let i = 0; i < 18; i++) history.append(makeDiagnostic('local-' + i))
+    const oldBase = Date.now() - 1000000000
+    const res = history.importEntries([
+      { recordedAt: oldBase, diagnostic: makeDiagnostic('old-0') },
+      { recordedAt: oldBase + 100, diagnostic: makeDiagnostic('old-1') },
+      { recordedAt: oldBase + 200, diagnostic: makeDiagnostic('old-2') },
+      { recordedAt: oldBase + 300, diagnostic: makeDiagnostic('old-3') },
+      { recordedAt: oldBase + 400, diagnostic: makeDiagnostic('old-4') },
+    ])
+    // 23 条合并后封顶保留最新 20: 最旧 3 条(old-0/1/2)被裁切, imported 只计保留的 2 条
+    expect(res.imported).toBe(2)
+    expect(res.skipped).toBe(0)
+    expect(history.list().length).toBe(20)
+    expect(history.list()[0].diagnostic.command).toBe('old-3')
+  })
+
+  it('空/非数组输入: 幂等无操作', () => {
+    const history = new AudioCliDiagnosticHistory()
+    history.append(makeDiagnostic('keep'))
+    const r1 = history.importEntries([])
+    expect(r1).toEqual({ imported: 0, skipped: 0 })
+    const r2 = history.importEntries(null as unknown as unknown[])
+    expect(r2).toEqual({ imported: 0, skipped: 0 })
+    expect(history.list().length).toBe(1)
+  })
+})

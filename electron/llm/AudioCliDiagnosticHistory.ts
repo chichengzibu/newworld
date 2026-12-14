@@ -13,6 +13,9 @@
  * k8s Event 历史对标(types.go 活体取证): eventTime/firstTimestamp 时间戳 +
  * 数量封顶保留 → recordedAt 时间戳 + FIFO MAX_ENTRIES=20; 完整 diagnostic
  * (含 findings severity 结构)落盘, 对比面可直接消费过滤。
+ * inc-370 导入面: importEntries 从外部信封合并历史条目(recordedAt 身份键去重 +
+ * 形状防御 + 容量诚实计数), 完成 record -> compare -> export -> import 生命周期闭环
+ * (openclaw DedupeCache.rememberBoundedKey + doctor-host-events 诚实跳过先例)。
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -63,6 +66,68 @@ export class AudioCliDiagnosticHistory {
   list(): AudioCliDiagnosticHistoryEntry[] {
     this.load();
     return this.entries.map((e) => ({ recordedAt: e.recordedAt, diagnostic: e.diagnostic, source: e.source }));
+  }
+
+  /** inc-370: 导入面 —— 从外部信封合并历史条目(导出对称面, 生命周期闭环)。
+   * 纪律(openclaw DedupeCache.rememberBoundedKey + doctor-host-events 诚实跳过先例):
+   *   - 形状防御: 非对象 / recordedAt 非有限数 / diagnostic 非对象 / findings 非数组 -> 跳过;
+   *   - 身份键去重: recordedAt 已存在 -> 跳过(重复导入幂等);
+   *   - source 仅保留合法值, 非法值剥离(条目仍有效 —— provenance 为可选维度);
+   *   - 合并后按 recordedAt 排序(导入条目保留原时间线), FIFO 封顶;
+   *   - 诚实计数: imported 只计封顶后实际保留的候选(被裁切者不计)。 */
+  importEntries(entries: unknown[]): { imported: number; skipped: number } {
+    this.load();
+    const candidates: AudioCliDiagnosticHistoryEntry[] = [];
+    let skipped = 0;
+    const seen = new Set<number>(this.entries.map((e) => e.recordedAt));
+    const list = Array.isArray(entries) ? entries : [];
+    for (const raw of list) {
+      if (raw === null || typeof raw !== 'object') {
+        skipped += 1;
+        continue;
+      }
+      const rec = raw as { recordedAt?: unknown; diagnostic?: unknown; source?: unknown };
+      if (typeof rec.recordedAt !== 'number' || !Number.isFinite(rec.recordedAt)) {
+        skipped += 1;
+        continue;
+      }
+      if (
+        rec.diagnostic === null ||
+        typeof rec.diagnostic !== 'object' ||
+        !Array.isArray((rec.diagnostic as { findings?: unknown }).findings)
+      ) {
+        skipped += 1;
+        continue;
+      }
+      if (seen.has(rec.recordedAt)) {
+        skipped += 1;
+        continue;
+      }
+      seen.add(rec.recordedAt);
+      const entry: AudioCliDiagnosticHistoryEntry = {
+        recordedAt: rec.recordedAt,
+        diagnostic: rec.diagnostic as AudioCliDiagnostic,
+      };
+      if (
+        rec.source === 'startup' ||
+        rec.source === 'recheck' ||
+        rec.source === 'pull'
+      ) {
+        entry.source = rec.source as AudioCliDiagnosticHistorySource;
+      }
+      candidates.push(entry);
+    }
+    if (candidates.length === 0) return { imported: 0, skipped };
+    this.entries = this.entries.concat(candidates);
+    this.entries.sort((a, b) => a.recordedAt - b.recordedAt);
+    if (this.entries.length > AudioCliDiagnosticHistory.MAX_ENTRIES) {
+      this.entries = this.entries.slice(-AudioCliDiagnosticHistory.MAX_ENTRIES);
+    }
+    // 诚实计数: 封顶裁切的候选不计入 imported(concat/sort/slice 不克隆元素, 引用恒等可判)。
+    const capped = this.entries;
+    const imported = candidates.filter((c) => capped.indexOf(c) >= 0).length;
+    this.flush();
+    return { imported, skipped };
   }
 
   private load(): void {
