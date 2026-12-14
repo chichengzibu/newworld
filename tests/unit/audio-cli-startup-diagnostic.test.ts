@@ -9,6 +9,7 @@ import {
   peekStartupAudioCliDiagnostic,
   resetStartupAudioCliDiagnostic,
   isAudioCliDiagnosticConfigKey,
+  setAudioCliDiagnosticHistoryRecorder,
 } from '../../electron/llm/AudioCliStartupDiagnostic'
 import type { AudioCliDiagnostic } from '../../electron/llm/AudioCliDetection'
 import type { CliSpawnImpl } from '../../electron/llm/AudioCliTranscription'
@@ -178,5 +179,81 @@ describe('[inc-353] 配置变更失效面(代际守卫 + 谓词)', () => {
     expect(r1.command).toBe('fresh')
     expect(r2.command).toBe('fresh')
     expect(peekStartupAudioCliDiagnostic()?.command).toBe('fresh')
+  })
+})
+
+describe('[inc-354] 历史记录器接缝(recorder seam)', () => {
+  beforeEach(() => {
+    // 双隔离: 清模块级 recorder(状态跨用例残留) + reset 缓存与代际。
+    setAudioCliDiagnosticHistoryRecorder(null)
+    resetStartupAudioCliDiagnostic()
+  })
+
+  it('fresh run: recorder 被调用一次且收到已提交结果', async () => {
+    const seen: AudioCliDiagnostic[] = []
+    setAudioCliDiagnosticHistoryRecorder((d) => seen.push(d))
+    const d = makeDiagnostic({ command: 'whisper-cli' })
+    const res = await runStartupAudioCliDiagnostic({ runner: async () => d })
+    expect(seen.length).toBe(1)
+    expect(seen[0]).toBe(res)
+  })
+
+  it('缓存命中: recorder 不再被调用', async () => {
+    let calls = 0
+    setAudioCliDiagnosticHistoryRecorder(() => {
+      calls += 1
+    })
+    const d = makeDiagnostic()
+    await runStartupAudioCliDiagnostic({ runner: async () => d })
+    await runStartupAudioCliDiagnostic({ runner: async () => d })
+    expect(calls).toBe(1)
+  })
+
+  it('失败: recorder 不被调用(只记录已提交结果)', async () => {
+    let calls = 0
+    setAudioCliDiagnosticHistoryRecorder(() => {
+      calls += 1
+    })
+    await expect(
+      runStartupAudioCliDiagnostic({ runner: async () => {
+        throw new Error('boom')
+      } }),
+    ).rejects.toThrow('boom')
+    expect(calls).toBe(0)
+  })
+
+  it('代际失配重试: 仅记录新提交的 fresh 结果一次(作废旧结果不记录)', async () => {
+    const seen: AudioCliDiagnostic[] = []
+    setAudioCliDiagnosticHistoryRecorder((d) => seen.push(d))
+    let calls = 0
+    let releaseFirst: (() => void) | null = null
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    const runner = async () => {
+      calls += 1
+      if (calls === 1) {
+        await gate
+        return makeDiagnostic({ command: 'stale' })
+      }
+      return makeDiagnostic({ command: 'fresh' })
+    }
+    const pending = runStartupAudioCliDiagnostic({ runner })
+    resetStartupAudioCliDiagnostic()
+    releaseFirst?.()
+    const res = await pending
+    expect(res.command).toBe('fresh')
+    expect(seen.length).toBe(1)
+    expect(seen[0].command).toBe('fresh')
+  })
+
+  it('recorder 抛错: run 仍成功且入缓存(尽力而为吞)', async () => {
+    setAudioCliDiagnosticHistoryRecorder(() => {
+      throw new Error('ledger down')
+    })
+    const d = makeDiagnostic()
+    const res = await runStartupAudioCliDiagnostic({ runner: async () => d })
+    expect(res).toBe(d)
+    expect(peekStartupAudioCliDiagnostic()).toBe(d)
   })
 })

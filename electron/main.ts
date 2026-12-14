@@ -33,7 +33,8 @@ import { PermissionConfig } from './permissions/PermissionConfig';
 import { AutoUpdater } from './core/AutoUpdater';
 import { ErrorLedger } from './core/ErrorLedger';
 import { CrashReportCollector } from './insight/CrashReport';
-import { runStartupAudioCliDiagnostic, resetStartupAudioCliDiagnostic, isAudioCliDiagnosticConfigKey } from './llm/AudioCliStartupDiagnostic';
+import { runStartupAudioCliDiagnostic, resetStartupAudioCliDiagnostic, isAudioCliDiagnosticConfigKey, setAudioCliDiagnosticHistoryRecorder } from './llm/AudioCliStartupDiagnostic';
+import { AudioCliDiagnosticHistory } from './llm/AudioCliDiagnosticHistory';
 import { McpManager } from './mcp/McpManager';
 import { PluginManager } from './plugin/PluginManager';
 import { TrendAlertMonitor } from './insight/TrendAlertMonitor';
@@ -341,6 +342,11 @@ app.whenReady().then(async () => {
     //   与 ErrorLedger 兜底并存:错误台账(kind 分类摘要)与 crash 报告(完整堆栈
     //   JSON)是两个独立存储/消费面,主进程崩溃时各自记录一次,如实并存。
     CrashReportCollector.getInstance().install();
+
+    // inc-354: 启动诊断历史持久化 —— fresh 诊断结果经历史记录接缝同步落盘 userData
+    // (ErrorLedger 同构纪律: FIFO 封顶 + 失败吞); 比较面后续消费此历史。
+    const audioCliDiagnosticHistory = new AudioCliDiagnosticHistory();
+    setAudioCliDiagnosticHistoryRecorder((d) => audioCliDiagnosticHistory.append(d));
 
     // inc-348: 启动音频 CLI 自动诊断(openclaw doctor 启动等价) —— fire-and-forget 不阻塞启动;
     // 结果进程级缓存, Settings 启动警示行经 nova:audio:cli:startup 拉取(重入守卫共享同一结果);

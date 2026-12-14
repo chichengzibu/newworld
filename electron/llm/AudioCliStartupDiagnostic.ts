@@ -9,6 +9,8 @@
  *   - runner 注入缝: 单测注入可控诊断实现, 无需 vi.mock 真实检测模块。
  *   - 配置变更失效(inc-353): generation 代际计数; reset(测试隔离 / 生产失效接线)
  *     递增, 旧代际在飞结果晚到自动作废不回写缓存(k8s observedGeneration 等价)。
+ *   - 历史持久化接缝(inc-354): setAudioCliDiagnosticHistoryRecorder 注册记录器,
+ *     fresh 已提交结果同步记入历史面(尽力而为, 失败不影响诊断与缓存)。
  *
  * diagnoseAudioCli 永不抛(findCliOnPath 吞全部 spawn 失败); 此处防御仅覆盖
  * 失败清缓存路径, 不吞不改错误 —— 错误信封由 handler 侧承载。
@@ -31,6 +33,16 @@ let inflight: Promise<AudioCliDiagnostic> | null = null
 /** inc-353: 代际计数 —— reset(测试隔离 / 配置变更失效)递增;
  * 旧代际在飞结果晚到自动作废, 不回写缓存(k8s observedGeneration 等价)。 */
 let generation = 0
+
+/** inc-354: 历史记录器接缝 —— main.ts 接线注册; fresh 已提交诊断结果同步记入。 */
+let historyRecorder: ((d: AudioCliDiagnostic) => void) | null = null
+
+/** inc-354: 注册/清除诊断历史记录器(传 null 清除; 测试隔离与生产接线共用此入口)。 */
+export function setAudioCliDiagnosticHistoryRecorder(
+  fn: ((d: AudioCliDiagnostic) => void) | null,
+): void {
+  historyRecorder = fn
+}
 
 /**
  * 跑一次启动诊断(进程级缓存 + 重入守卫):
@@ -56,6 +68,13 @@ export function runStartupAudioCliDiagnostic(
           return runStartupAudioCliDiagnostic(opts)
         }
         stored = d
+        if (historyRecorder) {
+          try {
+            historyRecorder(d)
+          } catch {
+            // 历史记录尽力而为: 失败不影响诊断结果与缓存。
+          }
+        }
         return d
       },
       (err: unknown) => {
