@@ -248,7 +248,7 @@
               <p class="inbound-hint">
                 回复附件指令([[attach:]] 标签)的投递结果记录, 有界保留最近 100 条(持久化, 跨重启可恢复)。
                 根守卫丢弃 / 无上传面平台 / 上传失败均如实入账 —— 失败可见可解释, 不静默吞。
-                失败附件可手动重投或 5 分钟窗内自动重试; 重投需文件仍存在, 缺位诚实失败回报。
+                失败附件可手动重投或窗内自动重试(默认 5 分钟, 可调); 重投需文件仍存在, 缺位诚实失败回报。
               </p>
             </div>
             <div class="attach-retry-controls">
@@ -257,6 +257,16 @@
               </span>
               <span class="muted">自动重试</span>
               <el-switch :model-value="attachAutoRetryEnabled" @change="handleAttachAutoRetryToggle" />
+              <span class="muted">窗(分)</span>
+              <el-input-number
+                :model-value="attachRetryWindowMinutes"
+                :min="1"
+                :max="1440"
+                size="small"
+                controls-position="right"
+                style="width: 110px"
+                @change="handleAttachRetryWindowChange"
+              />
               <el-button size="small" :loading="attachLedgerLoading" @click="refreshAttachLedger">
                 刷新台账
               </el-button>
@@ -2043,6 +2053,8 @@ async function handleResubmitAttach(row: any): Promise<void> {
 // ---------- 【inc-332】附件自动重试开关与调度观测 ----------
 const attachAutoRetryEnabled = ref(true)
 const attachRetryStatus = ref<any[]>([])
+// 【inc-333】重试窗长(分钟; 缺位/越界归一 5, 与主进程 normalizeAttachRetryWindowMinutes 同语义)
+const attachRetryWindowMinutes = ref(5)
 
 /** 【inc-332】下次自动重试时刻提示(最快一项; 快照随台账刷新同步, 不加独立定时器) */
 const attachRetryNextHint = computed(() => {
@@ -2058,6 +2070,11 @@ async function loadAttachRetryState(): Promise<void> {
   try {
     const cfg = await window.electronAPI.config.get('attachAutoRetryEnabled')
     if (cfg?.success) attachAutoRetryEnabled.value = cfg.data !== false
+    const win = await window.electronAPI.config.get('attachRetryWindowMinutes')
+    if (win?.success) {
+      attachRetryWindowMinutes.value =
+        typeof win.data === 'number' && Number.isInteger(win.data) && win.data >= 1 && win.data <= 1440 ? win.data : 5
+    }
   } catch {
     // 配置面缺位: 保持默认启用(与主进程缺位=启用同语义, 诚实退化)
   }
@@ -2066,6 +2083,18 @@ async function loadAttachRetryState(): Promise<void> {
     attachRetryStatus.value = res?.success && res.data ? res.data : []
   } catch {
     attachRetryStatus.value = []
+  }
+}
+
+/** 【inc-333】窗长变更 —— 持久化到 ConfigStore(越界归一 5, 与主进程同语义; 下次排期即生效) */
+async function handleAttachRetryWindowChange(value: unknown): Promise<void> {
+  const next = typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 1440 ? value : 5
+  attachRetryWindowMinutes.value = next
+  try {
+    await window.electronAPI.config.set('attachRetryWindowMinutes', next)
+    ElMessage.success('附件自动重试窗已保存(' + next + ' 分钟)')
+  } catch (e) {
+    ElMessage.error('保存重试窗失败：' + String(e))
   }
 }
 

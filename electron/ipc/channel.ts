@@ -29,7 +29,7 @@ import { resolveReplyToMode } from '../channel/ReplyToMode'
 import { listBotThreadOwnership, botThreadOwnershipSize, BOT_THREAD_OWNERSHIP_LIST_LIMIT } from '../channel/BotThreadOwnership'
 import { AttachDeliveryLedger } from '../channel/AttachDeliveryLedger'
 import { createAttachResubmit } from '../channel/AttachDelivery'
-import { createAttachAutoRetry } from '../channel/AttachAutoRetry'
+import { createAttachAutoRetry, ATTACH_RETRY_MAX_MS, normalizeAttachRetryWindowMinutes } from '../channel/AttachAutoRetry'
 import type { AttachAutoRetry } from '../channel/AttachAutoRetry'
 import { channelChannels, imPermissionChannels } from './channelRegistry'
 import type { IpcContext } from './types'
@@ -40,6 +40,17 @@ export function registerChannelIpc(ctx: IpcContext): void {
     // resolveRoot 惰性求值包装(AttachDeliveryOptions 契约: setInboundMediaRoot 之后生效;
     // 且避免注册期顶层绑定求值 —— 单测 bootstrap mock 面纪律兼容)
     const attachResubmit = createAttachResubmit({ resolveRoot: () => resolveInboundMediaRoot() })
+    // 【inc-333】窗长解析 —— ConfigStore 通用键 attachRetryWindowMinutes(整数分钟 1..1440,
+    // 缺位/非法诚实归一默认 5 分钟; openclaw longer if configured 语义等价)。
+    const resolveAttachRetryWindowMs = (): number => {
+      try {
+        const raw = ConfigStore.getInstance().get('attachRetryWindowMinutes')
+        return normalizeAttachRetryWindowMinutes(raw) * 60000
+      } catch {
+        return ATTACH_RETRY_MAX_MS // 配置面异常: 默认窗(诚实退化, 不停调度)
+      }
+    }
+
     // 【inc-330】附件自动重试调度器(惰性单例 —— 首个入账事件到达后才构建;
     // 构造期不求值任何 bootstrap 绑定, 单测 bootstrap mock 纪律兼容) ——
     // openclaw publication-retry 退避/互斥纪律等价, 实现见 AttachAutoRetry.ts。
@@ -50,6 +61,7 @@ export function registerChannelIpc(ctx: IpcContext): void {
           resubmit: (id) => attachResubmit(id),
           getEntry: (id) => AttachDeliveryLedger.getInstance().get(id),
           listEntries: () => AttachDeliveryLedger.getInstance().list(),
+          resolveMaxDelayMs: resolveAttachRetryWindowMs,
         })
       }
       return attachAutoRetry

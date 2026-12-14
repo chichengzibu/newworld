@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   createAttachAutoRetry,
   ATTACH_RETRY_MAX_ATTEMPTS,
+  normalizeAttachRetryWindowMinutes,
 } from '../../electron/channel/AttachAutoRetry'
 import type { AttachDeliveryLedgerEntry } from '../../electron/channel/AttachDeliveryLedger'
 import type { AttachResubmitResult } from '../../electron/channel/AttachDelivery'
@@ -190,5 +191,60 @@ describe('inc-332: status 调度快照', () => {
     expect(retry.status()[0]).toMatchObject({ id: 'att-1', attempt: 2 })
     expect(typeof retry.status()[0].nextRetryAt).toBe('number')
     retry.stop()
+  })
+})
+
+describe('inc-333: 窗长可配置', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('normalizeAttachRetryWindowMinutes 诚实归一', () => {
+    expect(normalizeAttachRetryWindowMinutes(undefined)).toBe(5)
+    expect(normalizeAttachRetryWindowMinutes(3)).toBe(3)
+    expect(normalizeAttachRetryWindowMinutes(1440)).toBe(1440)
+    expect(normalizeAttachRetryWindowMinutes(0)).toBe(5)
+    expect(normalizeAttachRetryWindowMinutes(-2)).toBe(5)
+    expect(normalizeAttachRetryWindowMinutes(1.5)).toBe(5)
+    expect(normalizeAttachRetryWindowMinutes('10')).toBe(5)
+  })
+
+  it('resolveMaxDelayMs 注入: 延迟封顶与 resume 窗取动态值', async () => {
+    const now = 600000
+    const fresh = mkEntry('att-fresh', [{ path: '/a', ok: false, error: 'boom' }])
+    fresh.atMs = now - 1000
+    const beyond = mkEntry('att-beyond', [{ path: '/b', ok: false, error: 'boom' }])
+    beyond.atMs = now - 4000
+    const ledger = [fresh, beyond]
+    const calls: string[] = []
+    const retry = createAttachAutoRetry({
+      resubmit: async (id) => { calls.push(id); return { kind: 'resubmitted', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+      resolveMaxDelayMs: () => 3600,
+    })
+    // resume 窗按动态 3600ms: fresh(1s 前)入窗, beyond(4s 前)超窗跳过
+    expect(retry.resume([fresh, beyond], now)).toBe(1)
+    // attempt1 延迟 = min(3600, 2000) * 0.9 = 1800
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(calls).toEqual(['att-fresh'])
+    expect(retry.pending()).toBe(0)
+  })
+
+  it('resolveMaxDelayMs 非法值 → 回落默认常量', async () => {
+    const ledger = [mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }])]
+    const calls2: string[] = []
+    const dyn = createAttachAutoRetry({
+      resubmit: async (id) => { calls2.push(id); return { kind: 'resubmitted', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+      resolveMaxDelayMs: () => -5,
+    })
+    dyn.consider('att-1')
+    // 非法窗回落 ATTACH_RETRY_MAX_MS → attempt1 延迟仍 1800
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(calls2).toEqual(['att-1'])
+    dyn.stop()
   })
 })

@@ -10,6 +10,8 @@
  *  - 定时器 unref: 不阻止进程退出(openclaw timer.unref 纪律等价)。
  *  - 持久化恢复(inc-331): resume() 让启动时 5 分钟窗内的持久化失败条目重新入自动重试窗
  *    (openclaw 运行通道重启后继续重试死信纪律等价; 超窗不再自动重试 —— 如实声明)。
+ *  - 窗长可配置(inc-333): resolveMaxDelayMs 注入动态窗长(openclaw longer if configured 语义等价),
+ *    非法/缺位诚实归一到默认 5 分钟。
  *
  * 【如实声明】openclaw 以 outcome.retryable 区分可重试/拒绝; 本方上传结果无 retryable 标志,
  * 以 attempt 上限(ATTACH_RETRY_MAX_ATTEMPTS=5)诚实收口, 避免对永久性失败(如文件已删)无限重试。
@@ -27,6 +29,24 @@ export const ATTACH_RETRY_MAX_MS = 5 * 60_000
 /** 单条目自动重试尝试上限(本方无 retryable 标志的诚实收口, 见文件头声明) */
 export const ATTACH_RETRY_MAX_ATTEMPTS = 5
 
+/** 【inc-333】默认重试窗(分钟; openclaw retries within 5 minutes by default 等价) */
+export const ATTACH_RETRY_DEFAULT_WINDOW_MINUTES = 5
+
+/** 【inc-333】窗长归一化上界(分钟; 24 小时封顶防误配置成长期空转) */
+export const ATTACH_RETRY_WINDOW_MAX_MINUTES = 1440
+
+/**
+ * 【inc-333】窗长诚实归一: 仅接受 1..1440 的整数分钟;
+ * 缺位/非法/非整数一律回落默认 5 分钟(openclaw longer if configured 语义,
+ * 归一不抛错 —— 配置面异常不停调度)。
+ */
+export function normalizeAttachRetryWindowMinutes(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= ATTACH_RETRY_WINDOW_MAX_MINUTES) {
+    return raw
+  }
+  return ATTACH_RETRY_DEFAULT_WINDOW_MINUTES
+}
+
 /** 自动重试可续排的 kind(其余 kind 终态即停) */
 const RETRYABLE_KINDS: readonly AttachResubmitResult['kind'][] = ['upload-failed', 'upload-partial']
 
@@ -38,6 +58,8 @@ export interface AttachAutoRetryOptions {
   initialDelayMs?: number
   maxDelayMs?: number
   random?: () => number
+  /** 【inc-333】动态窗长解析(优先于 maxDelayMs; 非法/缺位回落常量 —— ConfigStore 配置面注入) */
+  resolveMaxDelayMs?: () => number
 }
 
 /** 自动重试调度器句柄 */
@@ -74,11 +96,17 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
   const initial = opts.initialDelayMs ?? ATTACH_RETRY_INITIAL_MS
   const max = opts.maxDelayMs ?? ATTACH_RETRY_MAX_MS
   const random = opts.random ?? Math.random
+
+  // 【inc-333】窗长动态解析 —— 每次排期/恢复取最新配置值; 非法/缺位回落常量(诚实归一)
+  const maxNow = (): number => {
+    const v = opts.resolveMaxDelayMs?.()
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : max
+  }
   const states = new Map<string, RetryState>()
 
   // 退避公式与 openclaw delayFor 同构: 指数增长封顶后叠加 ±20% 抖动(防同步风暴)
   const delayFor = (attempt: number): number => {
-    const base = Math.min(max, initial * 2 ** (attempt - 1))
+    const base = Math.min(maxNow(), initial * 2 ** (attempt - 1))
     return Math.round(base * (0.8 + 0.2 * random()))
   }
 
@@ -151,7 +179,7 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
       let scheduled = 0
       for (const e of entries) {
         // 超窗诚实跳过: 启动恢复只覆盖默认 5 分钟重试窗(openclaw 语义等价)
-        if (t - e.atMs > max) continue
+        if (t - e.atMs > maxNow()) continue
         if (e.outcomes.every((o) => o.ok)) continue
         const before = states.size
         considerEntry(e.id)
