@@ -121,6 +121,10 @@ async function startMockApi(
       json(res, { code: 0, data: { file_key: 'feishu-file' } })
       return
     }
+    if (url.pathname === '/open-apis/im/v1/images') {
+      json(res, { code: 0, data: { image_key: 'feishu-image' } })
+      return
+    }
     if (url.pathname === '/open-apis/im/v1/messages') {
       json(res, { code: 0, data: { message_id: 'feishu-message' } })
       return
@@ -601,5 +605,88 @@ describe('FileTransferManager 平台限制', () => {
 
   it('支持平台列表为 6 个', () => {
     expect(FileTransferManager.getInstance().listSupportedPlatforms()).toHaveLength(6)
+  })
+})
+
+describe('飞书出站媒体种类路由(inc-325)', () => {
+  beforeEach(() => {
+    IMConfigStore.getInstance().set('im-feishu', { appId: 'app', appSecret: 'secret', enabled: true })
+  })
+
+  it('png → im/v1/images + image_key + msg_type image 内联发出', async () => {
+    let sendBody = ''
+    api = await startMockApi((pathname, _req, body, res) => {
+      if (pathname === '/open-apis/im/v1/messages') {
+        sendBody = body.toString('utf8')
+        json(res, { code: 0, data: { message_id: 'feishu-image-message' } })
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'photo.png')
+    fs.writeFileSync(filePath, 'fake-png')
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-feishu',
+      filePath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      fileId: 'feishu-image',
+      messageId: 'feishu-image-message',
+      stub: false,
+    })
+    expect(api.calls).toContain('POST /open-apis/im/v1/images')
+    expect(sendBody).toContain('"msg_type":"image"')
+    expect(sendBody).toContain('\\"image_key\\":\\"feishu-image\\"')
+  })
+
+  it('超过 10MB 图片诚实拒绝(不触图片端点)', async () => {
+    api = await startMockApi()
+    const filePath = path.join(tmpDir, 'huge.png')
+    fs.writeFileSync(filePath, 'x')
+    forcedFileSizes.set(filePath, 10 * 1024 * 1024 + 1)
+    try {
+      const result = await FileTransferManager.getInstance().uploadToIM({
+        platform: 'im-feishu',
+        filePath,
+        channelId: 'oc_chat',
+        targetUserId: '',
+        apiBaseUrl: api.baseUrl,
+      })
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain('image too large')
+      expect(api.calls.some((c) => c.includes('/open-apis/im/v1/images'))).toBe(false)
+    } finally {
+      forcedFileSizes.delete(filePath)
+    }
+  })
+
+  it('pdf 带 file_type pdf(飞书预览面); 未知扩展名照旧 stream', async () => {
+    api = await startMockApi()
+    const pdfPath = path.join(tmpDir, 'doc.pdf')
+    fs.writeFileSync(pdfPath, 'pdf-bytes')
+    await expect(FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-feishu',
+      filePath: pdfPath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })).resolves.toMatchObject({ ok: true, fileId: 'feishu-file' })
+    const pdfForm = api.uploadBodies.map((b) => b.toString('utf8')).join('\n')
+    expect(pdfForm).toMatch(/name="file_type"[\s\S]{0,8}pdf/)
+    const txtPath = path.join(tmpDir, 'note.txt')
+    fs.writeFileSync(txtPath, 'txt-bytes')
+    await expect(FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-feishu',
+      filePath: txtPath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })).resolves.toMatchObject({ ok: true, fileId: 'feishu-file' })
+    const allForms = api.uploadBodies.map((b) => b.toString('utf8')).join('\n')
+    expect(allForms).toMatch(/name="file_type"[\s\S]{0,8}stream/)
   })
 })

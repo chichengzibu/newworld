@@ -7,6 +7,7 @@
 
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore, type IMConfig } from './IMConfigStore'
+import { resolveOutboundMediaKind, FEISHU_MAX_IMAGE_UPLOAD_BYTES } from './FeishuOutboundMedia'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
@@ -272,13 +273,19 @@ export class FileTransferManager {
     config: IMConfig | undefined,
     baseUrl: string,
   ): Promise<UploadOutcome> {
+    // 【inc-325】出站媒体种类路由(openclaw sendMediaFeishu resolveFeishuOutboundMediaKind 等价):
+    // 图片走 im/v1/images + image_key 内联图泡; 文档带飞书预览 file_type; 其余照旧 stream。
+    const kind = resolveOutboundMediaKind({ fileName: path.basename(args.filePath) })
+    if (kind.msgType === 'image') {
+      return this.uploadFeishuImage(args, config, baseUrl)
+    }
     const upload = await this.withTenantTokenRetry(
       args,
       config,
       baseUrl,
       async (token) => {
         const form = await this.fileForm(args.filePath)
-        form.set('file_type', 'stream')
+        form.set('file_type', kind.fileType)
         form.set('file_name', path.basename(args.filePath))
         const uploadResponse = await this.request(`${baseUrl}/open-apis/im/v1/files`, {
           method: 'POST',
@@ -332,6 +339,81 @@ export class FileTransferManager {
       },
     )
     return { fileId: upload.data?.file_key, messageId: sent.data?.message_id }
+  }
+
+  /**
+   * 【inc-325】飞书图片出站(openclaw sendMediaFeishu image 分支等价):
+   * 10MB 图片上限 → im/v1/images(image_type=message) → image_key → msg_type image 内联发出。
+   */
+  private async uploadFeishuImage(
+    args: UploadArgs,
+    config: IMConfig | undefined,
+    baseUrl: string,
+  ): Promise<UploadOutcome> {
+    const stat = fs.statSync(args.filePath)
+    if (stat.size > FEISHU_MAX_IMAGE_UPLOAD_BYTES) {
+      throw new Error(
+        `image too large for inline send: ${stat.size} bytes > ${FEISHU_MAX_IMAGE_UPLOAD_BYTES} limit`,
+      )
+    }
+    const upload = await this.withTenantTokenRetry(
+      args,
+      config,
+      baseUrl,
+      async (token) => {
+        const form = await this.fileForm(args.filePath, 'image')
+        form.set('image_type', 'message')
+        const uploadResponse = await this.request(`${baseUrl}/open-apis/im/v1/images`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        })
+        const data = await this.json<{
+          code?: number
+          msg?: string
+          data?: { image_key?: string }
+        }>(uploadResponse)
+        this.throwIfTokenFailure(data)
+        if (data.code !== 0 || !data.data?.image_key) {
+          throw new Error(data.msg || `Feishu image upload failed (${data.code ?? 'unknown'})`)
+        }
+        return data
+      },
+    )
+    args.onProgress?.(75)
+    const latestConfig = IMConfigStore.getInstance().get(args.platform) ?? config
+    const receiveId = args.channelId || args.targetUserId
+    const sent = await this.withTenantTokenRetry(
+      args,
+      latestConfig,
+      baseUrl,
+      async (token) => {
+        const sendResponse = await this.request(
+          `${baseUrl}/open-apis/im/v1/messages?receive_id_type=chat_id`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              receive_id: receiveId,
+              msg_type: 'image',
+              content: JSON.stringify({ image_key: upload.data?.image_key }),
+            }),
+          },
+        )
+        const data = await this.json<{
+          code?: number
+          msg?: string
+          data?: { message_id?: string }
+        }>(sendResponse)
+        this.throwIfTokenFailure(data)
+        if (data.code !== 0) throw new Error(data.msg || `Feishu send failed (${data.code ?? 'unknown'})`)
+        return data
+      },
+    )
+    return { fileId: upload.data?.image_key, messageId: sent.data?.message_id }
   }
 
   private async uploadDingTalk(
