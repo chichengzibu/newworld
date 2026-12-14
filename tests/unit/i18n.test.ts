@@ -90,7 +90,7 @@ describe('i18n locale parity', () => {
     const enKeys = new Set(flattenKeys(enUS));
     const tokenRegex = /\{(\w+)\}/g;
 
-    const sampleWithTokens = ['chat.selectedCount', 'models.modelsCount', 'models.providerCount', 'models.latencyMs'];
+    const sampleWithTokens = ['chat.selectedCount', 'models.modelsCount', 'models.providerCount', 'models.latencyMs', 'models.cliDiagMsgCommandNotFound', 'models.cliDiagHintCommandNotFound', 'models.cliDiagMsgPlaceholderUnset', 'models.cliDiagHintPlaceholderUnset', 'models.cliDiagMsgCandidates'];
 
     for (const key of sampleWithTokens) {
       expect(zhKeys.has(key), `zh-CN missing ${key}`).toBe(true);
@@ -111,6 +111,26 @@ describe('i18n locale parity', () => {
 
       expect([...zhTokens].sort()).toEqual([...enTokens].sort());
     }
+  });
+
+  it('inc-361 named interpolation passes brace-token values safely', () => {
+    const i18n = createI18n({
+      legacy: false,
+      locale: 'zh-CN',
+      fallbackLocale: 'en-US',
+      messages: {
+        'zh-CN': toAst(zhCN, 'zh-CN'),
+        'en-US': toAst(enUS, 'en-US')
+      }
+    });
+    const ph = i18n.global.t('models.cliDiagMsgPlaceholderUnset', { token: '{{Language}}', path: 'nova.audio.cli.language' });
+    expect(ph).toContain('{{Language}}');
+    expect(ph).toContain('nova.audio.cli.language');
+    const cmd = i18n.global.t('models.cliDiagMsgCommandNotFound', { command: 'whisper-cli' });
+    expect(cmd).toContain('whisper-cli');
+    i18n.global.locale.value = 'en-US';
+    const phEn = i18n.global.t('models.cliDiagMsgPlaceholderUnset', { token: '{{Prompt}}', path: 'nova.audio.cli.prompt' });
+    expect(phEn).toContain('{{Prompt}}');
   });
 
   it('contains the required namespaces', () => {

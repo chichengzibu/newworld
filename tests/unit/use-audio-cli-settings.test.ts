@@ -35,7 +35,7 @@ const dialogApi = vi.hoisted(() => ({
   saveFile: vi.fn(),
 }))
 
-import { useAudioCliSettings } from '../../src/composables/useAudioCliSettings'
+import { useAudioCliSettings, type AudioCliFindingView, type AudioCliDiagnosticView } from '../../src/composables/useAudioCliSettings'
 
 const t = (key: string, named?: Record<string, unknown>) => {
   if (named && typeof named.error === 'string') return key + ':' + named.error
@@ -797,5 +797,141 @@ describe('[inc-359] finding 过滤面', () => {
     expect(m.cliPanelFindings.value).toEqual([])
     expect(m.cliFindingCheckIdOptions.value).toEqual([])
     expect(m.cliFindingSeverityCounts.value).toEqual({ info: 0, warning: 0, error: 0 })
+  })
+})
+
+describe('[inc-361] finding 本地化映射面(checkId 身份键 -> i18n 模板)', () => {
+  function spySetup() {
+    const calls: Array<[string, Record<string, unknown> | undefined]> = []
+    const spyT = (key: string, named?: Record<string, unknown>) => {
+      calls.push([key, named])
+      return key
+    }
+    const m = useAudioCliSettings({ t: spyT })
+    return { m, calls }
+  }
+
+  function diag(command: string | null): AudioCliDiagnosticView {
+    return {
+      configured: true,
+      command,
+      commandFound: command !== null,
+      commandPath: command ? 'C:/tools/whisper.exe' : null,
+      wavRequired: false,
+      ffmpegFound: true,
+      findings: [],
+    }
+  }
+
+  function finding(over: Partial<AudioCliFindingView>): AudioCliFindingView {
+    return {
+      checkId: 'audio-cli/command-not-found',
+      severity: 'error',
+      message: 'raw message',
+      path: null,
+      fixHint: 'raw hint',
+      category: 'fix-now',
+      ...over,
+    }
+  }
+
+  it('command-not-found message: 有 diagnostic -> i18n 键 + command 具名插值', () => {
+    const { m, calls } = spySetup()
+    const f = finding({ checkId: 'audio-cli/command-not-found', message: 'cli command not found: whisper-cli' })
+    expect(m.formatFindingMessage(f, diag('whisper-cli'))).toBe('models.cliDiagMsgCommandNotFound')
+    expect(calls).toEqual([['models.cliDiagMsgCommandNotFound', { command: 'whisper-cli' }]])
+  })
+
+  it('command-not-found message: 无 diagnostic -> 原串回退', () => {
+    const { m, calls } = spySetup()
+    const f = finding({ checkId: 'audio-cli/command-not-found', message: 'cli command not found: whisper-cli' })
+    expect(m.formatFindingMessage(f)).toBe('cli command not found: whisper-cli')
+    expect(calls).toEqual([])
+  })
+
+  it('ffmpeg-not-found message: 静态 i18n 键无 named', () => {
+    const { m, calls } = spySetup()
+    const f = finding({ checkId: 'audio-cli/ffmpeg-not-found', message: 'ffmpeg not found' })
+    expect(m.formatFindingMessage(f)).toBe('models.cliDiagMsgFfmpegNotFound')
+    expect(calls).toEqual([['models.cliDiagMsgFfmpegNotFound', undefined]])
+  })
+
+  it('placeholder-unset language 变体: token 与 path 具名插值', () => {
+    const { m, calls } = spySetup()
+    const f = finding({
+      checkId: 'audio-cli/placeholder-unset',
+      severity: 'info',
+      message: 'args template references {{Language}} but not set',
+      path: 'nova.audio.cli.language',
+    })
+    expect(m.formatFindingMessage(f)).toBe('models.cliDiagMsgPlaceholderUnset')
+    expect(calls).toEqual([['models.cliDiagMsgPlaceholderUnset', { token: '{{Language}}', path: 'nova.audio.cli.language' }]])
+  })
+
+  it('placeholder-unset prompt 变体: token 与 path 具名插值', () => {
+    const { m, calls } = spySetup()
+    const f = finding({
+      checkId: 'audio-cli/placeholder-unset',
+      severity: 'info',
+      path: 'nova.audio.cli.prompt',
+    })
+    expect(m.formatFindingMessage(f)).toBe('models.cliDiagMsgPlaceholderUnset')
+    expect(calls).toEqual([['models.cliDiagMsgPlaceholderUnset', { token: '{{Prompt}}', path: 'nova.audio.cli.prompt' }]])
+  })
+
+  it('candidates-detected: 前缀命中 -> 提取候选列表具名插值', () => {
+    const { m, calls } = spySetup()
+    const f = finding({
+      checkId: 'audio-cli/candidates-detected',
+      severity: 'info',
+      message: 'detected local CLIs: whisper @ C:/w.exe',
+    })
+    expect(m.formatFindingMessage(f)).toBe('models.cliDiagMsgCandidates')
+    expect(calls).toEqual([['models.cliDiagMsgCandidates', { candidates: 'whisper @ C:/w.exe' }]])
+  })
+
+  it('candidates-detected: 前缀不匹配 -> 原串回退', () => {
+    const { m, calls } = spySetup()
+    const f = finding({
+      checkId: 'audio-cli/candidates-detected',
+      severity: 'info',
+      message: 'some other wording',
+    })
+    expect(m.formatFindingMessage(f)).toBe('some other wording')
+    expect(calls).toEqual([])
+  })
+
+  it('未知 checkId: message 与 fixHint 均原串回退', () => {
+    const { m, calls } = spySetup()
+    const f = finding({ checkId: 'audio-cli/future-check', message: 'future message', fixHint: 'future hint' })
+    expect(m.formatFindingMessage(f)).toBe('future message')
+    expect(m.formatFindingFixHint(f)).toBe('future hint')
+    expect(calls).toEqual([])
+  })
+
+  it('fixHint 映射: command-not-found 有/无 diagnostic 两态', () => {
+    const { m, calls } = spySetup()
+    const f = finding({ checkId: 'audio-cli/command-not-found' })
+    expect(m.formatFindingFixHint(f, diag('whisper-cli'))).toBe('models.cliDiagHintCommandNotFound')
+    expect(calls).toEqual([['models.cliDiagHintCommandNotFound', { command: 'whisper-cli' }]])
+    expect(m.formatFindingFixHint(f)).toBe('raw hint')
+  })
+
+  it('fixHint 映射: ffmpeg/placeholder/candidates 三键', () => {
+    const { m, calls } = spySetup()
+    expect(m.formatFindingFixHint(finding({ checkId: 'audio-cli/ffmpeg-not-found' }))).toBe('models.cliDiagHintFfmpegNotFound')
+    expect(m.formatFindingFixHint(finding({ checkId: 'audio-cli/placeholder-unset', path: 'nova.audio.cli.language' }))).toBe('models.cliDiagHintPlaceholderUnset')
+    expect(m.formatFindingFixHint(finding({ checkId: 'audio-cli/candidates-detected' }))).toBe('models.cliDiagHintCandidates')
+    expect(calls).toHaveLength(3)
+    expect(calls[1]).toEqual(['models.cliDiagHintPlaceholderUnset', { token: '{{Language}}', path: 'nova.audio.cli.language' }])
+  })
+
+  it('formatHistoryFindings: 本地化串接与向后兼容单参调用', () => {
+    const { m } = spySetup()
+    const known = finding({ checkId: 'audio-cli/ffmpeg-not-found', message: 'ffmpeg missing' })
+    const unknown = finding({ checkId: 'audio-cli/future-check', message: 'future message' })
+    expect(m.formatHistoryFindings([known, unknown])).toBe('models.cliDiagMsgFfmpegNotFound; future message')
+    expect(m.formatHistoryFindings([known], diag('whisper-cli'))).toBe('models.cliDiagMsgFfmpegNotFound')
+    expect(m.formatHistoryFindings([finding({ checkId: 'audio-cli/command-not-found', message: 'not found: x' })])).toBe('not found: x')
   })
 })

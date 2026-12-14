@@ -147,11 +147,12 @@ describe('FeishuCallbackCrypto: 失败关闭', () => {
     expect(decryptFeishuEvent({ encryptKey: 'test key', encrypt: misaligned })).toEqual({ ok: false, reason: 'cipher-not-block-aligned' })
   })
 
-  it('块对齐但填充非法的随机密文报 invalid-ciphertext', () => {
-    const randomCipher = Buffer.concat([randomBytes(16), randomBytes(32)]).toString('base64')
-    const res = decryptFeishuEvent({ encryptKey: 'test key', encrypt: randomCipher })
-    if (res.ok) throw new Error('随机密文不应解出合法填充')
-    expect(res.reason).toBe('invalid-ciphertext')
+  it('块对齐但填充非法的固定密文报 invalid-ciphertext', () => {
+    // inc-361: 原 randomBytes 版本有约 1/256 概率随机密文恰解出合法 PKCS#7 填充(flaky);
+    // 固化为预验证填充非法的固定候选(padLen=52; sha256 派生确定性字节, 见 .tmp-build-logs/find-fixed-cipher.cjs)。
+    const fixedCipher = 'iCghgseJRA3OWbSxHagxpIgoIYLHiUQNzlm0sR2oMaS/iiKUAum++ElpGTaymMeDrVPdpE4A2w+2bRtd1+QutH7GUQRTLuQA8sMsZSD+Nf0='
+    const res = decryptFeishuEvent({ encryptKey: 'test key', encrypt: fixedCipher })
+    expect(res).toEqual({ ok: false, reason: 'invalid-ciphertext' })
   })
 
   it('verifyFeishuSignature:空 / 畸形输入失败关闭', () => {

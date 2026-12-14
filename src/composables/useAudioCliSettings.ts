@@ -13,6 +13,7 @@
  * inc-357 行展开面: 历史行展开当次完整 findings(与活动面板 message+fixHint 呈现合流, 披露模式 aria-expanded)。
  * inc-358 导出面: 历史块一键导出诊断历史为自描述信封 JSON(dialog.saveFile 分离模式, k8s EventList metadata 对标)。
  * inc-359 过滤面: severity 复选框(带分面计数) + checkId 下拉(全部/去重), 仅作用活动面板; 过滤空态诚实不伪报健康。
+ * inc-361 本地化映射面: finding message/fixHint 经 checkId 身份键 -> i18n 模板映射(具名插值承载 command/token/path/candidates 动态数据); 未知 checkId 原串降级回退(未来检查项前向兼容)。
  */
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -323,9 +324,9 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     return new Date(ts).toLocaleString();
   }
 
-  /** 差分行 finding 消息串接(人类可读呈现; checkId 是比较身份键不上 UI)。 */
-  function formatHistoryFindings(items: AudioCliFindingView[]): string {
-    return items.map((f) => f.message).join('; ');
+  /** inc-361: 差分行 finding 消息串接(人类可读呈现; 每条消息经 checkId 身份键 -> i18n 模板映射, 未知 checkId 回退原串; diagnostic 可选, 向后兼容单参调用)。 */
+  function formatHistoryFindings(items: AudioCliFindingView[], diagnostic?: AudioCliDiagnosticView): string {
+    return items.map((f) => formatFindingMessage(f, diagnostic)).join('; ');
   }
 
   /** inc-356: 触发来源人类可读文案(inc-354 前旧条目无 source, 回退历史记录)。 */
@@ -334,6 +335,58 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     if (source === 'recheck') return t('models.cliHistorySourceRecheck');
     if (source === 'pull') return t('models.cliHistorySourcePull');
     return t('models.cliHistorySourceUnknown');
+  }
+
+  /** inc-361: candidates 消息前缀(主进程生成契约, audio-cli-detection.test.ts 守护; 前缀不匹配回退原串)。 */
+  const CANDIDATES_MESSAGE_PREFIX = 'detected local CLIs: ';
+
+  /** inc-361: 占位符 token 推导(placeholder-unset 双变体共用 checkId, 以 path 区分; token 作具名插值值传递, locale 串内无裸双花括号, inc-344 纪律)。 */
+  function findingPlaceholderToken(finding: AudioCliFindingView): string {
+    return finding.path?.endsWith('language') ? '{{Language}}' : '{{Prompt}}';
+  }
+
+  /** inc-361: finding 消息本地化映射(checkId 身份键 -> i18n 模板; 未知 checkId 原串降级回退, 未来检查项前向兼容)。 */
+  function formatFindingMessage(finding: AudioCliFindingView, diagnostic?: AudioCliDiagnosticView): string {
+    switch (finding.checkId) {
+      case 'audio-cli/command-not-found': {
+        const command = diagnostic?.command;
+        return command ? t('models.cliDiagMsgCommandNotFound', { command }) : finding.message;
+      }
+      case 'audio-cli/ffmpeg-not-found':
+        return t('models.cliDiagMsgFfmpegNotFound');
+      case 'audio-cli/placeholder-unset':
+        return t('models.cliDiagMsgPlaceholderUnset', {
+          token: findingPlaceholderToken(finding),
+          path: finding.path ?? '',
+        });
+      case 'audio-cli/candidates-detected':
+        return finding.message.startsWith(CANDIDATES_MESSAGE_PREFIX)
+          ? t('models.cliDiagMsgCandidates', { candidates: finding.message.slice(CANDIDATES_MESSAGE_PREFIX.length) })
+          : finding.message;
+      default:
+        return finding.message;
+    }
+  }
+
+  /** inc-361: finding 修复提示本地化映射(与 formatFindingMessage 同口径; 导出面保持原串, 本地化是渲染端视图关注点)。 */
+  function formatFindingFixHint(finding: AudioCliFindingView, diagnostic?: AudioCliDiagnosticView): string {
+    switch (finding.checkId) {
+      case 'audio-cli/command-not-found': {
+        const command = diagnostic?.command;
+        return command ? t('models.cliDiagHintCommandNotFound', { command }) : finding.fixHint;
+      }
+      case 'audio-cli/ffmpeg-not-found':
+        return t('models.cliDiagHintFfmpegNotFound');
+      case 'audio-cli/placeholder-unset':
+        return t('models.cliDiagHintPlaceholderUnset', {
+          token: findingPlaceholderToken(finding),
+          path: finding.path ?? '',
+        });
+      case 'audio-cli/candidates-detected':
+        return t('models.cliDiagHintCandidates');
+      default:
+        return finding.fixHint;
+    }
   }
 
   /** inc-357: 历史行展开/收起切换(索引集; 展开面与活动面板 findings 呈现合流的状态面)。 */
@@ -367,6 +420,8 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     formatHistoryTimestamp,
     formatHistoryFindings,
     formatHistorySource,
+    formatFindingMessage,
+    formatFindingFixHint,
     cliHistoryExpandedRows,
     toggleCliHistoryRow,
     cliHistoryExporting,
