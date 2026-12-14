@@ -25,6 +25,12 @@ const KEY_ARGS = 'nova.audio.cli.args'
 const KEY_WAV_REQUIRED = 'nova.audio.cli.wavRequired'
 const KEY_LANGUAGE = 'nova.audio.cli.language'
 const KEY_PROMPT = 'nova.audio.cli.prompt'
+/** [inc-396] CLI 专用 VAD 分段模式('time'/'vad' 透传; 未设 = 跟随共享 providerSegmentMode —— 解耦面, inc-394 挂账闭环) */
+const KEY_CLI_VAD_SEGMENT_MODE = 'nova.audio.cli.vadSegmentMode'
+/** [inc-396] CLI 专用 VAD 噪声容差(dB); 未设或越界 [-90, -5] = 跟随共享有效值(显式 > 预设 > 默认常量) */
+const KEY_CLI_VAD_NOISE_DB = 'nova.audio.cli.vadNoiseDb'
+/** [inc-396] CLI 专用 VAD 最小静音时长(秒); 未设或越界 (0, 10] = 跟随共享有效值 */
+const KEY_CLI_VAD_MIN_SILENCE_SECONDS = 'nova.audio.cli.vadMinSilenceSeconds'
 
 export interface AudioCliEntry {
   /** CLI 可执行文件(PATH 名或完整路径) */
@@ -35,6 +41,12 @@ export interface AudioCliEntry {
   language?: string
   /** [inc-350] 初始提示词(whisper --prompt 面); 空串 = 未配置 */
   prompt?: string
+  /** [inc-396] CLI 专用 VAD 分段模式; 未设 = 跟随共享 providerSegmentMode(零回归) */
+  vadSegmentMode?: 'vad' | 'time'
+  /** [inc-396] CLI 专用 VAD 噪声容差(dB); 未设 = 跟随共享有效值 */
+  vadNoiseDb?: number
+  /** [inc-396] CLI 专用 VAD 最小静音时长(秒); 未设 = 跟随共享有效值 */
+  vadMinSilenceSeconds?: number
 }
 
 /** [inc-350] 语言归一(openclaw local-audio 纪律): trim + 主语言子标签(zh-CN → zh; en_US → en); 不改大小写。非字符串/空 → 空串。 */
@@ -43,6 +55,21 @@ function normalizeLanguage(raw: unknown): string {
   const trimmed = raw.trim()
   if (trimmed === '') return ''
   return trimmed.split(/[-_]/, 1)[0]
+}
+
+/** [inc-396] CLI 专用 VAD 分段模式诚实归一: 'vad'/'time' 透传; 其余 → undefined(跟随共享设置)。 */
+function vadSegmentModeOrUndefined(value: unknown): 'vad' | 'time' | undefined {
+  return value === 'vad' || value === 'time' ? value : undefined
+}
+
+/** [inc-396] CLI 专用 VAD 噪声容差诚实归一(与 audioSettings 同区间 [-90, -5]; 越界 = 跟随共享)。 */
+function cliVadNoiseDbOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= -90 && value <= -5 ? value : undefined
+}
+
+/** [inc-396] CLI 专用 VAD 最小静音时长诚实归一(与 audioSettings 同区间 (0, 10]; 越界 = 跟随共享)。 */
+function cliVadMinSilenceOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 10 ? value : undefined
 }
 
 /** [inc-365] args JSON 字符串数组解析(有效性单一真源: getAudioCliEntry 与诊断面共用)。 */
@@ -70,7 +97,16 @@ export function getAudioCliEntry(): AudioCliEntry | null {
     const language = normalizeLanguage(cs.get(KEY_LANGUAGE))
     const promptRaw = cs.get(KEY_PROMPT)
     const prompt = typeof promptRaw === 'string' ? promptRaw.trim() : ''
-    return { command: command.trim(), args: parsedArgs.args, language, prompt }
+    return {
+      command: command.trim(),
+      args: parsedArgs.args,
+      language,
+      prompt,
+      // [inc-396] CLI 专用 VAD 旋钮(未设/非法 = undefined, 接线侧跟随共享有效值)
+      vadSegmentMode: vadSegmentModeOrUndefined(cs.get(KEY_CLI_VAD_SEGMENT_MODE)),
+      vadNoiseDb: cliVadNoiseDbOrUndefined(cs.get(KEY_CLI_VAD_NOISE_DB)),
+      vadMinSilenceSeconds: cliVadMinSilenceOrUndefined(cs.get(KEY_CLI_VAD_MIN_SILENCE_SECONDS)),
+    }
   } catch {
     return null
   }

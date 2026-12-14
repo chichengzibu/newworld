@@ -540,6 +540,16 @@
                 <span>{{ t('models.audioVadMinSilence') }}</span>
                 <el-input-number v-model="audioVadMinSilenceSeconds" :min="0.1" :max="10" :step="0.1" :controls="false" style="width: 160px" />
               </div>
+              <!-- inc-396 VAD 灵敏度预设档: clean/noisy 一键具名档(WhisperJAV Sensitivity presets 同向); 显式旋钮优先于预设 -->
+              <div class="vision-config__row">
+                <span>{{ t('models.audioVadPreset') }}</span>
+                <el-select v-model="audioVadPreset" style="width: 260px">
+                  <el-option :label="t('models.audioVadPresetDefault')" value="" />
+                  <el-option :label="t('models.audioVadPresetClean')" value="clean" />
+                  <el-option :label="t('models.audioVadPresetNoisy')" value="noisy" />
+                </el-select>
+              </div>
+              <div class="vision-config__desc">{{ t('models.audioVadPresetHint') }}</div>
               <div class="vision-config__desc">{{ t('models.audioVadHint') }}</div>
               <div class="vision-config__desc">{{ t('models.audioSegmentHint') }}</div>
               <div class="vision-config__desc">{{ t('models.audioNormalizeHint') }}</div>
@@ -566,6 +576,20 @@
                 <el-input v-model="cliLanguage" :placeholder="t('models.cliLanguagePlaceholder')" style="width: 220px" />
                 <el-input v-model="cliPrompt" :placeholder="t('models.cliPromptPlaceholder')" style="width: 420px" />
               </div>
+              <!-- inc-396 CLI 专用 VAD 旋钮: 与共享设置解耦(未设 = 跟随共享分段模式与灵敏度) -->
+              <div class="vision-config__row">
+                <span>{{ t('models.cliVadSegmentMode') }}</span>
+                <el-select v-model="cliVadSegmentMode" style="width: 200px">
+                  <el-option :label="t('models.cliVadSegmentFollow')" value="auto" />
+                  <el-option :label="t('models.audioSegmentAuto')" value="vad" />
+                  <el-option :label="t('models.audioSegmentTime')" value="time" />
+                </el-select>
+                <span>{{ t('models.cliVadNoiseDb') }}</span>
+                <el-input-number v-model="cliVadNoiseDb" :min="-90" :max="-5" :step="5" :controls="false" style="width: 140px" />
+                <span>{{ t('models.cliVadMinSilence') }}</span>
+                <el-input-number v-model="cliVadMinSilenceSeconds" :min="0.1" :max="10" :step="0.1" :controls="false" style="width: 140px" />
+              </div>
+              <div class="vision-config__desc">{{ t('models.cliVadHint') }}</div>
               <!-- inc-347 音频 CLI 诊断(doctor 等价): 内联结果区; inc-349 结构化 findings(openclaw health-contract 等价)如实呈现; inc-351 面板复用: 按需与启动诊断共用单一结果面(启动来源标签声明缓存新鲜度; 启动健康静默) -->
               <div v-if="cliActiveDiagnostic" style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5;">
                 <div v-if="cliDiagnosticFromStartup" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagSourceStartup') }}<span v-if="cliStartupDiagnosticAt !== null"> · {{ formatHistoryTimestamp(cliStartupDiagnosticAt) }}</span></div>
@@ -1633,10 +1657,10 @@ const {
 } = useVisionSettings({ t });
 
 // 入站语音转写配置簇(useAudioSettings, inc-343):OpenAI 兼容转写面 provider+model
-const { audioProviderOptions, audioProvider, audioModel, audioMaxDurationSeconds, audioMaxBytesMb, audioMaxChars, audioProviderNormalizeFormat, audioProviderChunkedUpload, audioProviderSegmentMode, audioVadNoiseDb, audioVadMinSilenceSeconds, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
+const { audioProviderOptions, audioProvider, audioModel, audioMaxDurationSeconds, audioMaxBytesMb, audioMaxChars, audioProviderNormalizeFormat, audioProviderChunkedUpload, audioProviderSegmentMode, audioVadNoiseDb, audioVadMinSilenceSeconds, audioVadPreset, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, cliStartupDiagnosticAt, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatFindingMessage, formatFindingFixHint, formatFindingCategory, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory, cliHistoryImporting, importAudioCliDiagnosticHistory, cliDialogMemoryClearing, clearAudioCliDialogMemory, cliFindingSeverityShown, cliFindingCheckIdFilter, cliFindingSeverityCounts, cliFindingCheckIdOptions, cliFindingCategoryFilter, cliFindingCategoryOptions, loadAudioCliFilterSettings, cliPanelFindings, cliAcknowledgedCheckIds, cliAcknowledgedExpanded, cliAcknowledgedHiddenCount, acknowledgeCliFinding, unacknowledgeCliFinding, clearCliAcknowledgedFindings, loadAudioCliAcknowledgedSettings } = useAudioCliSettings({ t });
+const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliVadSegmentMode, cliVadNoiseDb, cliVadMinSilenceSeconds, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, cliStartupDiagnosticAt, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatFindingMessage, formatFindingFixHint, formatFindingCategory, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory, cliHistoryImporting, importAudioCliDiagnosticHistory, cliDialogMemoryClearing, clearAudioCliDialogMemory, cliFindingSeverityShown, cliFindingCheckIdFilter, cliFindingSeverityCounts, cliFindingCheckIdOptions, cliFindingCategoryFilter, cliFindingCategoryOptions, loadAudioCliFilterSettings, cliPanelFindings, cliAcknowledgedCheckIds, cliAcknowledgedExpanded, cliAcknowledgedHiddenCount, acknowledgeCliFinding, unacknowledgeCliFinding, clearCliAcknowledgedFindings, loadAudioCliAcknowledgedSettings } = useAudioCliSettings({ t });
 
 /** inc-365: finding severity 呈现色(error=danger / warning=warning / info 及其他=regular;
  * warning 级检查面呈现闭环 —— 两渲染环活动面板与历史行展开共用)。 */

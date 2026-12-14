@@ -24,6 +24,11 @@ function vadMinSilenceOrUndefined(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 10 ? value : undefined;
 }
 
+/** [inc-396] VAD 灵敏度预设档诚实归一: 'clean'/'noisy' 透传; 其余 ''(与主进程 audioSettings 同纪律)。 */
+function vadPresetOrString(value: unknown): string {
+  return value === 'clean' || value === 'noisy' ? value : '';
+}
+
 export interface UseAudioSettingsOptions {
   /** i18n 翻译函数(与 Settings.vue 同一 t 实例)。 */
   t: (key: string, named?: Record<string, unknown>) => string;
@@ -52,10 +57,12 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
   // [inc-395] VAD 灵敏度参数可调面: 噪声容差(dB) / 最小静音时长(秒); 空 = 跟随默认(-35dB / 0.3s)
   const audioVadNoiseDb = ref<number | undefined>(undefined);
   const audioVadMinSilenceSeconds = ref<number | undefined>(undefined);
+  // [inc-396] VAD 灵敏度预设档('' = 无预设; 显式旋钮优先于预设, 预设优先于默认常量)
+  const audioVadPreset = ref<string>('');
 
   async function loadAudioSettings() {
     try {
-    const [p, m, d, s, c, n, k, v, vadDb, vadSec] = await Promise.all([
+    const [p, m, d, s, c, n, k, v, vadDb, vadSec, vadPre] = await Promise.all([
         window.electronAPI?.config?.get?.('nova.audio.provider'),
         window.electronAPI?.config?.get?.('nova.audio.model'),
         window.electronAPI?.config?.get?.('nova.audio.maxDurationSeconds'),
@@ -66,6 +73,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.get?.('nova.audio.providerSegmentMode'),
         window.electronAPI?.config?.get?.('nova.audio.providerVadNoiseDb'),
         window.electronAPI?.config?.get?.('nova.audio.providerVadMinSilenceSeconds'),
+        window.electronAPI?.config?.get?.('nova.audio.vadPreset'),
       ]);
       audioProvider.value = typeof p?.data === 'string' ? p.data : '';
       audioModel.value = typeof m?.data === 'string' ? m.data : '';
@@ -77,6 +85,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
       audioProviderSegmentMode.value = v?.data === 'time' ? 'time' : 'auto';
       audioVadNoiseDb.value = vadNoiseDbOrUndefined(vadDb?.data);
       audioVadMinSilenceSeconds.value = vadMinSilenceOrUndefined(vadSec?.data);
+      audioVadPreset.value = vadPresetOrString(vadPre?.data);
     } catch {
       // 读不到就用空(语音卸载不执行, 事实行兜底), 不阻塞设置页
     }
@@ -95,6 +104,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.set?.('nova.audio.providerSegmentMode', audioProviderSegmentMode.value === 'time' ? 'time' : ''),
         window.electronAPI?.config?.set?.('nova.audio.providerVadNoiseDb', audioVadNoiseDb.value ?? 0),
         window.electronAPI?.config?.set?.('nova.audio.providerVadMinSilenceSeconds', audioVadMinSilenceSeconds.value ?? 0),
+        window.electronAPI?.config?.set?.('nova.audio.vadPreset', audioVadPreset.value),
       ]);
       ElMessage.success(t('models.audioSaved'));
     } catch (e) {
@@ -114,6 +124,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
     audioProviderSegmentMode,
     audioVadNoiseDb,
     audioVadMinSilenceSeconds,
+    audioVadPreset,
     loadAudioSettings,
     saveAudioSettings,
   };

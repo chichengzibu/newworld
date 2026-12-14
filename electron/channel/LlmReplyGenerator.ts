@@ -53,7 +53,7 @@ import {
   extractAudioTrack as extractAudioTrackKernel,
   probeHasAudioStream as probeHasAudioStreamKernel,
 } from '../core/media/FfmpegMedia'
-import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
+import { getAudioSettings, hasAudioConfig, resolveVadParams } from '../llm/audioSettings'
 import type { AudioSettings } from '../llm/audioSettings'
 import { getAudioCliEntry, hasAudioCliConfig, getAudioCliWavRequired } from '../llm/audioCliSettings'
 import { transcribeWithCli, AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS } from '../llm/AudioCliTranscription'
@@ -194,6 +194,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
       maxBytes: number
     }): InboundAudioTranscriber =>
       async (candidate: InboundAudioOffloadCandidate): Promise<string> => {
+        // [inc-396] 有效 VAD 参数单点解析(显式旋钮 > vadPreset 预设档 > undefined 跟随默认常量);
+        // provider 面与 CLI 面同源, CLI 专用旋钮(entry 字段)未设时跟随此有效值。
+        const vad = resolveVadParams(args.audio)
         if (args.audio.provider && args.audio.model) {
           const res = await LlmClient.getInstance().transcribeAudio({
             bytes: candidate.bytes,
@@ -210,9 +213,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
             chunkedUpload: args.chunkEnabled,
             // [inc-387] VAD 分段模式透传(旋钮; 缺省 vad, 失败回退固定切分)
             segmentMode: args.audio.providerSegmentMode,
-            // [inc-395] VAD 灵敏度参数透传(用户可配; 未设 = 跟随默认常量, 与 provider 面同源)
-            vadNoiseDb: args.audio.vadNoiseDb,
-            vadMinSilenceSeconds: args.audio.vadMinSilenceSeconds,
+            // [inc-395/396] VAD 灵敏度参数透传(显式旋钮 > 预设档; 未设 = 跟随默认常量, 与 CLI 面同源)
+            vadNoiseDb: vad.noiseDb,
+            vadMinSilenceSeconds: vad.minSilenceSeconds,
           })
           if (res.ok) return res.content ?? ''
           // [inc-388] 部分结果披露面: 分块中途失败已得文本 → 挂错误披露(告知行融合, 有界截断)
@@ -235,11 +238,11 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               maxDurationSeconds: args.maxDurationSeconds,
               // [inc-393] CLI 分块转写透传(inc-386 分块旋钮对等, 缺省启用)
               chunkedUpload: args.chunkEnabled,
-              // [inc-394] VAD 分段模式透传(inc-387 旋钮对等; CLI 面复用 providerSegmentMode 旋钮)
-              segmentMode: args.audio.providerSegmentMode,
-              // [inc-395] VAD 灵敏度参数透传(用户可配; 未设回退 PROVIDER_VAD_* 默认常量)
-              vadNoiseDb: args.audio.vadNoiseDb,
-              vadMinSilenceSeconds: args.audio.vadMinSilenceSeconds,
+              // [inc-396] CLI 专用分段模式解耦: entry.vadSegmentMode 未设 → 跟随共享 providerSegmentMode(inc-394 零回归)
+              segmentMode: audioCli.vadSegmentMode ?? args.audio.providerSegmentMode,
+              // [inc-396] CLI 专用灵敏度旋钮: entry 未设 → 跟随共享有效值(显式 > 预设 > 默认常量)
+              vadNoiseDb: audioCli.vadNoiseDb ?? vad.noiseDb,
+              vadMinSilenceSeconds: audioCli.vadMinSilenceSeconds ?? vad.minSilenceSeconds,
             },
           )
           if (cliRes.ok) return cliRes.content

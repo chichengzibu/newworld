@@ -235,3 +235,62 @@ describe('getAudioCliArgsDiagnostic', () => {
     expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: true, emptyCount: 2 })
   })
 })
+
+describe('inc-396: CLI 专用 VAD 旋钮(getAudioCliEntry 归一面)', () => {
+  const KEY_CLI_VAD_SEGMENT_MODE = 'nova.audio.cli.vadSegmentMode'
+  const KEY_CLI_VAD_NOISE_DB = 'nova.audio.cli.vadNoiseDb'
+  const KEY_CLI_VAD_MIN_SILENCE = 'nova.audio.cli.vadMinSilenceSeconds'
+
+  const validCli = () => {
+    store.data.set(KEY_COMMAND, 'whisper-cli')
+    store.data.set(KEY_ARGS, JSON.stringify(['-m', 'model.bin']))
+  }
+
+  it('未设 → 三字段 undefined(跟随共享设置, 零回归)', () => {
+    validCli()
+    const e = getAudioCliEntry()
+    expect(e?.vadSegmentMode).toBeUndefined()
+    expect(e?.vadNoiseDb).toBeUndefined()
+    expect(e?.vadMinSilenceSeconds).toBeUndefined()
+  })
+
+  it('合法值透传: vadSegmentMode time/vad + 区间内双旋钮', () => {
+    validCli()
+    store.data.set(KEY_CLI_VAD_SEGMENT_MODE, 'time')
+    store.data.set(KEY_CLI_VAD_NOISE_DB, -50)
+    store.data.set(KEY_CLI_VAD_MIN_SILENCE, 0.8)
+    const e = getAudioCliEntry()
+    expect(e?.vadSegmentMode).toBe('time')
+    expect(e?.vadNoiseDb).toBe(-50)
+    expect(e?.vadMinSilenceSeconds).toBe(0.8)
+    store.data.set(KEY_CLI_VAD_SEGMENT_MODE, 'vad')
+    expect(getAudioCliEntry()?.vadSegmentMode).toBe('vad')
+  })
+
+  it('非法/越界 → undefined(跟随共享, 诚实归一)', () => {
+    validCli()
+    store.data.set(KEY_CLI_VAD_SEGMENT_MODE, 'auto')
+    store.data.set(KEY_CLI_VAD_NOISE_DB, -95)
+    store.data.set(KEY_CLI_VAD_MIN_SILENCE, 11)
+    const e = getAudioCliEntry()
+    expect(e?.vadSegmentMode).toBeUndefined()
+    expect(e?.vadNoiseDb).toBeUndefined()
+    expect(e?.vadMinSilenceSeconds).toBeUndefined()
+    store.data.set(KEY_CLI_VAD_NOISE_DB, 'noisy')
+    store.data.set(KEY_CLI_VAD_MIN_SILENCE, 0)
+    const e2 = getAudioCliEntry()
+    expect(e2?.vadNoiseDb).toBeUndefined()
+    expect(e2?.vadMinSilenceSeconds).toBeUndefined()
+  })
+
+  it('边界值钉死: -90/-5 与 (0,10] 端点透传', () => {
+    validCli()
+    store.data.set(KEY_CLI_VAD_NOISE_DB, -90)
+    store.data.set(KEY_CLI_VAD_MIN_SILENCE, 10)
+    const e = getAudioCliEntry()
+    expect(e?.vadNoiseDb).toBe(-90)
+    expect(e?.vadMinSilenceSeconds).toBe(10)
+    store.data.set(KEY_CLI_VAD_NOISE_DB, -5)
+    expect(getAudioCliEntry()?.vadNoiseDb).toBe(-5)
+  })
+})

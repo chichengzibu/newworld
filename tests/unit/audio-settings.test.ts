@@ -206,3 +206,33 @@ describe('useAudioSettings: inc-395 VAD 灵敏度参数旋钮', () => {
     expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerVadMinSilenceSeconds', 0)
   })
 })
+
+describe('useAudioSettings: inc-396 VAD 灵敏度预设', () => {
+  it('初始: 空串(无预设)', () => {
+    const m = setup()
+    expect(m.audioVadPreset.value).toBe('')
+  })
+
+  it('load clean 透传; 非法值 → 空串', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.vadPreset' ? 'clean' : undefined }),
+    )
+    const m = setup()
+    await m.loadAudioSettings()
+    expect(m.audioVadPreset.value).toBe('clean')
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.vadPreset' ? 'studio' : undefined }),
+    )
+    const m2 = setup()
+    await m2.loadAudioSettings()
+    expect(m2.audioVadPreset.value).toBe('')
+  })
+
+  it('save 写入 nova.audio.vadPreset', async () => {
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    m.audioVadPreset.value = 'noisy'
+    await m.saveAudioSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.vadPreset', 'noisy')
+  })
+})

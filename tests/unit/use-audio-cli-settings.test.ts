@@ -1600,3 +1600,70 @@ describe('useAudioCliSettings: inc-374 对话框记忆清除面', () => {
     expect(m.cliDialogMemoryClearing.value).toBe(false)
   })
 })
+
+describe('useAudioCliSettings: inc-396 CLI 专用 VAD 旋钮', () => {
+  it('初始: auto / undefined / undefined(跟随共享)', () => {
+    const m = setup()
+    expect(m.cliVadSegmentMode.value).toBe('auto')
+    expect(m.cliVadNoiseDb.value).toBeUndefined()
+    expect(m.cliVadMinSilenceSeconds.value).toBeUndefined()
+  })
+
+  it('load 合法值透传', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({
+        data: key === 'nova.audio.cli.vadSegmentMode' ? 'time'
+          : key === 'nova.audio.cli.vadNoiseDb' ? -50
+          : key === 'nova.audio.cli.vadMinSilenceSeconds' ? 0.8
+          : undefined,
+      }),
+    )
+    const m = setup()
+    await m.loadAudioCliSettings()
+    expect(m.cliVadSegmentMode.value).toBe('time')
+    expect(m.cliVadNoiseDb.value).toBe(-50)
+    expect(m.cliVadMinSilenceSeconds.value).toBe(0.8)
+  })
+
+  it('load 越界/非法 → 回退跟随形态', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({
+        data: key === 'nova.audio.cli.vadSegmentMode' ? 'auto'
+          : key === 'nova.audio.cli.vadNoiseDb' ? -95
+          : key === 'nova.audio.cli.vadMinSilenceSeconds' ? 11
+          : undefined,
+      }),
+    )
+    const m = setup()
+    await m.loadAudioCliSettings()
+    expect(m.cliVadSegmentMode.value).toBe('auto')
+    expect(m.cliVadNoiseDb.value).toBeUndefined()
+    expect(m.cliVadMinSilenceSeconds.value).toBeUndefined()
+  })
+
+  it('save: auto → 空串标记, 空旋钮 → 0(与主进程同约定)', async () => {
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    m.cliCommand.value = 'whisper-cli'
+    m.cliVadSegmentMode.value = 'auto'
+    m.cliVadNoiseDb.value = undefined
+    m.cliVadMinSilenceSeconds.value = undefined
+    await m.saveAudioCliSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.vadSegmentMode', '')
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.vadNoiseDb', 0)
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.vadMinSilenceSeconds', 0)
+  })
+
+  it('save: time / 合法旋钮值原样写入', async () => {
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    m.cliCommand.value = 'whisper-cli'
+    m.cliVadSegmentMode.value = 'time'
+    m.cliVadNoiseDb.value = -25
+    m.cliVadMinSilenceSeconds.value = 0.5
+    await m.saveAudioCliSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.vadSegmentMode', 'time')
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.vadNoiseDb', -25)
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.cli.vadMinSilenceSeconds', 0.5)
+  })
+})

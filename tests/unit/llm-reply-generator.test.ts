@@ -43,10 +43,11 @@ vi.mock('../../electron/llm/visionSettings', () => ({
   getVisionSettings: getVisionSettingsSpy,
   hasVisionConfig: hasVisionConfigSpy,
 }))
-vi.mock('../../electron/llm/audioSettings', () => ({
-  getAudioSettings: getAudioSettingsSpy,
-  hasAudioConfig: hasAudioConfigSpy,
-}))
+vi.mock('../../electron/llm/audioSettings', async (importOriginal) => {
+  // [inc-396] resolveVadParams 保留真实纯函数(预设档解析进接线测试), 仅 spy 两个读取函数
+  const actual = await importOriginal<typeof import('../../electron/llm/audioSettings')>()
+  return { ...actual, getAudioSettings: getAudioSettingsSpy, hasAudioConfig: hasAudioConfigSpy }
+})
 vi.mock('../../electron/llm/audioCliSettings', () => ({
   getAudioCliEntry: getAudioCliEntrySpy,
   hasAudioCliConfig: hasAudioCliConfigSpy,
@@ -1020,6 +1021,145 @@ describe('LG-19: VAD 灵敏度参数透传(inc-395)', () => {
       expect(cliSpy).toHaveBeenCalledTimes(1)
       expect(cliSpy.mock.calls[0][2].vadNoiseDb).toBe(-20)
       expect(cliSpy.mock.calls[0][2].vadMinSilenceSeconds).toBe(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('LG-20: VAD 预设档与 CLI 专用旋钮(inc-396)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeVoice = async (root: string) => {
+    await writeFile(nodePath.join(root, 'a.opus'), Buffer.alloc(2048, 65))
+  }
+
+  const voiceMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') },
+  ]
+
+  const cliEntry = { command: 'whisper-cli', args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}', '-otxt', '-of', '{{OutputBase}}'] }
+
+  it('provider 面: 预设档 clean 无显式旋钮 → -50dB / 0.3s', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1', vadPreset: 'clean' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc396a-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(transcribeSpy.mock.calls[0][0].vadNoiseDb).toBe(-50)
+      expect(transcribeSpy.mock.calls[0][0].vadMinSilenceSeconds).toBe(0.3)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('provider 面: 预设 noisy + 显式 vadNoiseDb → 显式优先, 预设补齐 minSilence', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1', vadPreset: 'noisy', vadNoiseDb: -60 })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc396b-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(transcribeSpy.mock.calls[0][0].vadNoiseDb).toBe(-60)
+      expect(transcribeSpy.mock.calls[0][0].vadMinSilenceSeconds).toBe(0.5)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI 面: entry.vadSegmentMode time 覆盖共享 providerSegmentMode vad', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue({ ...cliEntry, vadSegmentMode: 'time' })
+    getAudioSettingsSpy.mockReturnValue({ providerSegmentMode: 'vad' })
+    cliSpy.mockResolvedValue({ ok: true, content: 'CLI 转写', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc396c-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(cliSpy.mock.calls[0][2].segmentMode).toBe('time')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI 面: entry 未设分段模式 → 跟随共享 providerSegmentMode(零回归)', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue(cliEntry)
+    getAudioSettingsSpy.mockReturnValue({ providerSegmentMode: 'time' })
+    cliSpy.mockResolvedValue({ ok: true, content: 'CLI 转写', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc396d-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(cliSpy.mock.calls[0][2].segmentMode).toBe('time')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI 面: entry.vadNoiseDb 覆盖共享有效值; 未设时跟随(显式 > 预设)', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue({ ...cliEntry, vadNoiseDb: -50, vadMinSilenceSeconds: 0.8 })
+    getAudioSettingsSpy.mockReturnValue({ vadNoiseDb: -20, vadMinSilenceSeconds: 1, vadPreset: 'clean' })
+    cliSpy.mockResolvedValue({ ok: true, content: 'CLI 转写', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc396e-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(cliSpy.mock.calls[0][2].vadNoiseDb).toBe(-50)
+      expect(cliSpy.mock.calls[0][2].vadMinSilenceSeconds).toBe(0.8)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI 面: entry 未设旋钮 → 跟随共享显式/预设有效值', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue(cliEntry)
+    getAudioSettingsSpy.mockReturnValue({ vadNoiseDb: -20, vadPreset: 'noisy' })
+    cliSpy.mockResolvedValue({ ok: true, content: 'CLI 转写', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc396f-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(cliSpy.mock.calls[0][2].vadNoiseDb).toBe(-20)
+      expect(cliSpy.mock.calls[0][2].vadMinSilenceSeconds).toBe(0.5)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

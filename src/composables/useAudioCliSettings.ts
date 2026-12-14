@@ -111,21 +111,32 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   // [inc-350] 语言提示 + 初始提示词面(whisper --language / --prompt 配置面; 主进程读取时归一)
   const cliLanguage = ref<string>('');
   const cliPrompt = ref<string>('');
+  // [inc-396] CLI 专用 VAD 旋钮面(与共享设置解耦; 'auto'/空 = 跟随共享分段模式与灵敏度)
+  const cliVadSegmentMode = ref<string>('auto');
+  const cliVadNoiseDb = ref<number | undefined>(undefined);
+  const cliVadMinSilenceSeconds = ref<number | undefined>(undefined);
 
   async function loadAudioCliSettings() {
     try {
-      const [c, a, w, l, p] = await Promise.all([
+      const [c, a, w, l, p, vsm, vnd, vms] = await Promise.all([
         window.electronAPI?.config?.get?.('nova.audio.cli.command'),
         window.electronAPI?.config?.get?.('nova.audio.cli.args'),
         window.electronAPI?.config?.get?.('nova.audio.cli.wavRequired'),
         window.electronAPI?.config?.get?.('nova.audio.cli.language'),
         window.electronAPI?.config?.get?.('nova.audio.cli.prompt'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.vadSegmentMode'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.vadNoiseDb'),
+        window.electronAPI?.config?.get?.('nova.audio.cli.vadMinSilenceSeconds'),
       ]);
       cliCommand.value = typeof c?.data === 'string' ? c.data : '';
       cliArgs.value = typeof a?.data === 'string' ? a.data : '';
       cliWavRequired.value = typeof w?.data === 'boolean' ? w.data : false;
       cliLanguage.value = typeof l?.data === 'string' ? l.data : '';
       cliPrompt.value = typeof p?.data === 'string' ? p.data : '';
+      // [inc-396] CLI 专用 VAD 旋钮归一(与主进程 audioCliSettings 同区间纪律)
+      cliVadSegmentMode.value = vsm?.data === 'vad' || vsm?.data === 'time' ? vsm.data : 'auto';
+      cliVadNoiseDb.value = typeof vnd?.data === 'number' && Number.isFinite(vnd.data) && vnd.data >= -90 && vnd.data <= -5 ? vnd.data : undefined;
+      cliVadMinSilenceSeconds.value = typeof vms?.data === 'number' && Number.isFinite(vms.data) && vms.data > 0 && vms.data <= 10 ? vms.data : undefined;
     } catch {
       // 读不到就用空(CLI 回退不执行, 事实行兜底), 不阻塞设置页
     }
@@ -154,6 +165,10 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
         window.electronAPI?.config?.set?.('nova.audio.cli.wavRequired', cliWavRequired.value === true),
         window.electronAPI?.config?.set?.('nova.audio.cli.language', cliLanguage.value.trim()),
         window.electronAPI?.config?.set?.('nova.audio.cli.prompt', cliPrompt.value.trim()),
+        // [inc-396] CLI 专用 VAD 旋钮保存('auto' → '' = 跟随共享; 空旋钮 → 0 = 未设标记, 与主进程同约定)
+        window.electronAPI?.config?.set?.('nova.audio.cli.vadSegmentMode', cliVadSegmentMode.value === 'vad' || cliVadSegmentMode.value === 'time' ? cliVadSegmentMode.value : ''),
+        window.electronAPI?.config?.set?.('nova.audio.cli.vadNoiseDb', cliVadNoiseDb.value ?? 0),
+        window.electronAPI?.config?.set?.('nova.audio.cli.vadMinSilenceSeconds', cliVadMinSilenceSeconds.value ?? 0),
       ]);
       ElMessage.success(t('models.cliSaved'));
       // inc-353: 配置变更失效面 —— 主进程经 ConfigStore 监听已失效启动诊断缓存
@@ -714,6 +729,10 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     cliWavRequired,
     cliLanguage,
     cliPrompt,
+    // [inc-396] CLI 专用 VAD 旋钮(与共享设置解耦)
+    cliVadSegmentMode,
+    cliVadNoiseDb,
+    cliVadMinSilenceSeconds,
     cliDiagnostic,
     cliDiagnosing,
     loadAudioCliSettings,

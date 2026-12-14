@@ -22,6 +22,8 @@ import {
   getAudioSettings,
   setAudioSettings,
   hasAudioConfig,
+  resolveVadParams,
+  VAD_PRESETS,
 } from '../../electron/llm/audioSettings'
 
 const KEY_PROVIDER = 'nova.audio.provider'
@@ -224,5 +226,52 @@ describe('inc-395: vadNoiseDb / vadMinSilenceSeconds 旋钮', () => {
     const s2 = getAudioSettings()
     expect(s2.vadNoiseDb).toBeUndefined()
     expect(s2.vadMinSilenceSeconds).toBeUndefined()
+  })
+})
+
+
+describe('inc-396: VAD 预设档归一与 resolveVadParams 优先级', () => {
+  const KEY_VAD_PRESET = 'nova.audio.vadPreset'
+  const KEY_VAD_NOISE_DB = 'nova.audio.providerVadNoiseDb'
+  const KEY_VAD_MIN_SILENCE = 'nova.audio.providerVadMinSilenceSeconds'
+
+  it('未设 / 非法值 → vadPreset undefined(无预设)', () => {
+    expect(getAudioSettings().vadPreset).toBeUndefined()
+    store.data.set(KEY_VAD_PRESET, 'studio')
+    expect(getAudioSettings().vadPreset).toBeUndefined()
+    store.data.set(KEY_VAD_PRESET, 42)
+    expect(getAudioSettings().vadPreset).toBeUndefined()
+  })
+
+  it('clean / noisy 透传', () => {
+    store.data.set(KEY_VAD_PRESET, 'clean')
+    expect(getAudioSettings().vadPreset).toBe('clean')
+    store.data.set(KEY_VAD_PRESET, 'noisy')
+    expect(getAudioSettings().vadPreset).toBe('noisy')
+  })
+
+  it('set 往返: 预设持久化, 未设 = 空串标记', () => {
+    expect(setAudioSettings({ provider: '', model: '', vadPreset: 'noisy' })).toBe(true)
+    expect(store.data.get(KEY_VAD_PRESET)).toBe('noisy')
+    expect(setAudioSettings({ provider: '', model: '' })).toBe(true)
+    expect(store.data.get(KEY_VAD_PRESET)).toBe('')
+  })
+
+  it('VAD_PRESETS 数值钉死(clean -50/0.3, noisy -25/0.5, 区间纪律内)', () => {
+    expect(VAD_PRESETS.clean).toEqual({ noiseDb: -50, minSilenceSeconds: 0.3 })
+    expect(VAD_PRESETS.noisy).toEqual({ noiseDb: -25, minSilenceSeconds: 0.5 })
+  })
+
+  it('resolveVadParams: 显式旋钮 > 预设 > undefined(逐参数独立)', () => {
+    // 全未设 → 双 undefined(下游跟随默认常量)
+    expect(resolveVadParams({})).toEqual({ noiseDb: undefined, minSilenceSeconds: undefined })
+    // 预设补齐双参
+    expect(resolveVadParams({ vadPreset: 'clean' })).toEqual({ noiseDb: -50, minSilenceSeconds: 0.3 })
+    expect(resolveVadParams({ vadPreset: 'noisy' })).toEqual({ noiseDb: -25, minSilenceSeconds: 0.5 })
+    // 显式优先于预设(逐参数)
+    expect(resolveVadParams({ vadPreset: 'noisy', vadNoiseDb: -60 })).toEqual({ noiseDb: -60, minSilenceSeconds: 0.5 })
+    expect(resolveVadParams({ vadPreset: 'clean', vadMinSilenceSeconds: 1 })).toEqual({ noiseDb: -50, minSilenceSeconds: 1 })
+    // 显式双参完整覆盖预设
+    expect(resolveVadParams({ vadPreset: 'noisy', vadNoiseDb: -40, vadMinSilenceSeconds: 2 })).toEqual({ noiseDb: -40, minSilenceSeconds: 2 })
   })
 })

@@ -31,6 +31,8 @@ const KEY_SEGMENT_MODE = 'nova.audio.providerSegmentMode'
 const KEY_VAD_NOISE_DB = 'nova.audio.providerVadNoiseDb'
 /** [inc-395] VAD 最小静音时长(秒)用户可配置面: 未设或越界 = 跟随默认常量(0.3; whisperX min_silence_duration_ms 同方向) */
 const KEY_VAD_MIN_SILENCE_SECONDS = 'nova.audio.providerVadMinSilenceSeconds'
+/** [inc-396] VAD 灵敏度预设档: clean/noisy 一键具名档(WhisperJAV Sensitivity presets 同向先例); '' 或未设 = 无预设 */
+const KEY_VAD_PRESET = 'nova.audio.vadPreset'
 
 export interface AudioSettings {
   /** 空 = 未配置(语音卸载不执行, 不回落文本 provider) */
@@ -53,6 +55,8 @@ export interface AudioSettings {
   vadNoiseDb?: number
   /** [inc-395] VAD 最小静音时长(秒); 未设或越界 (0, 10] = 跟随默认常量(0.3; 越小越敏感) */
   vadMinSilenceSeconds?: number
+  /** [inc-396] VAD 灵敏度预设档; 未设或非法 = 无预设(显式旋钮 > 预设 > 默认常量, resolveVadParams 单点解析) */
+  vadPreset?: VadPreset
 }
 
 /** [inc-382] 正有限数透传; 0/负/NaN/非数 → undefined(跟随默认, 诚实归一) */
@@ -79,6 +83,42 @@ function vadMinSilenceOrUndefined(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= VAD_MIN_SILENCE_SECONDS_MAX ? value : undefined
 }
 
+/** [inc-396] VAD 灵敏度预设档(WhisperJAV Sensitivity presets 具名档先例; whisperX vad_onset/vad_offset 预设思想同向) */
+export type VadPreset = 'clean' | 'noisy'
+
+/**
+ * [inc-396] 预设档参数表 —— 数值为本方定义的诚实取值(无业界标准, 调研报告如实声明):
+ *  clean(安静/录音棚): 底噪极低, 默认 -35dB 会把低音量语音误判静音(inc-395 问题陈述),
+ *    收紧到 -50dB 仅近数字静音算静音; 干净素材静音边界干脆, 最小静音保持默认 0.3s。
+ *  noisy(街景/办公噪声): 底噪高于 -35dB 时默认阈值几乎探不到静音 → 回退固定切分,
+ *    放宽到 -25dB 使噪声级片段计为静音; 瞬态噪声易碎片化, 最小静音加长到 0.5s
+ *    (whisperX min_silence_duration_ms 缺省 1000ms 同"更长更稳"方向)。
+ */
+export const VAD_PRESETS: Record<VadPreset, { noiseDb: number; minSilenceSeconds: number }> = {
+  clean: { noiseDb: -50, minSilenceSeconds: 0.3 },
+  noisy: { noiseDb: -25, minSilenceSeconds: 0.5 },
+}
+
+/** [inc-396] 预设档诚实归一: 'clean'/'noisy' 透传; 其余(空/垃圾/非字符串) → undefined(无预设) */
+function vadPresetOrUndefined(value: unknown): VadPreset | undefined {
+  return value === 'clean' || value === 'noisy' ? value : undefined
+}
+
+/** [inc-396] 有效 VAD 参数单点解析(优先级: 显式旋钮 > 预设档 > undefined 跟随默认常量):
+ *  逐参数独立 —— 显式 noiseDb 未设时取预设 noiseDb, 显式 minSilenceSeconds 未设时取预设值,
+ *  两者互不牵连(用户可预设 + 单参数微调)。 */
+export function resolveVadParams(s: {
+  vadPreset?: VadPreset
+  vadNoiseDb?: number
+  vadMinSilenceSeconds?: number
+}): { noiseDb?: number; minSilenceSeconds?: number } {
+  const preset = s.vadPreset ? VAD_PRESETS[s.vadPreset] : undefined
+  return {
+    noiseDb: s.vadNoiseDb ?? preset?.noiseDb,
+    minSilenceSeconds: s.vadMinSilenceSeconds ?? preset?.minSilenceSeconds,
+  }
+}
+
 export function getAudioSettings(): AudioSettings {
   try {
     const cs = ConfigStore.getInstance()
@@ -93,6 +133,7 @@ export function getAudioSettings(): AudioSettings {
       providerSegmentMode: cs.get(KEY_SEGMENT_MODE) === 'time' ? 'time' : 'vad',
       vadNoiseDb: vadNoiseDbOrUndefined(cs.get(KEY_VAD_NOISE_DB)),
       vadMinSilenceSeconds: vadMinSilenceOrUndefined(cs.get(KEY_VAD_MIN_SILENCE_SECONDS)),
+      vadPreset: vadPresetOrUndefined(cs.get(KEY_VAD_PRESET)),
     }
   } catch {
     return { provider: '', model: '' }
@@ -112,6 +153,7 @@ export function setAudioSettings(settings: AudioSettings): boolean {
     cs.set(KEY_SEGMENT_MODE, settings.providerSegmentMode === 'time' ? 'time' : '')
     cs.set(KEY_VAD_NOISE_DB, settings.vadNoiseDb ?? 0)
     cs.set(KEY_VAD_MIN_SILENCE_SECONDS, settings.vadMinSilenceSeconds ?? 0)
+    cs.set(KEY_VAD_PRESET, settings.vadPreset ?? '')
     return true
   } catch {
     return false
