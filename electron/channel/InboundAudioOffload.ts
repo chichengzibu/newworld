@@ -46,6 +46,8 @@ export const INBOUND_AUDIO_OFFLOAD_MAX_CHARS = 500
 
 /** [inc-385] 单条失败原因文本上限(openclaw detail line 200 字符纪律 + wacrm#8 200 字符封顶等价; 超出截断) */
 export const INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS = 200
+/** [inc-388] 部分结果披露字符帽: 部分文本与 error 同量级截断(openclaw marker 预算纪律等价) */
+export const INBOUND_AUDIO_FAILURE_PARTIAL_MAX_CHARS = 200
 /** [inc-385] 失败告知行数上限(openclaw MAX_SKIPPED_FILE_MARKERS 预算纪律等价; 本模块 maxCount 3 即天花板, 溢出折叠中性汇总) */
 export const INBOUND_AUDIO_FAILURE_NOTICE_MAX = 3
 /** [inc-386] 分块面候选超时(分块逐段转写需超 60s 单候选 race 的余量; gbrain 长音频处理同量级, 如实声明偏离) */
@@ -146,6 +148,8 @@ export type InboundAudioTranscriber = (candidate: InboundAudioOffloadCandidate) 
 export interface InboundAudioFailure {
   label: string
   error: string
+  /** [inc-388] 部分结果披露: 分块失败前已得文本(可选, 有界截断) */
+  partialContent?: string
 }
 
 function withOffloadTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -209,10 +213,15 @@ export async function transcribeInboundAudio(params: {
       // 失败不静默消失, 成为有界模型可见提示); 空转写非失败, 保持跳过。
       if (params.onFailure) {
         const message = err instanceof Error && err.message ? err.message : String(err ?? '')
+        // [inc-388] 部分结果披露: transcribe 回调在抛出错误上挂 partialContent → 收集披露
+        const errObj = err as { partialContent?: unknown } | null | undefined
+        const partial =
+          errObj && typeof errObj.partialContent === 'string' ? errObj.partialContent.trim() : ''
         params.onFailure({
           label:
             typeof candidate.label === 'string' && candidate.label.trim() ? candidate.label.trim() : '未知资源',
           error: message || 'transcription failed',
+          ...(partial ? { partialContent: partial.slice(0, INBOUND_AUDIO_FAILURE_PARTIAL_MAX_CHARS) } : {}),
         })
       }
     }
@@ -251,7 +260,7 @@ export function formatInboundAudioUnderstanding(
  */
 export function formatInboundAudioFailureNotice(failures: InboundAudioFailure[]): string {
   if (!Array.isArray(failures) || failures.length === 0) return ''
-  const entries: Array<{ label: string; error: string; count: number }> = []
+  const entries: Array<{ label: string; error: string; count: number; partialContent?: string }> = []
   for (const item of failures) {
     if (item === null || typeof item !== 'object') continue
     const error = typeof item.error === 'string' ? item.error.trim() : ''
@@ -260,14 +269,22 @@ export function formatInboundAudioFailureNotice(failures: InboundAudioFailure[])
       typeof item.label === 'string' && item.label.trim() ? item.label.trim() : '未知资源'
     const clipped = error.slice(0, INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS)
     const existing = entries.find((e) => e.label === label && e.error === clipped)
-    if (existing) existing.count += 1
-    else entries.push({ label, error: clipped, count: 1 })
+    if (existing) {
+      existing.count += 1
+    } else {
+      const partial =
+        typeof item.partialContent === 'string' && item.partialContent.trim()
+          ? item.partialContent.trim().slice(0, INBOUND_AUDIO_FAILURE_PARTIAL_MAX_CHARS)
+          : undefined
+      entries.push({ label, error: clipped, count: 1, ...(partial ? { partialContent: partial } : {}) })
+    }
   }
   if (entries.length === 0) return ''
   const shown = entries.slice(0, INBOUND_AUDIO_FAILURE_NOTICE_MAX)
   const parts = shown.map((entry) => {
     const suffix = entry.count > 1 ? ' (×' + String(entry.count) + ')' : ''
-    return '语音 ' + entry.label + ': 转写失败: ' + entry.error + suffix
+    const partial = entry.partialContent ? ' (部分已得: ' + entry.partialContent + ')' : ''
+    return '语音 ' + entry.label + ': 转写失败: ' + entry.error + partial + suffix
   })
   const overflow = entries.length - shown.length
   if (overflow > 0) parts.push('还有 ' + String(overflow) + ' 条语音失败提示未展示')

@@ -943,3 +943,83 @@ describe('LG-14: VAD 分段模式透传(inc-387)', () => {
     }
   })
 })
+
+describe('LG-15: 部分结果披露面(inc-388)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeVoice = async (root: string) => {
+    await writeFile(nodePath.join(root, 'a.opus'), Buffer.alloc(2048, 65))
+  }
+
+  const voiceMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') },
+  ]
+
+  it('分块中途失败已得文本 → 告知行融合部分结果披露', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: false, content: '', model: 'whisper-1', durationMs: 5, error: 'chunked transcription failed at segment 2/3: bad', partialContent: '已得部分文本' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc388a-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('转写失败: chunked transcription failed at segment 2/3: bad (部分已得: 已得部分文本)')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('转写成功 → partialContent 不改变理解行形态(零回归)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5, partialContent: '不应出现' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc388b-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站语音理解] 语音 a.opus: 转写占位')
+      expect(req.messages[1].content).not.toContain('不应出现')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI 回退路径: provider 失败挂部分文本 → CLI 全文重试成功, 部分结果不披露(v1 如实声明)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue({ command: 'whisper-cli', args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}', '-otxt', '-of', '{{OutputBase}}'] })
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: false, content: '', model: '', durationMs: 5, error: 'boom', partialContent: '已得部分文本' })
+    cliSpy.mockResolvedValue({ ok: true, content: 'cli 全文', durationMs: 1 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc388c-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站语音理解] 语音 a.opus: cli 全文')
+      expect(req.messages[1].content).not.toContain('已得部分文本')
+      expect(req.messages[1].content).not.toContain('[入站语音失败提示]')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})

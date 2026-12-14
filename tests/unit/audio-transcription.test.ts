@@ -1054,3 +1054,105 @@ describe('inc-387: transcribeAudioWithConfig VAD 分段接线', () => {
     expect(seen).toEqual([4])
   })
 })
+
+describe('inc-388: 分块转写部分结果披露面', () => {
+  const makeSegments = async (outputDir: string, count: number, byteLength = 8) => {
+    const paths: string[] = []
+    for (let i = 0; i < count; i += 1) {
+      const p = path.join(outputDir, 'segment-' + String(i).padStart(3, '0') + '.mp3')
+      await writeFile(p, new Uint8Array(byteLength).fill(65))
+      paths.push(p)
+    }
+    return paths
+  }
+
+  it('中段失败 → 已得文本随失败披露(partialContent)', async () => {
+    let n = 0
+    const fetchImpl = (async () => {
+      n += 1
+      if (n === 2) {
+        return { ok: false, status: 400, json: async () => ({}), text: async () => 'bad' } as unknown as Response
+      }
+      return { ok: true, json: async () => ({ text: 'seg' + String(n) }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 3),
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error).toBe('chunked transcription failed at segment 2/3: transcription HTTP 400: bad')
+      expect(r.partialContent).toBe('seg1')
+    }
+  })
+
+  it('首段失败 → 无 partialContent(无所获, 诚实缺位)', async () => {
+    const fetchImpl = (async () => {
+      return { ok: false, status: 400, json: async () => ({}), text: async () => 'bad' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 2),
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.partialContent).toBeUndefined()
+  })
+
+  it('逐段大小复检失败 → 已得文本随失败披露', async () => {
+    const fetchImpl = (async () => {
+      return { ok: true, json: async () => ({ text: 'seg1' }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        segmentImpl: async (params: { outputDir: string }) => {
+          const p0 = path.join(params.outputDir, 'segment-000.mp3')
+          const p1 = path.join(params.outputDir, 'segment-001.mp3')
+          await writeFile(p0, new Uint8Array(8).fill(65))
+          await writeFile(p1, new Uint8Array(1500).fill(66))
+          return [p0, p1]
+        },
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error).toBe('chunk 2/2 size 1500 bytes exceeds transcription cap 1000 bytes')
+      expect(r.partialContent).toBe('seg1')
+    }
+  })
+
+  it('成功 → 无 partialContent(零回归钉死)', async () => {
+    const fetchImpl = (async () => {
+      return { ok: true, json: async () => ({ text: 'x' }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxDurationSeconds: 1,
+        probeImpl: async () => 2000,
+        segmentImpl: async (params: { outputDir: string }) => makeSegments(params.outputDir, 2),
+      },
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.partialContent).toBeUndefined()
+  })
+})

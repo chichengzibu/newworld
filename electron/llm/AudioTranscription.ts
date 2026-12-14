@@ -560,7 +560,7 @@ async function uploadTranscriptionBytes(p: {
  * 超限(大小或时长)音频 → ffmpeg segment muxer 分段 → 逐段上传转写 → 空格拼接。
  * 对标依据: zeroclaw#11764 超限静默丢弃痛点(openclaw 无分块: CLI 面截断/节点面跳过);
  * ankora audio-split 同痛点(OpenAI 25MB); whisperX VAD + 段间上下文方向挂账(inc-387)。
- * 纪律: 整体失败诚实(任一段失败 → 整体 ok:false, v1 无部分结果, 挂账披露面);
+ * 纪律: 失败诚实(任一段失败 → 整体 ok:false); [inc-388] 部分结果披露面: 已成功段的已得文本随失败披露(LlmResponse.partialContent);
  * 空文本段贡献 ''(非失败); 全空 → 拒绝; 暂存 finally 确定性清理。
  */
 async function transcribeChunkedViaProvider(
@@ -599,13 +599,15 @@ async function transcribeChunkedViaProvider(
     probedDurationMs: number
   },
 ): Promise<LlmResponse> {
-  const reject = (error: string): LlmResponse => ({
+  const reject = (error: string, partial?: string): LlmResponse => ({
     ok: false,
     provider: ctx.provider,
     content: '',
     model: ctx.model,
     durationMs: Date.now() - ctx.started,
     error,
+    // [inc-388] 部分结果披露面: 已成功段的已得文本随失败披露(仅非空时存在, 诚实)
+    ...(partial && partial.trim() ? { partialContent: partial.trim() } : {}),
   })
   const durationSec = ctx.probedDurationMs / 1000
   if (!(durationSec > 0)) {
@@ -699,6 +701,7 @@ async function transcribeChunkedViaProvider(
       if (typeof ctx.maxBytes === 'number' && ctx.maxBytes > 0 && segBytes.length > ctx.maxBytes) {
         return reject(
           'chunk ' + index + '/' + segments.length + ' size ' + segBytes.length + ' bytes exceeds transcription cap ' + ctx.maxBytes + ' bytes',
+          texts.join(' '),
         )
       }
       const up = await uploadTranscriptionBytes({
@@ -716,9 +719,10 @@ async function transcribeChunkedViaProvider(
         allowEmptyText: true,
       })
       if (!up.ok) {
-        // 整体失败诚实(v1 无部分结果; 部分结果披露面挂账 inc-387)
+        // [inc-388] 部分结果披露: 已成功段的已得文本随失败披露(部分文本不丢)
         return reject(
           'chunked transcription failed at segment ' + index + '/' + segments.length + ': ' + up.error,
+          texts.join(' '),
         )
       }
       texts.push(up.content ?? '')

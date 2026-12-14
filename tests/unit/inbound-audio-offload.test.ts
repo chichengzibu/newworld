@@ -12,6 +12,7 @@ import {
   INBOUND_AUDIO_OFFLOAD_MAX_CHARS,
   INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS,
   INBOUND_AUDIO_FAILURE_NOTICE_MAX,
+  INBOUND_AUDIO_FAILURE_PARTIAL_MAX_CHARS,
 } from '../../electron/channel/InboundAudioOffload'
 import type { InboundAudioFailure } from '../../electron/channel/InboundAudioOffload'
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises'
@@ -374,5 +375,72 @@ describe('inc-385: formatInboundAudioFailureNotice 告知行', () => {
   it('常量钉住(200 字符截断 / 3 行封顶)', () => {
     expect(INBOUND_AUDIO_FAILURE_ERROR_MAX_CHARS).toBe(200)
     expect(INBOUND_AUDIO_FAILURE_NOTICE_MAX).toBe(3)
+  })
+})
+
+describe('inc-388: 部分结果披露面', () => {
+  const cand = (label: string) => ({ label, bytes: new Uint8Array([65]), fileName: label, mime: 'audio/ogg' })
+
+  it('抛出错误挂 partialContent → onFailure 收集披露', async () => {
+    const seen: InboundAudioFailure[] = []
+    await transcribeInboundAudio({
+      candidates: [cand('a.opus')],
+      transcribe: async () => {
+        const failure = new Error('chunked transcription failed at segment 2/3: bad') as Error & { partialContent?: string }
+        failure.partialContent = 'seg1 seg2'
+        throw failure
+      },
+      onFailure: (f) => { seen.push(f) },
+    })
+    expect(seen).toEqual([
+      { label: 'a.opus', error: 'chunked transcription failed at segment 2/3: bad', partialContent: 'seg1 seg2' },
+    ])
+  })
+
+  it('无 partialContent → 披露形态不变(零回归)', async () => {
+    const seen: InboundAudioFailure[] = []
+    await transcribeInboundAudio({
+      candidates: [cand('a.opus')],
+      transcribe: async () => { throw new Error('boom') },
+      onFailure: (f) => { seen.push(f) },
+    })
+    expect(seen).toEqual([{ label: 'a.opus', error: 'boom' }])
+  })
+
+  it('部分文本 200 字符有界截断', async () => {
+    const seen: InboundAudioFailure[] = []
+    await transcribeInboundAudio({
+      candidates: [cand('a.opus')],
+      transcribe: async () => {
+        const failure = new Error('boom') as Error & { partialContent?: string }
+        failure.partialContent = 'y'.repeat(300)
+        throw failure
+      },
+      onFailure: (f) => { seen.push(f) },
+    })
+    expect(INBOUND_AUDIO_FAILURE_PARTIAL_MAX_CHARS).toBe(200)
+    expect(seen[0].partialContent).toBe('y'.repeat(200))
+  })
+
+  it('告知行形态: 转写失败: 原因 (部分已得: 部分文本)', () => {
+    expect(formatInboundAudioFailureNotice([
+      { label: 'a.opus', error: 'rate limited', partialContent: 'seg1 seg2' },
+    ])).toBe('[入站语音失败提示] 语音 a.opus: 转写失败: rate limited (部分已得: seg1 seg2)')
+  })
+
+  it('去重聚合取首条部分结果; 无部分形态不变', () => {
+    expect(formatInboundAudioFailureNotice([
+      { label: 'a.opus', error: 'boom', partialContent: 'seg1' },
+      { label: 'a.opus', error: 'boom', partialContent: 'seg9' },
+    ])).toBe('[入站语音失败提示] 语音 a.opus: 转写失败: boom (部分已得: seg1) (×2)')
+    expect(formatInboundAudioFailureNotice([
+      { label: 'a.opus', error: 'boom' },
+    ])).toBe('[入站语音失败提示] 语音 a.opus: 转写失败: boom')
+  })
+
+  it('告知行部分文本亦有界截断(第二道保险)', () => {
+    const line = formatInboundAudioFailureNotice([{ label: 'a.opus', error: 'boom', partialContent: 'z'.repeat(500) }])
+    expect(line).toContain('z'.repeat(200))
+    expect(line).not.toContain('z'.repeat(201))
   })
 })

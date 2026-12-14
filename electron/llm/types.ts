@@ -120,6 +120,8 @@ export interface LlmResponse {
   /** ms */
   durationMs: number
   error?: string
+  /** [inc-388] 部分结果披露面: 分块转写中途失败时已成功段的已得文本(仅失败时存在, 部分文本不丢) */
+  partialContent?: string
   /** 工具调用(模型决定要调的工具) */
   toolCalls?: LlmToolCall[]
   /** thinking 内容(qwen3 / o1 / deepseek-r1 等,UI 可选显示) */

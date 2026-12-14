@@ -200,7 +200,13 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               segmentMode: audio.providerSegmentMode,
             })
             if (res.ok) return res.content ?? ''
-            if (!audioCli) throw new Error(res.error || 'audio transcription failed')
+            // [inc-388] 部分结果披露面: 分块中途失败已得文本 → 挂错误披露(告知行融合, 有界截断)
+            if (!audioCli) {
+              const failure = new Error(res.error || 'audio transcription failed')
+              const partial = typeof res.partialContent === 'string' ? res.partialContent.trim() : ''
+              if (partial) (failure as { partialContent?: string }).partialContent = partial
+              throw failure
+            }
           }
           if (audioCli) {
             const cliRes = await transcribeWithCli(
