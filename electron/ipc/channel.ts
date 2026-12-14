@@ -26,6 +26,7 @@ import { getInboundStatus, getTelegramPollerStatus, resolveInboundMediaRoot } fr
 import { IMPermissionManager } from '../channel/IMPermissionManager'
 import { resolveReplyToMode } from '../channel/ReplyToMode'
 import { listBotThreadOwnership, botThreadOwnershipSize, BOT_THREAD_OWNERSHIP_LIST_LIMIT } from '../channel/BotThreadOwnership'
+import { AttachDeliveryLedger } from '../channel/AttachDeliveryLedger'
 import { channelChannels, imPermissionChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
@@ -172,6 +173,16 @@ export function registerChannelIpc(ctx: IpcContext): void {
     ipcMain.handle(channelChannels.sendFailureLedger, async () => {
       try {
         return { success: true, data: ChannelRouter.getInstance().sendGuard.ledger() };
+      } catch (error) {
+        return { success: false, error: String(error) };
+      }
+    });
+
+    // 【inc-327】附件投递台账 —— 逐路径诚实结果可见(openclaw dead-letter 可见性纪律等价:
+    // 有界台账 + 空态诚实; 根守卫丢弃/无上传面/上传失败均如实入账不静默吞; 内存面不跨重启)
+    ipcMain.handle(channelChannels.attachDeliveryLedger, async () => {
+      try {
+        return { success: true, data: AttachDeliveryLedger.getInstance().list() };
       } catch (error) {
         return { success: false, error: String(error) };
       }

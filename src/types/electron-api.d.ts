@@ -1027,6 +1027,16 @@ export interface NWElectronAPI {
     }>>>
     /** inc-239: 死信重投 —— 按原目标原文本重发一次 */
     sendFailureResend: (id: string) => Promise<IpcResponse<{ ok: boolean; kind: 'reconciled' | 'resubmitted' | 'failed' | 'not-found' | 'unrecoverable'; error?: string; duplicated?: boolean }>>
+    /** 【inc-327】附件投递台账 —— 逐路径诚实结果可见(根守卫丢弃/无上传面/上传失败均如实入账; 内存有界环, 不跨重启) */
+    attachDeliveryLedger: () => Promise<IpcResponse<Array<{
+      id: string
+      atMs: number
+      channelKind: string
+      channelId: string
+      targetUserId: string
+      requestedCount: number
+      outcomes: Array<{ path: string; ok: boolean; error?: string; messageId?: string }>
+    }>>>
     /** inc-240: 失败冷却态 —— 每通道冷却截止/连续失败数 */
     sendGuardState: () => Promise<IpcResponse<Array<{
       channelId: string

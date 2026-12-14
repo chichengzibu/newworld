@@ -48,6 +48,10 @@ export const channel = {
     // 【inc-239】发送失败台账(dead letter) —— 跨重启可见, 可重投
     sendFailureLedger: (): Promise<IpcResponse<any[]>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_SEND_FAILURE_LEDGER),
+
+    // 【inc-327】附件投递台账 —— 逐路径诚实结果可见(根守卫丢弃/无上传面/上传失败均如实入账)
+    attachDeliveryLedger: (): Promise<IpcResponse<any[]>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_ATTACH_DELIVERY_LEDGER),
     sendFailureResend: (id: string): Promise<IpcResponse<{ ok: boolean; kind: string; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_SEND_FAILURE_RESEND, { id }),
 

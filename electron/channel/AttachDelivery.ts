@@ -20,6 +20,7 @@ import { LogManager } from '../core/LogManager'
 import { IMConfigStore } from './IMConfigStore'
 import { FileTransferManager, type UploadArgs, type UploadResult } from './FileTransferManager'
 import type { ChannelKind } from './ChannelTypes'
+import { AttachDeliveryLedger } from './AttachDeliveryLedger'
 
 /** 单消息附件张数上限(防刷屏/防注入放大) */
 export const ATTACH_MAX_PER_MESSAGE = 3
@@ -89,11 +90,27 @@ export interface AttachDeliveryOptions {
 /** 创建附件投递函数(根守卫 → 平台映射 → 逐路径上传; 全部失败形态诚实回报不抛) */
 export function createAttachDelivery(opts: AttachDeliveryOptions): AttachDeliveryFn {
   const log = LogManager.getInstance()
+  // 【inc-327】台账入账(可见面不反噬投递本身: 入账异常仅日志, 内存面尽力而为)
+  const recordDelivery = (params: AttachDeliveryParams, outcomes: AttachDeliveryOutcome[]): void => {
+    try {
+      AttachDeliveryLedger.getInstance().record({
+        channelKind: params.channelKind,
+        channelId: params.channelId,
+        targetUserId: params.targetUserId,
+        requestedCount: params.paths.length,
+        outcomes,
+      })
+    } catch {
+      // 入账失败非致命(台账可见面尽力而为, 不影响投递结果回报)
+    }
+  }
   return async (params: AttachDeliveryParams): Promise<AttachDeliveryOutcome[]> => {
     const platform = UPLOAD_PLATFORM_BY_CHANNEL_KIND[params.channelKind]
     if (!platform) {
       log.info('AttachDelivery: 通道无出站附件上传面, 诚实跳过(channelKind=' + params.channelKind + ')')
-      return params.paths.map((p) => ({ path: p, ok: false, error: 'channel kind has no outbound attachment upload' }))
+      const skipped = params.paths.map((p) => ({ path: p, ok: false, error: 'channel kind has no outbound attachment upload' }))
+      recordDelivery(params, skipped)
+      return skipped
     }
     const config = IMConfigStore.getInstance().get(params.channelKind)
     const roots = resolveAttachAllowedRoots(opts.resolveRoot(), config)
@@ -124,6 +141,7 @@ export function createAttachDelivery(opts: AttachDeliveryOptions): AttachDeliver
         outcomes.push({ path: rawPath, ok: false, error: String(error) })
       }
     }
+    recordDelivery(params, outcomes)
     return outcomes
   }
 }

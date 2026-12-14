@@ -1737,6 +1737,7 @@ export const channelChannels = {
   reactionEvents: 'channel:reaction-events',
   pinEvents: 'channel:pin-events',
   readInboundMedia: 'channel:read-inbound-media',
+  attachDeliveryLedger: 'channel:attach-delivery-ledger',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1796,6 +1797,18 @@ export type SendFailureRecordView = {
   /** inc-270: 调度终端核算(openclaw OutboundAuditTerminal 等价; 缺位 = 旧版快照记录无核算) */
   dispatch?: DispatchTerminal
   payload?: { to: string; from?: string; text: string }
+}
+
+/** 【inc-327】附件投递台账条目视图 —— 与 AttachDeliveryLedger 条目同构;
+ * requestedCount = 回复携带附件指令数(超出单消息封顶部分未尝试投递, 诚实可见)。 */
+export type AttachDeliveryLedgerEntryView = {
+  id: string
+  atMs: number
+  channelKind: string
+  channelId: string
+  targetUserId: string
+  requestedCount: number
+  outcomes: Array<{ path: string; ok: boolean; error?: string; messageId?: string }>
 }
 
 /** 【inc-294】消息反应操作请求(openclaw message action react 等价消费面) —— 平台消息 id + 会话参照锚定,
@@ -2041,6 +2054,11 @@ export interface ChannelChannelSchemas {
   sendFailureLedger: {
     request: never
     response: SendFailureRecordView[]
+  }
+  /** 【inc-327】附件投递台账(只读可见面; openclaw dead-letter 可见性纪律等价) */
+  attachDeliveryLedger: {
+    request: never
+    response: AttachDeliveryLedgerEntryView[]
   }
   sendFailureResend: {
     request: { id: string }

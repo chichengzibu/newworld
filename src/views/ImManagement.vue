@@ -238,6 +238,53 @@
           </el-table>
         </div>
 
+        <!-- 【inc-327】附件投递台账 —— 逐路径诚实结果可见(openclaw dead-letter 可见性纪律等价:
+             有界台账 + 空态诚实 + 失败可见可解释); 内存面, 不跨重启(如实声明)。 -->
+        <div class="deadletter-panel">
+          <div class="inbound-head">
+            <div>
+              <h3>附件投递台账</h3>
+              <p class="inbound-hint">
+                回复附件指令([[attach:]] 标签)的投递结果记录, 有界保留最近 100 条(内存面, 不跨重启)。
+                根守卫丢弃 / 无上传面平台 / 上传失败均如实入账 —— 失败可见可解释, 不静默吞。
+                本面只读: 附件为本地文件引用, 重投需文件仍存在(重投面挂账)。
+              </p>
+            </div>
+            <el-button size="small" :loading="attachLedgerLoading" @click="refreshAttachLedger">
+              刷新台账
+            </el-button>
+          </div>
+          <el-table
+            :data="attachLedger"
+            stripe
+            size="small"
+            empty-text="暂无附件投递记录 —— 模型回复尚未携带附件指令"
+          >
+            <el-table-column label="时间" width="170">
+              <template #default="{ row }">{{ formatLedgerTs(row.atMs) }}</template>
+            </el-table-column>
+            <el-table-column label="通道" prop="channelId" width="130" />
+            <el-table-column label="结果" width="100">
+              <template #default="{ row }">
+                <el-tag v-if="row.outcomes.length > 0 && attachDeliveredCount(row) === row.outcomes.length" type="success" size="small" disable-transitions>全部投递</el-tag>
+                <el-tag v-else-if="attachDeliveredCount(row) > 0" type="warning" size="small" disable-transitions>部分投递</el-tag>
+                <el-tag v-else type="danger" size="small" disable-transitions>投递失败</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="附件路径与结果" min-width="300" show-overflow-tooltip>
+              <template #default="{ row }">
+                <div v-for="(o, i) in row.outcomes" :key="i">
+                  <el-tag :type="o.ok ? 'success' : 'danger'" size="small" disable-transitions>{{ o.ok ? '已投递' : '失败' }}</el-tag>
+                  {{ o.path }}<span v-if="!o.ok && o.error"> —— {{ o.error }}</span>
+                </div>
+                <div v-if="row.requestedCount > row.outcomes.length" class="muted">
+                  另有 {{ row.requestedCount - row.outcomes.length }} 张超出单消息封顶未尝试
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
         <!-- 【inc-287】bot 线程所有权展示面 —— openclaw thread participation 可见性纪律等价:
              所有权记录是 bot 线程提及策略的事实依据, 可见可解释(openclaw 该状态保持内部, 展示面为超出扩展)。 -->
         <div class="ownership-panel">
@@ -936,6 +983,19 @@
               <span class="muted">会话/话题覆盖优先于通道级策略; '*' = 通配回落; 话题 ID 非空 = 话题级行(openclaw topics 字段合并等价, 线程消息优先命中话题字段)</span>
             </div>
           </div>
+        </el-form-item>
+
+        <!-- 【inc-327】附件投递允许根 —— 回复附件指令仅可投递允许根内文件(根守卫防注入外发);
+             入站媒体根恒在列; 仅有上传面平台消费, 其余平台诚实跳过(UI 诚实显隐)。 -->
+        <el-form-item v-if="ATTACH_UPLOAD_KINDS.includes(formData.kind)" label="附件允许根">
+          <el-input
+            :model-value="attachRootsText"
+            type="textarea"
+            :rows="3"
+            placeholder="每行一个绝对路径(可选; 入站媒体根恒在列, 无需重复填写)"
+            @update:model-value="syncAttachRoots"
+          />
+          <span class="muted">仅飞书/Lark/Telegram/Discord/钉钉/企业微信/Slack 有附件上传面; 空 = 仅入站媒体根</span>
         </el-form-item>
 
         <el-form-item label="启用">
@@ -1864,6 +1924,48 @@ async function refreshInbound(): Promise<void> {
   }
 }
 
+// ---------- 【inc-327】附件投递台账 ----------
+const attachLedger = ref<any[]>([])
+const attachLedgerLoading = ref(false)
+
+/** 【inc-327】有出站附件上传面的平台 —— 附件允许根字段诚实显隐依据
+ * (与 AttachDelivery 上传面映射同构; 渲染端不引入主进程模块, 两侧常量同步维护)。 */
+const ATTACH_UPLOAD_KINDS = ['im-feishu', 'im-lark', 'im-telegram', 'im-discord', 'im-dingtalk', 'im-wechat-work', 'im-slack']
+
+const attachRootsText = ref('')
+
+/** 附件允许根文本水合(每行一个); 配置缺位 = 空文本 */
+function hydrateAttachRoots(config: Record<string, any> | undefined): void {
+  const roots = Array.isArray(config?.attachAllowedRoots) ? (config.attachAllowedRoots as unknown[]) : []
+  attachRootsText.value = roots.filter((r): r is string => typeof r === 'string').join('\n')
+}
+
+/** 文本域 → formData.attachAllowedRoots(空 = 删除键跟随缺省仅入站媒体根; 与 groupMentions 同纪律) */
+function syncAttachRoots(value: string): void {
+  attachRootsText.value = value
+  const roots = value.split('\n').map((line) => line.trim()).filter(Boolean)
+  if (roots.length === 0) delete formData.attachAllowedRoots
+  else formData.attachAllowedRoots = roots
+}
+
+async function refreshAttachLedger(): Promise<void> {
+  attachLedgerLoading.value = true
+  try {
+    const res = await window.electronAPI.channel.attachDeliveryLedger()
+    attachLedger.value = res?.success && res.data ? res.data : []
+  } catch (e) {
+    ElMessage.error('读取附件投递台账失败：' + String(e))
+    attachLedger.value = []
+  } finally {
+    attachLedgerLoading.value = false
+  }
+}
+
+/** 台账行成功投递条数(结果标签判定依据) */
+function attachDeliveredCount(row: any): number {
+  return Array.isArray(row?.outcomes) ? row.outcomes.filter((o: any) => o.ok).length : 0
+}
+
 // ---------- 【inc-239】发送失败台账（dead letter）----------
 const deadLetters = ref<any[]>([])
 const deadletterLoading = ref(false)
@@ -2130,6 +2232,7 @@ function openAddDialog(): void {
   Object.keys(formData).forEach((k) => delete formData[k])
   initOverrideRows()
   initGroupMentionRows()
+  hydrateAttachRoots(undefined)
   dialogVisible.value = true
 }
 
@@ -2139,6 +2242,7 @@ function openEditDialog(ch: ChannelInfo): void {
   Object.assign(formData, ch.config || {}, { kind: ch.kind, displayName: ch.displayName, enabled: ch.enabled })
   initOverrideRows()
   initGroupMentionRows()
+  hydrateAttachRoots(ch.config)
   dialogVisible.value = true
 }
 
@@ -2718,6 +2822,7 @@ onMounted(async () => {
   // 入站状态依赖 channels（要先知道哪些通道被启用），所以放在其后
   await refreshInbound()
   await refreshDeadLetters()
+  await refreshAttachLedger()
   await refreshCooldown()
   await refreshThreadOwnership()
   // 【inc-323】活桥订阅 —— 入站新消息/媒体落盘 → 节流刷新(退订函数留待 onUnmounted)
