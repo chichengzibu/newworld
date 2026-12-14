@@ -11,6 +11,7 @@
  * 由 InboundBridge 转成一条明确可操作的提示。
  */
 
+import * as path from 'node:path'
 import { LlmClient } from '../llm/LlmClient'
 import { LlmConfigStore } from '../llm/LlmConfigStore'
 import { DEFAULT_MODELS } from '../llm/types'
@@ -33,16 +34,26 @@ import {
   formatInboundAudioFailureNotice,
   INBOUND_AUDIO_OFFLOAD_CHUNKED_TIMEOUT_MS,
 } from './InboundAudioOffload'
-import type { InboundAudioFailure } from './InboundAudioOffload'
+import type {
+  InboundAudioFailure,
+  InboundAudioOffloadCandidate,
+  InboundAudioTranscriber,
+} from './InboundAudioOffload'
 import {
   splitInboundVideos,
   offloadInboundVideoDescriptions,
   formatInboundVideoUnderstanding,
   videoFramePathsToDataUrls,
   INBOUND_VIDEO_OFFLOAD_FRAMES_PER_VIDEO,
+  extractVideoAudioCandidates,
+  formatInboundVideoTranscription,
 } from './InboundVideoOffload'
-import { extractVideoFrames as extractVideoFramesKernel } from '../core/media/FfmpegMedia'
+import {
+  extractVideoFrames as extractVideoFramesKernel,
+  extractAudioTrack as extractAudioTrackKernel,
+} from '../core/media/FfmpegMedia'
 import { getAudioSettings, hasAudioConfig } from '../llm/audioSettings'
+import type { AudioSettings } from '../llm/audioSettings'
 import { getAudioCliEntry, hasAudioCliConfig, getAudioCliWavRequired } from '../llm/audioCliSettings'
 import { transcribeWithCli, AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS } from '../llm/AudioCliTranscription'
 import { AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES } from '../llm/AudioTranscription'
@@ -56,8 +67,9 @@ const SYSTEM_PROMPT =
   '入站消息可能携带 [入站媒体] 事实行与图片: 图片是用户发来的入站附件原图(仅已下载图片送达), 应结合图片内容作答; 非图片或待下载媒体无法查看, 如实说明, 不编造图片内容。' +
   '[入站媒体理解] 行是超出内联上限图片的卸载描述(视觉模型生成, 非原图直读): 可如实转述作为辅助理解, 不得冒充对原图的直接观察。' +
   '[入站语音理解] 行是入站语音的转写文本(ASR 模型生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造语音内容。' +
-  '[入站语音失败提示] 行是入站语音转写失败的告知(ASR 端点或本地 CLI 报告): 应如实向用户转述哪条语音未能转写与原因, 行内给出可行建议时一并转述; 不得编造语音内容, 不得假装已收到并理解语音。' +
+  '[入站语音失败提示] 行是入站语音/视频音轨转写失败的告知(ASR 端点或本地 CLI 报告): 应如实向用户转述哪条语音未能转写与原因(主体也可为视频文件名 —— 视频音轨转写失败); 行内给出可行建议时一并转述; 不得编造语音内容, 不得假装已收到并理解语音。' +
   '[入站视频理解] 行是入站视频均匀抽帧的视觉模型描述(帧集生成, 非完整视频直读): 可如实转述作为辅助理解; 抽帧可能遗漏画面, 不得编造视频内容。' +
+  '[入站视频转写] 行是入站视频音轨的转写文本(ASR 模型或本地 CLI 生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造视频声音内容。' +
   '用户要求发送本地文件时可附加附件指令标签 [[attach:<绝对路径>]]: 路径必须位于允许根(入站媒体目录或用户配置的附件根)内的已存在文件, 根外或不存在的路径会被自动丢弃; 单条回复至多 3 个附件; 附件指令为投递元数据, 投递前自动剥离, 永不向用户展示标签本身。'
 
 /** IM 单轮回复的硬超时，避免桥接被慢模型永久挂住 */
@@ -124,6 +136,8 @@ export interface LlmReplyGeneratorOptions {
   mediaRoot?: () => string
   /** [inc-389] 视频抽帧注入缝(单测 DI); 缺省 FfmpegMedia.extractVideoFrames(fps 均匀采样) */
   extractVideoFrames?: (inputPath: string, outputDir: string, maxFrames: number) => Promise<string[]>
+  /** [inc-390] 视频音轨抽取注入缝(单测 DI); 缺省 FfmpegMedia.extractAudioTrack(mp3 64k) */
+  extractAudioTrack?: (inputPath: string, outputDir: string) => Promise<string>
 }
 
 export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyGenerator {
@@ -167,6 +181,59 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     // staged audio; result prefers the CLI output file, falls back to stdout.
     const audioCli = hasAudioCliConfig() ? getAudioCliEntry() : null
     const audioCliWavRequired = getAudioCliWavRequired()
+    // [inc-390] 共享转写回调(provider 面 + CLI 回退 + 部分披露): 音频面与视频音轨面
+    // 复用(音频面行为逐项不变); 参数显式传入避免闭包耦合,
+    // audioCli/audioCliWavRequired 沿用上方闭包常量。
+    const createTranscribeFn = (args: {
+      audio: AudioSettings
+      chunkEnabled: boolean
+      maxDurationSeconds: number
+      maxBytes: number
+    }): InboundAudioTranscriber =>
+      async (candidate: InboundAudioOffloadCandidate): Promise<string> => {
+        if (args.audio.provider && args.audio.model) {
+          const res = await LlmClient.getInstance().transcribeAudio({
+            bytes: candidate.bytes,
+            fileName: candidate.fileName,
+            mime: candidate.mime,
+            provider: args.audio.provider,
+            model: args.audio.model,
+            // [inc-382] 单点解析上限(用户可配置覆盖默认常量; CLI 接线同源)
+            maxDurationSeconds: args.maxDurationSeconds,
+            maxBytes: args.maxBytes,
+            // [inc-383] provider 面预归一格式(用户可配置; 未设 = 原样直传)
+            normalizeFormat: args.audio.providerNormalizeFormat,
+            // [inc-386] 分块上传透传(缺省启用; 内核侧超限分块面)
+            chunkedUpload: args.chunkEnabled,
+            // [inc-387] VAD 分段模式透传(旋钮; 缺省 vad, 失败回退固定切分)
+            segmentMode: args.audio.providerSegmentMode,
+          })
+          if (res.ok) return res.content ?? ''
+          // [inc-388] 部分结果披露面: 分块中途失败已得文本 → 挂错误披露(告知行融合, 有界截断)
+          if (!audioCli) {
+            const failure = new Error(res.error || 'audio transcription failed')
+            const partial = typeof res.partialContent === 'string' ? res.partialContent.trim() : ''
+            if (partial) (failure as { partialContent?: string }).partialContent = partial
+            throw failure
+          }
+        }
+        if (audioCli) {
+          const cliRes = await transcribeWithCli(
+            audioCli,
+            {
+              bytes: candidate.bytes,
+              fileName: candidate.fileName,
+            },
+            {
+              wavRequired: audioCliWavRequired,
+              maxDurationSeconds: args.maxDurationSeconds,
+            },
+          )
+          if (cliRes.ok) return cliRes.content
+          throw new Error(cliRes.error || 'cli transcription failed')
+        }
+        throw new Error('audio transcription failed')
+      }
     let audioUnderstandingText = ''
     // [inc-385] 失败披露收集: 失败事实 → 告知行(有界、模型可见、不进存档回合)
     const audioFailures: InboundAudioFailure[] = []
@@ -192,50 +259,12 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
         onFailure: (failure) => {
           audioFailures.push(failure)
         },
-        transcribe: async (candidate) => {
-          if (audio.provider && audio.model) {
-            const res = await LlmClient.getInstance().transcribeAudio({
-              bytes: candidate.bytes,
-              fileName: candidate.fileName,
-              mime: candidate.mime,
-              provider: audio.provider,
-              model: audio.model,
-              // [inc-382] 单点解析上限(用户可配置覆盖默认常量; 下方 transcribeWithCli 接线同源)
-              maxDurationSeconds: maxDurationSeconds,
-              maxBytes: maxBytes,
-              // [inc-383] provider 面预归一格式(用户可配置; 未设 = 原样直传)
-              normalizeFormat: audio.providerNormalizeFormat,
-              // [inc-386] 分块上传透传(缺省启用; 内核侧超限分块面)
-              chunkedUpload: chunkEnabled,
-              // [inc-387] VAD 分段模式透传(旋钮; 缺省 vad, 失败回退固定切分)
-              segmentMode: audio.providerSegmentMode,
-            })
-            if (res.ok) return res.content ?? ''
-            // [inc-388] 部分结果披露面: 分块中途失败已得文本 → 挂错误披露(告知行融合, 有界截断)
-            if (!audioCli) {
-              const failure = new Error(res.error || 'audio transcription failed')
-              const partial = typeof res.partialContent === 'string' ? res.partialContent.trim() : ''
-              if (partial) (failure as { partialContent?: string }).partialContent = partial
-              throw failure
-            }
-          }
-          if (audioCli) {
-            const cliRes = await transcribeWithCli(
-              audioCli,
-              {
-                bytes: candidate.bytes,
-                fileName: candidate.fileName,
-              },
-              {
-                wavRequired: audioCliWavRequired,
-                maxDurationSeconds: maxDurationSeconds,
-              },
-            )
-            if (cliRes.ok) return cliRes.content
-            throw new Error(cliRes.error || 'cli transcription failed')
-          }
-          throw new Error('audio transcription failed')
-        },
+        transcribe: createTranscribeFn({
+          audio,
+          chunkEnabled,
+          maxDurationSeconds,
+          maxBytes,
+        }),
       })
       audioUnderstandingText = formatInboundAudioUnderstanding(audioResults)
       audioFailureText = formatInboundAudioFailureNotice(audioFailures)
@@ -274,7 +303,53 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
       })
       videoUnderstandingText = formatInboundVideoUnderstanding(videoResults)
     }
-    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, audioFailureText, understandingText, videoUnderstandingText].filter((p) => p && p.trim())
+    // [inc-390] 视频音轨转写面: 视频 → ffmpeg 音轨抽取(-vn) → 复用转写栈全套
+    // (provider/CLI 回退 + 分块 + VAD + 部分披露同源; openclaw audio+video 双能力
+    // 方向融合, Nomi 视频 → 口播文字先例交叉参照)。抽取失败/超时/无音轨诚实跳过
+    // (事实行兜底); 转写失败 → 失败披露面融合(itemNoun=video 选词)。
+    let videoTranscriptionText = ''
+    if (videoSplit.candidates.length > 0 && (hasAudioConfig() || audioCli)) {
+      const audio = getAudioSettings()
+      // [inc-386] 分块上传旋钮解析(与音频面同源)
+      const chunkEnabled = audio.providerChunkedUpload !== false
+      // [inc-382] 用户可配置限制面单点解析(与音频面同源)
+      const maxDurationSeconds = audio.maxDurationSeconds ?? AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS
+      const maxBytes = audio.maxBytesMb ? audio.maxBytesMb * 1024 * 1024 : AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES
+      const videoAudioCandidates = await extractVideoAudioCandidates({
+        candidates: videoSplit.candidates,
+        extractAudioTrack: async (inputPath, outputDir) => {
+          const custom = opts?.extractAudioTrack
+          if (custom) return custom(inputPath, outputDir)
+          return extractAudioTrackKernel({
+            inputPath,
+            outputPath: path.join(outputDir, 'track.mp3'),
+          })
+        },
+      })
+      if (videoAudioCandidates.length > 0) {
+        const videoTranscripts = await transcribeInboundAudio({
+          candidates: videoAudioCandidates,
+          maxChars: audio.maxChars,
+          timeoutMs: chunkEnabled ? INBOUND_AUDIO_OFFLOAD_CHUNKED_TIMEOUT_MS : undefined,
+          // [inc-390] 失败披露融合: 视频音轨转写失败 → 同一告知面(itemNoun=video 选词)
+          onFailure: (failure) => {
+            audioFailures.push({ ...failure, itemNoun: 'video' })
+          },
+          transcribe: createTranscribeFn({
+            audio,
+            chunkEnabled,
+            maxDurationSeconds,
+            maxBytes,
+          }),
+        })
+        videoTranscriptionText = formatInboundVideoTranscription(videoTranscripts)
+      }
+    }
+    // [inc-390] 失败告知行重算: 视频音轨面可能追加失败项(音频面单独 → 输入不变零回归)
+    if (audioFailures.length > 0) {
+      audioFailureText = formatInboundAudioFailureNotice(audioFailures)
+    }
+    const textParts = [ctx.cleanContent, factsText, audioUnderstandingText, audioFailureText, understandingText, videoUnderstandingText, videoTranscriptionText].filter((p) => p && p.trim())
     const userContent =
       ctx.historyContext ??
       [ctx.envelope, ...textParts].filter((p) => p && p.trim()).join(' ')

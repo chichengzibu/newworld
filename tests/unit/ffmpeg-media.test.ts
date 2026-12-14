@@ -20,6 +20,7 @@ import {
   detectAudioSilences,
   sliceAudioSegments,
   extractVideoFrames,
+  extractAudioTrack,
   defaultMediaCommandRunner,
   MEDIA_FFPROBE_TIMEOUT_MS,
   MEDIA_FFMPEG_TIMEOUT_MS,
@@ -747,6 +748,73 @@ describe('inc-389: extractVideoFrames(视频抽帧内核)', () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc389-empty-'))
     try {
       await expect(extractVideoFrames({ inputPath: 'i', outputDir: dir, maxFrames: 4, runner })).rejects.toThrow('frame extraction produced no frames')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('inc-390: extractAudioTrack(视频音轨抽取内核)', () => {
+  it('参数逐项等价(-vn -sn -dn + 16k 单声道 + mp3 64k + 产物校验)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc390-track-'))
+    try {
+      const outPath = path.join(dir, 'track.mp3')
+      await writeFile(outPath, Buffer.from('mp3data'))
+      const out = await extractAudioTrack({ inputPath: 'in.mp4', outputPath: outPath, runner })
+      expect(calls).toHaveLength(1)
+      expect(calls[0].bin).toBe('ffmpeg')
+      expect(calls[0].args).toEqual([
+        '-hide_banner', '-nostdin', '-loglevel', 'error', '-y', '-i', 'in.mp4',
+        '-vn', '-sn', '-dn',
+        '-ar', '16000', '-ac', '1',
+        '-c:a', 'libmp3lame', '-b:a', '64k',
+        outPath,
+      ])
+      expect(calls[0].timeoutMs).toBe(MEDIA_SEGMENT_TIMEOUT_MS)
+      expect(out).toBe(outPath)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('wav 格式 → pcm_s16le 配方', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc390-wav-'))
+    try {
+      const outPath = path.join(dir, 'track.wav')
+      await writeFile(outPath, Buffer.from('wavedata'))
+      await extractAudioTrack({ inputPath: 'in.mp4', outputPath: outPath, format: 'wav', runner })
+      expect(calls[0].args).toContain('pcm_s16le')
+      expect(calls[0].args).not.toContain('libmp3lame')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('非零退出 / 超时 → 诚实 throw', async () => {
+    const failRunner: MediaCommandRunner = async () => ({ stdout: '', stderr: 'track bad', code: 1, timedOut: false })
+    await expect(extractAudioTrack({ inputPath: 'i', outputPath: 'o', runner: failRunner })).rejects.toThrow('track bad')
+    const timeoutRunner: MediaCommandRunner = async () => ({ stdout: '', stderr: '', code: null, timedOut: true })
+    await expect(extractAudioTrack({ inputPath: 'i', outputPath: 'o', runner: timeoutRunner })).rejects.toThrow('ffmpeg audio extraction timed out after 300000ms')
+  })
+
+  it('产物缺失 / 0 字节 → throw(无音轨诚实缺位)', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc390-miss-'))
+    try {
+      await expect(extractAudioTrack({ inputPath: 'i', outputPath: path.join(dir, 'missing.mp3'), runner })).rejects.toThrow('audio extraction produced no output')
+      const emptyPath = path.join(dir, 'empty.mp3')
+      await writeFile(emptyPath, Buffer.alloc(0))
+      await expect(extractAudioTrack({ inputPath: 'i', outputPath: emptyPath, runner })).rejects.toThrow('audio extraction produced no output')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

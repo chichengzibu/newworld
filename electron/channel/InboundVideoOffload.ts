@@ -17,6 +17,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { resolveInboundMediaPath } from './InboundMediaReader'
 import { mediaFactLabel } from './InboundMediaUnderstanding'
+import type { InboundAudioOffloadCandidate } from './InboundAudioOffload'
 
 /** 视频理解条数上限(保守常量; openclaw attachments policy 同纪律) */
 export const INBOUND_VIDEO_OFFLOAD_MAX_COUNT = 2
@@ -188,4 +189,83 @@ export async function videoFramePathsToDataUrls(framePaths: string[]): Promise<s
     out.push('data:image/jpeg;base64,' + bytes.toString('base64'))
   }
   return out
+}
+
+/** [inc-390] 视频音轨抽取缝(单测 DI; 生产接线 FfmpegMedia.extractAudioTrack mp3 64k): 视频路径 + 暂存目录 → 音轨文件路径 */
+export type InboundVideoAudioTrackExtractor = (inputPath: string, outputDir: string) => Promise<string>
+
+/**
+ * [inc-390] 视频音轨候选采集(音轨转写面首段): 每视频暂存 mkdtemp → 音轨抽取 → 读字节 →
+ * 音频转写候选(mime 按扩展名派生: .wav → audio/wav, 否则 audio/mpeg —— 缝须产出 mp3/wav)。
+ * 抽取失败/超时/空字节 → 诚实跳过(无音轨与静默失败同语义, Nomi hasAudio:false
+ * 非错误纪律融合; 事实行兜底); maxCount 封顶; 暂存逐项 finally 确定性清理; 不抛。
+ */
+export async function extractVideoAudioCandidates(params: {
+  candidates: InboundVideoCandidate[]
+  extractAudioTrack: InboundVideoAudioTrackExtractor
+  stagingRoot?: string
+  timeoutMs?: number
+  maxCount?: number
+}): Promise<InboundAudioOffloadCandidate[]> {
+  const out: InboundAudioOffloadCandidate[] = []
+  if (!Array.isArray(params.candidates)) return out
+  const timeoutMs = positiveIntOr(params.timeoutMs, INBOUND_VIDEO_OFFLOAD_TIMEOUT_MS)
+  const maxCount = Math.min(
+    positiveIntOr(params.maxCount, INBOUND_VIDEO_OFFLOAD_MAX_COUNT),
+    INBOUND_VIDEO_OFFLOAD_MAX_COUNT,
+  )
+  for (const candidate of params.candidates) {
+    if (out.length >= maxCount) break
+    if (candidate === null || typeof candidate !== 'object') continue
+    const videoPath = typeof candidate.videoPath === 'string' ? candidate.videoPath.trim() : ''
+    if (!videoPath) continue
+    let dir = ''
+    try {
+      dir = await mkdtemp(path.join(params.stagingRoot ?? os.tmpdir(), 'piclaw-video-audio-'))
+      const staging = dir
+      const trackPath = await withOffloadTimeout(
+        params.extractAudioTrack(videoPath, staging),
+        timeoutMs,
+      )
+      const bytes = await readFile(trackPath)
+      if (bytes.length === 0) continue
+      const ext = path.extname(trackPath).toLowerCase()
+      out.push({
+        label:
+          typeof candidate.label === 'string' && candidate.label.trim()
+            ? candidate.label.trim()
+            : '未知资源',
+        bytes,
+        fileName: path.basename(trackPath),
+        mime: ext === '.wav' ? 'audio/wav' : 'audio/mpeg',
+      })
+    } catch {
+      // 抽取失败/超时/无音轨 → 诚实跳过(事实行兜底), 永不编造
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+  return out
+}
+
+/**
+ * [inc-390] 视频转写结果 → 理解行(纯函数): 空结果 → 空串(诚实不编造)。
+ * 形态: [入站视频转写] 视频 a.mp4: 转写文本 / ...(音频理解行同纪律,
+ * Nomi 视频 → 口播文字方向融合; marker 族系统提示登记)。
+ */
+export function formatInboundVideoTranscription(
+  results: Array<{ label: string; transcript: string }>,
+): string {
+  if (!Array.isArray(results) || results.length === 0) return ''
+  const parts: string[] = []
+  for (const item of results) {
+    if (item === null || typeof item !== 'object') continue
+    const transcript = typeof item.transcript === 'string' ? item.transcript.trim() : ''
+    if (!transcript) continue
+    const label =
+      typeof item.label === 'string' && item.label.trim() ? item.label.trim() : '未知资源'
+    parts.push('视频 ' + label + ': ' + transcript)
+  }
+  if (parts.length === 0) return ''
+  return '[入站视频转写] ' + parts.join(' / ')
 }

@@ -4,6 +4,8 @@ import {
   offloadInboundVideoDescriptions,
   formatInboundVideoUnderstanding,
   videoFramePathsToDataUrls,
+  extractVideoAudioCandidates,
+  formatInboundVideoTranscription,
   INBOUND_VIDEO_OFFLOAD_MAX_COUNT,
   INBOUND_VIDEO_OFFLOAD_FRAMES_PER_VIDEO,
   INBOUND_VIDEO_OFFLOAD_TIMEOUT_MS,
@@ -189,5 +191,98 @@ describe('inc-389: videoFramePathsToDataUrls', () => {
     } finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('inc-390: extractVideoAudioCandidates 视频音轨候选采集', () => {
+  const cand = (label: string, videoPath: string) => ({ label, videoPath })
+
+  it('正常 → bytes/fileName/mime 按扩展名派生; 暂存确定性清理', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc390-cand-'))
+    try {
+      const seen: string[] = []
+      const out = await extractVideoAudioCandidates({
+        candidates: [cand('a.mp4', '/fake/a.mp4'), cand('b.mp4', '/fake/b.mp4')],
+        stagingRoot: root,
+        extractAudioTrack: async (inputPath, outputDir) => {
+          seen.push(inputPath)
+          const p = path.join(outputDir, 'track.mp3')
+          await writeFile(p, Buffer.from('mp3-bytes'))
+          return p
+        },
+      })
+      expect(seen).toEqual(['/fake/a.mp4', '/fake/b.mp4'])
+      expect(out).toHaveLength(2)
+      expect(out[0].label).toBe('a.mp4')
+      expect(out[0].fileName).toBe('track.mp3')
+      expect(out[0].mime).toBe('audio/mpeg')
+      expect(Buffer.from(out[0].bytes).toString()).toBe('mp3-bytes')
+      const entries = await readdir(root)
+      expect(entries).toHaveLength(0)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('wav 扩展名 → mime audio/wav', async () => {
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4')],
+      extractAudioTrack: async (_inputPath, outputDir) => {
+        const p = path.join(outputDir, 'track.wav')
+        await writeFile(p, Buffer.from('wav'))
+        return p
+      },
+    })
+    expect(out).toHaveLength(1)
+    expect(out[0].mime).toBe('audio/wav')
+  })
+
+  it('抽取 throw / 超时 / 空字节 → 诚实跳过', async () => {
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4'), cand('b.mp4', '/fake/b.mp4'), cand('c.mp4', '/fake/c.mp4'), cand('d.mp4', '/fake/d.mp4')],
+      timeoutMs: 50,
+      extractAudioTrack: async (inputPath, outputDir) => {
+        if (inputPath === '/fake/a.mp4') throw new Error('ffmpeg missing')
+        if (inputPath === '/fake/b.mp4') {
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          return '/fake/late-track.mp3'
+        }
+        if (inputPath === '/fake/c.mp4') {
+          const p = path.join(outputDir, 'track.mp3')
+          await writeFile(p, Buffer.alloc(0))
+          return p
+        }
+        const p = path.join(outputDir, 'track.mp3')
+        await writeFile(p, Buffer.from('ok'))
+        return p
+      },
+    })
+    expect(out).toHaveLength(1)
+    expect(out[0].label).toBe('d.mp4')
+  })
+
+  it('maxCount 封顶', async () => {
+    const out = await extractVideoAudioCandidates({
+      candidates: [cand('a.mp4', '/fake/a.mp4'), cand('b.mp4', '/fake/b.mp4'), cand('c.mp4', '/fake/c.mp4')],
+      maxCount: 1,
+      extractAudioTrack: async (_inputPath, outputDir) => {
+        const p = path.join(outputDir, 'track.mp3')
+        await writeFile(p, Buffer.from('x'))
+        return p
+      },
+    })
+    expect(out).toHaveLength(1)
+  })
+})
+
+describe('inc-390: formatInboundVideoTranscription 理解行', () => {
+  it('形态 + 空 + 无效', () => {
+    expect(formatInboundVideoTranscription([
+      { label: 'a.mp4', transcript: '转写1' },
+      { label: 'b.mp4', transcript: '转写2' },
+    ])).toBe('[入站视频转写] 视频 a.mp4: 转写1 / 视频 b.mp4: 转写2')
+    expect(formatInboundVideoTranscription([])).toBe('')
+    expect(formatInboundVideoTranscription(null as never)).toBe('')
+    expect(formatInboundVideoTranscription([{ label: '', transcript: '  ' }])).toBe('')
   })
 })

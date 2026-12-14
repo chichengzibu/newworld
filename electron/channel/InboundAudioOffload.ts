@@ -150,6 +150,8 @@ export interface InboundAudioFailure {
   error: string
   /** [inc-388] 部分结果披露: 分块失败前已得文本(可选, 有界截断) */
   partialContent?: string
+  /** [inc-390] 条目名词(缺省语音; 视频音轨转写面置 video, 渲染侧据此选词) */
+  itemNoun?: string
 }
 
 function withOffloadTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -260,7 +262,7 @@ export function formatInboundAudioUnderstanding(
  */
 export function formatInboundAudioFailureNotice(failures: InboundAudioFailure[]): string {
   if (!Array.isArray(failures) || failures.length === 0) return ''
-  const entries: Array<{ label: string; error: string; count: number; partialContent?: string }> = []
+  const entries: Array<{ label: string; error: string; count: number; partialContent?: string; itemNoun?: string }> = []
   for (const item of failures) {
     if (item === null || typeof item !== 'object') continue
     const error = typeof item.error === 'string' ? item.error.trim() : ''
@@ -276,7 +278,9 @@ export function formatInboundAudioFailureNotice(failures: InboundAudioFailure[])
         typeof item.partialContent === 'string' && item.partialContent.trim()
           ? item.partialContent.trim().slice(0, INBOUND_AUDIO_FAILURE_PARTIAL_MAX_CHARS)
           : undefined
-      entries.push({ label, error: clipped, count: 1, ...(partial ? { partialContent: partial } : {}) })
+      const itemNoun =
+        typeof item.itemNoun === 'string' && item.itemNoun.trim() === 'video' ? 'video' : undefined
+      entries.push({ label, error: clipped, count: 1, ...(partial ? { partialContent: partial } : {}), ...(itemNoun ? { itemNoun } : {}) })
     }
   }
   if (entries.length === 0) return ''
@@ -284,7 +288,7 @@ export function formatInboundAudioFailureNotice(failures: InboundAudioFailure[])
   const parts = shown.map((entry) => {
     const suffix = entry.count > 1 ? ' (×' + String(entry.count) + ')' : ''
     const partial = entry.partialContent ? ' (部分已得: ' + entry.partialContent + ')' : ''
-    return '语音 ' + entry.label + ': 转写失败: ' + entry.error + partial + suffix
+    return (entry.itemNoun === 'video' ? '视频 ' : '语音 ') + entry.label + ': 转写失败: ' + entry.error + partial + suffix
   })
   const overflow = entries.length - shown.length
   if (overflow > 0) parts.push('还有 ' + String(overflow) + ' 条语音失败提示未展示')

@@ -647,3 +647,64 @@ export async function extractVideoFrames(params: {
   if (frames.length === 0) throw new Error('frame extraction produced no frames')
   return frames
 }
+
+/**
+ * [inc-390] 视频音轨抽取(音轨转写面): -vn 纯音频抽取(官方语义 ffmpeg.texi L570-574 活体:
+ * -vn/-sn/-dn 分别跳过视频/字幕/数据流纳入, 无论手动映射还是自动选取), 配方与
+ * normalizeAudioForProvider 同源(16kHz 单声道; openai/whisper audio.py 16k 单声道硬定约同源):
+ * -hide_banner -nostdin -loglevel error -y -i <in> -vn -sn -dn -ar 16000 -ac 1
+ * [-c:a libmp3lame -b:a 64k | -c:a pcm_s16le] <out>
+ * 超时缺省 MEDIA_SEGMENT_TIMEOUT_MS(纯音频解码与分段/抽帧同量级); 非零/超时 → throw(调用方诚实跳过);
+ * 产物校验(非常规文件或 0 字节 → throw, Nomi extractAudioTrack 产物校验融合 —— 无音轨/静默失败
+ * 诚实缺位, 永不编造)。
+ */
+export async function extractAudioTrack(params: {
+  inputPath: string
+  outputPath: string
+  /** [inc-390] 输出编码(缺省 mp3: provider 面缺省; wav 对齐 CLI wavRequired 面) */
+  format?: ProviderNormalizeFormat
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+}): Promise<string> {
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_SEGMENT_TIMEOUT_MS
+  const isWav = params.format === 'wav'
+  const args = [
+    '-hide_banner',
+    '-nostdin',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    params.inputPath,
+    '-vn',
+    '-sn',
+    '-dn',
+    '-ar',
+    String(PROVIDER_NORMALIZE_SAMPLE_RATE_HZ),
+    '-ac',
+    String(PROVIDER_NORMALIZE_CHANNELS),
+    ...(isWav
+      ? ['-c:a', 'pcm_s16le']
+      : ['-c:a', 'libmp3lame', '-b:a', PROVIDER_NORMALIZE_MP3_BITRATE]),
+    params.outputPath,
+  ]
+  const result = await runner('ffmpeg', args, { timeoutMs })
+  if (result.timedOut) {
+    throw new Error('ffmpeg audio extraction timed out after ' + timeoutMs + 'ms')
+  }
+  if (result.code !== 0) {
+    throw new Error(result.stderr.slice(0, 300) || 'ffmpeg exited ' + (result.code ?? 'unknown'))
+  }
+  let hasOutput = false
+  try {
+    const info = await fs.promises.stat(params.outputPath)
+    hasOutput = info.isFile() && info.size > 0
+  } catch {
+    hasOutput = false
+  }
+  if (!hasOutput) {
+    throw new Error('audio extraction produced no output')
+  }
+  return params.outputPath
+}

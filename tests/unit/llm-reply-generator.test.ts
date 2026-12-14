@@ -1122,3 +1122,199 @@ describe('LG-16: 视频抽帧理解面(inc-389)', () => {
     expect(sys).toContain('帧集生成, 非完整视频直读')
   })
 })
+
+describe('LG-17: 视频音轨转写面(inc-390)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  it('视频 + audio 配置 → 音轨抽取 → 转写 → 理解行', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai-compatible', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '视频音轨转写占位' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc390a-'))
+    try {
+      const file = nodePath.join(root, 'a.mp4')
+      await writeFile(file, Buffer.alloc(64, 65))
+      const trackSeen: string[] = []
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractAudioTrack: async (inputPath, outputDir) => {
+          trackSeen.push(inputPath)
+          const p = nodePath.join(outputDir, 'track.mp3')
+          await writeFile(p, Buffer.from('track-bytes'))
+          return p
+        },
+      })({
+        ...ctx,
+        cleanContent: '听这个视频',
+        media: [{ kind: 'video', fileName: 'a.mp4', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站视频转写] 视频 a.mp4: 视频音轨转写占位')
+      expect(trackSeen).toEqual([file])
+      expect(transcribeSpy).toHaveBeenCalledOnce()
+      const tReq = transcribeSpy.mock.calls[0][0]
+      expect(Buffer.from(tReq.bytes).toString()).toBe('track-bytes')
+      expect(tReq.fileName).toBe('track.mp3')
+      expect(tReq.mime).toBe('audio/mpeg')
+      expect(tReq.provider).toBe('openai-compatible')
+      expect(tReq.model).toBe('whisper-1')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('audio 未配置 → 诚实跳过(事实行兜底)', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc390b-'))
+    try {
+      const file = nodePath.join(root, 'a.mp4')
+      await writeFile(file, Buffer.alloc(64, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractAudioTrack: async () => {
+          throw new Error('must not extract')
+        },
+      })({
+        ...ctx,
+        cleanContent: '听这个视频',
+        media: [{ kind: 'video', fileName: 'a.mp4', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).not.toContain('[入站视频转写]')
+      expect(transcribeSpy).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('抽取失败 → 诚实跳过(永不编造)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai-compatible', model: 'whisper-1' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc390c-'))
+    try {
+      const file = nodePath.join(root, 'a.mp4')
+      await writeFile(file, Buffer.alloc(64, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractAudioTrack: async () => {
+          throw new Error('ffmpeg missing')
+        },
+      })({
+        ...ctx,
+        cleanContent: '听这个视频',
+        media: [{ kind: 'video', fileName: 'a.mp4', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).not.toContain('[入站视频转写]')
+      expect(transcribeSpy).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI 回退复用: provider 未配置 → transcribeWithCli 收音轨字节', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue({ command: 'whisper-cli', args: [] })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '不应被用' })
+    cliSpy.mockResolvedValue({ ok: true, content: 'CLI 视频音轨转写' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc390d-'))
+    try {
+      const file = nodePath.join(root, 'a.mp4')
+      await writeFile(file, Buffer.alloc(64, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractAudioTrack: async (_inputPath, outputDir) => {
+          const p = nodePath.join(outputDir, 'track.mp3')
+          await writeFile(p, Buffer.from('track-bytes'))
+          return p
+        },
+      })({
+        ...ctx,
+        cleanContent: '听这个视频',
+        media: [{ kind: 'video', fileName: 'a.mp4', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站视频转写] 视频 a.mp4: CLI 视频音轨转写')
+      expect(cliSpy).toHaveBeenCalledOnce()
+      expect(Buffer.from(cliSpy.mock.calls[0][1].bytes).toString()).toBe('track-bytes')
+      expect(transcribeSpy).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('转写失败 → 失败披露面融合(视频选词 + 部分已得)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai-compatible', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: false, error: 'asr down', partialContent: '已得转写' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc390e-'))
+    try {
+      const file = nodePath.join(root, 'a.mp4')
+      await writeFile(file, Buffer.alloc(64, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractAudioTrack: async (_inputPath, outputDir) => {
+          const p = nodePath.join(outputDir, 'track.mp3')
+          await writeFile(p, Buffer.from('track-bytes'))
+          return p
+        },
+      })({
+        ...ctx,
+        cleanContent: '听这个视频',
+        media: [{ kind: 'video', fileName: 'a.mp4', path: file }],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站语音失败提示] 视频 a.mp4: 转写失败: asr down (部分已得: 已得转写)')
+      expect(req.messages[1].content).not.toContain('[入站视频转写]')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('系统提示登记视频转写 marker 语义', async () => {
+    await createLlmReplyGenerator()(ctx)
+    const sys = chatSpy.mock.calls[0][0].messages[0].content
+    expect(sys).toContain('[入站视频转写]')
+    expect(sys).toContain('入站视频音轨的转写文本')
+  })
+
+  it('音频面零回归钉死: 语音+视频混合消息两面各自独立', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai-compatible', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写文本' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc390f-'))
+    try {
+      const videoFile = nodePath.join(root, 'a.mp4')
+      await writeFile(videoFile, Buffer.alloc(64, 65))
+      const voiceFile = nodePath.join(root, 'v.opus')
+      await writeFile(voiceFile, Buffer.alloc(2048, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        extractAudioTrack: async (_inputPath, outputDir) => {
+          const p = nodePath.join(outputDir, 'track.mp3')
+          await writeFile(p, Buffer.from('track-bytes'))
+          return p
+        },
+      })({
+        ...ctx,
+        cleanContent: '又看又听',
+        media: [
+          { kind: 'audio', fileName: 'v.opus', path: voiceFile },
+          { kind: 'video', fileName: 'a.mp4', path: videoFile },
+        ],
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站语音理解] 语音 v.opus: 转写文本')
+      expect(req.messages[1].content).toContain('[入站视频转写] 视频 a.mp4: 转写文本')
+      expect(transcribeSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
