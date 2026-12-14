@@ -170,8 +170,8 @@ export interface AttachResubmitResult {
  * 条目缺位/已逐出 → not-found 诚实拒绝; 无失败附件 → nothing-to-resubmit; 无上传面 → no-upload-surface;
  * 根守卫每次重投重新校验(允许根配置可能已变); 重投尝试以独立条目入账(sourceId 血缘, 原条目保留)。
  *
- * 【如实声明】仅手动重投面 —— openclaw 默认 5 分钟自动重试窗未实现(挂账); 无 in-flight 互斥
- * (UI 按钮 loading 态为缓解, 并发重投可能重复上传)。
+ * 【如实声明】本函数为手动重投面 —— openclaw 默认 5 分钟自动重试窗由 AttachAutoRetry(inc-330)
+ * 指数退避 + 尝试上限实现; 本函数自身无 in-flight 互斥(UI 按钮 loading 态为缓解, 并发重投可能重复上传)。
  */
 export function createAttachResubmit(opts: AttachDeliveryOptions): (id: string) => Promise<AttachResubmitResult> {
   const log = LogManager.getInstance()

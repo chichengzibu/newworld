@@ -1,0 +1,128 @@
+/**
+ * New World - channel / AttachAutoRetry (inc-330 附件投递自动重试窗)
+ * ═══════════════════════════════════════════════════════════════
+ * 投递失败附件的自动重试调度(openclaw publication-retry 纪律融合等价):
+ *  - 指数退避: delay(n) = min(maxDelay, initial * 2^(n-1)) * (0.8 + 0.2*random), 初始 2s, 每attempt 上限 5 分钟;
+ *  - 可重试判定: resubmit kind 为 upload-failed / upload-partial 才续排; resubmitted 与终态 kind(not-found /
+ *    nothing-to-resubmit / no-upload-surface)即停 —— 诚实终止, 不无限重试;
+ *  - in-flight 互斥: 同一条目在排期内/执行中不重复排期(openclaw running/rerun 纪律等价);
+ *  - 已被取代感知: 存在 sourceId 指向本条目且全部成功的重投入账 → 不再自动重试(手动重投成功后自动让位);
+ *  - 定时器 unref: 不阻止进程退出(openclaw timer.unref 纪律等价)。
+ *
+ * 【如实声明】openclaw 以 outcome.retryable 区分可重试/拒绝; 本方上传结果无 retryable 标志,
+ * 以 attempt 上限(ATTACH_RETRY_MAX_ATTEMPTS=5)诚实收口, 避免对永久性失败(如文件已删)无限重试。
+ */
+
+import type { AttachResubmitResult } from './AttachDelivery'
+import type { AttachDeliveryLedgerEntry } from './AttachDeliveryLedger'
+
+/** 首次重试延迟(ms; openclaw PUBLICATION_RETRY_INITIAL_MS 等价) */
+export const ATTACH_RETRY_INITIAL_MS = 2_000
+
+/** 单次重试延迟上限(ms; openclaw PUBLICATION_RETRY_MAX_MS 等价, 即默认 5 分钟重试窗) */
+export const ATTACH_RETRY_MAX_MS = 5 * 60_000
+
+/** 单条目自动重试尝试上限(本方无 retryable 标志的诚实收口, 见文件头声明) */
+export const ATTACH_RETRY_MAX_ATTEMPTS = 5
+
+/** 自动重试可续排的 kind(其余 kind 终态即停) */
+const RETRYABLE_KINDS: readonly AttachResubmitResult['kind'][] = ['upload-failed', 'upload-partial']
+
+/** 自动重试选项(依赖注入; 单测以假随机与台账替身驱动) */
+export interface AttachAutoRetryOptions {
+  resubmit: (id: string) => Promise<AttachResubmitResult>
+  getEntry: (id: string) => AttachDeliveryLedgerEntry | undefined
+  listEntries: () => AttachDeliveryLedgerEntry[]
+  initialDelayMs?: number
+  maxDelayMs?: number
+  random?: () => number
+}
+
+/** 自动重试调度器句柄 */
+export interface AttachAutoRetry {
+  /** 台账入账条目考虑自动重试(失败条目排期; 全成功/缺位/已排期/已被取代则跳过) */
+  consider: (id: string) => void
+  /** 清空全部排期与在途标记(stop 后不再触发) */
+  stop: () => void
+  /** 当前排期中/执行中的条目数(观测面) */
+  pending: () => number
+}
+
+interface RetryState {
+  attempt: number
+  timer: ReturnType<typeof setTimeout> | null
+  running: boolean
+}
+
+/** 创建附件自动重试调度器(openclaw createPublicationRetry 退避/互斥/unref 纪律等价) */
+export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoRetry {
+  const initial = opts.initialDelayMs ?? ATTACH_RETRY_INITIAL_MS
+  const max = opts.maxDelayMs ?? ATTACH_RETRY_MAX_MS
+  const random = opts.random ?? Math.random
+  const states = new Map<string, RetryState>()
+
+  // 退避公式与 openclaw delayFor 同构: 指数增长封顶后叠加 ±20% 抖动(防同步风暴)
+  const delayFor = (attempt: number): number => {
+    const base = Math.min(max, initial * 2 ** (attempt - 1))
+    return Math.round(base * (0.8 + 0.2 * random()))
+  }
+
+  // 已被取代感知: 存在指向本源条目且逐路径全部成功的血缘入账 → 手动/先前重投已成功
+  const superseded = (id: string): boolean =>
+    opts.listEntries().some(
+      (e) => e.sourceId === id && e.outcomes.length > 0 && e.outcomes.every((o) => o.ok),
+    )
+
+  const arm = (id: string, state: RetryState): void => {
+    state.timer = setTimeout(() => {
+      state.timer = null
+      void fire(id, state)
+    }, delayFor(state.attempt))
+    // 不阻止进程退出(openclaw timer.unref 纪律等价)
+    ;(state.timer as { unref?: () => void }).unref?.()
+  }
+
+  const fire = async (id: string, state: RetryState): Promise<void> => {
+    if (state.running) return
+    state.running = true
+    try {
+      const result = await opts.resubmit(id)
+      state.running = false
+      const retryable = RETRYABLE_KINDS.includes(result.kind)
+      if (retryable && state.attempt < ATTACH_RETRY_MAX_ATTEMPTS) {
+        // 保留 states 占位(互斥): 重投入账事件回环触发的 consider 命中占位即跳过
+        state.attempt += 1
+        arm(id, state)
+      } else {
+        states.delete(id)
+      }
+    } catch {
+      // 调度器自身异常非致命: 诚实清占位, 不重试链
+      states.delete(id)
+    }
+  }
+
+  return {
+    consider(id: string): void {
+      const key = typeof id === 'string' ? id.trim() : ''
+      if (!key) return
+      if (states.has(key)) return // in-flight 互斥(openclaw running 纪律等价)
+      const entry = opts.getEntry(key)
+      if (!entry) return
+      if (entry.outcomes.every((o) => o.ok)) return // 全成功无需重试
+      if (superseded(key)) return // 已被血缘成功的重投取代
+      const state: RetryState = { attempt: 1, timer: null, running: false }
+      states.set(key, state)
+      arm(key, state)
+    },
+    stop(): void {
+      for (const state of states.values()) {
+        if (state.timer) clearTimeout(state.timer)
+      }
+      states.clear()
+    },
+    pending(): number {
+      return states.size
+    },
+  }
+}

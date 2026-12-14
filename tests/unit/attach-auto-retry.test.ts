@@ -1,0 +1,135 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import {
+  createAttachAutoRetry,
+  ATTACH_RETRY_MAX_ATTEMPTS,
+} from '../../electron/channel/AttachAutoRetry'
+import type { AttachDeliveryLedgerEntry } from '../../electron/channel/AttachDeliveryLedger'
+import type { AttachResubmitResult } from '../../electron/channel/AttachDelivery'
+
+/**
+ * inc-330: 附件自动重试窗单元测试 —— 指数退避(2s 起, ×2, 5 分钟封顶, ±20% 抖动) + kind 终态即停
+ * + in-flight 互斥 + 已被取代感知 + stop 清理(openclaw publication-retry 纪律等价)。
+ * 随机注入 0.5 → 抖动因子 0.9: attempt n 延迟 = round(min(max, 2000*2^(n-1)) * 0.9)。
+ */
+const R = () => 0.5
+
+function mkEntry(id: string, outs: Array<{ path: string; ok: boolean; error?: string }>, sourceId?: string): AttachDeliveryLedgerEntry {
+  return {
+    id,
+    atMs: 1,
+    channelKind: 'im-telegram',
+    channelId: 'im-telegram',
+    targetUserId: 'u',
+    requestedCount: outs.length,
+    outcomes: outs,
+    ...(sourceId ? { sourceId } : {}),
+  }
+}
+
+function mkHarness(result: AttachResubmitResult, ledger: AttachDeliveryLedgerEntry[] = [mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }])]) {
+  const calls: string[] = []
+  const retry = createAttachAutoRetry({
+    resubmit: async (id) => { calls.push(id); return result },
+    getEntry: (id) => ledger.find((e) => e.id === id),
+    listEntries: () => ledger,
+    random: R,
+  })
+  return { retry, calls }
+}
+
+describe('inc-330: AttachAutoRetry 自动重试窗', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('失败条目 → 首延迟 1800ms 触发一次; 成功即停', async () => {
+    const { retry, calls } = mkHarness({ kind: 'resubmitted', id: 'att-1' })
+    retry.consider('att-1')
+    expect(retry.pending()).toBe(1)
+    await vi.advanceTimersByTimeAsync(1799)
+    expect(calls).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toEqual(['att-1'])
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(calls).toHaveLength(1)
+    expect(retry.pending()).toBe(0)
+  })
+
+  it('连续失败 → 指数退避加倍 + 尝试上限收口', async () => {
+    const { retry, calls } = mkHarness({ kind: 'upload-failed', id: 'att-1' })
+    retry.consider('att-1')
+    // attempt1@1800 attempt2@3600 attempt3@7200 attempt4@14400 attempt5@28800
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(3599)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(7200)
+    expect(calls).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(14400)
+    expect(calls).toHaveLength(4)
+    await vi.advanceTimersByTimeAsync(28800)
+    expect(calls).toHaveLength(5)
+    // 达上限(ATTACH_RETRY_MAX_ATTEMPTS)诚实收口, 不再排期
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(ATTACH_RETRY_MAX_ATTEMPTS)
+    expect(retry.pending()).toBe(0)
+  })
+
+  it('终态 kind(no-upload-surface) → 一次即停不再排期', async () => {
+    const { retry, calls } = mkHarness({ kind: 'no-upload-surface', id: 'att-1' })
+    retry.consider('att-1')
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(1)
+    expect(retry.pending()).toBe(0)
+  })
+
+  it('已被血缘成功的重投取代 → 不再自动重试(手动重投让位)', async () => {
+    const ledger = [
+      mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }]),
+      mkEntry('att-2', [{ path: '/a', ok: true, messageId: 'm-1' }], 'att-1'),
+    ]
+    const { retry, calls } = mkHarness({ kind: 'upload-failed', id: 'att-1' }, ledger)
+    retry.consider('att-1')
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(0)
+    expect(retry.pending()).toBe(0)
+  })
+
+  it('in-flight 互斥: 重复 consider 不重复排期(入账事件回环纪律)', async () => {
+    const { retry, calls } = mkHarness({ kind: 'upload-failed', id: 'att-1' })
+    retry.consider('att-1')
+    retry.consider('att-1')
+    retry.consider('att-1')
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(calls).toHaveLength(1)
+    // 失败续排后占位保留, 回环 consider 仍互斥
+    retry.consider('att-1')
+    await vi.advanceTimersByTimeAsync(3600)
+    expect(calls).toHaveLength(2)
+    retry.stop()
+  })
+
+  it('stop 清空排期 → 不再触发', async () => {
+    const { retry, calls } = mkHarness({ kind: 'upload-failed', id: 'att-1' })
+    retry.consider('att-1')
+    retry.stop()
+    expect(retry.pending()).toBe(0)
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('全成功条目/缺位条目/空 id → 不排期', async () => {
+    const ledger = [mkEntry('att-ok', [{ path: '/a', ok: true, messageId: 'm-1' }])]
+    const { retry, calls } = mkHarness({ kind: 'upload-failed', id: 'x' }, ledger)
+    retry.consider('att-ok')
+    retry.consider('att-nope')
+    retry.consider('')
+    retry.consider('   ')
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(0)
+    expect(retry.pending()).toBe(0)
+  })
+})
