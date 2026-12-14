@@ -133,3 +133,35 @@ describe('inc-330: AttachAutoRetry 自动重试窗', () => {
     expect(retry.pending()).toBe(0)
   })
 })
+
+
+describe('inc-331: resume 持久化恢复', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('窗内持久化失败条目重新入窗; 超窗诚实跳过', async () => {
+    const now = 600000
+    const fresh = mkEntry('att-fresh', [{ path: '/a', ok: false, error: 'boom' }])
+    fresh.atMs = now - 1000
+    const stale = mkEntry('att-stale', [{ path: '/b', ok: false, error: 'boom' }])
+    stale.atMs = now - 10 * 60000
+    const { retry, calls } = mkHarness({ kind: 'resubmitted', id: 'att-fresh' }, [fresh, stale])
+    const scheduled = retry.resume([fresh, stale], now)
+    expect(scheduled).toBe(1)
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(calls).toEqual(['att-fresh'])
+    expect(retry.pending()).toBe(0)
+  })
+
+  it('已被血缘成功的条目 → resume 不让重试(与 consider 同纪律)', async () => {
+    const now = 600000
+    const orig = mkEntry('att-o', [{ path: '/a', ok: false, error: 'boom' }])
+    orig.atMs = now - 1000
+    const succ = mkEntry('att-s', [{ path: '/a', ok: true, messageId: 'm-1' }], 'att-o')
+    const { retry, calls } = mkHarness({ kind: 'upload-failed', id: 'att-o' }, [orig, succ])
+    const scheduled = retry.resume([orig], now)
+    expect(scheduled).toBe(0)
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(0)
+  })
+})

@@ -8,6 +8,8 @@
  *  - in-flight 互斥: 同一条目在排期内/执行中不重复排期(openclaw running/rerun 纪律等价);
  *  - 已被取代感知: 存在 sourceId 指向本条目且全部成功的重投入账 → 不再自动重试(手动重投成功后自动让位);
  *  - 定时器 unref: 不阻止进程退出(openclaw timer.unref 纪律等价)。
+ *  - 持久化恢复(inc-331): resume() 让启动时 5 分钟窗内的持久化失败条目重新入自动重试窗
+ *    (openclaw 运行通道重启后继续重试死信纪律等价; 超窗不再自动重试 —— 如实声明)。
  *
  * 【如实声明】openclaw 以 outcome.retryable 区分可重试/拒绝; 本方上传结果无 retryable 标志,
  * 以 attempt 上限(ATTACH_RETRY_MAX_ATTEMPTS=5)诚实收口, 避免对永久性失败(如文件已删)无限重试。
@@ -46,6 +48,8 @@ export interface AttachAutoRetry {
   stop: () => void
   /** 当前排期中/执行中的条目数(观测面) */
   pending: () => number
+  /** 【inc-331】持久化恢复 —— 窗内(now-atMs ≤ maxDelayMs)失败条目重新入自动重试窗, 返回排期数 */
+  resume: (entries: readonly AttachDeliveryLedgerEntry[], now?: number) => number
 }
 
 interface RetryState {
@@ -102,18 +106,22 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
     }
   }
 
+  const considerEntry = (id: string): void => {
+    const key = typeof id === 'string' ? id.trim() : ''
+    if (!key) return
+    if (states.has(key)) return // in-flight 互斥(openclaw running 纪律等价)
+    const entry = opts.getEntry(key)
+    if (!entry) return
+    if (entry.outcomes.every((o) => o.ok)) return // 全成功无需重试
+    if (superseded(key)) return // 已被血缘成功的重投取代
+    const state: RetryState = { attempt: 1, timer: null, running: false }
+    states.set(key, state)
+    arm(key, state)
+  }
+
   return {
     consider(id: string): void {
-      const key = typeof id === 'string' ? id.trim() : ''
-      if (!key) return
-      if (states.has(key)) return // in-flight 互斥(openclaw running 纪律等价)
-      const entry = opts.getEntry(key)
-      if (!entry) return
-      if (entry.outcomes.every((o) => o.ok)) return // 全成功无需重试
-      if (superseded(key)) return // 已被血缘成功的重投取代
-      const state: RetryState = { attempt: 1, timer: null, running: false }
-      states.set(key, state)
-      arm(key, state)
+      considerEntry(id)
     },
     stop(): void {
       for (const state of states.values()) {
@@ -123,6 +131,19 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
     },
     pending(): number {
       return states.size
+    },
+    resume(entries: readonly AttachDeliveryLedgerEntry[], now?: number): number {
+      const t = typeof now === 'number' ? now : Date.now()
+      let scheduled = 0
+      for (const e of entries) {
+        // 超窗诚实跳过: 启动恢复只覆盖默认 5 分钟重试窗(openclaw 语义等价)
+        if (t - e.atMs > max) continue
+        if (e.outcomes.every((o) => o.ok)) continue
+        const before = states.size
+        considerEntry(e.id)
+        if (states.size > before) scheduled += 1
+      }
+      return scheduled
     },
   }
 }

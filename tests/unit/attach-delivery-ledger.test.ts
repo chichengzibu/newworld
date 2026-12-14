@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import * as path from 'node:path'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
 import {
   AttachDeliveryLedger,
   ATTACH_LEDGER_MAX_ENTRIES,
@@ -7,6 +9,7 @@ import {
 import { createAttachDelivery, createAttachResubmit, ATTACH_MAX_PER_MESSAGE } from '../../electron/channel/AttachDelivery'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
+import { setHost } from '../../electron/platform/runtime'
 
 /**
  * inc-327: 附件投递台账单元测试 —— 有界环 + 逐路径诚实结果入账。
@@ -14,9 +17,14 @@ import { EventBus } from '../../electron/runtime/bridge/EventBus'
  */
 const okResult = { ok: true, platform: 'im-feishu' as const, durationMs: 1, fileSize: 1, stub: false }
 
+// 【inc-331】注入临时宿主目录 → 台账持久化面在单测中真实生效(独立 mkdtemp 目录互不污染)
+const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-attach-ledger-'))
+setHost({ getPath: () => hostDir } as unknown as Parameters<typeof setHost>[0])
+
 beforeEach(() => {
   ;(IMConfigStore as unknown as { instance: unknown }).instance = null
   AttachDeliveryLedger.getInstance().clear()
+  ;(AttachDeliveryLedger as unknown as { instance: unknown }).instance = null
   EventBus.getInstance().clear()
 })
 
@@ -241,5 +249,55 @@ describe('inc-329: 台账入账事件面', () => {
     off()
     expect(seen).toHaveLength(1)
     expect(seen[0].sourceId).toBe(original.id)
+  })
+})
+
+
+describe('inc-331: 台账持久化面', () => {
+  const storeFile = (): string => path.join(hostDir, 'attach-delivery-ledger.json')
+  const reload = () => {
+    ;(AttachDeliveryLedger as unknown as { instance: unknown }).instance = null
+    return AttachDeliveryLedger.getInstance()
+  }
+
+  it('record → 落盘; 新实例恢复条目(含 sourceId 血缘)', () => {
+    AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c1', targetUserId: 'u1', requestedCount: 1, outcomes: [{ path: '/a', ok: true, messageId: 'm-1' }] })
+    AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c1', targetUserId: 'u1', requestedCount: 1, outcomes: [{ path: '/b', ok: false, error: 'boom' }], sourceId: 'att-x' })
+    expect(fs.existsSync(storeFile())).toBe(true)
+    const list = reload().list()
+    expect(list).toHaveLength(2)
+    expect(list[0].outcomes[0]).toMatchObject({ path: '/b', ok: false })
+    expect(list[0].sourceId).toBe('att-x')
+    expect(list[1].outcomes[0]).toMatchObject({ path: '/a', ok: true })
+  })
+
+  it('有界环逐出同步落盘', () => {
+    for (let i = 0; i < ATTACH_LEDGER_MAX_ENTRIES + 5; i++) {
+      AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c', targetUserId: 'u', requestedCount: 1, outcomes: [{ path: '/p' + i, ok: true }] })
+    }
+    const raw = JSON.parse(fs.readFileSync(storeFile(), 'utf-8')) as unknown[]
+    expect(raw).toHaveLength(ATTACH_LEDGER_MAX_ENTRIES)
+    expect(reload().list()).toHaveLength(ATTACH_LEDGER_MAX_ENTRIES)
+  })
+
+  it('损坏文件 → 诚实从空开始(不崩)', () => {
+    fs.writeFileSync(storeFile(), '{corrupt!!', 'utf-8')
+    expect(reload().list()).toEqual([])
+  })
+
+  it('畸形条目逐条过滤(合法保留)', () => {
+    const good = { id: 'att-g', atMs: 1, channelKind: 'im-telegram', channelId: 'c', targetUserId: 'u', requestedCount: 1, outcomes: [{ path: '/a', ok: true }] }
+    fs.writeFileSync(storeFile(), JSON.stringify([good, { id: 1 }, 'str', null, { id: 'att-h', atMs: 'x' }]), 'utf-8')
+    const list = reload().list()
+    expect(list).toHaveLength(1)
+    expect(list[0].id).toBe('att-g')
+  })
+
+  it('clear → 同步清盘', () => {
+    AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c', targetUserId: 'u', requestedCount: 1, outcomes: [{ path: '/a', ok: true }] })
+    AttachDeliveryLedger.getInstance().clear()
+    const raw = JSON.parse(fs.readFileSync(storeFile(), 'utf-8')) as unknown[]
+    expect(raw).toHaveLength(0)
+    expect(reload().list()).toEqual([])
   })
 })

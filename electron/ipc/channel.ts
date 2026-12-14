@@ -578,5 +578,14 @@ export function registerChannelIpc(ctx: IpcContext): void {
       } catch {
         // 自动重试调度异常非致命: 不影响活桥推送(诚实非致命)
       }
-    }  })
+    }
+  })
+
+  // 【inc-331】持久化恢复 —— 启动时 5 分钟窗内的持久化失败条目重新入自动重试窗
+  // (openclaw 运行通道重启后继续重试死信纪律等价; 超窗条目不再自动重试 —— 如实声明)。
+  try {
+    getAttachAutoRetry().resume(AttachDeliveryLedger.getInstance().list())
+  } catch {
+    // 恢复面异常非致命: 不影响 IPC 注册与活桥订阅
+  }
 }
