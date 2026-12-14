@@ -530,8 +530,25 @@
                     <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, cliActiveDiagnostic) }}</div>
                     <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                     <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, cliActiveDiagnostic) }}</div>
+                    <div style="display: flex; justify-content: flex-end;"><el-button size="small" text @click="acknowledgeCliFinding(finding.checkId)">{{ t('models.cliFindingAcknowledge') }}</el-button></div>
                   </template>
                   <div v-if="cliPanelFindings.length === 0" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingFilteredEmpty') }}</div>
+                  <!-- inc-366 finding 确认面: acknowledged 汇总行 + 常显管理面(休眠确认也可管理) + 逐条取消确认 + 全部清除 -->
+                  <div v-if="cliAcknowledgedCheckIds.length > 0" style="margin-top: 8px; border-top: 1px solid var(--el-border-color-lighter); padding-top: 8px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                      <span style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingAckSummary', { count: cliAcknowledgedCheckIds.length, hidden: cliAcknowledgedHiddenCount }) }}</span>
+                      <span style="display: inline-flex; gap: 4px;">
+                        <el-button size="small" text :aria-expanded="cliAcknowledgedExpanded" @click="cliAcknowledgedExpanded = !cliAcknowledgedExpanded">{{ cliAcknowledgedExpanded ? t('models.cliFindingAckCollapse') : t('models.cliFindingAckManage') }}</el-button>
+                        <el-button size="small" text @click="clearCliAcknowledgedFindings()">{{ t('models.cliFindingAckClearAll') }}</el-button>
+                      </span>
+                    </div>
+                    <div v-if="cliAcknowledgedExpanded" style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
+                      <div v-for="ackId in cliAcknowledgedCheckIds" :key="ackId" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                        <span style="font-size: 12px; color: var(--el-text-color-secondary);">{{ ackId }}</span>
+                        <el-button size="small" text @click="unacknowledgeCliFinding(ackId)">{{ t('models.cliFindingUnacknowledge') }}</el-button>
+                      </div>
+                    </div>
+                  </div>
                 </template>
               </div>
               <!-- inc-355 诊断历史对比面: 启动诊断历史读取侧(inc-354 持久化面) +
@@ -1515,7 +1532,7 @@ const {
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatFindingMessage, formatFindingFixHint, formatFindingCategory, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory, cliFindingSeverityShown, cliFindingCheckIdFilter, cliFindingSeverityCounts, cliFindingCheckIdOptions, cliFindingCategoryFilter, cliFindingCategoryOptions, loadAudioCliFilterSettings, cliPanelFindings } = useAudioCliSettings({ t });
+const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatFindingMessage, formatFindingFixHint, formatFindingCategory, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory, cliFindingSeverityShown, cliFindingCheckIdFilter, cliFindingSeverityCounts, cliFindingCheckIdOptions, cliFindingCategoryFilter, cliFindingCategoryOptions, loadAudioCliFilterSettings, cliPanelFindings, cliAcknowledgedCheckIds, cliAcknowledgedExpanded, cliAcknowledgedHiddenCount, acknowledgeCliFinding, unacknowledgeCliFinding, clearCliAcknowledgedFindings, loadAudioCliAcknowledgedSettings } = useAudioCliSettings({ t });
 
 /** inc-365: finding severity 呈现色(error=danger / warning=warning / info 及其他=regular;
  * warning 级检查面呈现闭环 —— 两渲染环活动面板与历史行展开共用)。 */
@@ -1673,6 +1690,7 @@ onMounted(async () => {
   void loadAudioSettings();
   void loadAudioCliSettings();
   void loadAudioCliFilterSettings();
+  void loadAudioCliAcknowledgedSettings();
   void loadAudioCliStartupDiagnostic();
 });
 </script>

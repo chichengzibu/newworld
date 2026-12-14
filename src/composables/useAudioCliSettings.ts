@@ -20,6 +20,8 @@
  * + watch 写回 nextTick 消解 + fail-open; 谓词精化排除 filter 子路径防误触诊断复核。
  * inc-365 warning 级检查面映射: args-invalid-format + config-value-unused 两新 checkId 入 message/fixHint
  * 本地化 switch(config-value-unused 以 path 区分双变体循 findingPlaceholderToken 先例; 未知 checkId 原串回退不变)。
+ * inc-366 finding 确认面(acknowledgedCheckIds allowlist): 单键持久化字符串数组 + 活动面板第四 AND 轴排除
+ * + 常显管理面 + 谓词排除防诊断复核误触; 历史与导出不受影响。
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -242,14 +244,48 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     return seen;
   });
 
-  /** 过滤后面板 findings(severity 显示 且 checkId 匹配或全部 且 category 匹配或全部; AND 语义, inc-363 扩展)。 */
+  // ===== inc-366 finding 确认面: acknowledged checkId 集(allowlist; 仅作用活动面板) =====
+  /** inc-366: acknowledged checkId 集(单键持久化数组; 确认 = 从活动面板排除, 诊断与历史/导出不受影响)。 */
+  const cliAcknowledgedCheckIds = ref<string[]>([]);
+  /** inc-366: 管理面展开态(纯视图态, 不持久化)。 */
+  const cliAcknowledgedExpanded = ref(false);
+
+  /** inc-366: 确认单条 finding(checkId 身份键; 去重; 重赋值触发写回 watch)。 */
+  function acknowledgeCliFinding(checkId: string): void {
+    if (cliAcknowledgedCheckIds.value.includes(checkId)) return;
+    cliAcknowledgedCheckIds.value = [...cliAcknowledgedCheckIds.value, checkId];
+  }
+
+  /** inc-366: 取消确认(恢复面板呈现)。 */
+  function unacknowledgeCliFinding(checkId: string): void {
+    cliAcknowledgedCheckIds.value = cliAcknowledgedCheckIds.value.filter((id) => id !== checkId);
+  }
+
+  /** inc-366: 清除全部确认。 */
+  function clearCliAcknowledgedFindings(): void {
+    cliAcknowledgedCheckIds.value = [];
+  }
+
+  /** 过滤后面板 findings(severity 显示 且 checkId 匹配或全部 且 category 匹配或全部; AND 语义, inc-363 扩展; inc-366 acknowledged 轴扩展)。 */
   const cliPanelFindings = computed<AudioCliFindingView[]>(() => {
     const d = cliActiveDiagnostic.value;
     if (d === null) return [];
     const shown = cliFindingSeverityShown.value;
     const cid = cliFindingCheckIdFilter.value;
     const cat = cliFindingCategoryFilter.value;
-    return d.findings.filter((f) => shown[f.severity] && (cid === '' || f.checkId === cid) && (cat === '' || f.category === cat));
+    const acked = cliAcknowledgedCheckIds.value;
+    return d.findings.filter((f) => shown[f.severity] && (cid === '' || f.checkId === cid) && (cat === '' || f.category === cat) && !acked.includes(f.checkId));
+  });
+
+  /** inc-366: 当前面板过滤范围内被确认的 findings 数(severity/checkId/category 三轴命中), 诚实披露面(汇总行计数)。 */
+  const cliAcknowledgedHiddenCount = computed(() => {
+    const d = cliActiveDiagnostic.value;
+    if (d === null) return 0;
+    const shown = cliFindingSeverityShown.value;
+    const cid = cliFindingCheckIdFilter.value;
+    const cat = cliFindingCategoryFilter.value;
+    const acked = cliAcknowledgedCheckIds.value;
+    return d.findings.filter((f) => shown[f.severity] && (cid === '' || f.checkId === cid) && (cat === '' || f.category === cat) && acked.includes(f.checkId)).length;
   });
 
   // ===== inc-364 过滤配置会话持久化面: 三轴过滤态 ConfigStore 五键持久化 =====
@@ -302,6 +338,43 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
       // 读不到就用默认(全显/全类别), 不阻塞设置页
     } finally {
       cliFilterLoaded = true;
+    }
+  }
+
+  // ===== inc-366 acknowledged checkId 集持久化面: 单键数组 + 启动恢复防御 + watch 写回 nextTick 消解 + fail-open =====
+  /** inc-366: 写回门 —— 恢复完成前的变更不写回(load 赋值触发 watch, 须被门挡住)。 */
+  let cliAcknowledgedLoaded = false;
+
+  /** inc-366: 写回 acknowledged 集(fail-open: 持久化失败不影响会话内确认状态)。 */
+  function persistAudioCliAcknowledged(): void {
+    if (!cliAcknowledgedLoaded) return;
+    try {
+      void Promise.resolve(window.electronAPI?.config?.set?.('nova.audio.cli.acknowledgedCheckIds', cliAcknowledgedCheckIds.value)).catch(() => {});
+    } catch {
+      // fail-open: 持久化失败不阻塞会话内确认
+    }
+  }
+
+  watch(cliAcknowledgedCheckIds, () => {
+    persistAudioCliAcknowledged();
+  }, { deep: true });
+
+  /** inc-366: 启动恢复 acknowledged 集(Array.isArray 防御: 非数组保持默认空集; 元素级 typeof string 过滤 + 去重)。 */
+  async function loadAudioCliAcknowledgedSettings(): Promise<void> {
+    try {
+      const res = await window.electronAPI?.config?.get?.('nova.audio.cli.acknowledgedCheckIds');
+      const raw = res?.data;
+      if (Array.isArray(raw)) {
+        const cleaned = raw.filter((v: unknown): v is string => typeof v === 'string');
+        cliAcknowledgedCheckIds.value = [...new Set(cleaned)];
+      }
+      // 写回时序消解: load 赋值触发 watch(pre flush 微任务在 finally 之后执行),
+      // 等 load 触发的 watcher flush 完成后再开放写回门, 避免每次挂载冗余落盘。
+      await nextTick();
+    } catch {
+      // 读不到就用默认(空集), 不阻塞设置页
+    } finally {
+      cliAcknowledgedLoaded = true;
     }
   }
 
@@ -536,5 +609,12 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     cliFindingCategoryOptions,
     cliPanelFindings,
     loadAudioCliFilterSettings,
+    cliAcknowledgedCheckIds,
+    cliAcknowledgedExpanded,
+    cliAcknowledgedHiddenCount,
+    acknowledgeCliFinding,
+    unacknowledgeCliFinding,
+    clearCliAcknowledgedFindings,
+    loadAudioCliAcknowledgedSettings,
   };
 }

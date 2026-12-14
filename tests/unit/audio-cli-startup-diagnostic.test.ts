@@ -134,6 +134,8 @@ describe('[inc-353] 配置变更失效面(代际守卫 + 谓词)', () => {
     expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.filter.severityError')).toBe(false)
     expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.filter.checkId')).toBe(false)
     expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.filter.category')).toBe(false)
+    // inc-366: acknowledged 键排除(纯渲染端视图态, 诊断从不读取)
+    expect(isAudioCliDiagnosticConfigKey('nova.audio.cli.acknowledgedCheckIds')).toBe(false)
   })
 
   it('运行期间 reset: 旧代际结果作废, 自动以最新世代重试', async () => {

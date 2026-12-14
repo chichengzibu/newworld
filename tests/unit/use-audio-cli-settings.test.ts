@@ -1182,3 +1182,125 @@ describe('[inc-365] warning 级检查面本地化映射(args-invalid-format + co
     ])
   })
 })
+
+describe('[inc-366] finding 确认面(acknowledgedCheckIds allowlist)', () => {
+  const ackKey = 'nova.audio.cli.acknowledgedCheckIds'
+  const findingError = { checkId: 'audio-cli/command-not-found', severity: 'error', message: 'm-err', path: 'nova.audio.cli.command', fixHint: 'h1', category: 'fix-now' }
+  const findingInfo = { checkId: 'audio-cli/candidates-detected', severity: 'info', message: 'm-info', path: null, fixHint: 'h2', category: 'recommended' }
+
+  async function runWithFindings(findings: unknown[]) {
+    novaApi.diagnoseAudioCli.mockResolvedValue({
+      success: true,
+      data: { configured: true, command: 'whisper-cli', commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, findings },
+    })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    return m
+  }
+
+  it('加载恢复: 持久化 acknowledged 集恢复(元素级防御 + 去重)', async () => {
+    configApi.get.mockImplementation((key: string) => {
+      if (key === ackKey) return Promise.resolve({ data: ['audio-cli/command-not-found', 'audio-cli/candidates-detected', 'audio-cli/command-not-found'] })
+      return Promise.resolve(undefined)
+    })
+    const m = setup()
+    await m.loadAudioCliAcknowledgedSettings()
+    expect(m.cliAcknowledgedCheckIds.value).toEqual(['audio-cli/command-not-found', 'audio-cli/candidates-detected'])
+  })
+
+  it('无持久化值: 默认空集', async () => {
+    const m = setup()
+    await m.loadAudioCliAcknowledgedSettings()
+    expect(m.cliAcknowledgedCheckIds.value).toEqual([])
+  })
+
+  it('损坏值防御: 非数组保持默认, 混合元素过滤 + 去重', async () => {
+    configApi.get.mockImplementation((key: string) => {
+      if (key === ackKey) return Promise.resolve({ data: ['a-check', 42, null, 'a-check', 'b-check'] })
+      return Promise.resolve(undefined)
+    })
+    const m1 = setup()
+    await m1.loadAudioCliAcknowledgedSettings()
+    expect(m1.cliAcknowledgedCheckIds.value).toEqual(['a-check', 'b-check'])
+    configApi.get.mockImplementation((key: string) => {
+      if (key === ackKey) return Promise.resolve({ data: 'not-an-array' })
+      return Promise.resolve(undefined)
+    })
+    const m2 = setup()
+    await m2.loadAudioCliAcknowledgedSettings()
+    expect(m2.cliAcknowledgedCheckIds.value).toEqual([])
+  })
+
+  it('acknowledge 写回: 去重追加; 重复确认不再写回', async () => {
+    const m = setup()
+    await m.loadAudioCliAcknowledgedSettings()
+    m.acknowledgeCliFinding('a-check')
+    await nextTick()
+    expect(configApi.set).toHaveBeenCalledTimes(1)
+    expect(configApi.set).toHaveBeenCalledWith(ackKey, ['a-check'])
+    m.acknowledgeCliFinding('a-check')
+    await nextTick()
+    expect(configApi.set).toHaveBeenCalledTimes(1)
+    expect(m.cliAcknowledgedCheckIds.value).toEqual(['a-check'])
+  })
+
+  it('unacknowledge 与 clear 各自写回', async () => {
+    const m = setup()
+    await m.loadAudioCliAcknowledgedSettings()
+    m.acknowledgeCliFinding('a-check')
+    m.acknowledgeCliFinding('b-check')
+    await nextTick()
+    expect(configApi.set).toHaveBeenCalledWith(ackKey, ['a-check', 'b-check'])
+    m.unacknowledgeCliFinding('a-check')
+    await nextTick()
+    expect(configApi.set).toHaveBeenCalledWith(ackKey, ['b-check'])
+    expect(m.cliAcknowledgedCheckIds.value).toEqual(['b-check'])
+    m.clearCliAcknowledgedFindings()
+    await nextTick()
+    expect(configApi.set).toHaveBeenCalledWith(ackKey, [])
+    expect(m.cliAcknowledgedCheckIds.value).toEqual([])
+  })
+
+  it('面板第四轴: acknowledged checkId 从 cliPanelFindings 排除 + hiddenCount 披露', async () => {
+    const m = await runWithFindings([findingError, findingInfo])
+    expect(m.cliPanelFindings.value).toHaveLength(2)
+    expect(m.cliAcknowledgedHiddenCount.value).toBe(0)
+    m.acknowledgeCliFinding('audio-cli/command-not-found')
+    expect(m.cliPanelFindings.value).toHaveLength(1)
+    expect(m.cliPanelFindings.value[0].checkId).toBe('audio-cli/candidates-detected')
+    expect(m.cliAcknowledgedHiddenCount.value).toBe(1)
+  })
+
+  it('确认轴与既有过滤轴 AND 叠加', async () => {
+    const m = await runWithFindings([findingError, findingInfo])
+    m.cliFindingCheckIdFilter.value = 'audio-cli/candidates-detected'
+    m.acknowledgeCliFinding('audio-cli/candidates-detected')
+    expect(m.cliPanelFindings.value).toHaveLength(0)
+    expect(m.cliAcknowledgedHiddenCount.value).toBe(1)
+  })
+
+  it('load 前不写回: 恢复完成前的确认不写回', async () => {
+    const m = setup()
+    m.acknowledgeCliFinding('a-check')
+    await nextTick()
+    expect(configApi.set).not.toHaveBeenCalled()
+    expect(m.cliAcknowledgedCheckIds.value).toEqual(['a-check'])
+  })
+
+  it('load 赋值本身不触发写回: 恢复无冗余落盘', async () => {
+    configApi.get.mockImplementation((key: string) => {
+      if (key === ackKey) return Promise.resolve({ data: ['a-check'] })
+      return Promise.resolve(undefined)
+    })
+    const m = setup()
+    await m.loadAudioCliAcknowledgedSettings()
+    expect(configApi.set).not.toHaveBeenCalled()
+  })
+
+  it('读失败 fail-open: 保持默认空集不崩', async () => {
+    configApi.get.mockRejectedValue(new Error('boom'))
+    const m = setup()
+    await m.loadAudioCliAcknowledgedSettings()
+    expect(m.cliAcknowledgedCheckIds.value).toEqual([])
+  })
+})

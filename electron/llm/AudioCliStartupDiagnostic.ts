@@ -115,12 +115,19 @@ export const AUDIO_CLI_CONFIG_KEY_PREFIX = 'nova.audio.cli.'
  * 变更不触发启动诊断缓存失效与防抖复核。 */
 export const AUDIO_CLI_FILTER_KEY_PREFIX = 'nova.audio.cli.filter.'
 
+/** inc-366: acknowledged checkId 集键 —— 纯渲染端视图态(allowlist 面), 诊断从不读取,
+ * 变更不触发启动诊断缓存失效与防抖复核。 */
+export const AUDIO_CLI_ACKNOWLEDGED_KEY = 'nova.audio.cli.acknowledgedCheckIds'
+
 /** inc-353: 配置变更是否影响启动音频 CLI 诊断('*' 整体替换亦影响;
  * 键过滤与 VS Code IConfigurationChangeEvent.affectsConfiguration 同构;
  * inc-364: 排除过滤视图态子路径 —— 该子路径键为纯视图态, 诊断从不读取,
- * 变更触发失效与复核属语义误触)。 */
+ * 变更触发失效与复核属语义误触);
+ * inc-366: 排除 acknowledgedCheckIds 键 —— 同视图态纪律, allowlist 面从不读取诊断)。 */
 export function isAudioCliDiagnosticConfigKey(key: string): boolean {
   if (key === '*') return true;
   if (!key.startsWith(AUDIO_CLI_CONFIG_KEY_PREFIX)) return false;
-  return !key.startsWith(AUDIO_CLI_FILTER_KEY_PREFIX);
+  if (key.startsWith(AUDIO_CLI_FILTER_KEY_PREFIX)) return false;
+  if (key === AUDIO_CLI_ACKNOWLEDGED_KEY) return false;
+  return true;
 }
