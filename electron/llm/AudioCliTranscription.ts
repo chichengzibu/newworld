@@ -19,6 +19,8 @@
  *   - maxDurationSeconds: 转写时长上限(20min, openclaw MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS
  *     等价), ffprobe 探测先于归一 —— 超限诚实拒绝不截断(转写面不静默截断用户内容);
  *     探测失败/未知继续(诚实缺位不阻塞)。
+ * [inc-346] 检测面增强: 命令 ~ 展开(openclaw 纪律); spawn ENOENT → doctor 级复核
+ *   (确实缺位 → 点名精确配置路径 + 检测候选报告; 复核在位 → 保留 spawnError 形态)。
  *
  * 与 AudioTranscription.ts(inc-343 provider 转写内核)同构: 共用文件名消毒与
  * 字节守卫; 结果类型 AudioCliResult 独立于 LlmResponse(provider 联合类型不适配 CLI)。
@@ -31,6 +33,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { sanitizeTranscriptionFileName, isUint8ArrayBytes } from './AudioTranscription'
 import type { AudioCliEntry } from './audioCliSettings'
+import { expandTildePath, findCliOnPath, detectAudioCliCandidates } from './AudioCliDetection'
 
 /** CLI 转写默认超时(毫秒) */
 export const AUDIO_CLI_TIMEOUT_MS = 60_000
@@ -289,6 +292,9 @@ export async function transcribeWithCli(
     return fail('audio bytes missing')
   }
 
+  // [inc-346] ~ 展开(openclaw 纪律): spawn 前展开, 错误消息用展开后命令
+  const command = expandTildePath(entry.command.trim())
+
   const root = opts.stagingRoot ?? os.tmpdir()
   let outputDir = ''
   try {
@@ -343,12 +349,26 @@ export async function transcribeWithCli(
       outputBase: OUTPUT_BASE,
       audioPath: audioPathForCli,
     })
-    const res = await spawnImpl(entry.command.trim(), args, { timeoutMs })
+    const res = await spawnImpl(command, args, { timeoutMs })
 
     if (res.timedOut) {
       return fail('cli transcription timed out after ' + timeoutMs + 'ms')
     }
     if (res.spawnError) {
+      // [inc-346] doctor 级增强: ENOENT 复核在位 → 确实缺位点名精确配置路径 + 候选报告(不发明命令)
+      if (res.spawnError.toLowerCase().includes('enoent')) {
+        const recheck = await findCliOnPath(command, { spawnImpl })
+        if (!recheck) {
+          let message =
+            'cli command not found: ' + command +
+            ' (check nova.audio.cli.command: place it in PATH or configure a full path)'
+          const report = await detectAudioCliCandidates({ spawnImpl })
+          if (report.detected.length > 0) {
+            message += '; detected: ' + report.detected.map((c) => c.name + '@' + (c.path ?? '')).join(', ')
+          }
+          return fail(message)
+        }
+      }
       return fail('cli spawn failed: ' + res.spawnError)
     }
     if (typeof res.exitCode !== 'number' || res.exitCode !== 0) {

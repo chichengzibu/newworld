@@ -1,0 +1,227 @@
+/**
+ * New World - AudioCliDetection 单测(inc-346 CLI 自动检测面)
+ *
+ * doctor/best-effort 检测纪律全缝面: 常量钉死 / ~ 展开 / 查找形态(win32 where) /
+ * findCliOnPath 五分支(首行路径/非零/空输出/spawnError/超时) / 候选检测部分命中 /
+ * diagnoseAudioCli 五场景(未配置 / 命令在位 / 缺位点名配置路径 + 候选报告 /
+ * wavRequired 缺 ffmpeg / wavRequired 有 ffmpeg)。audioCliSettings 以 Map 替身。
+ * 假路径一律正斜杠(避免转义雷区); ~ 反斜杠形态经 String.fromCharCode 构造。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import * as os from 'node:os'
+import {
+  AUDIO_CLI_DETECT_TIMEOUT_MS,
+  AUDIO_CLI_CANDIDATES,
+  cliLookupInvocation,
+  detectAudioCliCandidates,
+  diagnoseAudioCli,
+  expandTildePath,
+  findCliOnPath,
+} from '../../electron/llm/AudioCliDetection'
+
+const store = vi.hoisted(() => ({ data: new Map<string, unknown>() }))
+
+vi.mock('../../electron/llm/audioCliSettings', () => ({
+  getAudioCliEntry: () => {
+    const command = store.data.get('nova.audio.cli.command')
+    const argsRaw = store.data.get('nova.audio.cli.args')
+    if (typeof command !== 'string' || command.trim() === '') return null
+    if (typeof argsRaw !== 'string') return null
+    try {
+      const parsed = JSON.parse(argsRaw)
+      if (!Array.isArray(parsed) || parsed.length === 0) return null
+      if (!parsed.every((a) => typeof a === 'string')) return null
+      return { command: command.trim(), args: parsed as string[] }
+    } catch {
+      return null
+    }
+  },
+  hasAudioCliConfig: () => false,
+  getAudioCliWavRequired: () => store.data.get('nova.audio.cli.wavRequired') === true,
+}))
+
+type LookupRoute = 'missing' | 'found' | 'timeout' | 'error'
+
+const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', timedOut: false })
+const missing = () => ({ exitCode: 1, stdout: '', stderr: 'not found', timedOut: false })
+
+/** 假 spawn: where/which 按路由应答, 其余命令报意外 */
+const routeLookup = (routes: Record<string, LookupRoute>) =>
+  vi.fn(async (cmd: string, args: string[]) => {
+    if (cmd === 'where' || cmd === 'which') {
+      const route = routes[args[0]] ?? 'missing'
+      if (route === 'timeout') return { exitCode: -1, stdout: '', stderr: '', timedOut: true }
+      if (route === 'error') return { exitCode: -1, stdout: '', stderr: '', timedOut: false, spawnError: 'boom' }
+      if (route === 'found') return ok('C:/tools/' + args[0] + '.exe\n')
+      return missing()
+    }
+    return { exitCode: -1, stdout: '', stderr: '', timedOut: false, spawnError: 'unexpected spawn ' + cmd }
+  })
+
+beforeEach(() => {
+  store.data.clear()
+})
+
+describe('常量钉死', () => {
+  it('检测超时 5s, 候选序 whisper-cli → whisper(openclaw 检测序等价)', () => {
+    expect(AUDIO_CLI_DETECT_TIMEOUT_MS).toBe(5_000)
+    expect(AUDIO_CLI_CANDIDATES).toEqual(['whisper-cli', 'whisper'])
+  })
+})
+
+describe('expandTildePath', () => {
+  it('~/ 与 ~ 反斜杠形态展开为主目录(自定义 homeDir 注入)', () => {
+    expect(expandTildePath('~/bin/whisper-cli', '/home/u')).toBe('/home/u/bin/whisper-cli')
+    const bs = String.fromCharCode(92)
+    expect(expandTildePath('~' + bs + 'bin' + bs + 'whisper-cli', 'C:/Users/u')).toBe('C:/Users/u' + bs + 'bin' + bs + 'whisper-cli')
+    expect(expandTildePath('~', '/home/u')).toBe('/home/u')
+  })
+
+  it('无 ~ 前缀原样(字符串中部 ~ 不展开, 缺省 homeDir 为 os.homedir)', () => {
+    expect(expandTildePath('whisper-cli')).toBe('whisper-cli')
+    expect(expandTildePath('C:/tools/whisper-cli.exe')).toBe('C:/tools/whisper-cli.exe')
+    expect(expandTildePath('a~b')).toBe('a~b')
+    expect(expandTildePath('~')).toBe(os.homedir())
+  })
+})
+
+describe('cliLookupInvocation', () => {
+  it('win32 经 where, 其余经 which(不执行目标 CLI)', () => {
+    const inv = cliLookupInvocation('whisper-cli')
+    if (process.platform === 'win32') {
+      expect(inv).toEqual({ bin: 'where', args: ['whisper-cli'] })
+    } else {
+      expect(inv).toEqual({ bin: 'which', args: ['whisper-cli'] })
+    }
+  })
+})
+
+describe('findCliOnPath', () => {
+  it('exit 0 多行输出 → 首个非空行完整路径', async () => {
+    const spawnImpl = vi.fn(async () => ok('C:/a/whisper.exe\r\n\r\nC:/b/other.exe\n'))
+    const found = await findCliOnPath('whisper', { spawnImpl })
+    expect(found).toBe('C:/a/whisper.exe')
+  })
+
+  it('非零退出 → null', async () => {
+    const spawnImpl = vi.fn(async () => missing())
+    expect(await findCliOnPath('whisper-cli', { spawnImpl })).toBeNull()
+  })
+
+  it('exit 0 但空输出 → null(诚实缺位)', async () => {
+    const spawnImpl = vi.fn(async () => ok('\n   \n'))
+    expect(await findCliOnPath('whisper-cli', { spawnImpl })).toBeNull()
+  })
+
+  it('spawnError / 超时 → null, 永不抛', async () => {
+    const spawnImpl = vi.fn(async () => ({ exitCode: -1, stdout: '', stderr: '', timedOut: false, spawnError: 'boom' }))
+    expect(await findCliOnPath('whisper-cli', { spawnImpl })).toBeNull()
+    const timeoutImpl = vi.fn(async () => ({ exitCode: -1, stdout: '', stderr: '', timedOut: true }))
+    expect(await findCliOnPath('whisper-cli', { spawnImpl: timeoutImpl })).toBeNull()
+  })
+
+  it('自定义超时透传执行器', async () => {
+    let seenTimeout = 0
+    const spawnImpl = vi.fn(async (_cmd: string, _args: string[], opts: { timeoutMs: number }) => {
+      seenTimeout = opts.timeoutMs
+      return missing()
+    })
+    await findCliOnPath('whisper-cli', { spawnImpl, timeoutMs: 3_000 })
+    expect(seenTimeout).toBe(3_000)
+  })
+})
+
+describe('detectAudioCliCandidates', () => {
+  it('部分命中: whisper-cli 在位, whisper 缺位', async () => {
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found', whisper: 'missing' })
+    const report = await detectAudioCliCandidates({ spawnImpl })
+    expect(report.candidates).toHaveLength(2)
+    expect(report.detected).toHaveLength(1)
+    expect(report.detected[0].name).toBe('whisper-cli')
+    expect(report.detected[0].path).toBe('C:/tools/whisper-cli.exe')
+  })
+
+  it('全缺位 → detected 空(best-effort 不抛)', async () => {
+    const spawnImpl = routeLookup({})
+    const report = await detectAudioCliCandidates({ spawnImpl })
+    expect(report.detected).toHaveLength(0)
+  })
+})
+
+describe('diagnoseAudioCli', () => {
+  const validArgs = JSON.stringify(['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}'])
+
+  it('未配置 → configured false, 无问题, 有候选则报告', async () => {
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.configured).toBe(false)
+    expect(d.command).toBeNull()
+    expect(d.issues).toEqual([])
+    expect(d.suggestions.length).toBe(1)
+    expect(d.suggestions[0]).toContain('whisper-cli @ C:/tools/whisper-cli.exe')
+    expect(d.suggestions[0]).toContain('never changes configuration automatically')
+  })
+
+  it('已配置 + 命令在位 → 无问题', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-cli')
+    store.data.set('nova.audio.cli.args', validArgs)
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.configured).toBe(true)
+    expect(d.commandFound).toBe(true)
+    expect(d.commandPath).toBe('C:/tools/whisper-cli.exe')
+    expect(d.issues).toEqual([])
+  })
+
+  it('已配置 + 命令缺位 → 问题点名 nova.audio.cli.command + 候选报告', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-xyz')
+    store.data.set('nova.audio.cli.args', validArgs)
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.commandFound).toBe(false)
+    expect(d.issues.length).toBe(1)
+    expect(d.issues[0]).toContain('cli command not found: whisper-xyz')
+    expect(d.issues[0]).toContain('nova.audio.cli.command')
+    expect(d.suggestions.length).toBe(1)
+    expect(d.suggestions[0]).toContain('whisper-cli')
+  })
+
+  it('wavRequired + ffmpeg 缺位 → 问题点名 nova.audio.cli.wavRequired', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-cli')
+    store.data.set('nova.audio.cli.args', validArgs)
+    store.data.set('nova.audio.cli.wavRequired', true)
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found', ffmpeg: 'missing' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.ffmpegFound).toBe(false)
+    expect(d.issues.length).toBe(1)
+    expect(d.issues[0]).toContain('wavRequired is enabled but ffmpeg')
+    expect(d.issues[0]).toContain('nova.audio.cli.wavRequired')
+  })
+
+  it('wavRequired + ffmpeg 在位 → 无问题; 关闭时不检查 ffmpeg', async () => {
+    store.data.set('nova.audio.cli.command', 'whisper-cli')
+    store.data.set('nova.audio.cli.args', validArgs)
+    store.data.set('nova.audio.cli.wavRequired', true)
+    const spawnImpl = routeLookup({ 'whisper-cli': 'found', ffmpeg: 'found' })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(d.ffmpegFound).toBe(true)
+    expect(d.issues).toEqual([])
+  })
+
+  it('~ 命令 → 查找收到展开后路径', async () => {
+    store.data.set('nova.audio.cli.command', '~/bin/whisper-cli')
+    store.data.set('nova.audio.cli.args', validArgs)
+    const seenLookups: string[] = []
+    const spawnImpl = vi.fn(async (cmd: string, args: string[]) => {
+      if (cmd === 'where' || cmd === 'which') {
+        seenLookups.push(args[0])
+        return ok('C:/expanded/whisper-cli.exe\n')
+      }
+      return missing()
+    })
+    const d = await diagnoseAudioCli({ spawnImpl })
+    expect(seenLookups[0]).toBe(os.homedir() + '/bin/whisper-cli')
+    expect(d.commandFound).toBe(true)
+    expect(d.commandPath).toBe('C:/expanded/whisper-cli.exe')
+  })
+})

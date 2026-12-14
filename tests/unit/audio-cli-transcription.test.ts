@@ -149,7 +149,7 @@ describe('transcribeWithCli', () => {
     expect(await readdir(root)).toEqual([])
   })
 
-  it('spawn 失败: ENOENT 如实报告', async () => {
+  it('spawn 失败: ENOENT 且复核不可用: 升级 doctor 级消息', async () => {
     const spawnImpl = vi.fn(async () => okSpawn({ exitCode: -1, spawnError: 'spawn whisper-cli ENOENT' }))
     const res = await transcribeWithCli(
       fixtureEntry,
@@ -157,8 +157,9 @@ describe('transcribeWithCli', () => {
       { stagingRoot: root, spawnImpl },
     )
     expect(res.ok).toBe(false)
-    expect(res.error).toContain('cli spawn failed')
-    expect(res.error).toContain('ENOENT')
+    expect(res.error).toContain('cli command not found: whisper-cli')
+    expect(res.error).toContain('nova.audio.cli.command')
+    expect(await readdir(root)).toEqual([])
   })
 
   it('超时: 错误点名超时毫秒数', async () => {
@@ -404,5 +405,104 @@ describe('[inc-345] 时长上限面', () => {
       { stagingRoot: root, spawnImpl, probeImpl: probe, maxDurationSeconds: 1200 },
     )
     expect(nodePath.extname(probedPath)).toBe('.opus')
+  })
+})
+
+describe('[inc-346] ~ 展开与 doctor 级 ENOENT 面', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc346-cli-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const bytes = () => Buffer.alloc(2048, 65)
+  const lookupMissing = { exitCode: 1, stdout: '', stderr: '', timedOut: false }
+  const lookupFound = (name: string) => ({ exitCode: 0, stdout: 'C:/tools/' + name + '.exe\n', stderr: '', timedOut: false })
+
+  it('~ 展开: spawn 收到展开后命令(openclaw 纪律)', async () => {
+    let seenCmd = ''
+    const spawnImpl = vi.fn(async (cmd: string) => {
+      seenCmd = cmd
+      return okSpawn({ stdout: 'ok' })
+    })
+    const res = await transcribeWithCli(
+      { command: '~/bin/whisper-cli', args: ['-f', '{{AudioPath}}'] },
+      { bytes: bytes(), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl },
+    )
+    expect(res.ok).toBe(true)
+    expect(seenCmd).toBe(os.homedir() + '/bin/whisper-cli')
+  })
+
+  it('ENOENT 且确实缺位: doctor 消息点名精确配置路径', async () => {
+    const spawnImpl = vi.fn(async (cmd: string) => {
+      if (cmd === 'where' || cmd === 'which') return lookupMissing
+      return { exitCode: -1, stdout: '', stderr: '', timedOut: false, spawnError: 'spawn whisper-xyz ENOENT' }
+    })
+    const res = await transcribeWithCli(
+      { command: 'whisper-xyz', args: ['-f', '{{AudioPath}}'] },
+      { bytes: bytes(), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl },
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('cli command not found: whisper-xyz')
+    expect(res.error).toContain('nova.audio.cli.command')
+    expect(res.error).not.toContain('detected:')
+    expect(await readdir(root)).toEqual([])
+  })
+
+  it('ENOENT 且候选检出: 消息附检测候选报告(不发明命令)', async () => {
+    const spawnImpl = vi.fn(async (cmd: string, args: string[]) => {
+      if (cmd === 'where' || cmd === 'which') {
+        if (args[0] === 'whisper-cli') return lookupFound('whisper-cli')
+        return lookupMissing
+      }
+      return { exitCode: -1, stdout: '', stderr: '', timedOut: false, spawnError: 'spawn whisper-xyz ENOENT' }
+    })
+    const res = await transcribeWithCli(
+      { command: 'whisper-xyz', args: ['-f', '{{AudioPath}}'] },
+      { bytes: bytes(), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl },
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('cli command not found: whisper-xyz')
+    expect(res.error).toContain('detected: whisper-cli@C:/tools/whisper-cli.exe')
+  })
+
+  it('ENOENT 但复核在位(race): 保留原 spawnError 形态', async () => {
+    const spawnImpl = vi.fn(async (cmd: string) => {
+      if (cmd === 'where' || cmd === 'which') return lookupFound('whisper-cli')
+      return { exitCode: -1, stdout: '', stderr: '', timedOut: false, spawnError: 'spawn whisper-cli ENOENT' }
+    })
+    const res = await transcribeWithCli(
+      { command: 'whisper-cli', args: ['-f', '{{AudioPath}}'] },
+      { bytes: bytes(), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl },
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toBe('cli spawn failed: spawn whisper-cli ENOENT')
+  })
+
+  it('非 ENOENT spawnError: 形态不变且不复核', async () => {
+    let lookupCalls = 0
+    const spawnImpl = vi.fn(async (cmd: string) => {
+      if (cmd === 'where' || cmd === 'which') {
+        lookupCalls++
+        return lookupMissing
+      }
+      return { exitCode: -1, stdout: '', stderr: '', timedOut: false, spawnError: 'EACCES' }
+    })
+    const res = await transcribeWithCli(
+      { command: 'whisper-cli', args: ['-f', '{{AudioPath}}'] },
+      { bytes: bytes(), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl },
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toBe('cli spawn failed: EACCES')
+    expect(lookupCalls).toBe(0)
   })
 })
