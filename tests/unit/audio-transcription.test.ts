@@ -6,6 +6,7 @@ import {
   AUDIO_TRANSCRIPTION_TIMEOUT_MS,
   classifyTranscriptionFailure,
   transcriptionFailureHint,
+  buildSilenceAlignedCutPoints,
 } from '../../electron/llm/AudioTranscription'
 import type { LlmConfig } from '../../electron/llm/types'
 import * as os from 'node:os'
@@ -868,5 +869,188 @@ describe('inc-386: provider 转写面长语音分块上传', () => {
     } finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('inc-387: buildSilenceAlignedCutPoints VAD 切点构建纯函数', () => {
+  it('无静音 → 精确目标 k * segmentSeconds', () => {
+    expect(buildSilenceAlignedCutPoints([], 100, 30)).toEqual([30, 60, 90])
+  })
+
+  it('时长 <= segment 或非正 → 空数组(无需切点)', () => {
+    expect(buildSilenceAlignedCutPoints([{ start: 5, end: 6 }], 20, 30)).toEqual([])
+    expect(buildSilenceAlignedCutPoints([], 0, 30)).toEqual([])
+    expect(buildSilenceAlignedCutPoints([], 100, 0)).toEqual([])
+  })
+
+  it('容差窗内取最近静音中点', () => {
+    expect(buildSilenceAlignedCutPoints([{ start: 30, end: 32 }], 100, 30)).toEqual([31, 60, 90])
+  })
+
+  it('容差窗外 → 退精确目标', () => {
+    expect(buildSilenceAlignedCutPoints([{ start: 0, end: 1 }], 100, 30)).toEqual([30, 60, 90])
+  })
+
+  it('单调性防御: 候选违 minGap 退精确目标, 仍违则跳过(segmentSeconds=1, minGap=1)', () => {
+    const cuts = buildSilenceAlignedCutPoints([{ start: 0.6, end: 1.0 }], 10, 1)
+    expect(cuts).toEqual([2, 4, 6, 8])
+  })
+
+  it('切点帽 PROVIDER_SEGMENT_MAX_CHUNKS - 1 = 29', () => {
+    const cuts = buildSilenceAlignedCutPoints([], 59, 1)
+    expect(cuts).toHaveLength(29)
+    expect(cuts[0]).toBe(2)
+    expect(cuts[28]).toBe(58)
+  })
+})
+
+describe('inc-387: transcribeAudioWithConfig VAD 分段接线', () => {
+  const okFetch = async () => {
+    return { ok: true, json: async () => ({ text: 'x' }), text: async () => '' } as unknown as Response
+  }
+
+  const makeSegments = async (outputDir: string, count: number, byteLength = 8) => {
+    const paths: string[] = []
+    for (let i = 0; i < count; i += 1) {
+      const p = path.join(outputDir, 'segment-' + String(i).padStart(3, '0') + '.mp3')
+      await writeFile(p, new Uint8Array(byteLength).fill(65))
+      paths.push(p)
+    }
+    return paths
+  }
+
+  it('vad + 静音中点对齐目标 → 切点分段(sliceImpl 收 cutPoints/totalSeconds/format)', async () => {
+    let n = 0
+    const fetchImpl = (async () => {
+      n += 1
+      return { ok: true, json: async () => ({ text: 'seg' + String(n) }), text: async () => '' } as unknown as Response
+    }) as unknown as typeof fetch
+    const seen: Array<{ cutPoints: number[]; totalSeconds: number; format: string }> = []
+    const sliceImpl = async (params: { outputDir: string; cutPoints: number[]; totalSeconds: number; format: string }) => {
+      seen.push({ cutPoints: params.cutPoints, totalSeconds: params.totalSeconds, format: params.format })
+      return makeSegments(params.outputDir, 3)
+    }
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        segmentMode: 'vad',
+        silenceDetectImpl: async () => [{ start: 3.8, end: 4.2 }, { start: 7.9, end: 8.1 }],
+        sliceImpl,
+        segmentImpl: async () => {
+          throw new Error('must not use time segmentation')
+        },
+      },
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.content).toBe('seg1 seg2 seg3')
+    expect(seen).toHaveLength(1)
+    expect(seen[0].cutPoints).toEqual([4, 8])
+    expect(seen[0].totalSeconds).toBe(10)
+    expect(seen[0].format).toBe('mp3')
+  })
+
+  it('vad + 无静音 → 精确切点降级(sliceImpl 仍接管; 分块路径必有切点)', async () => {
+    const seen: Array<{ cutPoints: number[]; totalSeconds: number }> = []
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        segmentMode: 'vad',
+        silenceDetectImpl: async () => [],
+        sliceImpl: async (params: { outputDir: string; cutPoints: number[]; totalSeconds: number }) => {
+          seen.push({ cutPoints: params.cutPoints, totalSeconds: params.totalSeconds })
+          return makeSegments(params.outputDir, 3)
+        },
+        segmentImpl: async () => {
+          throw new Error('must not use time segmentation')
+        },
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(seen).toEqual([{ cutPoints: [4, 8], totalSeconds: 10 }])
+  })
+
+  it('vad + 探测 throw → 诚实降级精确切点(sliceImpl 接管)', async () => {
+    const seen: number[][] = []
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        segmentMode: 'vad',
+        silenceDetectImpl: async () => {
+          throw new Error('detect boom')
+        },
+        sliceImpl: async (params: { outputDir: string; cutPoints: number[] }) => {
+          seen.push(params.cutPoints)
+          return makeSegments(params.outputDir, 3)
+        },
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(seen).toEqual([[4, 8]])
+  })
+
+  it('vad + 切点分段 throw → 诚实拒绝不回退(段文件已写)', async () => {
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        segmentMode: 'vad',
+        silenceDetectImpl: async () => [{ start: 3.8, end: 4.2 }, { start: 7.9, end: 8.1 }],
+        sliceImpl: async () => {
+          throw new Error('slice boom')
+        },
+        segmentImpl: async () => {
+          throw new Error('must not fallback')
+        },
+      },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('provider audio segmentation failed')
+    if (!r.ok) expect(r.error).toContain('slice boom')
+  })
+
+  it('segmentMode time → 固定时长路径(VAD 缝不调用)', async () => {
+    const seen: number[] = []
+    const r = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, bytes: new Uint8Array(2000), model: 'whisper-1' },
+      {
+        fetchImpl: okFetch as unknown as typeof fetch,
+        maxBytes: 1000,
+        maxDurationSeconds: 1200,
+        probeImpl: async () => 10_000,
+        segmentMode: 'time',
+        silenceDetectImpl: async () => {
+          throw new Error('must not detect')
+        },
+        sliceImpl: async () => {
+          throw new Error('must not slice')
+        },
+        segmentImpl: async (params: { outputDir: string; segmentSeconds: number }) => {
+          seen.push(params.segmentSeconds)
+          return makeSegments(params.outputDir, 2)
+        },
+      },
+    )
+    expect(r.ok).toBe(true)
+    expect(seen).toEqual([4])
   })
 })

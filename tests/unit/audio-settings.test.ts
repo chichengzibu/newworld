@@ -137,3 +137,33 @@ describe('useAudioSettings: inc-386 分块上传旋钮', () => {
     expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerChunkedUpload', 'off')
   })
 })
+
+describe('useAudioSettings: inc-387 VAD 分段旋钮', () => {
+  it('初始缺省 auto', () => {
+    const m = setup()
+    expect(m.audioProviderSegmentMode.value).toBe('auto')
+  })
+
+  it('load time → time; 其他值 → auto', async () => {
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.providerSegmentMode' ? 'time' : 'whisper-1' }),
+    )
+    const m = setup()
+    await m.loadAudioSettings()
+    expect(m.audioProviderSegmentMode.value).toBe('time')
+    configApi.get.mockImplementation((key: string) =>
+      Promise.resolve({ data: key === 'nova.audio.providerSegmentMode' ? 'garbage' : 'whisper-1' }),
+    )
+    const m2 = setup()
+    await m2.loadAudioSettings()
+    expect(m2.audioProviderSegmentMode.value).toBe('auto')
+  })
+
+  it('save time → 写入 time', async () => {
+    configApi.set.mockResolvedValue({ success: true })
+    const m = setup()
+    m.audioProviderSegmentMode.value = 'time'
+    await m.saveAudioSettings()
+    expect(configApi.set).toHaveBeenCalledWith('nova.audio.providerSegmentMode', 'time')
+  })
+})

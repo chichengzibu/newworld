@@ -264,6 +264,8 @@ export class LlmClient {
     normalizeFormat?: ProviderNormalizeFormat
     /** [inc-386] 超限音频分块上传透传; 未设 = 启用缺省 */
     chunkedUpload?: boolean
+    /** [inc-387] VAD 分段模式透传; 未设 = 固定时长分段 */
+    segmentMode?: 'vad' | 'time'
   }): Promise<LlmResponse> {
     const inline = params.config
     const provider =
@@ -314,6 +316,7 @@ export class LlmClient {
       maxBytes: params.maxBytes,
       normalizeFormat: params.normalizeFormat,
       chunkedUpload: params.chunkedUpload,
+      segmentMode: params.segmentMode,
     })
   }
 }

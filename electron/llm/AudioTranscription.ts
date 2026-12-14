@@ -20,7 +20,7 @@ import { DEFAULT_API_BASE } from './types'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { normalizeAudioForProvider, probeMediaDurationMs, segmentAudioForProvider, PROVIDER_SEGMENT_MAX_CHUNKS, PROVIDER_SEGMENT_SIZE_SAFETY, type ProviderNormalizeFormat } from '../core/media/FfmpegMedia'
+import { normalizeAudioForProvider, probeMediaDurationMs, segmentAudioForProvider, detectAudioSilences, sliceAudioSegments, PROVIDER_SEGMENT_MAX_CHUNKS, PROVIDER_SEGMENT_SIZE_SAFETY, type ProviderNormalizeFormat } from '../core/media/FfmpegMedia'
 import { LogManager } from '../core/LogManager'
 
 /** 转写请求默认超时(openclaw audio timeoutSeconds 60 等价) */
@@ -263,6 +263,18 @@ export async function transcribeAudioWithConfig(
     }) => Promise<string[]>
     /** [inc-386] 分块暂存根目录, 缺省 os.tmpdir() */
     chunkStagingRoot?: string
+    /** [inc-387] VAD 静音感知分段开关('vad' = 静音探测 + 切点分段, 失败回退固定切分; 未设 = 固定时长分段零回归) */
+    segmentMode?: 'vad' | 'time'
+    /** [inc-387] VAD 静音探测注入缝(单测 DI); 缺省 FfmpegMedia.detectAudioSilences */
+    silenceDetectImpl?: (inputPath: string) => Promise<Array<{ start: number; end: number }>>
+    /** [inc-387] VAD 切点分段注入缝(单测 DI); 缺省 FfmpegMedia.sliceAudioSegments */
+    sliceImpl?: (params: {
+      inputPath: string
+      outputDir: string
+      cutPoints: number[]
+      totalSeconds: number
+      format: ProviderNormalizeFormat
+    }) => Promise<string[]>
   } = {},
 ): Promise<LlmResponse> {
   const started = Date.now()
@@ -565,6 +577,18 @@ async function transcribeChunkedViaProvider(
       format: ProviderNormalizeFormat
     }) => Promise<string[]>
     chunkStagingRoot?: string
+    /** [inc-387] VAD 静音感知分段开关('vad' = 静音探测 + 切点分段, 失败回退固定切分; 缺省 = 固定时长分段) */
+    segmentMode?: 'vad' | 'time'
+    /** [inc-387] VAD 静音探测注入缝(单测 DI); 缺省 FfmpegMedia.detectAudioSilences */
+    silenceDetectImpl?: (inputPath: string) => Promise<Array<{ start: number; end: number }>>
+    /** [inc-387] VAD 切点分段注入缝(单测 DI); 缺省 FfmpegMedia.sliceAudioSegments */
+    sliceImpl?: (params: {
+      inputPath: string
+      outputDir: string
+      cutPoints: number[]
+      totalSeconds: number
+      format: ProviderNormalizeFormat
+    }) => Promise<string[]>
   },
   ctx: {
     started: number
@@ -617,12 +641,47 @@ async function transcribeChunkedViaProvider(
     dir = await mkdtemp(path.join(opts.chunkStagingRoot ?? os.tmpdir(), STAGING_PREFIX))
     const inputPath = path.join(dir, 'audio-0.in')
     await writeFile(inputPath, params.bytes)
-    const segmentImpl = opts.segmentImpl ?? defaultProviderSegment
     let segments: string[]
-    try {
-      segments = await segmentImpl({ inputPath, outputDir: dir, segmentSeconds, format: chunkFormat })
-    } catch (e) {
-      return reject('provider audio segmentation failed: ' + String(e))
+    // [inc-387] VAD 静音感知分段(segmentMode = 'vad'): 静音探测 → 切点构建 → 切点分段;
+    // 探测失败/无静音 → 回退固定时长 segment muxer(inc-386 路径, 诚实缺位回退);
+    // 切点分段失败 → 诚实拒绝(段文件已写, 回退会命名冲突 —— 不 fallback 如实声明)。
+    if (opts.segmentMode === 'vad') {
+      const detectImpl = opts.silenceDetectImpl ?? defaultProviderSilenceDetect
+      let silences: Array<{ start: number; end: number }> = []
+      try {
+        silences = await detectImpl(inputPath)
+      } catch {
+        silences = []
+      }
+      const cutPoints = buildSilenceAlignedCutPoints(silences, durationSec, segmentSeconds)
+      if (cutPoints.length > 0) {
+        const sliceImpl = opts.sliceImpl ?? defaultProviderSlice
+        try {
+          segments = await sliceImpl({
+            inputPath,
+            outputDir: dir,
+            cutPoints,
+            totalSeconds: durationSec,
+            format: chunkFormat,
+          })
+        } catch (e) {
+          return reject('provider audio segmentation failed: ' + String(e))
+        }
+      } else {
+        const segmentImpl = opts.segmentImpl ?? defaultProviderSegment
+        try {
+          segments = await segmentImpl({ inputPath, outputDir: dir, segmentSeconds, format: chunkFormat })
+        } catch (e) {
+          return reject('provider audio segmentation failed: ' + String(e))
+        }
+      }
+    } else {
+      const segmentImpl = opts.segmentImpl ?? defaultProviderSegment
+      try {
+        segments = await segmentImpl({ inputPath, outputDir: dir, segmentSeconds, format: chunkFormat })
+      } catch (e) {
+        return reject('provider audio segmentation failed: ' + String(e))
+      }
     }
     if (!Array.isArray(segments) || segments.length === 0) {
       return reject('segmentation produced no segments')
@@ -674,4 +733,63 @@ async function transcribeChunkedViaProvider(
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
   }
+}
+
+/**
+ * [inc-387] VAD 切点构建纯函数: 目标 = k * segmentSeconds, 容差窗(0.25 * segmentSeconds)内
+ * 取最近静音中点, 无静音 → 精确目标; 单调性防御(候选 <= prevCut + minGap → 退精确目标,
+ * 仍违 → 跳过该切点 —— 段略长, 逐段大小复检兜底诚实); 切点帽 = PROVIDER_SEGMENT_MAX_CHUNKS - 1。
+ * 返回空数组 = 无需切点(调用方回退固定时长分段)。whisperX: VAD 分段降词切割与幻觉方向。
+ */
+export function buildSilenceAlignedCutPoints(
+  silences: Array<{ start: number; end: number }>,
+  durationSec: number,
+  segmentSeconds: number,
+): number[] {
+  if (!(durationSec > 0) || !(segmentSeconds > 0)) return []
+  if (durationSec <= segmentSeconds) return []
+  const tolerance = 0.25 * segmentSeconds
+  const minGap = Math.max(1, Math.floor(segmentSeconds / 2))
+  const maxCuts = PROVIDER_SEGMENT_MAX_CHUNKS - 1
+  const cuts: number[] = []
+  for (let k = 1; k * segmentSeconds < durationSec && cuts.length < maxCuts; k += 1) {
+    const target = k * segmentSeconds
+    let candidate = target
+    let bestDistance = Infinity
+    for (const span of Array.isArray(silences) ? silences : []) {
+      if (span === null || typeof span !== 'object') continue
+      if (!(span.end > span.start)) continue
+      const mid = (span.start + span.end) / 2
+      const distance = Math.abs(mid - target)
+      if (distance <= tolerance && distance < bestDistance) {
+        bestDistance = distance
+        candidate = mid
+      }
+    }
+    const prev = cuts.length > 0 ? cuts[cuts.length - 1] : 0
+    if (candidate <= prev + minGap) {
+      // 容差候选违单调性 → 退精确目标; 仍违 → 跳过该切点(段略长, 逐段大小复检兜底诚实)
+      if (target <= prev + minGap) continue
+      candidate = target
+    }
+    if (candidate <= prev + minGap || candidate >= durationSec) continue
+    cuts.push(candidate)
+  }
+  return cuts
+}
+
+/** [inc-387] 缺省 VAD 静音检测: FfmpegMedia.detectAudioSilences */
+async function defaultProviderSilenceDetect(inputPath: string): Promise<Array<{ start: number; end: number }>> {
+  return detectAudioSilences({ filePath: inputPath })
+}
+
+/** [inc-387] 缺省 VAD 切点分段: FfmpegMedia.sliceAudioSegments */
+async function defaultProviderSlice(params: {
+  inputPath: string
+  outputDir: string
+  cutPoints: number[]
+  totalSeconds: number
+  format: ProviderNormalizeFormat
+}): Promise<string[]> {
+  return sliceAudioSegments(params)
 }

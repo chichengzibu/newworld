@@ -414,3 +414,172 @@ export async function segmentAudioForProvider(params: {
   if (segments.length === 0) throw new Error('segmentation produced no segments')
   return segments
 }
+
+/** [inc-387] VAD 静音检测噪声容差(dB): 语音消息通道常带背景噪声, -60 太保守漏检(leon 生产先例),
+ *  -20 以上有切语风险 —— -35 为语音折中, 如实声明) */
+export const PROVIDER_VAD_NOISE_DB = -35
+/** [inc-387] VAD 最小静音时长(秒): 避免短停顿误切; leon 0.25 同量级 */
+export const PROVIDER_VAD_MIN_SILENCE_SECONDS = 0.3
+/** [inc-387] VAD 静音跨度防御帽(leon MAX_SPANS 10_000 等价) */
+export const PROVIDER_VAD_MAX_SILENCES = 10_000
+
+/** [inc-387] 静音跨度(秒) */
+export interface AudioSilenceSpan {
+  start: number
+  end: number
+}
+
+/**
+ * [inc-387] silencedetect stderr 解析纯函数(双纪律融合):
+ * - 宽松子串取值(leon 生产先例: indexOf(key + ': ')) —— 兼容行前缀变体;
+ * - silence_end 带 silence_duration 可反推 start(lossless-cut 生产先例, 对缺失 silence_start 行健壮);
+ * - NaN 守卫 / end <= start 丢弃 / 跨度数帽截断。
+ * 行形态(ffmpeg 官方文档 inc387-silencedetect-doc.txt):
+ * [silencedetect @ 0x...] silence_start: 1.234
+ * [silencedetect @ 0x...] silence_end: 5.678 | silence_duration: 4.444
+ */
+export function parseSilencedetectOutput(stderr: string): AudioSilenceSpan[] {
+  const spans: AudioSilenceSpan[] = []
+  if (typeof stderr !== 'string' || stderr.length === 0) return spans
+  const lines = stderr.split(String.fromCharCode(10))
+  let pendingStart: number | undefined
+  for (const raw of lines) {
+    const startIdx = raw.indexOf('silence_start: ')
+    if (startIdx >= 0) {
+      const value = Number.parseFloat(raw.slice(startIdx + 'silence_start: '.length))
+      if (!Number.isNaN(value)) pendingStart = value
+      continue
+    }
+    const endIdx = raw.indexOf('silence_end: ')
+    if (endIdx >= 0) {
+      const end = Number.parseFloat(raw.slice(endIdx + 'silence_end: '.length))
+      if (Number.isNaN(end)) continue
+      const durIdx = raw.indexOf('silence_duration: ')
+      let start = pendingStart
+      if (start === undefined && durIdx >= 0) {
+        const duration = Number.parseFloat(raw.slice(durIdx + 'silence_duration: '.length))
+        if (!Number.isNaN(duration)) start = end - duration
+      }
+      pendingStart = undefined
+      if (start !== undefined && end > start && spans.length < PROVIDER_VAD_MAX_SILENCES) {
+        spans.push({ start, end })
+      }
+    }
+  }
+  return spans
+}
+
+/**
+ * [inc-387] VAD 静音检测(全解码路径):
+ * -hide_banner -nostdin -loglevel info -i <in> -vn -af silencedetect=noise=<db>dB:d=<sec> -f null -
+ * (-nostdin 为 lossless-cut 先例纪律: 防 stdin 继承挂住 ffmpeg)。
+ * 非零退出/超时 → throw(调用方诚实降级); 无静音 → 空数组(诚实缺位)。
+ */
+export async function detectAudioSilences(params: {
+  filePath: string
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+  noiseDb?: number
+  minSilenceSeconds?: number
+}): Promise<AudioSilenceSpan[]> {
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_SEGMENT_TIMEOUT_MS
+  const noiseDb = typeof params.noiseDb === 'number' && Number.isFinite(params.noiseDb) ? params.noiseDb : PROVIDER_VAD_NOISE_DB
+  const minSilenceSeconds = typeof params.minSilenceSeconds === 'number' && Number.isFinite(params.minSilenceSeconds) && params.minSilenceSeconds > 0 ? params.minSilenceSeconds : PROVIDER_VAD_MIN_SILENCE_SECONDS
+  const args = [
+    '-hide_banner',
+    '-nostdin',
+    '-loglevel',
+    'info',
+    '-i',
+    params.filePath,
+    '-vn',
+    '-af',
+    'silencedetect=noise=' + noiseDb + 'dB:d=' + minSilenceSeconds,
+    '-f',
+    'null',
+    '-',
+  ]
+  const result = await runner('ffmpeg', args, { timeoutMs })
+  if (result.timedOut) {
+    throw new Error('ffmpeg silence detection timed out after ' + timeoutMs + 'ms')
+  }
+  if (result.code !== 0) {
+    throw new Error(result.stderr.slice(0, 300) || 'ffmpeg exited ' + (result.code ?? 'unknown'))
+  }
+  return parseSilencedetectOutput(result.stderr)
+}
+
+/**
+ * [inc-387] VAD 切点分段(帧精确路径版): bounds = [0, ...cutPoints, totalSeconds],
+ * 逐段 -ss <a> -nostdin -i <in> -vn -sn -dn -ar 16000 -ac 1 [-c:a ...] -t <dur> segment-NNN.ext
+ * (-ss 输入侧 + -t 输出时长 = 无歧义; 重编码配方与 normalizeAudioForProvider 同源)。
+ * 切点校验: 严格递增且在 (0, totalSeconds) 内; 违规 → throw。
+ * 逐段失败(超时/非零) → throw(诚实; 调用方不 fallback —— 段文件已写)。
+ * 返回按名排序的段文件路径; 空 → throw。
+ */
+export async function sliceAudioSegments(params: {
+  inputPath: string
+  outputDir: string
+  cutPoints: number[]
+  totalSeconds: number
+  format: ProviderNormalizeFormat
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+}): Promise<string[]> {
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_SEGMENT_TIMEOUT_MS
+  if (!(params.totalSeconds > 0)) throw new Error('sliceAudioSegments totalSeconds must be positive')
+  if (!Array.isArray(params.cutPoints)) throw new Error('sliceAudioSegments cutPoints must be an array')
+  const bounds = [0].concat(params.cutPoints, [params.totalSeconds])
+  for (let i = 1; i < bounds.length - 1; i += 1) {
+    const b = bounds[i]
+    if (!(b > bounds[i - 1]) || b >= params.totalSeconds) {
+      throw new Error('sliceAudioSegments cut points must be strictly increasing within (0, totalSeconds)')
+    }
+  }
+  const isWav = params.format === 'wav'
+  const ext = isWav ? 'wav' : 'mp3'
+  for (let i = 0; i + 1 < bounds.length; i += 1) {
+    const start = bounds[i]
+    const duration = bounds[i + 1] - bounds[i]
+    if (!(duration > 0)) throw new Error('sliceAudioSegments segment duration must be positive')
+    const outputPath = path.join(params.outputDir, 'segment-' + String(i).padStart(3, '0') + '.' + ext)
+    const args = [
+      '-hide_banner',
+      '-nostdin',
+      '-loglevel',
+      'error',
+      '-y',
+      '-ss',
+      String(start),
+      '-i',
+      params.inputPath,
+      '-vn',
+      '-sn',
+      '-dn',
+      '-ar',
+      String(PROVIDER_NORMALIZE_SAMPLE_RATE_HZ),
+      '-ac',
+      String(PROVIDER_NORMALIZE_CHANNELS),
+      ...(isWav ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'libmp3lame', '-b:a', PROVIDER_NORMALIZE_MP3_BITRATE]),
+      '-t',
+      String(duration),
+      outputPath,
+    ]
+    const result = await runner('ffmpeg', args, { timeoutMs })
+    if (result.timedOut) {
+      throw new Error('ffmpeg segment slice timed out after ' + timeoutMs + 'ms')
+    }
+    if (result.code !== 0) {
+      throw new Error(result.stderr.slice(0, 300) || 'ffmpeg exited ' + (result.code ?? 'unknown'))
+    }
+  }
+  const entries = await fs.promises.readdir(params.outputDir)
+  const segments = entries
+    .filter((name) => /^segment-[0-9]{3}[.]/.test(name))
+    .sort()
+    .map((name) => path.join(params.outputDir, name))
+  if (segments.length === 0) throw new Error('segmentation produced no segments')
+  return segments
+}

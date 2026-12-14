@@ -37,10 +37,12 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
   const audioProviderNormalizeFormat = ref<string>('');
   // [inc-386] 超限音频分块上传('auto' = 缺省启用; 'off' = 关闭 → 旧拒绝行为)
   const audioProviderChunkedUpload = ref<string>('auto');
+  // [inc-387] VAD 静音感知分段('auto' = 缺省 vad, 失败回退; 'time' = 固定时长分段)
+  const audioProviderSegmentMode = ref<string>('auto');
 
   async function loadAudioSettings() {
     try {
-    const [p, m, d, s, c, n, k] = await Promise.all([
+    const [p, m, d, s, c, n, k, v] = await Promise.all([
         window.electronAPI?.config?.get?.('nova.audio.provider'),
         window.electronAPI?.config?.get?.('nova.audio.model'),
         window.electronAPI?.config?.get?.('nova.audio.maxDurationSeconds'),
@@ -48,6 +50,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.get?.('nova.audio.maxChars'),
         window.electronAPI?.config?.get?.('nova.audio.providerNormalizeFormat'),
         window.electronAPI?.config?.get?.('nova.audio.providerChunkedUpload'),
+        window.electronAPI?.config?.get?.('nova.audio.providerSegmentMode'),
       ]);
       audioProvider.value = typeof p?.data === 'string' ? p.data : '';
       audioModel.value = typeof m?.data === 'string' ? m.data : '';
@@ -56,6 +59,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
       audioMaxChars.value = positiveNumberOrUndefined(c?.data);
       audioProviderNormalizeFormat.value = typeof n?.data === 'string' && (n.data === 'wav' || n.data === 'mp3') ? n.data : '';
       audioProviderChunkedUpload.value = k?.data === 'off' ? 'off' : 'auto';
+      audioProviderSegmentMode.value = v?.data === 'time' ? 'time' : 'auto';
     } catch {
       // 读不到就用空(语音卸载不执行, 事实行兜底), 不阻塞设置页
     }
@@ -71,6 +75,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.set?.('nova.audio.maxChars', audioMaxChars.value ?? 0),
         window.electronAPI?.config?.set?.('nova.audio.providerNormalizeFormat', audioProviderNormalizeFormat.value),
         window.electronAPI?.config?.set?.('nova.audio.providerChunkedUpload', audioProviderChunkedUpload.value === 'off' ? 'off' : ''),
+        window.electronAPI?.config?.set?.('nova.audio.providerSegmentMode', audioProviderSegmentMode.value === 'time' ? 'time' : ''),
       ]);
       ElMessage.success(t('models.audioSaved'));
     } catch (e) {
@@ -87,6 +92,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
     audioMaxChars,
     audioProviderNormalizeFormat,
     audioProviderChunkedUpload,
+    audioProviderSegmentMode,
     loadAudioSettings,
     saveAudioSettings,
   };

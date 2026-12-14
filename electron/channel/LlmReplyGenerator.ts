@@ -196,6 +196,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               normalizeFormat: audio.providerNormalizeFormat,
               // [inc-386] 分块上传透传(缺省启用; 内核侧超限分块面)
               chunkedUpload: chunkEnabled,
+              // [inc-387] VAD 分段模式透传(旋钮; 缺省 vad, 失败回退固定切分)
+              segmentMode: audio.providerSegmentMode,
             })
             if (res.ok) return res.content ?? ''
             if (!audioCli) throw new Error(res.error || 'audio transcription failed')

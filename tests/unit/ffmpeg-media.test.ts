@@ -16,6 +16,9 @@ import {
   transcodeAudioToOpus,
   normalizeAudioForProvider,
   segmentAudioForProvider,
+  parseSilencedetectOutput,
+  detectAudioSilences,
+  sliceAudioSegments,
   defaultMediaCommandRunner,
   MEDIA_FFPROBE_TIMEOUT_MS,
   MEDIA_FFMPEG_TIMEOUT_MS,
@@ -28,6 +31,9 @@ import {
   MEDIA_SEGMENT_TIMEOUT_MS,
   PROVIDER_SEGMENT_MAX_CHUNKS,
   PROVIDER_SEGMENT_SIZE_SAFETY,
+  PROVIDER_VAD_NOISE_DB,
+  PROVIDER_VAD_MIN_SILENCE_SECONDS,
+  PROVIDER_VAD_MAX_SILENCES,
   type MediaCommandResult,
   type MediaCommandRunner,
 } from '../../electron/core/media/FfmpegMedia'
@@ -517,6 +523,157 @@ describe('inc-386: segmentAudioForProvider(provider 面分块分段)', () => {
       ).rejects.toThrow('segmentSeconds must be positive')
     } finally {
       await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('inc-387: parseSilencedetectOutput stderr 解析', () => {
+  it('start/end 顺序配对(leon 纪律)', () => {
+    const stderr = [
+      '[silencedetect @ 0x1] silence_start: 1.5',
+      '[silencedetect @ 0x1] silence_end: 3.25 | silence_duration: 1.75',
+      '[silencedetect @ 0x1] silence_start: 10',
+      '[silencedetect @ 0x1] silence_end: 12 | silence_duration: 2',
+    ].join(String.fromCharCode(10))
+    expect(parseSilencedetectOutput(stderr)).toEqual([
+      { start: 1.5, end: 3.25 },
+      { start: 10, end: 12 },
+    ])
+  })
+
+  it('缺失 silence_start → end - duration 反推(lossless-cut 纪律)', () => {
+    const stderr = '[silencedetect @ 0x1] silence_end: 5.5 | silence_duration: 1.25'
+    expect(parseSilencedetectOutput(stderr)).toEqual([{ start: 4.25, end: 5.5 }])
+  })
+
+  it('NaN 守卫 / end <= start 丢弃 / 空输入 → 空数组', () => {
+    const stderr = [
+      'silence_start: abc',
+      'silence_end: def | silence_duration: 1',
+      'silence_start: 5',
+      'silence_end: 5 | silence_duration: 0',
+      'silence_start: 6',
+      'silence_end: 4 | silence_duration: 2',
+    ].join(String.fromCharCode(10))
+    expect(parseSilencedetectOutput(stderr)).toEqual([])
+    expect(parseSilencedetectOutput('')).toEqual([])
+  })
+})
+
+describe('inc-387: detectAudioSilences(VAD 探测内核)', () => {
+  it('参数逐项等价(-nostdin + silencedetect + null 输出)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return { stdout: '', stderr: 'silence_start: 1' + String.fromCharCode(10) + 'silence_end: 2 | silence_duration: 1' + String.fromCharCode(10), code: 0, timedOut: false }
+    }
+    const out = await detectAudioSilences({ filePath: 'in.opus', runner })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].bin).toBe('ffmpeg')
+    expect(calls[0].args).toEqual([
+      '-hide_banner', '-nostdin', '-loglevel', 'info', '-i', 'in.opus', '-vn',
+      '-af', 'silencedetect=noise=-35dB:d=0.3', '-f', 'null', '-',
+    ])
+    expect(out).toEqual([{ start: 1, end: 2 }])
+  })
+
+  it('常量钉死 + 自定义参数覆盖', async () => {
+    expect(PROVIDER_VAD_NOISE_DB).toBe(-35)
+    expect(PROVIDER_VAD_MIN_SILENCE_SECONDS).toBe(0.3)
+    expect(PROVIDER_VAD_MAX_SILENCES).toBe(10_000)
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return { stdout: '', stderr: '', code: 0, timedOut: false }
+    }
+    await detectAudioSilences({ filePath: 'in.opus', runner, noiseDb: -50, minSilenceSeconds: 1 })
+    expect(calls[0].args).toContain('silencedetect=noise=-50dB:d=1')
+    expect(calls[0].timeoutMs).toBe(MEDIA_SEGMENT_TIMEOUT_MS)
+  })
+
+  it('非零退出 / 超时 → 诚实 throw', async () => {
+    const failRunner: MediaCommandRunner = async () => ({ stdout: '', stderr: 'bad', code: 1, timedOut: false })
+    await expect(detectAudioSilences({ filePath: 'in.opus', runner: failRunner })).rejects.toThrow('bad')
+    const timeoutRunner: MediaCommandRunner = async () => ({ stdout: '', stderr: '', code: null, timedOut: true })
+    await expect(detectAudioSilences({ filePath: 'in.opus', runner: timeoutRunner })).rejects.toThrow('ffmpeg silence detection timed out after 300000ms')
+  })
+})
+
+describe('inc-387: sliceAudioSegments(VAD 切点分段内核)', () => {
+  it('参数逐项等价(-ss 输入侧 + -t 输出时长 + 配方同源)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc387-slice-'))
+    try {
+      await writeFile(path.join(dir, 'segment-000.mp3'), Buffer.from('a'))
+      await writeFile(path.join(dir, 'segment-001.mp3'), Buffer.from('b'))
+      await writeFile(path.join(dir, 'segment-002.mp3'), Buffer.from('c'))
+      const out = await sliceAudioSegments({ inputPath: 'in.opus', outputDir: dir, cutPoints: [10.5, 20.25], totalSeconds: 30, format: 'mp3', runner })
+      expect(calls).toHaveLength(3)
+      expect(calls[0].args).toEqual([
+        '-hide_banner', '-nostdin', '-loglevel', 'error', '-y', '-ss', '0', '-i', 'in.opus', '-vn', '-sn', '-dn',
+        '-ar', '16000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', '-t', '10.5',
+        path.join(dir, 'segment-000.mp3'),
+      ])
+      expect(calls[1].args).toContain('10.5')
+      expect(calls[1].args).toContain('9.75')
+      expect(calls[1].args).toContain(path.join(dir, 'segment-001.mp3'))
+      expect(calls[2].args).toContain('20.25')
+      expect(calls[2].args).toContain('9.75')
+      expect(calls[2].args).toContain(path.join(dir, 'segment-002.mp3'))
+      expect(out).toEqual([path.join(dir, 'segment-000.mp3'), path.join(dir, 'segment-001.mp3'), path.join(dir, 'segment-002.mp3')])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('wav 格式配方(pcm_s16le + .wav 扩展名)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc387-wav-'))
+    try {
+      await writeFile(path.join(dir, 'segment-000.wav'), Buffer.from('a'))
+      await sliceAudioSegments({ inputPath: 'in.opus', outputDir: dir, cutPoints: [5], totalSeconds: 10, format: 'wav', runner })
+      expect(calls[0].args).toContain('-c:a')
+      expect(calls[0].args).toContain('pcm_s16le')
+      expect(calls[0].args[calls[0].args.length - 1]).toBe(path.join(dir, 'segment-000.wav'))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('非法切点(非单调/越界)/非正 totalSeconds → throw', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc387-bad-'))
+    try {
+      await expect(sliceAudioSegments({ inputPath: 'i', outputDir: dir, cutPoints: [20, 10], totalSeconds: 30, format: 'mp3', runner })).rejects.toThrow('strictly increasing')
+      await expect(sliceAudioSegments({ inputPath: 'i', outputDir: dir, cutPoints: [40], totalSeconds: 30, format: 'mp3', runner })).rejects.toThrow('strictly increasing')
+      await expect(sliceAudioSegments({ inputPath: 'i', outputDir: dir, cutPoints: [], totalSeconds: 0, format: 'mp3', runner })).rejects.toThrow('totalSeconds must be positive')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('逐段失败 / 零段 → 诚实 throw', async () => {
+    const failRunner: MediaCommandRunner = async () => ({ stdout: '', stderr: 'slice fail', code: 1, timedOut: false })
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc387-fail-'))
+    try {
+      await expect(sliceAudioSegments({ inputPath: 'i', outputDir: dir, cutPoints: [10], totalSeconds: 20, format: 'mp3', runner: failRunner })).rejects.toThrow('slice fail')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+    const dir2 = await mkdtemp(path.join(os.tmpdir(), 'piclaw-inc387-empty-'))
+    try {
+      const okRunner: MediaCommandRunner = async () => okResult()
+      await expect(sliceAudioSegments({ inputPath: 'i', outputDir: dir2, cutPoints: [10], totalSeconds: 20, format: 'mp3', runner: okRunner })).rejects.toThrow('segmentation produced no segments')
+    } finally {
+      await rm(dir2, { recursive: true, force: true })
     }
   })
 })

@@ -25,6 +25,8 @@ const KEY_MAX_CHARS = 'nova.audio.maxChars'
 const KEY_NORMALIZE_FORMAT = 'nova.audio.providerNormalizeFormat'
 /** [inc-386] 超限音频分块上传开关('off' = 关闭; 其余值 = 启用缺省 —— zeroclaw#11764 超限丢弃痛点) */
 const KEY_CHUNKED_UPLOAD = 'nova.audio.providerChunkedUpload'
+/** [inc-387] VAD 静音感知分段模式('time' = 仅固定时长分段; 其余值 = vad 缺省, 失败回退) */
+const KEY_SEGMENT_MODE = 'nova.audio.providerSegmentMode'
 
 export interface AudioSettings {
   /** 空 = 未配置(语音卸载不执行, 不回落文本 provider) */
@@ -41,6 +43,8 @@ export interface AudioSettings {
   providerNormalizeFormat?: ProviderNormalizeFormat
   /** [inc-386] 超限音频分块上传开关; 未设 = 启用(缺省, 超限分段转写严格更优于丢弃); false = 关闭(旧拒绝行为, 零回归) */
   providerChunkedUpload?: boolean
+  /** [inc-387] VAD 静音感知分段模式; 未设 = vad(缺省, 静音中点切分严格更优于词切割, 失败回退固定分段); 'time' = 固定时长分段 */
+  providerSegmentMode?: 'vad' | 'time'
 }
 
 /** [inc-382] 正有限数透传; 0/负/NaN/非数 → undefined(跟随默认, 诚实归一) */
@@ -64,6 +68,7 @@ export function getAudioSettings(): AudioSettings {
       maxChars: positiveOrUndefined(cs.get(KEY_MAX_CHARS)),
       providerNormalizeFormat: normalizeFormatOrUndefined(cs.get(KEY_NORMALIZE_FORMAT)),
       providerChunkedUpload: cs.get(KEY_CHUNKED_UPLOAD) !== 'off',
+      providerSegmentMode: cs.get(KEY_SEGMENT_MODE) === 'time' ? 'time' : 'vad',
     }
   } catch {
     return { provider: '', model: '' }
@@ -80,6 +85,7 @@ export function setAudioSettings(settings: AudioSettings): boolean {
     cs.set(KEY_MAX_CHARS, settings.maxChars ?? 0)
     cs.set(KEY_NORMALIZE_FORMAT, settings.providerNormalizeFormat ?? '')
     cs.set(KEY_CHUNKED_UPLOAD, settings.providerChunkedUpload === false ? 'off' : '')
+    cs.set(KEY_SEGMENT_MODE, settings.providerSegmentMode === 'time' ? 'time' : '')
     return true
   } catch {
     return false

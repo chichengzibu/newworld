@@ -135,3 +135,29 @@ describe('inc-386: providerChunkedUpload 旋钮', () => {
     expect(getAudioSettings().providerChunkedUpload).toBe(true)
   })
 })
+
+describe('inc-387: providerSegmentMode 旋钮', () => {
+  const KEY_SEGMENT_MODE = 'nova.audio.providerSegmentMode'
+
+  it('未配置 → vad(缺省 VAD 静音感知分段)', () => {
+    expect(getAudioSettings().providerSegmentMode).toBe('vad')
+  })
+
+  it('垃圾值 → vad(诚实归一: 仅 time 生效)', () => {
+    store.data.set(KEY_SEGMENT_MODE, 'garbage')
+    expect(getAudioSettings().providerSegmentMode).toBe('vad')
+  })
+
+  it('time → time', () => {
+    store.data.set(KEY_SEGMENT_MODE, 'time')
+    expect(getAudioSettings().providerSegmentMode).toBe('time')
+  })
+
+  it('set time → 持久化 time; 未设 → 空串(默认标记)', () => {
+    setAudioSettings({ provider: 'openai', model: 'm', providerSegmentMode: 'time' })
+    expect(store.data.get(KEY_SEGMENT_MODE)).toBe('time')
+    setAudioSettings({ provider: 'openai', model: 'm' })
+    expect(store.data.get(KEY_SEGMENT_MODE)).toBe('')
+    expect(getAudioSettings().providerSegmentMode).toBe('vad')
+  })
+})
