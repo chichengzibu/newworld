@@ -387,6 +387,11 @@ app.whenReady().then(async () => {
       }, 300)
     })
 
+    // inc-377: 配置文件监视面接线 —— userData 目录 config.json 外部变更
+    // (用户编辑器直改/其他进程写入)经防抖重载后发 fileWatch 差异事件, 复用上方
+    // 诊断接线的失效 + 防抖复核链。VS Code settings.json watcher 等价。
+    ConfigStore.getInstance().startFileWatch()
+
     // 【P0 工程规范】主进程兜底: 未捕获异常/未处理 rejection 不再静默 ——
     //   进 electron-log + 错误台账(main-uncaught / main-rejection 分类)。
     //   注意: 只记录不退出 —— Electron 主进程崩溃等于白屏, 记录后保持存活让用户至少能保存数据。

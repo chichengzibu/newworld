@@ -7,8 +7,8 @@
  */
 
 import { getHost } from '../platform/runtime'
-import { join } from 'path';
-import { existsSync, mkdirSync } from 'fs';
+import { join, dirname } from 'path';
+import { existsSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'fs';
 import { LogManager } from './LogManager';
 import {
   assertPlainRecord,
@@ -34,8 +34,8 @@ export interface ConfigChangeRecord {
   affectsConfiguration(section: string): boolean
 }
 
-/** inc-376: 配置变更来源路径 —— 产生事件的变更路径。 */
-export type ConfigChangeSource = 'set' | 'delete' | 'reset' | 'importAll'
+/** inc-376/377: 配置变更来源路径 —— 产生事件的变更路径(inc-377 增 fileWatch: 应用外文件编辑重载)。 */
+export type ConfigChangeSource = 'set' | 'delete' | 'reset' | 'importAll' | 'fileWatch'
 
 /** inc-376: 纯对象判定(数组与非对象视为叶子值)。 */
 function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
@@ -132,6 +132,13 @@ export class ConfigStore {
   // inc-353: 配置变更监听基座(VS Code onDidChangeConfiguration 等价) ——
   // set/delete/reset/importAll 变更成功后触发; 单监听器异常 catch 后单独记日志。
   private changeListeners = new Set<(change: ConfigChangeRecord) => void>()
+
+  // inc-377: 配置文件监视面 —— userData 目录监视句柄与 300ms 防抖定时器
+  // (显式 startFileWatch/stopFileWatch, main.ts 启动接线; 目录模式 + filename 过滤,
+  // persistent:false 防 vitest worker 与进程退出挂起)。
+  private fileWatcher: FSWatcher | null = null
+
+  private watchDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   // 私有构造函数（单例模式）
   private constructor() {
@@ -502,9 +509,111 @@ export class ConfigStore {
   }
 
   /**
+   * inc-377: 配置文件监视面 —— 启动 userData 目录监视, config.json 外部变更
+   * (用户编辑器直改/其他进程写入)经 300ms 防抖后重载并发 fileWatch 差异事件。
+   * 目录模式 + filename 过滤: 原子写(临时文件 + rename)在文件级监视下事件不可靠;
+   * VS Code configurationModels.ts 同采目录监视(fileService.watch(dirname))。
+   * 显式启动而非构造自动: 避免影响既有测试与纯读取消费场景; 幂等。
+   */
+  public startFileWatch(): void {
+    if (this.fileWatcher) return;
+    try {
+      this.fileWatcher = watch(dirname(this.configPath), { persistent: false }, (_eventType, filename) => {
+        const name = filename === null ? '' : String(filename);
+        if (name !== 'config.json') return;
+        this.scheduleExternalReload();
+      });
+      this.fileWatcher.on('error', (error) => {
+        this.log.warn('配置文件监视异常', error);
+      });
+      this.log.info('配置文件监视已启动', { path: this.configPath });
+    } catch (error) {
+      this.fileWatcher = null;
+      this.log.warn('配置文件监视启动失败', error);
+    }
+  }
+
+  /** inc-377: 停止文件监视与防抖定时器(幂等; destroy 与测试收尾接线)。 */
+  public stopFileWatch(): void {
+    if (this.watchDebounceTimer !== null) {
+      clearTimeout(this.watchDebounceTimer);
+      this.watchDebounceTimer = null;
+    }
+    if (this.fileWatcher) {
+      try {
+        this.fileWatcher.close();
+      } catch {
+        // 关闭失败无需处理: 监视句柄随进程退出释放。
+      }
+      this.fileWatcher = null;
+    }
+  }
+
+  /** inc-377: 300ms 防抖 —— 窗口内多次文件事件共享一次重载(chokidar atomic/awaitWriteFinish 合并语义等价)。 */
+  private scheduleExternalReload(): void {
+    if (this.watchDebounceTimer !== null) return;
+    this.watchDebounceTimer = setTimeout(() => {
+      this.watchDebounceTimer = null;
+      this.handleExternalConfigChange();
+    }, 300);
+  }
+
+  /**
+   * inc-377: 外部变更重载 —— fail-safe: 校验链任一环失败保内存 + warn, 不碰盘
+   * (与 loadConfig 的 corrupt 隔离恢复不同: 运行时外部编辑保守处理, 防一次坏写丢配置)。
+   * 成功路径: 校验 + 合并默认值 + sanitize(与 saveConfig 内存形状一致, 防 defaults 的
+   * undefined 键进入差异) -> schemaVersion/version 归一(循 loadConfig) -> 差异收集 ->
+   * 换内存 -> 非空差异才发事件(自写抑制天然成立: 自存后内存已更新, 监视器处理重载差异为空)。
+   * 差异复用 inc-376 collectChangedLeafKeys 基座。
+   */
+  private handleExternalConfigChange(): void {
+    try {
+      if (!existsSync(this.configPath)) return;
+      const raw = readFileSync(this.configPath, 'utf8');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        this.log.warn('配置文件外部变更: JSON 解析失败, 保留当前内存配置');
+        return;
+      }
+      if (!isPlainJsonObject(parsed)) {
+        this.log.warn('配置文件外部变更: 根节点非对象, 保留当前内存配置');
+        return;
+      }
+      const schemaVersion = (parsed as Record<string, unknown>).schemaVersion;
+      if (!Number.isInteger(schemaVersion) || (schemaVersion as number) < 1) {
+        this.log.warn('配置文件外部变更: schemaVersion 缺失或非法, 保留当前内存配置');
+        return;
+      }
+      if ((schemaVersion as number) > CONFIG_SCHEMA_VERSION) {
+        this.log.warn('配置文件外部变更: 来自更高版本, 保留当前内存配置(只读保护)');
+        return;
+      }
+      const previous = this.config;
+      const next = sanitizeJsonValue(
+        mergeWithDefaults(this.getDefaultConfig(), parsed, '配置'),
+        '配置',
+      );
+      next.schemaVersion = CONFIG_SCHEMA_VERSION;
+      next.version = getHost().getVersion();
+      const affectedKeys = new Set<string>();
+      collectChangedLeafKeys(previous, next, '', affectedKeys);
+      this.config = next;
+      if (affectedKeys.size > 0) {
+        this.emitChange(affectedKeys, 'fileWatch');
+        this.log.info('配置文件外部变更已重载', { affectedKeys: affectedKeys.size });
+      }
+    } catch (error) {
+      this.log.warn('配置文件外部变更处理异常', error);
+    }
+  }
+
+  /**
    * 销毁实例
    */
   public destroy(): void {
+    this.stopFileWatch();
     ConfigStore.instance = null as any;
   }
 }
