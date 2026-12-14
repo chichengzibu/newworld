@@ -177,6 +177,8 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               // [inc-382] 单点解析上限(用户可配置覆盖默认常量; 下方 transcribeWithCli 接线同源)
               maxDurationSeconds: maxDurationSeconds,
               maxBytes: maxBytes,
+              // [inc-383] provider 面预归一格式(用户可配置; 未设 = 原样直传)
+              normalizeFormat: audio.providerNormalizeFormat,
             })
             if (res.ok) return res.content ?? ''
             if (!audioCli) throw new Error(res.error || 'audio transcription failed')

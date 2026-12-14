@@ -285,3 +285,65 @@ export async function extractVideoCoverFrame(params: {
     throw error
   }
 }
+
+/**
+ * [inc-383] provider 转写面预归一格式(wav 转码兼容面):
+ * - wav: 16-bit PCM WAV(whisper.cpp 官方 README 配方, 与 inc-345 CLI 面
+ *   buildNormalizeArgs 同参数; whisper.cpp server 默认仅收 WAV, riffado#383
+ *   Ollama 仅识别 WAV/MP3 字节 —— 16-bit WAV 为自建端点全集兼容格式);
+ * - mp3: libmp3lame 最小通用容器(riffado 证据: MP3 过 Ollama 嗅探;
+ *   体积约为 wav 的 1/4, 不破坏接受 Ogg 端点的压缩路径)。
+ * 两者均归一为 16kHz 单声道(whisper 甜点区; 转码不改变时长语义)。
+ */
+export type ProviderNormalizeFormat = 'wav' | 'mp3'
+
+/** [inc-383] 归一采样率(whisper.cpp 官方配方 16kHz) */
+export const PROVIDER_NORMALIZE_SAMPLE_RATE_HZ = 16_000
+/** [inc-383] 归一声道(单声道) */
+export const PROVIDER_NORMALIZE_CHANNELS = 1
+/** [inc-383] MP3 归一码率(语音充分; openclaw OPUS_DEFAULT_BITRATE 同量级) */
+export const PROVIDER_NORMALIZE_MP3_BITRATE = '64k'
+
+/**
+ * [inc-383] provider 面音频预归一(路径版; inc-339 内核 runner/超时纪律)。
+ * -hide_banner -loglevel error -y -i <in> -vn -sn -dn -ar 16000 -ac 1
+ * [-c:a pcm_s16le -f wav | -c:a libmp3lame -b:a 64k -f mp3] <out>
+ * 输出路径必给(调用方管理暂存与清理 —— 与 transcodeAudioToOpus 可选输出不同);
+ * 失败(ENOENT/超时/非零退出) → throw, 由调用方诚实降级(不静默回退原样)。
+ */
+export async function normalizeAudioForProvider(params: {
+  inputPath: string
+  outputPath: string
+  format: ProviderNormalizeFormat
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+}): Promise<string> {
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_FFMPEG_TIMEOUT_MS
+  const isWav = params.format === 'wav'
+  const args = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    params.inputPath,
+    '-vn',
+    '-sn',
+    '-dn',
+    '-ar',
+    String(PROVIDER_NORMALIZE_SAMPLE_RATE_HZ),
+    '-ac',
+    String(PROVIDER_NORMALIZE_CHANNELS),
+    ...(isWav ? ['-c:a', 'pcm_s16le', '-f', 'wav'] : ['-c:a', 'libmp3lame', '-b:a', PROVIDER_NORMALIZE_MP3_BITRATE, '-f', 'mp3']),
+    params.outputPath,
+  ]
+  const result = await runner('ffmpeg', args, { timeoutMs })
+  if (result.timedOut) {
+    throw new Error('ffmpeg normalize timed out after ' + timeoutMs + 'ms')
+  }
+  if (result.code !== 0) {
+    throw new Error(result.stderr.slice(0, 300) || 'ffmpeg exited ' + (result.code ?? 'unknown'))
+  }
+  return params.outputPath
+}

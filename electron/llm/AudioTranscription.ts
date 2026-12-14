@@ -19,8 +19,8 @@ import type { LlmConfig, LlmProvider, LlmResponse } from './types'
 import { DEFAULT_API_BASE } from './types'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
-import { probeMediaDurationMs } from '../core/media/FfmpegMedia'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { normalizeAudioForProvider, probeMediaDurationMs, type ProviderNormalizeFormat } from '../core/media/FfmpegMedia'
 
 /** 转写请求默认超时(openclaw audio timeoutSeconds 60 等价) */
 export const AUDIO_TRANSCRIPTION_TIMEOUT_MS = 60_000
@@ -162,6 +162,72 @@ async function defaultProviderProbeDurationMs(filePath: string): Promise<number 
   return probeMediaDurationMs({ filePath })
 }
 
+/** [inc-383] provider 面预归一产物(归一字节 + 改写的文件名/mime) */
+interface NormalizedProviderAudio {
+  bytes: Uint8Array<ArrayBuffer>
+  fileName: string
+  mime: string
+}
+
+/** [inc-383] 归一目标 → 输出扩展名 + mime(与 buildTranscriptionForm 消毒纪律衔接) */
+const NORMALIZE_OUTPUT_META: Record<ProviderNormalizeFormat, { ext: string; mime: string }> = {
+  wav: { ext: '.wav', mime: 'audio/wav' },
+  mp3: { ext: '.mp3', mime: 'audio/mpeg' },
+}
+
+/** [inc-383] 消毒文件名换扩展名(无扩展名回落追加; 128 截断纪律同 sanitize) */
+function withNormalizedExtension(fileName: string, ext: string): string {
+  const safe = sanitizeTranscriptionFileName(fileName)
+  const dot = safe.lastIndexOf('.')
+  const base = dot > 0 ? safe.slice(0, dot) : safe
+  return (base + ext).slice(0, 128)
+}
+
+/** [inc-383] 缺省归一实现: FfmpegMedia.normalizeAudioForProvider(inc-339 内核 runner/超时纪律) */
+async function defaultProviderNormalize(
+  inputPath: string,
+  outputPath: string,
+  format: ProviderNormalizeFormat,
+): Promise<void> {
+  await normalizeAudioForProvider({ inputPath, outputPath, format })
+}
+
+/**
+ * [inc-383] provider 面预归一: 原始字节暂存 → ffmpeg 归一 → 读回归一产物。
+ *  暂存/归一异常 → throw(调用方转诚实 ok:false —— 用户显式声明原格式不受支持,
+ *  静默回退原样会掩盖环境故障; riffado#383 permanent 分类纪律等价)。
+ *  暂存目录 finally 确定性清理(无残留, 与 inc-380 探测暂存同纪律)。 */
+async function normalizeProviderAudioBytes(
+  params: { bytes: Uint8Array; fileName: string },
+  format: ProviderNormalizeFormat,
+  opts: {
+    normalizeImpl?: (inputPath: string, outputPath: string, format: ProviderNormalizeFormat) => Promise<void>
+    normalizeStagingRoot?: string
+  },
+): Promise<NormalizedProviderAudio> {
+  const meta = NORMALIZE_OUTPUT_META[format]
+  let dir = ''
+  try {
+    dir = await mkdtemp(path.join(opts.normalizeStagingRoot ?? os.tmpdir(), STAGING_PREFIX))
+    const inputPath = path.join(dir, 'audio-0.in')
+    const outputPath = path.join(dir, 'audio-1' + meta.ext)
+    await writeFile(inputPath, params.bytes)
+    const impl = opts.normalizeImpl ?? defaultProviderNormalize
+    await impl(inputPath, outputPath, format)
+    const raw = await readFile(outputPath)
+    const bytes = new Uint8Array(raw.byteLength)
+    bytes.set(raw)
+    if (bytes.length === 0) throw new Error('normalized audio output is empty')
+    return {
+      bytes,
+      fileName: withNormalizedExtension(params.fileName, meta.ext),
+      mime: meta.mime,
+    }
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 /**
  * 以 LlmConfig 密钥面发起转写: provider 门控 → URL 拼接 → multipart POST → { text } 解析。
  * 不抛 —— 任何失败形态 ok:false + error(调用方诚实降级)。fetchImpl 注入缝(单测)。
@@ -180,6 +246,13 @@ export async function transcribeAudioWithConfig(
     stagingRoot?: string
     /** [inc-381] 字节大小上限(字节); 超限诚实拒绝零浪费上传; 未设或非正 = 无大小守卫 */
     maxBytes?: number
+    /** [inc-383] provider 面预归一目标格式('wav' = 16-bit WAV whisper.cpp 官方配方;
+     *  'mp3' = libmp3lame 最小通用容器); 未设 = 原样直传(显式门控, 零回归) */
+    normalizeFormat?: ProviderNormalizeFormat
+    /** [inc-383] 归一注入缝(单测); 缺省 FfmpegMedia.normalizeAudioForProvider */
+    normalizeImpl?: (inputPath: string, outputPath: string, format: ProviderNormalizeFormat) => Promise<void>
+    /** [inc-383] 归一暂存根目录, 缺省 os.tmpdir() */
+    normalizeStagingRoot?: string
   } = {},
 ): Promise<LlmResponse> {
   const started = Date.now()
@@ -216,6 +289,47 @@ export async function transcribeAudioWithConfig(
     }
   }
 
+  // [inc-383] provider 面预归一(格式兼容面): 显式门控后 ffmpeg 归一为目标容器
+  // (wav = whisper.cpp 官方配方 16-bit WAV; mp3 = 最小通用容器)再上传;
+  // 归一失败诚实 ok:false(不静默回退原样 —— 用户显式声明原格式不受支持);
+  // 归一后大小复检(归一可能膨胀: ogg 2MB → wav 10MB+; riffado#383 4x 证据)。
+  let sendBytes: Uint8Array = params.bytes
+  let sendFileName = params.fileName
+  let sendMime = params.mime
+  const normalizeFormat = opts.normalizeFormat
+  if (normalizeFormat === 'wav' || normalizeFormat === 'mp3') {
+    let normalized: NormalizedProviderAudio
+    try {
+      normalized = await normalizeProviderAudioBytes(
+        { bytes: params.bytes, fileName: params.fileName },
+        normalizeFormat,
+        opts,
+      )
+    } catch (e) {
+      return {
+        ok: false,
+        provider,
+        content: '',
+        model,
+        durationMs: Date.now() - started,
+        error: 'provider audio normalization failed: ' + String(e),
+      }
+    }
+    sendBytes = normalized.bytes
+    sendFileName = normalized.fileName
+    sendMime = normalized.mime
+    if (typeof maxBytes === 'number' && maxBytes > 0 && sendBytes.length > maxBytes) {
+      return {
+        ok: false,
+        provider,
+        content: '',
+        model,
+        durationMs: Date.now() - started,
+        error: 'normalized audio size ' + sendBytes.length + ' bytes exceeds transcription cap ' + maxBytes + ' bytes',
+      }
+    }
+  }
+
   // Empirical: String.prototype.trimEnd with an argument is a no-op in this runtime
   // (probe-strings-inc343); strip tail slashes one by one via charAt/slice instead.
   let baseUrl = config.apiBaseUrl || DEFAULT_API_BASE[provider]
@@ -224,9 +338,9 @@ export async function transcribeAudioWithConfig(
   }
   const url = baseUrl + '/audio/transcriptions'
   const form = buildTranscriptionForm({
-    bytes: params.bytes,
-    fileName: params.fileName,
-    mime: params.mime,
+    bytes: sendBytes,
+    fileName: sendFileName,
+    mime: sendMime,
     model,
     ...(typeof params.language === 'string' && params.language.trim() ? { language: params.language.trim() } : {}),
   })

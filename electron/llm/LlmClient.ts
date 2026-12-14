@@ -22,6 +22,7 @@ import { hasImages } from './multimodal'
 import { createAbortLease } from './abortLease'
 import { isProviderReadyForRequest } from './providerCredentials'
 import { transcribeAudioWithConfig } from './AudioTranscription'
+import type { ProviderNormalizeFormat } from '../core/media/FfmpegMedia'
 
 const DEFAULT_LLM_TIMEOUT_MS = 60_000
 
@@ -256,10 +257,11 @@ export class LlmClient {
     model?: string
     config?: LlmRequest['config']
     /** [inc-380] 时长上限(秒)透传(provider 面守卫); 缺省不设探测 */
-    /** [inc-380] 时长上限(秒)透传(provider 面守卫); 缺省不设探测 */
     maxDurationSeconds?: number
     /** [inc-381] 字节大小上限(字节)透传(provider API 大小预检); 缺省不设大小守卫 */
     maxBytes?: number
+    /** [inc-383] provider 面预归一格式透传; 缺省 = 原样直传 */
+    normalizeFormat?: ProviderNormalizeFormat
   }): Promise<LlmResponse> {
     const inline = params.config
     const provider =
@@ -308,6 +310,7 @@ export class LlmClient {
     }, {
       maxDurationSeconds: params.maxDurationSeconds,
       maxBytes: params.maxBytes,
+      normalizeFormat: params.normalizeFormat,
     })
   }
 }

@@ -12,6 +12,7 @@
  * 与 visionSettings(inc-342 图片卸载门控)同构同纪律。
  */
 import { ConfigStore } from '../core/ConfigStore'
+import type { ProviderNormalizeFormat } from '../core/media/FfmpegMedia'
 import type { LlmProvider } from './types'
 
 const KEY_PROVIDER = 'nova.audio.provider'
@@ -20,6 +21,8 @@ const KEY_MODEL = 'nova.audio.model'
 const KEY_MAX_DURATION = 'nova.audio.maxDurationSeconds'
 const KEY_MAX_BYTES_MB = 'nova.audio.maxBytesMb'
 const KEY_MAX_CHARS = 'nova.audio.maxChars'
+/** [inc-383] provider 面预归一格式('' 或缺失 = 原样直传; riffado#383 端点格式挑剔证据) */
+const KEY_NORMALIZE_FORMAT = 'nova.audio.providerNormalizeFormat'
 
 export interface AudioSettings {
   /** 空 = 未配置(语音卸载不执行, 不回落文本 provider) */
@@ -32,11 +35,18 @@ export interface AudioSettings {
   maxBytesMb?: number
   /** [inc-382] 转写字数上限(字); 未设或非正 = 跟随默认常量(INBOUND_AUDIO_OFFLOAD_MAX_CHARS 500) */
   maxChars?: number
+  /** [inc-383] provider 面预归一格式; 未设 = 原样直传(零回归, 显式门控) */
+  providerNormalizeFormat?: ProviderNormalizeFormat
 }
 
 /** [inc-382] 正有限数透传; 0/负/NaN/非数 → undefined(跟随默认, 诚实归一) */
 function positiveOrUndefined(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+/** [inc-383] 归一格式诚实归一: 'wav'/'mp3' 透传; 其余(空/垃圾/非字符串) → undefined */
+function normalizeFormatOrUndefined(value: unknown): ProviderNormalizeFormat | undefined {
+  return value === 'wav' || value === 'mp3' ? value : undefined
 }
 
 export function getAudioSettings(): AudioSettings {
@@ -48,6 +58,7 @@ export function getAudioSettings(): AudioSettings {
       maxDurationSeconds: positiveOrUndefined(cs.get(KEY_MAX_DURATION)),
       maxBytesMb: positiveOrUndefined(cs.get(KEY_MAX_BYTES_MB)),
       maxChars: positiveOrUndefined(cs.get(KEY_MAX_CHARS)),
+      providerNormalizeFormat: normalizeFormatOrUndefined(cs.get(KEY_NORMALIZE_FORMAT)),
     }
   } catch {
     return { provider: '', model: '' }
@@ -62,6 +73,7 @@ export function setAudioSettings(settings: AudioSettings): boolean {
     cs.set(KEY_MAX_DURATION, settings.maxDurationSeconds ?? 0)
     cs.set(KEY_MAX_BYTES_MB, settings.maxBytesMb ?? 0)
     cs.set(KEY_MAX_CHARS, settings.maxChars ?? 0)
+    cs.set(KEY_NORMALIZE_FORMAT, settings.providerNormalizeFormat ?? '')
     return true
   } catch {
     return false

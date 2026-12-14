@@ -688,3 +688,58 @@ describe('LG-10: 转写限制可配置面(inc-382)', () => {
     }
   })
 })
+
+describe('LG-11: provider 面预归一透传(inc-383)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeVoice = async (root: string) => {
+    await writeFile(nodePath.join(root, 'a.opus'), Buffer.alloc(2048, 65))
+  }
+
+  const voiceMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') },
+  ]
+
+  it('配置 providerNormalizeFormat → transcribeAudio 收到归一格式', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1', providerNormalizeFormat: 'wav' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc383-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const tArgs = transcribeSpy.mock.calls[0][0]
+      expect(tArgs.normalizeFormat).toBe('wav')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('未配置 → normalizeFormat undefined(原样直传, 零回归)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc383-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const tArgs = transcribeSpy.mock.calls[0][0]
+      expect(tArgs.normalizeFormat).toBeUndefined()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})

@@ -13,6 +13,7 @@ import {
   isOggOpusAudio,
   probeMediaDurationMs,
   transcodeAudioToOpus,
+  normalizeAudioForProvider,
   defaultMediaCommandRunner,
   MEDIA_FFPROBE_TIMEOUT_MS,
   MEDIA_FFMPEG_TIMEOUT_MS,
@@ -348,5 +349,53 @@ describe('inc-340: extractVideoCoverFrame(openclaw prepareVideoCover 参数逐�
     const first = await extractVideoCoverFrame({ inputPath: 'a.mp4', runner, maxBytes: 1024 })
     const second = await extractVideoCoverFrame({ inputPath: 'a.mp4', runner, maxBytes: 1024 })
     expect(first).not.toBe(second)
+  })
+})
+
+describe('inc-383: normalizeAudioForProvider(provider 面预归一)', () => {
+  it('wav 归一参数钉死(whisper.cpp 官方配方: 16kHz 单声道 pcm_s16le wav)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const out = await normalizeAudioForProvider({ inputPath: 'a.ogg', outputPath: 'b.wav', format: 'wav', runner })
+    expect(out).toBe('b.wav')
+    expect(calls.length).toBe(1)
+    expect(calls[0].bin).toBe('ffmpeg')
+    expect(calls[0].args).toEqual([
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', 'a.ogg',
+      '-vn', '-sn', '-dn', '-ar', '16000', '-ac', '1',
+      '-c:a', 'pcm_s16le', '-f', 'wav', 'b.wav',
+    ])
+    expect(calls[0].timeoutMs).toBe(MEDIA_FFMPEG_TIMEOUT_MS)
+  })
+
+  it('mp3 归一参数钉死(libmp3lame 64k mp3 容器)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    await normalizeAudioForProvider({ inputPath: 'a.webm', outputPath: 'b.mp3', format: 'mp3', runner })
+    expect(calls[0].args).toEqual([
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', 'a.webm',
+      '-vn', '-sn', '-dn', '-ar', '16000', '-ac', '1',
+      '-c:a', 'libmp3lame', '-b:a', '64k', '-f', 'mp3', 'b.mp3',
+    ])
+  })
+
+  it('超时 → throw(timedOut 标记, 调用方诚实降级)', async () => {
+    const runner: MediaCommandRunner = async () => ({ stdout: '', stderr: '', code: null, timedOut: true })
+    await expect(
+      normalizeAudioForProvider({ inputPath: 'a', outputPath: 'b', format: 'wav', runner }),
+    ).rejects.toThrow(/timed out/)
+  })
+
+  it('非零退出 → throw(stderr 截断, 如 libmp3lame 缺位点名)', async () => {
+    const runner: MediaCommandRunner = async () => ({ stdout: '', stderr: 'Unknown encoder', code: 1, timedOut: false })
+    await expect(
+      normalizeAudioForProvider({ inputPath: 'a', outputPath: 'b', format: 'mp3', runner }),
+    ).rejects.toThrow(/Unknown encoder/)
   })
 })
