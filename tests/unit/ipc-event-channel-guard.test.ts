@@ -271,7 +271,8 @@ describe('IPC 事件面桥接守卫', () => {
     // 通道集变化时须在此同步确认,防无声漂移。
     // inc-347 新增 nova:audio:cli:diagnose, 音频 CLI 诊断暴露面(Settings 诊断按钮), 有真实渲染端消费者: 307→308。
     // inc-348 新增 nova:audio:cli:startup, 启动音频 CLI 自动诊断拉取面(Settings 启动警示行), 有真实渲染端消费者: 308→309。
-    expect(registryWires.size).toBe(309)
+    // inc-352 新增 app:recovery:request-safe-mode, 用户主动安全模式请求接线(设置页「重启到安全模式」行), 有真实渲染端消费者: 309→310。
+    expect(registryWires.size).toBe(310)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

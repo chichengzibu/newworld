@@ -176,7 +176,7 @@ const domains = [
     name: 'app',
     mapName: 'appChannels',
     channels: appChannels,
-    expectedCount: 6,
+    expectedCount: 7,
     // app 与 config 域同文件承载(app-config.ts),各自登记、各自核对
     src: readFileSync(join(root, 'electron/ipc/app-config.ts'), 'utf8'),
   },

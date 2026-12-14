@@ -102,6 +102,16 @@
                   @click="handleAutostartChange(!autostart)"
                 />
               </div>
+              <!-- inc-352: 恢复模式路径接线 —— 设置页「重启到安全模式」(requestSafeMode 一次性请求 + relaunch, 下次启动 beginBoot 消费) -->
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">{{ t('settings.safeModeRestartLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.safeModeRestartDesc') }}</div>
+                </div>
+                <el-button size="small" :loading="safeModeRestarting" @click="handleSafeModeRestart">
+                  {{ t('settings.safeModeRestartAction') }}
+                </el-button>
+              </div>
 
               <div class="setting-row">
                 <div>
@@ -1268,6 +1278,8 @@ import { useAppStore } from '@/stores/app';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useModelsStore } from '@/stores/models';
 import { Plus, Refresh, Cpu, Box, Connection } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus/es/components/message/index';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { SETTINGS_LINKS } from '@/components/layout/nav-config';
 import { useBackupManager } from '@/composables/useBackupManager';
 import { useAutoUpdater } from '@/composables/useAutoUpdater';
@@ -1365,6 +1377,35 @@ const {
   loadAutostart,
   handleAutostartChange,
 } = useAutostartSettings({ t });
+// inc-352: 恢复模式路径接线 —— 「重启到安全模式」(requestSafeMode 一次性请求 + relaunch;
+// 请求落盘持久, 下次启动 beginBoot 消费 reason='requested'; 确认框循 settings 子面板 ElMessageBox 惯例)
+const safeModeRestarting = ref(false);
+async function handleSafeModeRestart(): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      t('settings.safeModeRestartConfirm'),
+      t('settings.safeModeRestartLabel'),
+      {
+        type: 'warning',
+        confirmButtonText: t('common.confirm'),
+        cancelButtonText: t('common.cancel'),
+      },
+    );
+  } catch {
+    return;
+  }
+  safeModeRestarting.value = true;
+  try {
+    const result = await appStore.requestSafeMode();
+    if (!result.success) {
+      safeModeRestarting.value = false;
+      ElMessage.error(t('settings.safeModeRestartFail', { error: result.error ?? '' }));
+    }
+  } catch (e) {
+    safeModeRestarting.value = false;
+    ElMessage.error(t('settings.safeModeRestartFail', { error: String(e) }));
+  }
+}
 
 // web_fetch 内网放行开关簇(useWebFetchNetworkPolicy,inc-194):SSRF 守卫显式放行配置接线
 const {

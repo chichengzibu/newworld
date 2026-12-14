@@ -8,6 +8,7 @@ const mockConfigStore: Record<string, unknown> = {}
   app: {
     getVersion: vi.fn().mockResolvedValue({ data: '4.1.0' }),
     getPlatform: vi.fn().mockReturnValue('win32'),
+    requestSafeMode: vi.fn().mockResolvedValue({ success: true }),
   },
   config: {
     get: vi.fn().mockImplementation(async (key: string) => ({ success: true, data: mockConfigStore[key] })),
@@ -192,5 +193,32 @@ describe('P5-UX: AppStore 主题系统 (light/dark/system)', () => {
     const store = useAppStore()
     store.setLanguage('en-US')
     expect(store.language).toBe('en-US')
+  })
+})
+
+describe('AppStore 恢复动作 (inc-352)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('requestSafeMode: 信封透传', async () => {
+    const store = useAppStore()
+    const result = await store.requestSafeMode()
+    expect(result.success).toBe(true)
+    expect((window as any).electronAPI.app.requestSafeMode).toHaveBeenCalled()
+  })
+
+  it('requestSafeMode: 无 Electron API → 失败关闭', async () => {
+    const saved = (window as any).electronAPI
+    ;(window as any).electronAPI = undefined
+    try {
+      const store = useAppStore()
+      const result = await store.requestSafeMode()
+      expect(result.success).toBe(false)
+      expect(result.error).toContain('Electron API')
+    } finally {
+      ;(window as any).electronAPI = saved
+    }
   })
 })

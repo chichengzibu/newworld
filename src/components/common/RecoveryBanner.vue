@@ -14,6 +14,9 @@
       <span v-if="appStore.recovery.consecutiveUncleanStarts > 0" class="recovery-detail">
         检测到 {{ appStore.recovery.consecutiveUncleanStarts }} 次未完成的启动。
       </span>
+      <span v-if="appStore.recovery.lastFailureReason" class="recovery-detail">
+        上次启动失败: {{ appStore.recovery.lastFailureReason }}
+      </span>
     </div>
     <div class="recovery-actions">
       <el-button

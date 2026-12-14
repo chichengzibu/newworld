@@ -120,6 +120,25 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       }
     });
 
+    // inc-352: 恢复模式路径接线 —— 用户主动安全模式请求(requestSafeMode 一次性请求,
+    // 落盘持久, 下次启动 beginBoot 消费 reason='requested'); relaunch/exit 循
+    // recoveryRestartNormal 纪律; 账本缺位失败关闭(请求未落盘不产生误导性 success)。
+    ipcMain.handle(appChannels.recoveryRequestSafeMode, () => {
+      try {
+        const recovery = StartupRecoveryLedger.getActive();
+        if (!recovery) throw new Error('启动恢复账本未初始化');
+        recovery.requestSafeMode('user-requested safe mode restart (settings)');
+        setImmediate(() => {
+          app.relaunch();
+          app.exit(0);
+        });
+        return { success: true };
+      } catch (error) {
+        ctx.log.error('app:recovery:request-safe-mode 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
     // ========== 开机自启(inc-169: 设置页「开机自启」开关接线;OS 登录项为真源) ==========
 
     ipcMain.handle(appChannels.isAutoLaunch, async () => {

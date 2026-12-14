@@ -262,6 +262,14 @@ export const useAppStore = defineStore('app', () => {
     return window.electronAPI.app.rollbackUpdate();
   }
 
+  /** inc-352: 恢复模式路径接线 —— 用户主动安全模式请求(一次性请求落盘, 下次启动 beginBoot 消费) */
+  async function requestSafeMode(): Promise<IpcResponse<boolean>> {
+    if (!window.electronAPI) {
+      return { success: false, error: 'Electron API 不可用' };
+    }
+    return window.electronAPI.app.requestSafeMode();
+  }
+
   return {
     // 状态
     version,
@@ -286,5 +294,6 @@ export const useAppStore = defineStore('app', () => {
     markFirstLaunchComplete,
     restartNormal,
     rollbackUpdate,
+    requestSafeMode,
   };
 });
