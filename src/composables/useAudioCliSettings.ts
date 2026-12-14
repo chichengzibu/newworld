@@ -14,6 +14,7 @@
  * inc-358 导出面: 历史块一键导出诊断历史为自描述信封 JSON(dialog.saveFile 分离模式, k8s EventList metadata 对标)。
  * inc-359 过滤面: severity 复选框(带分面计数) + checkId 下拉(全部/去重), 仅作用活动面板; 过滤空态诚实不伪报健康。
  * inc-361 本地化映射面: finding message/fixHint 经 checkId 身份键 -> i18n 模板映射(具名插值承载 command/token/path/candidates 动态数据); 未知 checkId 原串降级回退(未来检查项前向兼容)。
+ * inc-362 category 显示面: finding.category 操作者优先级显示名映射(fix-now/recommended/historical 身份键 -> i18n, 未知值原串回退), 两渲染环消息行前缀标签; 差分行摘要串不携带(可读性优先)。
  */
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -389,6 +390,20 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     }
   }
 
+  /** inc-362: finding category 显示名映射(category 身份键 -> i18n; 操作者优先级独立于 severity, openclaw health-contract 纪律); 未知 category 原串回退(未来优先级档前向兼容)。 */
+  function formatFindingCategory(category: string): string {
+    switch (category) {
+      case 'fix-now':
+        return t('models.cliFindingCategoryFixNow');
+      case 'recommended':
+        return t('models.cliFindingCategoryRecommended');
+      case 'historical':
+        return t('models.cliFindingCategoryHistorical');
+      default:
+        return category;
+    }
+  }
+
   /** inc-357: 历史行展开/收起切换(索引集; 展开面与活动面板 findings 呈现合流的状态面)。 */
   function toggleCliHistoryRow(rowIdx: number): void {
     if (cliHistoryExpandedRows.value.includes(rowIdx)) {
@@ -422,6 +437,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     formatHistorySource,
     formatFindingMessage,
     formatFindingFixHint,
+    formatFindingCategory,
     cliHistoryExpandedRows,
     toggleCliHistoryRow,
     cliHistoryExporting,

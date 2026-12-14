@@ -935,3 +935,39 @@ describe('[inc-361] finding 本地化映射面(checkId 身份键 -> i18n 模板)
     expect(m.formatHistoryFindings([finding({ checkId: 'audio-cli/command-not-found', message: 'not found: x' })])).toBe('not found: x')
   })
 })
+
+describe('[inc-362] finding category 显示名映射面', () => {
+  function spySetup() {
+    const calls: Array<[string, Record<string, unknown> | undefined]> = []
+    const spyT = (key: string, named?: Record<string, unknown>) => {
+      calls.push([key, named])
+      return key
+    }
+    const m = useAudioCliSettings({ t: spyT })
+    return { m, calls }
+  }
+
+  it('fix-now -> models.cliFindingCategoryFixNow 无 named', () => {
+    const { m, calls } = spySetup()
+    expect(m.formatFindingCategory('fix-now')).toBe('models.cliFindingCategoryFixNow')
+    expect(calls).toEqual([['models.cliFindingCategoryFixNow', undefined]])
+  })
+
+  it('recommended -> models.cliFindingCategoryRecommended 无 named', () => {
+    const { m, calls } = spySetup()
+    expect(m.formatFindingCategory('recommended')).toBe('models.cliFindingCategoryRecommended')
+    expect(calls).toEqual([['models.cliFindingCategoryRecommended', undefined]])
+  })
+
+  it('historical -> models.cliFindingCategoryHistorical(预留档)', () => {
+    const { m, calls } = spySetup()
+    expect(m.formatFindingCategory('historical')).toBe('models.cliFindingCategoryHistorical')
+    expect(calls).toEqual([['models.cliFindingCategoryHistorical', undefined]])
+  })
+
+  it('未知 category -> 原串回退(未来优先级档前向兼容)', () => {
+    const { m, calls } = spySetup()
+    expect(m.formatFindingCategory('future-tier')).toBe('future-tier')
+    expect(calls).toEqual([])
+  })
+})
