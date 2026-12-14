@@ -347,8 +347,9 @@ app.whenReady().then(async () => {
     // issues 走 warn 日志, 健康走 info 日志(LogManager 为 electron-log 薄封装, 日志是真实出口)。
     void runStartupAudioCliDiagnostic()
       .then((d) => {
-        if (d.issues.length > 0) {
-          log.warn('[AudioCliStartup] audio CLI issues: ' + d.issues.join(' | '));
+        const attention = d.findings.filter((f) => f.severity === 'error');
+        if (attention.length > 0) {
+          log.warn('[AudioCliStartup] audio CLI issues: ' + attention.map((f) => f.checkId + ': ' + f.message).join(' | '));
         } else {
           log.info('[AudioCliStartup] audio CLI check passed');
         }

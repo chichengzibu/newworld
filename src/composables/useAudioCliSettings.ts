@@ -16,6 +16,19 @@ export interface UseAudioCliSettingsOptions {
   t: (key: string, named?: Record<string, unknown>) => string;
 }
 
+/** finding 严重度(镜像主进程 AudioCliFindingSeverity; warning 预留, 本轮仅产出 error/info)。 */
+export type AudioCliFindingSeverityView = 'info' | 'warning' | 'error';
+
+/** 结构化 finding 视图(镜像主进程 AudioCliFinding 形状; 渲染端不 import electron 类型)。 */
+export interface AudioCliFindingView {
+  checkId: string;
+  severity: AudioCliFindingSeverityView;
+  message: string;
+  path: string | null;
+  fixHint: string;
+  category: 'fix-now' | 'recommended' | 'historical';
+}
+
 /** inc-347 音频 CLI 诊断结果视图(镜像主进程 AudioCliDiagnostic 形状; 渲染端不 import electron 类型, 循 voice.ts 本地接口惯例)。 */
 export interface AudioCliDiagnosticView {
   configured: boolean;
@@ -24,8 +37,7 @@ export interface AudioCliDiagnosticView {
   commandPath: string | null;
   wavRequired: boolean;
   ffmpegFound: boolean;
-  issues: string[];
-  suggestions: string[];
+  findings: AudioCliFindingView[];
 }
 
 /** inc-347 nova 诊断通道投影(d.ts nova 属渐进迁移兜底 unknown; 渲染端经本地接口转型访问, 循 voice.ts IpcVoiceApi 惯例)。 */
@@ -114,7 +126,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     try {
       const w = window as unknown as { electronAPI?: { nova?: IpcNovaAudioCliApi } };
       const res = await w.electronAPI?.nova?.getAudioCliStartupDiagnostic?.();
-      if (res?.success && res.data && Array.isArray(res.data.issues)) {
+      if (res?.success && res.data && Array.isArray(res.data.findings)) {
         cliStartupDiagnostic.value = res.data;
       }
     } catch {

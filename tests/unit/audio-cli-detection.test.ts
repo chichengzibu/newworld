@@ -151,18 +151,19 @@ describe('detectAudioCliCandidates', () => {
 describe('diagnoseAudioCli', () => {
   const validArgs = JSON.stringify(['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}'])
 
-  it('未配置 → configured false, 无问题, 有候选则报告', async () => {
+  it('未配置 → configured false, 无 error 级 finding, 候选 info 报告', async () => {
     const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
     const d = await diagnoseAudioCli({ spawnImpl })
     expect(d.configured).toBe(false)
     expect(d.command).toBeNull()
-    expect(d.issues).toEqual([])
-    expect(d.suggestions.length).toBe(1)
-    expect(d.suggestions[0]).toContain('whisper-cli @ C:/tools/whisper-cli.exe')
-    expect(d.suggestions[0]).toContain('never changes configuration automatically')
+    expect(d.findings).toHaveLength(1)
+    expect(d.findings[0].checkId).toBe('audio-cli/candidates-detected')
+    expect(d.findings[0].severity).toBe('info')
+    expect(d.findings[0].message).toContain('whisper-cli @ C:/tools/whisper-cli.exe')
+    expect(d.findings[0].fixHint).toContain('never changes configuration automatically')
   })
 
-  it('已配置 + 命令在位 → 无问题', async () => {
+  it('已配置 + 命令在位 → 无 finding(健康)', async () => {
     store.data.set('nova.audio.cli.command', 'whisper-cli')
     store.data.set('nova.audio.cli.args', validArgs)
     const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
@@ -170,42 +171,46 @@ describe('diagnoseAudioCli', () => {
     expect(d.configured).toBe(true)
     expect(d.commandFound).toBe(true)
     expect(d.commandPath).toBe('C:/tools/whisper-cli.exe')
-    expect(d.issues).toEqual([])
+    expect(d.findings).toEqual([])
   })
 
-  it('已配置 + 命令缺位 → 问题点名 nova.audio.cli.command + 候选报告', async () => {
+  it('已配置 + 命令缺位 → error finding 点名 nova.audio.cli.command + 候选 info 报告', async () => {
     store.data.set('nova.audio.cli.command', 'whisper-xyz')
     store.data.set('nova.audio.cli.args', validArgs)
     const spawnImpl = routeLookup({ 'whisper-cli': 'found' })
     const d = await diagnoseAudioCli({ spawnImpl })
     expect(d.commandFound).toBe(false)
-    expect(d.issues.length).toBe(1)
-    expect(d.issues[0]).toContain('cli command not found: whisper-xyz')
-    expect(d.issues[0]).toContain('nova.audio.cli.command')
-    expect(d.suggestions.length).toBe(1)
-    expect(d.suggestions[0]).toContain('whisper-cli')
+    expect(d.findings).toHaveLength(2)
+    expect(d.findings[0].checkId).toBe('audio-cli/command-not-found')
+    expect(d.findings[0].severity).toBe('error')
+    expect(d.findings[0].message).toContain('cli command not found: whisper-xyz')
+    expect(d.findings[0].path).toBe('nova.audio.cli.command')
+    expect(d.findings[1].checkId).toBe('audio-cli/candidates-detected')
+    expect(d.findings[1].message).toContain('whisper-cli')
   })
 
-  it('wavRequired + ffmpeg 缺位 → 问题点名 nova.audio.cli.wavRequired', async () => {
+  it('wavRequired + ffmpeg 缺位 → error finding 点名 nova.audio.cli.wavRequired', async () => {
     store.data.set('nova.audio.cli.command', 'whisper-cli')
     store.data.set('nova.audio.cli.args', validArgs)
     store.data.set('nova.audio.cli.wavRequired', true)
     const spawnImpl = routeLookup({ 'whisper-cli': 'found', ffmpeg: 'missing' })
     const d = await diagnoseAudioCli({ spawnImpl })
     expect(d.ffmpegFound).toBe(false)
-    expect(d.issues.length).toBe(1)
-    expect(d.issues[0]).toContain('wavRequired is enabled but ffmpeg')
-    expect(d.issues[0]).toContain('nova.audio.cli.wavRequired')
+    expect(d.findings).toHaveLength(1)
+    expect(d.findings[0].checkId).toBe('audio-cli/ffmpeg-not-found')
+    expect(d.findings[0].severity).toBe('error')
+    expect(d.findings[0].message).toContain('wavRequired is enabled but ffmpeg')
+    expect(d.findings[0].path).toBe('nova.audio.cli.wavRequired')
   })
 
-  it('wavRequired + ffmpeg 在位 → 无问题; 关闭时不检查 ffmpeg', async () => {
+  it('wavRequired + ffmpeg 在位 → 无 finding; 关闭时不检查 ffmpeg', async () => {
     store.data.set('nova.audio.cli.command', 'whisper-cli')
     store.data.set('nova.audio.cli.args', validArgs)
     store.data.set('nova.audio.cli.wavRequired', true)
     const spawnImpl = routeLookup({ 'whisper-cli': 'found', ffmpeg: 'found' })
     const d = await diagnoseAudioCli({ spawnImpl })
     expect(d.ffmpegFound).toBe(true)
-    expect(d.issues).toEqual([])
+    expect(d.findings).toEqual([])
   })
 
   it('~ 命令 → 查找收到展开后路径', async () => {

@@ -171,7 +171,7 @@ describe('useAudioCliSettings: [inc-347] 音频 CLI 诊断', () => {
   })
 
   it('runAudioCliDiagnostic 成功: 填充诊断结果', async () => {
-    const diag = { configured: true, command: 'whisper-cli', commandFound: true, commandPath: 'C:/tools/whisper-cli.exe', wavRequired: false, ffmpegFound: false, issues: [], suggestions: [] }
+    const diag = { configured: true, command: 'whisper-cli', commandFound: true, commandPath: 'C:/tools/whisper-cli.exe', wavRequired: false, ffmpegFound: false, findings: [] }
     novaApi.diagnoseAudioCli.mockResolvedValue({ success: true, data: diag })
     const m = setup()
     await m.runAudioCliDiagnostic()
@@ -180,13 +180,13 @@ describe('useAudioCliSettings: [inc-347] 音频 CLI 诊断', () => {
     expect(ui.errors).toEqual([])
   })
 
-  it('runAudioCliDiagnostic 缺位诊断: issues/suggestions 呈现', async () => {
-    const diag = { configured: true, command: 'whisper-cli', commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, issues: ['cli command not found: whisper-cli'], suggestions: ['detected local CLIs: whisper @ C:/tools/whisper.exe'] }
+  it('runAudioCliDiagnostic 缺位诊断: findings 如实呈现', async () => {
+    const diag = { configured: true, command: 'whisper-cli', commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, findings: [ { checkId: 'audio-cli/command-not-found', severity: 'error', message: 'cli command not found: whisper-cli', path: 'nova.audio.cli.command', fixHint: 'place it in PATH (detection never changes configuration automatically)', category: 'fix-now' } ] }
     novaApi.diagnoseAudioCli.mockResolvedValue({ success: true, data: diag })
     const m = setup()
     await m.runAudioCliDiagnostic()
-    expect(m.cliDiagnostic.value?.issues).toEqual(['cli command not found: whisper-cli'])
-    expect(m.cliDiagnostic.value?.suggestions.length).toBe(1)
+    expect(m.cliDiagnostic.value?.findings).toHaveLength(1)
+    expect(m.cliDiagnostic.value?.findings[0].checkId).toBe('audio-cli/command-not-found')
   })
 
   it('runAudioCliDiagnostic 失败响应: 错误提示且 cliDiagnostic 保持 null', async () => {
@@ -228,8 +228,16 @@ describe('[inc-348] 启动音频 CLI 自动诊断拉取', () => {
       commandPath: null,
       wavRequired: true,
       ffmpegFound: false,
-      issues: ['cli command not found: whisper-cli (nova.audio.cli.command)'],
-      suggestions: [],
+      findings: [
+        {
+          checkId: 'audio-cli/command-not-found',
+          severity: 'error',
+          message: 'cli command not found: whisper-cli (nova.audio.cli.command)',
+          path: 'nova.audio.cli.command',
+          fixHint: 'place it in PATH (detection never changes configuration automatically)',
+          category: 'fix-now',
+        },
+      ],
     }
     novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: true, data: diag })
     const m = setup()
@@ -246,7 +254,7 @@ describe('[inc-348] 启动音频 CLI 自动诊断拉取', () => {
     expect(ui.errors).toHaveLength(0)
   })
 
-  it('启动诊断 data 缺 issues: 保持 null', async () => {
+  it('启动诊断 data 缺 findings: 保持 null', async () => {
     novaApi.getAudioCliStartupDiagnostic.mockResolvedValue({ success: true, data: { configured: false } })
     const m = setup()
     await m.loadAudioCliStartupDiagnostic()

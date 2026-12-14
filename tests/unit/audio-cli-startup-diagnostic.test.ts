@@ -20,8 +20,7 @@ function makeDiagnostic(over: Partial<AudioCliDiagnostic> = {}): AudioCliDiagnos
     commandPath: null,
     wavRequired: false,
     ffmpegFound: false,
-    issues: [],
-    suggestions: [],
+    findings: [],
     ...over,
   }
 }
