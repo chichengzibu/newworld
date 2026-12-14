@@ -108,9 +108,14 @@
                   <div class="setting-label">{{ t('settings.safeModeRestartLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.safeModeRestartDesc') }}</div>
                 </div>
-                <el-button size="small" :loading="safeModeRestarting" @click="handleSafeModeRestart">
-                  {{ t('settings.safeModeRestartAction') }}
-                </el-button>
+                <div style="display: flex; gap: 8px;">
+                  <el-button size="small" :loading="safeModeRestarting" @click="handleSafeModeRestart">
+                    {{ t('settings.safeModeRestartAction') }}
+                  </el-button>
+                  <el-button size="small" :loading="safeModeCanceling" @click="handleSafeModeCancel">
+                    {{ t('settings.safeModeCancelAction') }}
+                  </el-button>
+                </div>
               </div>
 
               <div class="setting-row">
@@ -1484,6 +1489,26 @@ async function handleSafeModeRestart(): Promise<void> {
   }
 }
 
+// inc-372: 安全模式请求取消面 —— 取消待处理的一次性请求(诚实返回 data.canceled:
+// 是否有待取消请求; 无 relaunch 副作用, 挂起窗口内可随时撤销)
+const safeModeCanceling = ref(false);
+async function handleSafeModeCancel(): Promise<void> {
+  safeModeCanceling.value = true;
+  try {
+    const result = await appStore.cancelSafeModeRequest();
+    if (result.success) {
+      ElMessage.success(
+        result.data?.canceled ? t('settings.safeModeCanceled') : t('settings.safeModeCancelNone'),
+      );
+    } else {
+      ElMessage.error(t('settings.safeModeCancelFail', { error: result.error ?? '' }));
+    }
+  } catch (e) {
+    ElMessage.error(t('settings.safeModeCancelFail', { error: String(e) }));
+  } finally {
+    safeModeCanceling.value = false;
+  }
+}
 // web_fetch 内网放行开关簇(useWebFetchNetworkPolicy,inc-194):SSRF 守卫显式放行配置接线
 const {
   allowPrivate,

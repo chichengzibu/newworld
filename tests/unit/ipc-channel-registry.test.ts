@@ -178,7 +178,8 @@ const domains = [
     name: 'app',
     mapName: 'appChannels',
     channels: appChannels,
-    expectedCount: 7,
+    // inc-372 安全模式请求取消面追加 1 通道(app:recovery:cancel-safe-mode, 设置页取消按钮): 7->8。
+    expectedCount: 8,
     // app 与 config 域同文件承载(app-config.ts),各自登记、各自核对
     src: readFileSync(join(root, 'electron/ipc/app-config.ts'), 'utf8'),
   },

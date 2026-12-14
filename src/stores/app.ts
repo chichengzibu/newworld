@@ -270,6 +270,14 @@ export const useAppStore = defineStore('app', () => {
     return window.electronAPI.app.requestSafeMode();
   }
 
+  /** inc-372: 安全模式请求取消面 —— 取消待处理的一次性请求(诚实返回 data.canceled) */
+  async function cancelSafeModeRequest(): Promise<IpcResponse<{ canceled: boolean }>> {
+    if (!window.electronAPI) {
+      return { success: false, error: 'Electron API 不可用' };
+    }
+    return window.electronAPI.app.cancelSafeModeRequest();
+  }
+
   return {
     // 状态
     version,
@@ -295,5 +303,6 @@ export const useAppStore = defineStore('app', () => {
     restartNormal,
     rollbackUpdate,
     requestSafeMode,
+    cancelSafeModeRequest,
   };
 });

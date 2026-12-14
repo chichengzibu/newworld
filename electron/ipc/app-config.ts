@@ -139,6 +139,20 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
       }
     });
 
+    // inc-372: 安全模式请求取消面 —— 取消待处理的一次性请求(诚实返回 data.canceled:
+    // 是否有待取消请求); 无 relaunch 副作用; 账本缺位失败关闭(循 request 面口径)。
+    ipcMain.handle(appChannels.recoveryCancelSafeMode, () => {
+      try {
+        const recovery = StartupRecoveryLedger.getActive();
+        if (!recovery) throw new Error('启动恢复账本未初始化');
+        const canceled = recovery.cancelSafeModeRequest();
+        return { success: true, data: { canceled } };
+      } catch (error) {
+        ctx.log.error('app:recovery:cancel-safe-mode 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
     // ========== 开机自启(inc-169: 设置页「开机自启」开关接线;OS 登录项为真源) ==========
 
     ipcMain.handle(appChannels.isAutoLaunch, async () => {

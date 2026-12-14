@@ -83,6 +83,7 @@ declare global {
         restartNormal: () => Promise<IpcResponse<boolean>>;
         rollbackUpdate: () => Promise<IpcResponse<{ targetVersion: string }>>;
         requestSafeMode: () => Promise<IpcResponse<boolean>>;
+        cancelSafeModeRequest: () => Promise<IpcResponse<{ canceled: boolean }>>;
       };
       config: {
         get: (key: string) => Promise<IpcResponse<any>>;

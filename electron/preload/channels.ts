@@ -172,6 +172,7 @@ export const IpcChannels = {
   APP_RECOVERY_RESTART_NORMAL: 'app:recovery:restart-normal',
   APP_RECOVERY_ROLLBACK_UPDATE: 'app:recovery:rollback-update',
   APP_RECOVERY_REQUEST_SAFE_MODE: 'app:recovery:request-safe-mode',
+  APP_RECOVERY_CANCEL_SAFE_MODE: 'app:recovery:cancel-safe-mode',
   APP_IS_AUTO_LAUNCH: 'app:isAutoLaunch',
   APP_SET_AUTO_LAUNCH: 'app:setAutoLaunch',
 

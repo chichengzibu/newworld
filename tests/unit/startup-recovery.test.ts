@@ -206,3 +206,49 @@ describe('StartupRecoveryLedger', () => {
     expect(decision.consecutiveUncleanStarts).toBe(0)
   })
 })
+
+describe('StartupRecoveryLedger cancelSafeModeRequest (inc-372)', () => {
+  it('cancels a pending request and persists the cleared flag', () => {
+    const filePath = createLedgerFile()
+    const ledger = new StartupRecoveryLedger({ filePath, now: () => 1000 })
+    ledger.requestSafeMode('user-requested safe mode restart (settings)')
+
+    expect(ledger.cancelSafeModeRequest()).toBe(true)
+
+    const persisted = JSON.parse(readFileSync(filePath, 'utf8'))
+    expect(persisted.safeModeRequested).toBe(false)
+    expect(persisted.safeModeRequestReason).toBeNull()
+    expect(ledger.cancelSafeModeRequest()).toBe(false)
+  })
+
+  it('is a no-op when no request is pending (idempotent)', () => {
+    const filePath = createLedgerFile()
+    const ledger = new StartupRecoveryLedger({ filePath, now: () => 1000 })
+
+    expect(ledger.cancelSafeModeRequest()).toBe(false)
+    expect(ledger.cancelSafeModeRequest()).toBe(false)
+  })
+
+  it('a cancelled request is not consumed by the next boot', () => {
+    const filePath = createLedgerFile()
+    const ledger = new StartupRecoveryLedger({ filePath, now: () => 1000 })
+    ledger.requestSafeMode('user-requested safe mode restart (settings)')
+    expect(ledger.cancelSafeModeRequest()).toBe(true)
+
+    const next = new StartupRecoveryLedger({ filePath, now: () => 2000 })
+    const decision = next.beginBoot()
+    expect(decision.safeMode).toBe(false)
+    expect(decision.reason).toBeNull()
+  })
+
+  it('control: an uncancelled request still enters safe mode on the next boot', () => {
+    const filePath = createLedgerFile()
+    const ledger = new StartupRecoveryLedger({ filePath, now: () => 1000 })
+    ledger.requestSafeMode('user-requested safe mode restart (settings)')
+
+    const next = new StartupRecoveryLedger({ filePath, now: () => 2000 })
+    const decision = next.beginBoot()
+    expect(decision.safeMode).toBe(true)
+    expect(decision.reason).toBe('requested')
+  })
+})

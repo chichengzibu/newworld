@@ -260,6 +260,17 @@ export class StartupRecoveryLedger {
     this.saveState()
   }
 
+  /** inc-372: 取消待处理的安全模式请求(一次性标志面; 诚实返回: 是否有待取消请求)。
+   * 非挂起时 no-op 回 false(幂等, 不误导写); 挂起时清标志并落盘 ——
+   * 下次启动 beginBoot 不再消费 reason='requested'。 */
+  cancelSafeModeRequest(): boolean {
+    if (!this.state.safeModeRequested) return false
+    this.state.safeModeRequested = false
+    this.state.safeModeRequestReason = null
+    this.saveState()
+    return true
+  }
+
   resetForNormalBoot(): void {
     this.state = {
       ...DEFAULT_STATE,

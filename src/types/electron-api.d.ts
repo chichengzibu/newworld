@@ -991,6 +991,8 @@ export interface NWElectronAPI {
     restartNormal: () => Promise<IpcResponse<boolean>>
     rollbackUpdate: () => Promise<IpcResponse<{ targetVersion: string }>>
     requestSafeMode: () => Promise<IpcResponse<boolean>>
+    // inc-372: 安全模式请求取消面 —— 取消待处理的一次性请求(诚实返回 data.canceled)
+    cancelSafeModeRequest: () => Promise<IpcResponse<{ canceled: boolean }>>
     /** inc-169: 设置页「开机自启」——isAutoLaunch 读 OS 真实状态;setAutoLaunch 动作信封(非打包环境失败关闭) */
     isAutoLaunch: () => Promise<IpcResponse<boolean>>
     setAutoLaunch: (enabled: boolean) => Promise<IpcResponse<void>>

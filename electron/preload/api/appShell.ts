@@ -47,6 +47,8 @@ export const app = {
     restartNormal: () => ipcRenderer.invoke(IpcChannels.APP_RECOVERY_RESTART_NORMAL),
     rollbackUpdate: () => ipcRenderer.invoke(IpcChannels.APP_RECOVERY_ROLLBACK_UPDATE),
     requestSafeMode: () => ipcRenderer.invoke(IpcChannels.APP_RECOVERY_REQUEST_SAFE_MODE),
+    // inc-372: 安全模式请求取消面 —— 取消待处理的一次性请求(无 relaunch 副作用, 诚实返回 data.canceled)
+    cancelSafeModeRequest: () => ipcRenderer.invoke(IpcChannels.APP_RECOVERY_CANCEL_SAFE_MODE),
     // inc-169: 设置页「开机自启」开关接线(此前为纯装饰开关,零消费者);
     // OS 登录项为真源,非打包环境 setAutoLaunch 失败关闭(见 electron/ipc/app-config.ts)
     isAutoLaunch: () => ipcRenderer.invoke(IpcChannels.APP_IS_AUTO_LAUNCH),

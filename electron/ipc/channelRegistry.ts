@@ -1485,6 +1485,7 @@ export const appChannels = {
   recoveryRestartNormal: 'app:recovery:restart-normal',
   recoveryRollbackUpdate: 'app:recovery:rollback-update',
   recoveryRequestSafeMode: 'app:recovery:request-safe-mode',
+  recoveryCancelSafeMode: 'app:recovery:cancel-safe-mode',
   // inc-169: 设置页「开机自启」开关接线(OS 登录项为真源;此前为纯装饰开关,零消费者)
   isAutoLaunch: 'app:isAutoLaunch',
   setAutoLaunch: 'app:setAutoLaunch',
@@ -1515,6 +1516,7 @@ export type AppRuntimeInfoView = StartupRecoveryRuntimeInfo & {
  * 且仍 success:true(如实记录:渲染层无法区分降级值)。
  * recoveryRestartNormal 有 relaunch/exit 副作用,响应无载荷;
  * recoveryRequestSafeMode 有 relaunch/exit 副作用(一次性请求落盘后重启),响应无载荷;
+ * recoveryCancelSafeMode 无 relaunch/exit 副作用,响应 data 为诚实返回(canceled);
  * recoveryRollbackUpdate 成功时 data 只透出 targetVersion(launchRollback
  * 还返回 executablePath,handler 不透出),失败时 enterSafeMode 兜底
  * + success:false(无 data)。
@@ -1540,6 +1542,12 @@ export interface AppChannelSchemas {
   recoveryRequestSafeMode: {
     request: never
     response: void
+  },
+  // inc-372: 安全模式请求取消面 —— 取消待处理的一次性请求; 无 relaunch 副作用,
+  // 响应 data 为诚实返回(canceled: 是否有待取消请求)
+  recoveryCancelSafeMode: {
+    request: never
+    response: { canceled: boolean }
   }
   // inc-169: 开机自启——isAutoLaunch 信封 data 为 OS 真实状态布尔;
   // setAutoLaunch 动作信封 { success, error? }(无 data 载荷,同 window 域 set* 口径)
