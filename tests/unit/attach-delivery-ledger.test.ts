@@ -6,6 +6,7 @@ import {
 } from '../../electron/channel/AttachDeliveryLedger'
 import { createAttachDelivery, createAttachResubmit, ATTACH_MAX_PER_MESSAGE } from '../../electron/channel/AttachDelivery'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
+import { EventBus } from '../../electron/runtime/bridge/EventBus'
 
 /**
  * inc-327: 附件投递台账单元测试 —— 有界环 + 逐路径诚实结果入账。
@@ -16,6 +17,7 @@ const okResult = { ok: true, platform: 'im-feishu' as const, durationMs: 1, file
 beforeEach(() => {
   ;(IMConfigStore as unknown as { instance: unknown }).instance = null
   AttachDeliveryLedger.getInstance().clear()
+  EventBus.getInstance().clear()
 })
 
 describe('inc-327: AttachDeliveryLedger 有界环', () => {
@@ -202,5 +204,42 @@ describe('inc-328: 附件重投面', () => {
     expect(r.kind).toBe('upload-partial')
     expect(r.outcomes?.[0]).toMatchObject({ ok: true, messageId: 'm-ok' })
     expect(r.outcomes?.[1]).toMatchObject({ ok: false, error: 'boom' })
+  })
+})
+
+describe('inc-329: 台账入账事件面', () => {
+  it('record -> 事件 payload 轻量字段, 不含 outcomes/sourceId', async () => {
+    const seen: any[] = []
+    const off = EventBus.getInstance().subscribe('im:channel:attach:recorded', (p) => seen.push(p))
+    AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c1', targetUserId: 'u1', requestedCount: 1, outcomes: [{ path: '/a', ok: true }] })
+    await new Promise((r) => setTimeout(r, 20))
+    off()
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ channelKind: 'im-telegram', channelId: 'c1' })
+    expect(seen[0].id).toMatch(/^att-/)
+    expect('sourceId' in seen[0]).toBe(false)
+    expect('outcomes' in seen[0]).toBe(false)
+  })
+
+  it('重投入账事件带 sourceId 血缘(原始投递订阅前发布不可见)', async () => {
+    const p1 = path.join('/data/media', 'a.png')
+    let failUpload = true
+    const delivery = createAttachDelivery({
+      resolveRoot: () => '/data/media',
+      upload: async () => failUpload ? { ...okResult, ok: false, error: 'boom' } : okResult,
+    })
+    await delivery({ channelKind: 'im-telegram', channelId: 'im-telegram', targetUserId: 'u1', paths: [p1] })
+    const original = AttachDeliveryLedger.getInstance().list()[0]
+    expect(original.outcomes[0].ok).toBe(false)
+    failUpload = false
+    const seen: any[] = []
+    const off = EventBus.getInstance().subscribe('im:channel:attach:recorded', (p) => seen.push(p))
+    const resubmit = createAttachResubmit({ resolveRoot: () => '/data/media', upload: async () => ({ ...okResult, messageId: 'm-2' }) })
+    const r = await resubmit(original.id)
+    expect(r.kind).toBe('resubmitted')
+    await new Promise((rr) => setTimeout(rr, 20))
+    off()
+    expect(seen).toHaveLength(1)
+    expect(seen[0].sourceId).toBe(original.id)
   })
 })

@@ -350,6 +350,8 @@ export const IpcChannels = {
   // 【inc-323】消息查看器活桥推送通道(main webContents.send; 不计 invoke 通道口径)
   IM_MESSAGE_RECORDED: 'im:message:recorded',
   IM_MESSAGE_MEDIA_UPDATED: 'im:message:media-updated',
+  // 【inc-329】附件投递活桥推送通道(main webContents.send; 不计 invoke 通道口径)
+  IM_CHANNEL_ATTACH_RECORDED: 'im:channel:attach:recorded',
 
   // 路由规则
   ROUTING_LIST: 'routing:list',

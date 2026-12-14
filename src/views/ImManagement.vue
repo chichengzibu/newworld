@@ -2846,6 +2846,18 @@ function scheduleMessageLiveReload(): void {
   }, 300)
 }
 
+// 【inc-329】附件投递活桥 —— 台账入账事件(投递/重投同源) → 300ms trailing 节流台账刷新
+let attachLiveReloadTimer: ReturnType<typeof setTimeout> | null = null
+let unsubscribeAttachRecorded: (() => void) | null = null
+
+function scheduleAttachLedgerReload(): void {
+  if (attachLiveReloadTimer) clearTimeout(attachLiveReloadTimer)
+  attachLiveReloadTimer = setTimeout(() => {
+    attachLiveReloadTimer = null
+    void refreshAttachLedger()
+  }, 300)
+}
+
 async function openMediaPreview(path: string): Promise<void> {
   if (!path || mediaPreviewLoading.value) return
   mediaPreviewLoading.value = true
@@ -2897,6 +2909,10 @@ onMounted(async () => {
   if (typeof channelApi?.onMessageMediaUpdated === 'function') {
     unsubscribeMessageMediaUpdated = channelApi.onMessageMediaUpdated(() => scheduleMessageLiveReload())
   }
+  // 【inc-329】附件投递活桥订阅 —— 台账入账(投递/重投) → 节流台账刷新(退订函数留待 onUnmounted)
+  if (typeof channelApi?.onAttachRecorded === 'function') {
+    unsubscribeAttachRecorded = channelApi.onAttachRecorded(() => scheduleAttachLedgerReload())
+  }
   initialLoading.value = false
 })
 
@@ -2912,6 +2928,14 @@ onUnmounted(() => {
   if (unsubscribeMessageMediaUpdated) {
     unsubscribeMessageMediaUpdated()
     unsubscribeMessageMediaUpdated = null
+  }
+  if (attachLiveReloadTimer) {
+    clearTimeout(attachLiveReloadTimer)
+    attachLiveReloadTimer = null
+  }
+  if (unsubscribeAttachRecorded) {
+    unsubscribeAttachRecorded()
+    unsubscribeAttachRecorded = null
   }
 })
 </script>

@@ -14,6 +14,7 @@
 
 import type { AttachDeliveryOutcome } from './AttachDelivery'
 import type { ChannelKind } from './ChannelTypes'
+import { EventBus } from '../runtime/bridge/EventBus'
 
 /** 附件投递台账条目 */
 export interface AttachDeliveryLedgerEntry {
@@ -51,6 +52,19 @@ class AttachDeliveryLedgerStore {
     if (this.entries.length > ATTACH_LEDGER_MAX_ENTRIES) {
       this.entries.length = ATTACH_LEDGER_MAX_ENTRIES
     }
+    // 【inc-329】台账入账事件面 —— 投递/重投同源(轻量 payload: 渲染端收后节流整表刷新,
+    // outcomes 不随事件重复携带防载荷膨胀; openclaw event-bus emit/subscribe 纪律等价)
+    void EventBus.getInstance().publish(
+      'im:channel:attach:recorded',
+      {
+        id: entry.id,
+        atMs: entry.atMs,
+        channelKind: entry.channelKind,
+        channelId: entry.channelId,
+        ...(entry.sourceId ? { sourceId: entry.sourceId } : {}),
+      },
+      'AttachDeliveryLedger',
+    )
     return entry
   }
 

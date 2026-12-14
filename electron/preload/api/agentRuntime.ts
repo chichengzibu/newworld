@@ -111,6 +111,13 @@ export const channel = {
       return () => ipcRenderer.removeListener(IpcChannels.IM_MESSAGE_MEDIA_UPDATED, handler);
     },
 
+    // 【inc-329】附件投递活桥 —— 台账入账事件推送(投递/重投同源; 返回退订函数)
+    onAttachRecorded: (callback: (data: any) => void) => {
+      const handler: IpcCallback = (_, data) => callback(data);
+      ipcRenderer.on(IpcChannels.IM_CHANNEL_ATTACH_RECORDED, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.IM_CHANNEL_ATTACH_RECORDED, handler);
+    },
+
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),
     routingAdd: (rule: any): Promise<IpcResponse<void>> => ipcRenderer.invoke(IpcChannels.ROUTING_ADD, rule),

@@ -546,4 +546,12 @@ export function registerChannelIpc(ctx: IpcContext): void {
       if (!win.isDestroyed()) win.webContents.send('im:message:media-updated', payload)
     }
   })
+
+  // 【inc-329】附件投递活桥 —— 台账入账事件(投递/重投同源) → 全窗口推送;
+  // 渲染端(ImManagement)收后节流刷新附件台账。wire 字面量内联(inc-323 同纪律)。
+  EventBus.getInstance().subscribe('im:channel:attach:recorded', (payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('im:channel:attach:recorded', payload)
+    }
+  })
 }
