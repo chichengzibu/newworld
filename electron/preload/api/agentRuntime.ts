@@ -37,6 +37,10 @@ export const channel = {
     messageHistory: (opts?: { channelId?: string; limit?: number }): Promise<IpcResponse<any[]>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_MESSAGE_HISTORY, opts || {}),
 
+    // 【inc-323】入站媒体内联预览 —— 根守卫读取(主进程 InboundMediaReader 纪律; 防任意文件读取)
+    readInboundMedia: (req: { path: string }): Promise<IpcResponse<{ dataUrl: string; mime: string; size: number }>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_READ_INBOUND_MEDIA, req),
+
     // 【v4.13】各通道入站真实状态 —— 4 个免公网通道是否真的在收消息
     inboundStatus: (): Promise<IpcResponse<Record<string, { running: boolean; messages: number }>>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_INBOUND_STATUS),
@@ -86,6 +90,18 @@ export const channel = {
     // 【inc-316】入站置顶事件留痕 —— 无事件流通道诚实 supported=false(仅 Slack 已取证)
     pinEvents: (req: { channelId: string; limit?: number }): Promise<IpcResponse<{ ok: boolean; supported: boolean; events?: Array<{ chatRef: string; messageRef: string; operatorId?: string; action: 'pinned' | 'unpinned'; itemType?: string; atMs?: number }>; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_PIN_EVENTS, req),
+
+    // 【inc-323】消息查看器活桥 —— 入站新消息/媒体落盘事件推送(返回退订函数)
+    onMessageRecorded: (callback: (data: any) => void) => {
+      const handler: IpcCallback = (_, data) => callback(data);
+      ipcRenderer.on(IpcChannels.IM_MESSAGE_RECORDED, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.IM_MESSAGE_RECORDED, handler);
+    },
+    onMessageMediaUpdated: (callback: (data: any) => void) => {
+      const handler: IpcCallback = (_, data) => callback(data);
+      ipcRenderer.on(IpcChannels.IM_MESSAGE_MEDIA_UPDATED, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.IM_MESSAGE_MEDIA_UPDATED, handler);
+    },
 
     // P0-04 路由规则
     routingList: (): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.ROUTING_LIST),

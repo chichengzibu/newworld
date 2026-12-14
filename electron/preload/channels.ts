@@ -343,6 +343,11 @@ export const IpcChannels = {
   CHANNEL_PINNED_MESSAGES: 'channel:pinned-messages',
   CHANNEL_REACTION_EVENTS: 'channel:reaction-events',
   CHANNEL_PIN_EVENTS: 'channel:pin-events',
+  // 【inc-323】入站媒体内联预览(invoke 通道)
+  CHANNEL_READ_INBOUND_MEDIA: 'channel:read-inbound-media',
+  // 【inc-323】消息查看器活桥推送通道(main webContents.send; 不计 invoke 通道口径)
+  IM_MESSAGE_RECORDED: 'im:message:recorded',
+  IM_MESSAGE_MEDIA_UPDATED: 'im:message:media-updated',
 
   // 路由规则
   ROUTING_LIST: 'routing:list',

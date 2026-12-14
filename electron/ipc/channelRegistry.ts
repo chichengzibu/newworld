@@ -1736,6 +1736,7 @@ export const channelChannels = {
   pinnedMessages: 'channel:pinned-messages',
   reactionEvents: 'channel:reaction-events',
   pinEvents: 'channel:pin-events',
+  readInboundMedia: 'channel:read-inbound-media',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -2024,6 +2025,10 @@ export interface ChannelChannelSchemas {
   messageHistory: {
     request: { channelId?: string; limit?: number } | undefined
     response: StoredMessage[]
+  }
+  readInboundMedia: {
+    request: { path: string }
+    response: { dataUrl: string; mime: string; size: number }
   }
   send: {
     request: { channelId: string; to: string; text?: string; replyToId?: string }

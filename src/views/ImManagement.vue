@@ -327,7 +327,14 @@
           <el-table-column label="时间" prop="timestamp" width="180" />
           <el-table-column label="通道" prop="channel" width="120" />
           <el-table-column label="发送方" prop="sender" width="120" />
-          <el-table-column label="内容" prop="content" show-overflow-tooltip />
+          <!-- inc-323: 内容列 —— 文本优先; 纯媒体消息显媒体摘要(事实驱动, 无文本无媒体 → 破折号诚实) -->
+          <el-table-column label="内容" show-overflow-tooltip>
+            <template #default="scope">
+              <span v-if="scope.row.content">{{ scope.row.content }}</span>
+              <span v-else-if="scope.row.mediaSummary" class="media-summary-cell">{{ scope.row.mediaSummary }}</span>
+              <span v-else class="receipt-none">—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="方向" width="80">
             <template #default="scope">
               <el-tag :type="scope.row.direction === 'in' ? 'success' : 'primary'" size="small">
@@ -371,6 +378,19 @@
           </ul>
           <div class="receipt-detail-actions">
             <el-button size="small" @click="copyReceiptId(selectedMessage.receipt.primaryId)">复制主 id</el-button>
+          </div>
+        </div>
+
+        <!-- inc-323: 入站媒体面板 —— 媒体事实可见(种类/标签/下载态); 图片有本地文件可内联预览 -->
+        <div class="inbound-media-panel" v-if="selectedMessage && selectedMessage.mediaFacts && selectedMessage.mediaFacts.length > 0">
+          <h3>入站媒体</h3>
+          <div class="inbound-media-chips">
+            <span v-for="(fact, idx) in selectedMessage.mediaFacts" :key="idx" class="inbound-media-chip">
+              <el-tag size="small" :type="fact.canPreview ? 'primary' : 'info'">{{ mediaKindLabel(fact.kind) }}</el-tag>
+              <span class="inbound-media-label" :title="fact.label">{{ fact.label }}</span>
+              <span class="inbound-media-state">{{ fact.state }}</span>
+              <el-button v-if="fact.canPreview" size="small" text :loading="mediaPreviewLoading" @click="openMediaPreview(fact.path || '')">预览</el-button>
+            </span>
           </div>
         </div>
 
@@ -992,6 +1012,13 @@
         <el-button type="primary" :loading="importing" @click="handleImportPermissions">导入</el-button>
       </template>
     </el-dialog>
+
+    <!-- 【inc-323】入站媒体内联预览 —— dataUrl img(主进程根守卫读取; 5MB 内联上限) -->
+    <el-dialog v-model="mediaPreviewVisible" title="入站媒体预览" width="560px">
+      <div class="media-preview-body">
+        <img v-if="mediaPreviewUrl" :src="mediaPreviewUrl" alt="入站媒体预览" class="media-preview-image" />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -1005,6 +1032,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import IMWebhookPanel from '@/components/channel/IMWebhookPanel.vue'
 import { describeDispatchTerminal } from '@/utils/dispatchTerminalDisplay'
 import { describeOutboundReceipt } from '@/utils/outboundReceiptDisplay'
+import { describeInboundMediaFacts, summarizeInboundMedia, mediaKindLabel } from '@/utils/inboundMediaDisplay'
 
 /**
  * v4.9：内嵌进「设置 → 配置中心」右侧面板时传 embedded=true，
@@ -2611,12 +2639,16 @@ async function reloadMessages(): Promise<void> {
     // 而后端返回 { ts, channelId, message:{to,from,text} } —— 四列全空。
     allMessages.value = rows.map((m) => {
       const body = m.message || {}
+      // inc-323: 入站媒体事实视图(纯函数; 无媒体 → 空数组, 诚实不编造)
+      const mediaFacts = describeInboundMediaFacts(body.media)
       return {
         ...m,
         timestamp: new Date(m.ts || Date.now()).toLocaleString(),
         channel: m.channelId,
         sender: body.from || body.to || '—',
         content: body.text || body.subject || '',
+        mediaFacts,
+        mediaSummary: summarizeInboundMedia(mediaFacts),
         to: body.to,
         from: body.from,
         direction: m.direction || 'in',
@@ -2626,6 +2658,41 @@ async function reloadMessages(): Promise<void> {
     })
   } catch (e) {
     console.warn('reloadMessages failed', e)
+  }
+}
+
+// 【inc-323】消息查看器活桥 —— 入站新消息/媒体落盘事件 → 300ms trailing 节流整表刷新
+// (openclaw UI 消息流活更新等价; 逐行增量需单消息 IPC 通道, 本轮整表刷新如实声明)
+const mediaPreviewVisible = ref(false)
+const mediaPreviewUrl = ref('')
+const mediaPreviewLoading = ref(false)
+let messageLiveReloadTimer: ReturnType<typeof setTimeout> | null = null
+let unsubscribeMessageRecorded: (() => void) | null = null
+let unsubscribeMessageMediaUpdated: (() => void) | null = null
+
+function scheduleMessageLiveReload(): void {
+  if (messageLiveReloadTimer) clearTimeout(messageLiveReloadTimer)
+  messageLiveReloadTimer = setTimeout(() => {
+    messageLiveReloadTimer = null
+    void reloadMessages()
+  }, 300)
+}
+
+async function openMediaPreview(path: string): Promise<void> {
+  if (!path || mediaPreviewLoading.value) return
+  mediaPreviewLoading.value = true
+  try {
+    const result = await (window as any).electronAPI.channel.readInboundMedia({ path })
+    if (result?.success && result.data?.dataUrl) {
+      mediaPreviewUrl.value = String(result.data.dataUrl)
+      mediaPreviewVisible.value = true
+    } else {
+      ElMessage.warning('无法预览: ' + String(result?.error || '媒体不可用'))
+    }
+  } catch (e) {
+    ElMessage.warning('无法预览: ' + String(e))
+  } finally {
+    mediaPreviewLoading.value = false
   }
 }
 
@@ -2653,7 +2720,30 @@ onMounted(async () => {
   await refreshDeadLetters()
   await refreshCooldown()
   await refreshThreadOwnership()
+  // 【inc-323】活桥订阅 —— 入站新消息/媒体落盘 → 节流刷新(退订函数留待 onUnmounted)
+  const channelApi = (window as any).electronAPI?.channel
+  if (typeof channelApi?.onMessageRecorded === 'function') {
+    unsubscribeMessageRecorded = channelApi.onMessageRecorded(() => scheduleMessageLiveReload())
+  }
+  if (typeof channelApi?.onMessageMediaUpdated === 'function') {
+    unsubscribeMessageMediaUpdated = channelApi.onMessageMediaUpdated(() => scheduleMessageLiveReload())
+  }
   initialLoading.value = false
+})
+
+onUnmounted(() => {
+  if (messageLiveReloadTimer) {
+    clearTimeout(messageLiveReloadTimer)
+    messageLiveReloadTimer = null
+  }
+  if (unsubscribeMessageRecorded) {
+    unsubscribeMessageRecorded()
+    unsubscribeMessageRecorded = null
+  }
+  if (unsubscribeMessageMediaUpdated) {
+    unsubscribeMessageMediaUpdated()
+    unsubscribeMessageMediaUpdated = null
+  }
 })
 </script>
 
@@ -3173,6 +3263,56 @@ onMounted(async () => {
 .receipt-detail-actions {
   display: flex;
   gap: 8px;
+}
+/* inc-323: 入站媒体展示面(内容列摘要 + chip 面板 + 预览图, 与回执面板同族形态) */
+.media-summary-cell {
+  color: var(--text-secondary, #909399);
+}
+.inbound-media-panel {
+  margin-top: 20px;
+  padding: 16px;
+  background: var(--card-bg, #f8f9fa);
+  border: 1px solid var(--border-color, #ebeef5);
+  border-radius: 8px;
+}
+.inbound-media-panel h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.inbound-media-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inbound-media-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-color, #ebeef5);
+  border-radius: 6px;
+  background: var(--bg-color, #fff);
+  font-size: 13px;
+}
+.inbound-media-label {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbound-media-state {
+  font-size: 12px;
+  color: var(--text-secondary, #999);
+}
+.media-preview-body {
+  display: flex;
+  justify-content: center;
+}
+.media-preview-image {
+  max-width: 100%;
+  max-height: 60vh;
+  border-radius: 6px;
 }
 .reply-target {
   display: flex;

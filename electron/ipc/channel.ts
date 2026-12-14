@@ -15,12 +15,14 @@
  *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */
 
-import { ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import { ChannelRouter } from '../channel/ChannelRouter'
 import { IMConfigStore } from '../channel/IMConfigStore'
 import { InboundBridge } from '../channel/InboundBridge'
 import { IMMessageStore } from '../channel/IMMessageStore'
-import { getInboundStatus, getTelegramPollerStatus } from '../channel/bootstrap'
+import { EventBus } from '../runtime/bridge/EventBus'
+import { readInboundMediaFile } from '../channel/InboundMediaReader'
+import { getInboundStatus, getTelegramPollerStatus, resolveInboundMediaRoot } from '../channel/bootstrap'
 import { IMPermissionManager } from '../channel/IMPermissionManager'
 import { resolveReplyToMode } from '../channel/ReplyToMode'
 import { listBotThreadOwnership, botThreadOwnershipSize, BOT_THREAD_OWNERSHIP_LIST_LIMIT } from '../channel/BotThreadOwnership'
@@ -102,6 +104,19 @@ export function registerChannelIpc(ctx: IpcContext): void {
         return { success: true, data: messages }
       } catch (error) {
         ctx.log.error('channel:message-history 失败', error)
+        return { success: false, error: String(error) }
+      }
+    })
+
+    // 【inc-323】入站媒体内联预览 —— 根守卫读取(见 InboundMediaReader 安全纪律; 防任意文件读取)
+    ipcMain.handle(channelChannels.readInboundMedia, async (_, args: { path?: string }) => {
+      try {
+        return await readInboundMediaFile({
+          root: resolveInboundMediaRoot(),
+          filePath: String(args?.path ?? ''),
+        })
+      } catch (error) {
+        ctx.log.error('channel:read-inbound-media 失败', error)
         return { success: false, error: String(error) }
       }
     })
@@ -486,4 +501,19 @@ export function registerChannelIpc(ctx: IpcContext): void {
           return { success: false, error: String(error) }
         }
       })
+
+  // 【inc-323】消息查看器活桥 —— EventBus → 全窗口推送(新消息到达 + 媒体下载完成);
+  // 渲染端收后节流刷新(ImManagement.vue scheduleMessageLiveReload)。
+  // registerChannelIpc 由 IpcServer 单次调用 —— 订阅唯一(无重复推送)。
+  // wire 用字面量内联(IPC 事件面守卫审计面 —— 动态包装参数会成为审计盲区, 不入 send 白名单)。
+  EventBus.getInstance().subscribe('im:message:recorded', (payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('im:message:recorded', payload)
+    }
+  })
+  EventBus.getInstance().subscribe('im:message:media-updated', (payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('im:message:media-updated', payload)
+    }
+  })
 }

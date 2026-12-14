@@ -285,13 +285,13 @@ describe('IpcServer 拆分完整性', () => {
       // channel.ts 在第七轮把 permission:*（IM 用户授权，5 个）并了进来，
       // 所以是 7 + 5 = 12; inc-239 新增死信台账检视/重投 2 通道(channel:send-failure-ledger /
       // channel:send-failure-resend,有真实渲染端消费者)后是 9 + 5 = 14; inc-240 失败冷却态可视化
-      // 追加 1 通道(channel:send-guard-state,有真实渲染端消费者)后是 10 + 5 = 15; inc-287 bot 线程所有权展示面追加 1 通道(channel:thread-ownership-list,有真实渲染端消费者)后是 11 + 5 = 16; inc-294 消息反应操作面追加 1 通道(channel:message-react,有真实渲染端消费者)后是 12 + 5 = 17; inc-295 会话允许反应预取追加 1 通道(channel:allowed-reactions,有真实渲染端消费者)后是 13 + 5 = 18; inc-299 消息反应读取面追加 1 通道(channel:message-reactions,有真实渲染端消费者)后是 14 + 5 = 19; inc-301 移除本 bot 全部反应追加 1 通道(channel:reaction-remove-own,有真实渲染端消费者)后是 15 + 5 = 20; inc-302 消息动作面追加 1 通道(channel:message-action,有真实渲染端消费者)后是 16 + 5 = 21; inc-306 置顶存量盘点追加 1 通道(channel:pinned-messages,有真实渲染端消费者)后是 17 + 5 = 22; inc-307 入站反应事件留痕追加 1 通道(channel:reaction-events,有真实渲染端消费者)后是 18 + 5 = 23; inc-316 入站置顶事件留痕追加 1 通道(channel:pin-events,有真实渲染端消费者)后是 19 + 5 = 24。不是回归,是有意的归档。
+      // 追加 1 通道(channel:send-guard-state,有真实渲染端消费者)后是 10 + 5 = 15; inc-287 bot 线程所有权展示面追加 1 通道(channel:thread-ownership-list,有真实渲染端消费者)后是 11 + 5 = 16; inc-294 消息反应操作面追加 1 通道(channel:message-react,有真实渲染端消费者)后是 12 + 5 = 17; inc-295 会话允许反应预取追加 1 通道(channel:allowed-reactions,有真实渲染端消费者)后是 13 + 5 = 18; inc-299 消息反应读取面追加 1 通道(channel:message-reactions,有真实渲染端消费者)后是 14 + 5 = 19; inc-301 移除本 bot 全部反应追加 1 通道(channel:reaction-remove-own,有真实渲染端消费者)后是 15 + 5 = 20; inc-302 消息动作面追加 1 通道(channel:message-action,有真实渲染端消费者)后是 16 + 5 = 21; inc-306 置顶存量盘点追加 1 通道(channel:pinned-messages,有真实渲染端消费者)后是 17 + 5 = 22; inc-307 入站反应事件留痕追加 1 通道(channel:reaction-events,有真实渲染端消费者)后是 18 + 5 = 23; inc-316 入站置顶事件留痕追加 1 通道(channel:pin-events,有真实渲染端消费者)后是 19 + 5 = 24; inc-323 入站媒体内联预览追加 1 通道(channel:read-inbound-media,有真实渲染端消费者)后是 20 + 5 = 25。不是回归,是有意的归档。
       // insight.ts 在趋势告警追加 alerts:view / alerts:config 后是 8 + 2 = 10，
       // 用户画像 v2 可见性追加 agent-runs:user-profile 后是 10 + 1 = 11，
       // P1-9 多维下钻追加 agent-runs:breakdown 后是 11 + 1 = 12。
       // P1-6 预算预测追加 agent-runs:budget-forecast 后是 12 + 1 = 13。
       // inc-88 路由证据追加 agent-runs:routing-evidence 后是 13 + 1 = 14。
-      'sandbox.ts': 4, 'insight.ts': 14, 'nova.ts': 6, 'channel.ts': 24,
+      'sandbox.ts': 4, 'insight.ts': 14, 'nova.ts': 6, 'channel.ts': 25,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const src = readFileSync(join(ipcDir, file), 'utf8')

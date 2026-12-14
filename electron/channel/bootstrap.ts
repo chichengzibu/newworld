@@ -96,7 +96,7 @@ export function setInboundMediaRoot(root: string): void {
   inboundMediaRoot = root
 }
 
-function resolveInboundMediaRoot(): string {
+export function resolveInboundMediaRoot(): string {
   return inboundMediaRoot ?? nodePath.join(process.cwd(), 'data', 'media', 'feishu-inbound')
 }
 
