@@ -6,16 +6,19 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { chatSpy, getEnabledProviders, getLastProvider, getLastModel, getActive } = vi.hoisted(() => ({
+const { chatSpy, visionSpy, getEnabledProviders, getLastProvider, getLastModel, getActive, getVisionSettingsSpy, hasVisionConfigSpy } = vi.hoisted(() => ({
   chatSpy: vi.fn(),
+  visionSpy: vi.fn(),
   getEnabledProviders: vi.fn(() => [] as any[]),
   getLastProvider: vi.fn(() => null as string | null),
   getLastModel: vi.fn(() => null as string | null),
   getActive: vi.fn(() => undefined as any),
+  getVisionSettingsSpy: vi.fn(() => ({ provider: '', model: '' })),
+  hasVisionConfigSpy: vi.fn(() => false),
 }))
 
 vi.mock('../../electron/llm/LlmClient', () => ({
-  LlmClient: { getInstance: () => ({ chat: chatSpy }) },
+  LlmClient: { getInstance: () => ({ chat: chatSpy, visionComplete: visionSpy }) },
 }))
 vi.mock('../../electron/llm/LlmConfigStore', () => ({
   LlmConfigStore: { getInstance: () => ({ getActive }) },
@@ -29,8 +32,14 @@ vi.mock('../../electron/models/ModelManager', () => ({
   },
 }))
 
+vi.mock('../../electron/llm/visionSettings', () => ({
+  getVisionSettings: getVisionSettingsSpy,
+  hasVisionConfig: hasVisionConfigSpy,
+}))
+
 import { createLlmReplyGenerator, NoModelConfiguredError } from '../../electron/channel/LlmReplyGenerator'
 import type { ReplyContext } from '../../electron/channel/InboundBridge'
+import type { InboundMediaInfo } from '../../electron/contracts/types'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as nodePath from 'node:path'
@@ -50,6 +59,9 @@ beforeEach(() => {
   getLastModel.mockReturnValue(null)
   getActive.mockReturnValue(undefined)
   chatSpy.mockResolvedValue({ ok: true, provider: 'openai-compatible', model: 'qwen3.5:9b', content: '  已完成总结  ', durationMs: 12 })
+  hasVisionConfigSpy.mockReturnValue(false)
+  getVisionSettingsSpy.mockReturnValue({ provider: '', model: '' })
+  visionSpy.mockResolvedValue({ ok: true, content: '视觉描述占位', durationMs: 5 })
 })
 
 describe('LG-1: provider 解析', () => {
@@ -230,5 +242,98 @@ describe('LG-6: 入站媒体理解面(inc-324)', () => {
     const sys = chatSpy.mock.calls[0][0].messages[0].content
     expect(sys).toContain('[入站媒体]')
     expect(sys).toContain('不编造图片内容')
+  })
+})
+
+describe('LG-7: 理解卸载面(inc-342)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeThreeImages = async (root: string) => {
+    for (const name of ['a.png', 'b.png', 'c.png']) {
+      await writeFile(nodePath.join(root, name), Buffer.from('fake-png-' + name))
+    }
+  }
+
+  const threeImageMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'image', fileName: 'a.png', path: nodePath.join(root, 'a.png') },
+    { kind: 'image', fileName: 'b.png', path: nodePath.join(root, 'b.png') },
+    { kind: 'image', fileName: 'c.png', path: nodePath.join(root, 'c.png') },
+  ]
+
+  it('超内联上限图片 → 视觉卸载描述并入理解行; 内联原图直达主模型', async () => {
+    hasVisionConfigSpy.mockReturnValue(true)
+    visionSpy.mockResolvedValue({ ok: true, content: '桌上的红苹果', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc342-'))
+    try {
+      await writeThreeImages(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '看这三张图',
+        media: threeImageMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(req.messages[1].content).toContain('[入站媒体]')
+      expect(req.messages[1].content).toContain('[入站媒体理解] 图片 c.png: 桌上的红苹果')
+      expect(req.messages[1].images).toHaveLength(2)
+      expect(visionSpy).toHaveBeenCalledTimes(1)
+      expect(visionSpy.mock.calls[0][1]).toHaveLength(1)
+      expect(visionSpy.mock.calls[0][1][0].dataUrl.startsWith('data:image/png;base64,')).toBe(true)
+      expect(visionSpy.mock.calls[0][2].maxTokens).toBe(512)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('视觉模型未显式配置 → 不卸载不生成理解行(文本模型不幻觉)', async () => {
+    hasVisionConfigSpy.mockReturnValue(false)
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc342-'))
+    try {
+      await writeThreeImages(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '看这三张图',
+        media: threeImageMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(visionSpy).not.toHaveBeenCalled()
+      expect(req.messages[1].content).not.toContain('[入站媒体理解]')
+      expect(req.messages[1].content).toContain('[入站媒体]')
+      expect(req.messages[1].images).toHaveLength(2)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('卸载描述失败 → 诚实跳过, 主回复不受影响', async () => {
+    hasVisionConfigSpy.mockReturnValue(true)
+    visionSpy.mockResolvedValue({ ok: false, provider: 'openai-compatible', model: 'vision-m', content: '', durationMs: 1, error: 'vision endpoint down' })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc342-'))
+    try {
+      await writeThreeImages(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '看这三张图',
+        media: threeImageMedia(root),
+      })
+      const req = chatSpy.mock.calls[0][0]
+      expect(chatSpy).toHaveBeenCalledOnce()
+      expect(req.messages[1].content).not.toContain('[入站媒体理解]')
+      expect(req.messages[1].content).toContain('看这三张图')
+      expect(req.messages[1].content).toContain('图片 c.png(已下载)')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('系统提示声明卸载理解行语义(非原图直读, 不得冒充)', async () => {
+    await createLlmReplyGenerator()(ctx)
+    const sys = chatSpy.mock.calls[0][0].messages[0].content
+    expect(sys).toContain('[入站媒体理解]')
+    expect(sys).toContain('不得冒充对原图的直接观察')
   })
 })

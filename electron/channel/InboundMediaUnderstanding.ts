@@ -43,8 +43,8 @@ function mediaKindLabel(kind: unknown): string {
   }
 }
 
-/** 事实标签回落链: fileName(trim) → key(trim) → 未知资源 */
-function mediaFactLabel(fact: Record<string, unknown>): string {
+/** 事实标签回落链: fileName(trim) → key(trim) → 未知资源(【inc-342】导出供卸载模块复用) */
+export function mediaFactLabel(fact: Record<string, unknown>): string {
   const name = typeof fact.fileName === 'string' ? fact.fileName.trim() : ''
   if (name) return name
   const key = typeof fact.key === 'string' ? fact.key.trim() : ''

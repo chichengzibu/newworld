@@ -19,7 +19,13 @@ import { ChatConfig } from '../chat/ChatConfig'
 import { ModelManager } from '../models/ModelManager'
 import { toLlmProviderConfig, toLlmProviderType } from '../models/ModelProvider'
 import type { ReplyContext, ReplyGenerator } from './InboundBridge'
-import { describeInboundMediaFacts, collectInboundReplyImages } from './InboundMediaUnderstanding'
+import { describeInboundMediaFacts } from './InboundMediaUnderstanding'
+import {
+  splitInboundImages,
+  offloadInboundImageDescriptions,
+  formatInboundMediaUnderstanding,
+} from './InboundMediaOffload'
+import { getVisionSettings, hasVisionConfig } from '../llm/visionSettings'
 
 const SYSTEM_PROMPT =
   '你是 New World 桌面 AI 助手，正在通过 IM 即时消息通道回复用户。' +
@@ -28,6 +34,7 @@ const SYSTEM_PROMPT =
   '入站消息可能带群聊历史上下文标记 [Chat messages since your last reply - for context] 与 [Current message - respond to this] —— 前者为 bot 静默期间群内消息(仅作上下文理解, 勿逐条回应), 后者为本次需回应的消息。' +
   '回复可携带投递指令标签 [[reply_to_current]] 或 [[reply_to:<消息id>]]: 它们为投递元数据, 投递前自动剥离, 用户不可见; 需要原生回复当前消息时以 [[reply_to_current]] 开头; 仅当确知消息 id 时使用 [[reply_to:<id>]]; 通道回复治理(replyToMode off)会剥离显式参照。' +
   '入站消息可能携带 [入站媒体] 事实行与图片: 图片是用户发来的入站附件原图(仅已下载图片送达), 应结合图片内容作答; 非图片或待下载媒体无法查看, 如实说明, 不编造图片内容。' +
+  '[入站媒体理解] 行是超出内联上限图片的卸载描述(视觉模型生成, 非原图直读): 可如实转述作为辅助理解, 不得冒充对原图的直接观察。' +
   '用户要求发送本地文件时可附加附件指令标签 [[attach:<绝对路径>]]: 路径必须位于允许根(入站媒体目录或用户配置的附件根)内的已存在文件, 根外或不存在的路径会被自动丢弃; 单条回复至多 3 个附件; 附件指令为投递元数据, 投递前自动剥离, 永不向用户展示标签本身。'
 
 /** IM 单轮回复的硬超时，避免桥接被慢模型永久挂住 */
@@ -97,25 +104,48 @@ export interface LlmReplyGeneratorOptions {
 export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyGenerator {
   return async (ctx: ReplyContext): Promise<string> => {
     const resolved = resolveModel()
-    // 【inc-324】媒体理解面: 事实行文本化 + 已下载图片走原生视觉路径
+    // 【inc-324/inc-342】媒体理解面: 事实行文本化 + 单读单遍分拆(内联/卸载)。
+    // 内联上限内图片原图直达主模型(原生视觉优先); 超出部分经独立视觉模型卸载
+    // 描述为理解文本(openclaw native vision skip / 显式 image model 纪律等价)。
     const mediaFacts = Array.isArray(ctx.media) ? ctx.media : []
     const factsText = describeInboundMediaFacts(mediaFacts)
-    const textParts = [ctx.cleanContent, factsText].filter((p) => p && p.trim())
-    const userContent =
-      ctx.historyContext ??
-      [ctx.envelope, ...textParts].filter((p) => p && p.trim()).join(' ')
-    const images = await collectInboundReplyImages({
+    const split = await splitInboundImages({
       media: mediaFacts,
       root: opts?.mediaRoot ? opts.mediaRoot() : '',
     })
+    let understandingText = ''
+    if (split.offload.length > 0 && hasVisionConfig()) {
+      const vision = getVisionSettings()
+      const results = await offloadInboundImageDescriptions({
+        candidates: split.offload,
+        describeImage: async (dataUrl) => {
+          const res = await LlmClient.getInstance().visionComplete(
+            '这是用户通过即时通讯通道发来的图片。请客观描述图片内容(主体/文字/场景), 供助手理解后回复用户; 不要编造无法确认的细节。',
+            [{ dataUrl }],
+            {
+              ...(vision.provider ? { provider: vision.provider } : {}),
+              ...(vision.model ? { model: vision.model } : {}),
+              maxTokens: 512,
+            },
+          )
+          if (!res.ok) throw new Error(res.error || 'vision offload failed')
+          return res.content ?? ''
+        },
+      })
+      understandingText = formatInboundMediaUnderstanding(results)
+    }
+    const textParts = [ctx.cleanContent, factsText, understandingText].filter((p) => p && p.trim())
+    const userContent =
+      ctx.historyContext ??
+      [ctx.envelope, ...textParts].filter((p) => p && p.trim()).join(' ')
     const res = await withTimeout(
       LlmClient.getInstance().chat({
         model: resolved.model,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           // 【inc-230】时间信封拼进用户消息(openclaw 信封形态: [envelope] message text)
-          // 【inc-324】媒体事实行并入用户内容; 图片走 LlmMessage.images(视觉路径)
-          { role: 'user', content: userContent, ...(images.length > 0 ? { images } : {}) },
+          // 【inc-324/inc-342】媒体事实行与卸载理解行并入用户内容; 内联图片走 LlmMessage.images(视觉路径)
+          { role: 'user', content: userContent, ...(split.inline.length > 0 ? { images: split.inline } : {}) },
         ],
         ...(resolved.inline
           ? { config: resolved.inline, provider: resolved.inline.provider }
