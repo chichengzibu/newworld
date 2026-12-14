@@ -21,6 +21,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { normalizeAudioForProvider, probeMediaDurationMs, type ProviderNormalizeFormat } from '../core/media/FfmpegMedia'
+import { LogManager } from '../core/LogManager'
 
 /** 转写请求默认超时(openclaw audio timeoutSeconds 60 等价) */
 export const AUDIO_TRANSCRIPTION_TIMEOUT_MS = 60_000
@@ -366,7 +367,18 @@ export async function transcribeAudioWithConfig(
     } catch {
       // body 不可读 → 仅状态码(诚实缺位)
     }
-    return { ok: false, provider, content: '', model, durationMs: Date.now() - started, error: 'transcription HTTP ' + res.status + (detail ? ': ' + detail : '') }
+    // [inc-384] 端点错误分类面: 状态码优先 + 窄短语兜底(ErrorClassifier 纪律);
+    // format/auth/rate → 可操作指导进错误契约 + 日志面点名(可调试); server/other → 仅状态码 + 截断 body。
+    const kind = classifyTranscriptionFailure(res.status, detail)
+    const hint = transcriptionFailureHint(kind, normalizeFormat === 'wav' || normalizeFormat === 'mp3')
+    const error =
+      'transcription HTTP ' + res.status + (detail ? ': ' + detail : '') + (hint ? ' (' + hint + ')' : '')
+    if (kind === 'format' || kind === 'auth' || kind === 'rate') {
+      LogManager.getInstance().warn(
+        '[AudioTranscription] endpoint rejected transcription; kind=' + kind + ' status=' + res.status + ': ' + error,
+      )
+    }
+    return { ok: false, provider, content: '', model, durationMs: Date.now() - started, error }
   }
   let json: unknown
   try {
@@ -379,4 +391,57 @@ export async function transcribeAudioWithConfig(
     return { ok: false, provider, content: '', model, durationMs: Date.now() - started, error: 'transcription response has no text' }
   }
   return { ok: true, provider, content: text, model, durationMs: Date.now() - started }
+}
+
+/** [inc-384] 端点转写失败分类面: 状态码优先 + 窄短语兜底(electron/agent/ErrorClassifier 纪律:
+ *  裸词过匹配教训 —— 裸 'unsupported'/'format' 会误中 Hermes#142624 的 response_format 协议错误,
+ *  裸 'rate' 会误中 generate/moderate); format = 端点拒绝音频格式/容器(严格性面, riffado#383
+ *  Ollama 'Failed to load image or audio file' 实证); auth = 401/403 密钥; rate = 429 限流;
+ *  server = 5xx; other = 其余(诚实兜底, 不猜原因)。 */
+export type TranscriptionFailureKind = 'format' | 'auth' | 'rate' | 'server' | 'other'
+
+/** [inc-384] format 类窄短语集(无歧义限定词组; ActiveHarness 文档 + sglang/AGIME media type 口径交叉) */
+const FORMAT_REJECTION_HITS: ReadonlyArray<string> = [
+  'unsupported media',
+  'invalid media',
+  'media type',
+  'mime',
+  'codec',
+  'decode',
+  'failed to load',
+  'cannot load',
+  'audio file',
+  'unsupported format',
+  'invalid format',
+  'unsupported audio',
+  'unsupported container',
+  'invalid file',
+  'unsupported file',
+]
+
+/** [inc-384] 分类纯函数: 401/403 → auth; 429 → rate; >=500 → server; 400/415/422 + 窄短语 → format; 其余 other */
+export function classifyTranscriptionFailure(status: number, bodyText: string): TranscriptionFailureKind {
+  if (status === 401 || status === 403) return 'auth'
+  if (status === 429) return 'rate'
+  if (status >= 500) return 'server'
+  if (status === 400 || status === 415 || status === 422) {
+    const body = typeof bodyText === 'string' ? bodyText.toLowerCase() : ''
+    for (const hit of FORMAT_REJECTION_HITS) {
+      if (body.includes(hit)) return 'format'
+    }
+  }
+  return 'other'
+}
+
+/** [inc-384] 分类 → 可操作指导(错误契约 + 日志面); server/other → 空串(诚实缺位, 不编造原因)。
+ *  normalizeEnabled: 归一已开时 format 指导换形态(查端点文档/服务端转换, inc-383 --convert 取证方向)。 */
+export function transcriptionFailureHint(kind: TranscriptionFailureKind, normalizeEnabled: boolean): string {
+  if (kind === 'format') {
+    return normalizeEnabled
+      ? 'hint: pre-normalization is enabled and the endpoint still rejected the audio; check the endpoint docs for accepted containers or server-side conversion (e.g. whisper.cpp server --convert)'
+      : 'hint: openai-compatible endpoints are often format-strict; try audio pre-normalization (nova.audio.providerNormalizeFormat = wav or mp3)'
+  }
+  if (kind === 'auth') return 'hint: check the API key configured for this provider (transcription reuses the provider key)'
+  if (kind === 'rate') return 'hint: endpoint rate limited; retry later'
+  return ''
 }

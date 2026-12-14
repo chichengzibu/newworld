@@ -4,6 +4,8 @@ import {
   sanitizeTranscriptionFileName,
   transcribeAudioWithConfig,
   AUDIO_TRANSCRIPTION_TIMEOUT_MS,
+  classifyTranscriptionFailure,
+  transcriptionFailureHint,
 } from '../../electron/llm/AudioTranscription'
 import type { LlmConfig } from '../../electron/llm/types'
 
@@ -464,5 +466,97 @@ describe('inc-381: provider 转写面字节大小守卫', () => {
   it('常量契约: AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES = 25 * 1024 * 1024', async () => {
     const mod = await import('../../electron/llm/AudioTranscription')
     expect(mod.AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES).toBe(25 * 1024 * 1024)
+  })
+})
+
+describe('inc-384: classifyTranscriptionFailure 端点错误分类', () => {
+  it('format 类: Ollama/415/mime/decode 口径 → format', () => {
+    expect(classifyTranscriptionFailure(400, '{"error":{"message":"Failed to load image or audio file"}}')).toBe('format')
+    expect(classifyTranscriptionFailure(415, 'Unsupported media type')).toBe('format')
+    expect(classifyTranscriptionFailure(400, 'invalid mime type for audio')).toBe('format')
+    expect(classifyTranscriptionFailure(400, 'failed to decode audio stream')).toBe('format')
+    expect(classifyTranscriptionFailure(422, 'unsupported audio container')).toBe('format')
+  })
+
+  it('窄短语纪律: Hermes#142624 response_format 协议错误 → other(不归 format)', () => {
+    const hermesBody = 'Unsupported response_format "text". Only "json" and "verbose_json" are supported.'
+    expect(classifyTranscriptionFailure(400, hermesBody)).toBe('other')
+  })
+
+  it('auth/rate/server/other 状态码优先', () => {
+    expect(classifyTranscriptionFailure(401, 'invalid_api_key')).toBe('auth')
+    expect(classifyTranscriptionFailure(403, 'forbidden')).toBe('auth')
+    expect(classifyTranscriptionFailure(429, 'rate_limit_exceeded')).toBe('rate')
+    expect(classifyTranscriptionFailure(500, 'server_error')).toBe('server')
+    expect(classifyTranscriptionFailure(503, 'unavailable')).toBe('server')
+    expect(classifyTranscriptionFailure(400, 'Invalid request')).toBe('other')
+    expect(classifyTranscriptionFailure(404, 'not found')).toBe('other')
+    expect(classifyTranscriptionFailure(400, '')).toBe('other')
+  })
+})
+
+describe('inc-384: transcriptionFailureHint 可操作指导', () => {
+  it('format: 归一未开 → 旋钮指导; 已开 → 查文档/服务端转换', () => {
+    const off = transcriptionFailureHint('format', false)
+    expect(off.includes('providerNormalizeFormat')).toBe(true)
+    expect(off.includes('wav')).toBe(true)
+    const on = transcriptionFailureHint('format', true)
+    expect(on.includes('--convert')).toBe(true)
+    expect(on.includes('providerNormalizeFormat')).toBe(false)
+  })
+
+  it('auth/rate 文案; server/other 空串(诚实缺位)', () => {
+    expect(transcriptionFailureHint('auth', false).includes('API key')).toBe(true)
+    expect(transcriptionFailureHint('rate', false).includes('rate limited')).toBe(true)
+    expect(transcriptionFailureHint('server', false)).toBe('')
+    expect(transcriptionFailureHint('other', false)).toBe('')
+  })
+})
+
+describe('inc-384: transcribeAudioWithConfig 分类接线', () => {
+  it('400 Ollama body → error 含格式指导(旋钮方向)', async () => {
+    const fakeFetch = (async () => ({
+      ok: false, status: 400, text: async () => 'Failed to load image or audio file', json: async () => ({}),
+    })) as unknown as typeof fetch
+    const res = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'whisper-1' }, { fetchImpl: fakeFetch })
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('transcription HTTP 400')
+    expect(res.error).toContain('Failed to load image or audio file')
+    expect(res.error).toContain('providerNormalizeFormat')
+  })
+
+  it('400 + 归一已开 → 指导换形态(查文档/服务端转换)', async () => {
+    const fakeFetch = (async () => ({
+      ok: false, status: 400, text: async () => 'Failed to load image or audio file', json: async () => ({}),
+    })) as unknown as typeof fetch
+    const res = await transcribeAudioWithConfig(
+      baseConfig,
+      { ...audioParams, model: 'whisper-1' },
+      {
+        fetchImpl: fakeFetch,
+        normalizeFormat: 'wav',
+        normalizeImpl: async (_in: string, out: string) => {
+          const fsp = await import('node:fs/promises')
+          await fsp.writeFile(out, new Uint8Array([1, 2, 3]))
+        },
+      },
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('pre-normalization is enabled')
+    expect(res.error).toContain('--convert')
+  })
+
+  it('401/429 → auth/rate 指导; 500 → 无指导后缀(诚实缺位)', async () => {
+    const mk = (status: number, body: string) =>
+      ((async () => ({ ok: false, status, text: async () => body, json: async () => ({}) })) as unknown as typeof fetch)
+    const r401 = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: mk(401, 'invalid_api_key') })
+    expect(r401.ok).toBe(false)
+    expect(r401.error).toContain('API key')
+    const r429 = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: mk(429, 'rate_limit_exceeded') })
+    expect(r429.ok).toBe(false)
+    expect(r429.error).toContain('rate limited')
+    const r500 = await transcribeAudioWithConfig(baseConfig, { ...audioParams, model: 'm' }, { fetchImpl: mk(500, 'server_error') })
+    expect(r500.ok).toBe(false)
+    expect(r500.error).toBe('transcription HTTP 500: server_error')
   })
 })
