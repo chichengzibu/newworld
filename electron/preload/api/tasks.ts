@@ -93,7 +93,7 @@ export const file = {
       ipcRenderer.invoke(IpcChannels.FILE_SHOW_IN_FOLDER, filePath),
 
     // P0-06: 文件上传到 IM 平台
-    uploadToIM: (args: { platform: string; filePath: string; channelId: string; targetUserId: string; accessToken?: string }): Promise<IpcResponse<any>> =>
+    uploadToIM: (args: { platform: string; filePath: string; channelId: string; targetUserId: string; mediaUrl?: string; accessToken?: string }): Promise<IpcResponse<any>> =>
       ipcRenderer.invoke(IpcChannels.FILE_UPLOAD_TO_IM, args),
     listSupportedPlatforms: (): Promise<IpcResponse<string[]>> =>
       ipcRenderer.invoke(IpcChannels.FILE_LIST_SUPPORTED_PLATFORMS)

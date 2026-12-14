@@ -816,3 +816,110 @@ describe('inc-340: 视频封面与 media 路由(openclaw prepareVideoCover 纪�
     expect(uploadBody).not.toContain('name="duration"')
   })
 })
+
+describe('inc-341: mediaUrl 远程面', () => {
+  const REMOTE_BYTES = Buffer.from('remote-image-bytes')
+
+  function remoteMediaOverride(
+    pathname: string,
+    _req: IncomingMessage,
+    _body: Buffer,
+    res: ServerResponse,
+  ): boolean {
+    if (pathname === '/remote/clip.jpg') {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg' })
+      res.end(REMOTE_BYTES)
+      return true
+    }
+    return false
+  }
+
+  function countRemoteDirs(): number {
+    return fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('nw-remote-')).length
+  }
+
+  it('远程 URL → 下载后走既有 telegram 上传管线(临时目录清理)', async () => {
+    api = await startMockApi(remoteMediaOverride)
+    const before = countRemoteDirs()
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-telegram',
+      filePath: '',
+      mediaUrl: `${api.baseUrl}/remote/clip.jpg`,
+      channelId: 'chat-1',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'test-token',
+    })
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      stub: false,
+      messageId: '42',
+      fileId: 'telegram-file',
+      fileSize: REMOTE_BYTES.length,
+    })
+    expect(api.uploadBodies[0].includes(Buffer.from('remote-image-bytes'))).toBe(true)
+    expect(api.uploadBodies[0].includes(Buffer.from('clip.jpg'))).toBe(true)
+    expect(countRemoteDirs()).toBe(before)
+  })
+
+  it('非 http 协议 URL 诚实拒绝(不触上传)', async () => {
+    api = await startMockApi()
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-telegram',
+      filePath: '',
+      mediaUrl: 'ftp://x.example/a.jpg',
+      channelId: 'chat-1',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'test-token',
+    })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('http/https only')
+  })
+
+  it('filePath 与 mediaUrl 皆空 → 诚实报错', async () => {
+    api = await startMockApi()
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-telegram',
+      filePath: '',
+      channelId: 'chat-1',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'test-token',
+    })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('attachment source required')
+  })
+
+  it('远程下载失败(不可达)→ ok:false 诚实回报', async () => {
+    api = await startMockApi()
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-telegram',
+      filePath: '',
+      mediaUrl: 'http://127.0.0.1:1/clip.jpg',
+      channelId: 'chat-1',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'test-token',
+    })
+    expect(result.ok).toBe(false)
+    expect(result.error).toBeTruthy()
+  })
+
+  it('filePath 非空优先(mediaUrl 忽略; 本地面纪律不变)', async () => {
+    api = await startMockApi()
+    const filePath = path.join(tmpDir, 'local-first.txt')
+    fs.writeFileSync(filePath, 'hello')
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-telegram',
+      filePath,
+      mediaUrl: 'ftp://x.example/bad.jpg',
+      channelId: 'chat-1',
+      targetUserId: 'user-1',
+      apiBaseUrl: api.baseUrl,
+      accessToken: 'test-token',
+    })
+    expect(result, result.error).toMatchObject({ ok: true, fileSize: 5 })
+    expect(api.uploadBodies[0].includes(Buffer.from('hello'))).toBe(true)
+  })
+})

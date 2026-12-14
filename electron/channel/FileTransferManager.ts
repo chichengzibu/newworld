@@ -19,6 +19,7 @@ import {
   probeMediaDurationMs,
   transcodeAudioToOpus,
 } from '../core/media/FfmpegMedia'
+import { isRemoteMediaUrl, loadRemoteMedia } from '../core/media/RemoteMedia'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
@@ -32,7 +33,18 @@ export type SupportedUploadPlatform =
 
 export interface UploadArgs {
   platform: SupportedUploadPlatform
+  /**
+   * 本地文件路径(与 mediaUrl 二选一, 【inc-341】口径统一):
+   * 非空 → 本地面(既有纪律); 空串且 mediaUrl 非空 → 远程下载面;
+   * 两者皆空 → 诚实报错。
+   */
   filePath: string
+  /**
+   * 【inc-341】远程媒体 URL(http/https; openclaw sendMediaFeishu mediaUrl 等价):
+   * filePath 为空时流式下载至唯一临时目录后走既有管线
+   * (协议守卫/字节上限/超时见 RemoteMedia 内核)。
+   */
+  mediaUrl?: string
   channelId: string
   targetUserId: string
   apiBaseUrl?: string
@@ -68,6 +80,15 @@ const DEFAULT_BASE_URLS: Record<SupportedUploadPlatform, string> = {
   'im-telegram': 'https://api.telegram.org',
   'im-slack': 'https://slack.com/api',
   'im-discord': 'https://discord.com/api/v10',
+}
+
+/** 【inc-341】远程媒体临时目录尽力清理(失败仅系统临时目录残留, 不影响发送结果) */
+function removeRemoteMediaDirQuietly(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true })
+  } catch {
+    // 尽力清理: 失败仅系统临时目录残留
+  }
 }
 
 interface UploadOutcome {
@@ -122,6 +143,51 @@ export class FileTransferManager {
     if (!(args.platform in PLATFORM_LIMITS)) {
       return this.failure(args, start, 0, `unsupported platform: ${args.platform}`)
     }
+    // 【inc-341】媒体源解析(openclaw sendMediaFeishu mediaUrl 分支等价):
+    // filePath 非空 → 本地面(既有纪律); 空 + mediaUrl → 流式下载至唯一临时目录
+    // 后走既有管线(临时目录 finally 清理); 两者皆空/协议不符/下载失败 →
+    // ok:false 诚实回报(不抛)。
+    const filePathText = typeof args.filePath === 'string' ? args.filePath.trim() : ''
+    let effectiveArgs = args
+    let remoteMediaDir: string | undefined
+    if (!filePathText) {
+      const mediaUrlText = typeof args.mediaUrl === 'string' ? args.mediaUrl.trim() : ''
+      if (!mediaUrlText) {
+        return this.failure(args, start, 0, 'attachment source required: filePath or mediaUrl')
+      }
+      if (!isRemoteMediaUrl(mediaUrlText)) {
+        return this.failure(
+          args,
+          start,
+          0,
+          `unsupported remote media url (http/https only): ${mediaUrlText}`,
+        )
+      }
+      try {
+        const loaded = await loadRemoteMedia({
+          url: mediaUrlText,
+          maxBytes: PLATFORM_LIMITS[args.platform],
+        })
+        remoteMediaDir = path.dirname(loaded.filePath)
+        effectiveArgs = { ...args, filePath: loaded.filePath }
+      } catch (error) {
+        return this.failure(args, start, 0, this.errorText(error))
+      }
+    }
+    try {
+      return await this.uploadWithResolvedSource(effectiveArgs, start)
+    } finally {
+      if (remoteMediaDir !== undefined) {
+        removeRemoteMediaDirQuietly(remoteMediaDir)
+      }
+    }
+  }
+
+  /**
+   * 【inc-341】既有上传管线原样抽出(本地面/远程下载面统一于 filePath);
+   * 行为与 inc-341 前 uploadToIM 主体完全同构。
+   */
+  private async uploadWithResolvedSource(args: UploadArgs, start: number): Promise<UploadResult> {
     if (!fs.existsSync(args.filePath)) {
       return this.failure(args, start, 0, `file not found: ${args.filePath}`)
     }

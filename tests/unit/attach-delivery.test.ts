@@ -107,3 +107,70 @@ describe('inc-326: createAttachDelivery 投递编排', () => {
     expect(outcomes[0].error).toContain('boom')
   })
 })
+
+describe('inc-341: 远程 URL 面(mediaUrl 透传)', () => {
+  const okResult = { ok: true, platform: 'im-feishu' as const, durationMs: 1, fileSize: 1, stub: false }
+  it('http/https URL → filePath 空串 + mediaUrl 透传(trim/保序)', async () => {
+    const seen: UploadArgs[] = []
+    const delivery = createAttachDelivery({
+      resolveRoot: () => '/data/media',
+      upload: async (args) => { seen.push(args); return { ...okResult, messageId: 'msg-9' } },
+    })
+    const outcomes = await delivery({
+      channelKind: 'im-feishu', channelId: 'im-feishu', targetUserId: 'u1',
+      paths: ['https://x.example/a.jpg', ' http://y.example/b.mp4 '],
+    })
+    expect(outcomes).toEqual([
+      { path: 'https://x.example/a.jpg', ok: true, messageId: 'msg-9' },
+      { path: ' http://y.example/b.mp4 ', ok: true, messageId: 'msg-9' },
+    ])
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).toMatchObject({ platform: 'im-feishu', filePath: '', mediaUrl: 'https://x.example/a.jpg' })
+    expect(seen[1].mediaUrl).toBe('http://y.example/b.mp4')
+  })
+
+  it('非 http 协议(ftp/file)→ 根守卫诚实拒绝, 不触上传', async () => {
+    let called = 0
+    const delivery = createAttachDelivery({
+      resolveRoot: () => '/data/media',
+      upload: async () => { called += 1; return okResult },
+    })
+    const outcomes = await delivery({
+      channelKind: 'im-feishu', channelId: 'im-feishu', targetUserId: 'u1',
+      paths: ['ftp://x.example/a.jpg', 'file:///etc/passwd'],
+    })
+    expect(outcomes.every((o) => o.ok === false && o.error === 'path is outside allowed roots')).toBe(true)
+    expect(called).toBe(0)
+  })
+
+  it('本地+远程混合 → 本地走 filePath 解析, 远程走 mediaUrl(apiBaseUrl 透传)', async () => {
+    IMConfigStore.getInstance().set('im-feishu', { appId: 'a', appSecret: 's', enabled: true, apiBaseUrl: 'https://open.feishu.cn' })
+    const seen: UploadArgs[] = []
+    const delivery = createAttachDelivery({
+      resolveRoot: () => '/data/media',
+      upload: async (args) => { seen.push(args); return okResult },
+    })
+    const outcomes = await delivery({
+      channelKind: 'im-feishu', channelId: 'im-feishu', targetUserId: 'u1',
+      paths: [path.join('/data/media', 'a.png'), 'https://x.example/b.jpg'],
+    })
+    expect(outcomes.every((o) => o.ok)).toBe(true)
+    expect(seen[0].filePath).toBe(path.resolve(path.join('/data/media', 'a.png')))
+    expect(seen[0].mediaUrl).toBeUndefined()
+    expect(seen[1].filePath).toBe('')
+    expect(seen[1].mediaUrl).toBe('https://x.example/b.jpg')
+    expect(seen[1].apiBaseUrl).toBe('https://open.feishu.cn')
+  })
+
+  it('远程 URL 上传失败 → ok:false + error 透传', async () => {
+    const delivery = createAttachDelivery({
+      resolveRoot: () => '/data/media',
+      upload: async () => ({ ...okResult, ok: false, error: 'remote media HTTP 404' }),
+    })
+    const outcomes = await delivery({
+      channelKind: 'im-feishu', channelId: 'im-feishu', targetUserId: 'u1',
+      paths: ['https://x.example/gone.jpg'],
+    })
+    expect(outcomes[0]).toMatchObject({ ok: false, error: 'remote media HTTP 404' })
+  })
+})

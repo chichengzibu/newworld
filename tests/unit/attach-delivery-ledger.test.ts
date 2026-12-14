@@ -8,6 +8,7 @@ import {
   ATTACH_LEDGER_PERSIST_DEBOUNCE_MS,
 } from '../../electron/channel/AttachDeliveryLedger'
 import { createAttachDelivery, createAttachResubmit, ATTACH_MAX_PER_MESSAGE } from '../../electron/channel/AttachDelivery'
+import type { UploadArgs } from '../../electron/channel/FileTransferManager'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 import { EventBus } from '../../electron/runtime/bridge/EventBus'
 import { setHost } from '../../electron/platform/runtime'
@@ -366,5 +367,24 @@ describe('inc-337: 落盘防抖与原子写', () => {
     expect(list).toHaveLength(1)
     expect(fs.existsSync(path.join(hostDir, 'attach-delivery-ledger.json.tmp-999-1'))).toBe(false)
     expect(fs.existsSync(path.join(hostDir, 'other-store.tmp-1'))).toBe(true)
+  })
+})
+
+describe('inc-341: 远程 URL 重投面', () => {
+  it('远程 URL 失败附件重投 → mediaUrl 面(根守卫不触发)', async () => {
+    const entry = AttachDeliveryLedger.getInstance().record({
+      channelKind: 'im-feishu', channelId: 'c1', targetUserId: 'u1', requestedCount: 1,
+      outcomes: [{ path: 'https://x.example/b.jpg', ok: false, error: 'remote media HTTP 500' }],
+    })
+    const seen: UploadArgs[] = []
+    const resubmit = createAttachResubmit({
+      resolveRoot: () => '/data/media',
+      upload: async (args) => { seen.push(args); return okResult },
+    })
+    const result = await resubmit(entry.id)
+    expect(result.kind).toBe('resubmitted')
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ platform: 'im-feishu', filePath: '', mediaUrl: 'https://x.example/b.jpg' })
+    expect(result.outcomes?.[0]).toMatchObject({ path: 'https://x.example/b.jpg', ok: true })
   })
 })

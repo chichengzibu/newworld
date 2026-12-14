@@ -140,6 +140,7 @@ export function registerFileIpc(ctx: IpcContext): void {
     ipcMain.handle(fileChannels.uploadToIm, async (_, args: {
       platform: string
       filePath: string
+      mediaUrl?: string
       channelId: string
       targetUserId: string
       accessToken?: string
@@ -149,6 +150,7 @@ export function registerFileIpc(ctx: IpcContext): void {
         const result = await mgr.uploadToIM({
           platform: args.platform as any,
           filePath: args.filePath,
+          mediaUrl: args.mediaUrl,
           channelId: args.channelId,
           targetUserId: args.targetUserId,
           accessToken: args.accessToken,

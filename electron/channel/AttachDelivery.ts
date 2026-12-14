@@ -1,11 +1,14 @@
 /**
  * New World - channel / AttachDelivery (inc-326 附件投递编排)
  * ═══════════════════════════════════════════════════════════════
- * [[attach:<path>]] 指令的真实投递面: 根守卫 + 平台映射 + FileTransferManager 真实上传。
+ * [[attach:<路径或 http(s) URL>]] 指令的真实投递面: 根守卫/协议守卫 + 平台映射 + FileTransferManager 真实上传。
  *
  * 【安全纪律(如实声明)】
  *  - 路径必须位于允许根内(入站媒体根恒在列 + 通道配置 attachAllowedRoots 显式扩展);
  *    resolve + 前缀守卫, 根外/空路径诚实丢弃(不抛不伪造) —— 防提示注入诱导外发任意文件;
+ *  - 【inc-341】远程媒体面(http/https URL)不读本地文件, 不受根守卫约束; 协议守卫/
+ *    字节上限/超时由 RemoteMedia 内核与 FileTransferManager 承担(openclaw
+ *    sendMediaFeishu mediaUrl 等价); 注入诱导外发 web 内容仍受张数封顶与平台上限约束。
  *  - 文件存在性/尺寸上限由 FileTransferManager 既有检查面承担(不存在/超限 → ok:false 如实回报);
  *  - 无上传面的通道(其余 channelKind)诚实跳过, 不假装已发送;
  *  - 单消息附件张数封顶 ATTACH_MAX_PER_MESSAGE(防刷屏/防注入放大)。
@@ -17,8 +20,9 @@
 
 import * as path from 'node:path'
 import { LogManager } from '../core/LogManager'
-import { IMConfigStore } from './IMConfigStore'
-import { FileTransferManager, type UploadArgs, type UploadResult } from './FileTransferManager'
+import { IMConfigStore, type IMConfig } from './IMConfigStore'
+import { FileTransferManager, type UploadArgs, type UploadResult, type SupportedUploadPlatform } from './FileTransferManager'
+import { isRemoteMediaUrl } from '../core/media/RemoteMedia'
 import type { ChannelKind } from './ChannelTypes'
 import { AttachDeliveryLedger } from './AttachDeliveryLedger'
 
@@ -87,6 +91,73 @@ export interface AttachDeliveryOptions {
   upload?: (args: UploadArgs) => Promise<UploadResult>
 }
 
+/** 【inc-341】单附件投递编排(远程 URL 面与本地根守卫面统一; 全部失败形态诚实回报不抛) */
+async function deliverAttachment(
+  rawPath: string,
+  context: {
+    platform: SupportedUploadPlatform
+    channelId: string
+    targetUserId: string
+    roots: readonly string[]
+    config: IMConfig | undefined
+    upload: (args: UploadArgs) => Promise<UploadResult>
+    log: LogManager
+    /** 日志面前缀(投递面/重投面区分) */
+    prefix: string
+    /** 失败日志措辞(上传失败/重投失败) */
+    failLabel: string
+    /** 异常日志措辞(投递异常(非致命)/重投异常(非致命)) */
+    errorLabel: string
+  },
+): Promise<AttachDeliveryOutcome> {
+  const trimmed = rawPath.trim()
+  // 【inc-341】远程媒体面(openclaw sendMediaFeishu mediaUrl 等价): http/https URL
+  // 不读本地文件, 不受根守卫约束; 协议守卫/字节上限/超时由 RemoteMedia 内核与
+  // FileTransferManager 承担; 张数封顶沿用调用方循环同纪律。
+  if (isRemoteMediaUrl(trimmed)) {
+    try {
+      const result = await context.upload({
+        platform: context.platform,
+        filePath: '',
+        mediaUrl: trimmed,
+        channelId: context.channelId,
+        targetUserId: context.targetUserId,
+        ...(context.config?.apiBaseUrl ? { apiBaseUrl: context.config.apiBaseUrl } : {}),
+      })
+      if (result.ok) {
+        return { path: rawPath, ok: true, ...(result.messageId ? { messageId: result.messageId } : {}) }
+      }
+      context.log.warn(context.prefix + ': 附件' + context.failLabel + ': ' + (result.error ?? 'unknown'))
+      return { path: rawPath, ok: false, error: result.error ?? 'upload failed' }
+    } catch (error) {
+      context.log.warn(context.prefix + ': 附件' + context.errorLabel + ': ' + (error instanceof Error ? error.message : String(error)))
+      return { path: rawPath, ok: false, error: String(error) }
+    }
+  }
+  // 根守卫重校验纪律: 允许根配置可能已变 —— 投递与重投均逐次再校验。
+  if (!isPathWithinRoots(rawPath, context.roots)) {
+    context.log.warn(context.prefix + ': 附件路径位于允许根外, 诚实丢弃(根守卫; 通道=' + context.channelId + ')')
+    return { path: rawPath, ok: false, error: 'path is outside allowed roots' }
+  }
+  try {
+    const result = await context.upload({
+      platform: context.platform,
+      filePath: path.resolve(trimmed),
+      channelId: context.channelId,
+      targetUserId: context.targetUserId,
+      ...(context.config?.apiBaseUrl ? { apiBaseUrl: context.config.apiBaseUrl } : {}),
+    })
+    if (result.ok) {
+      return { path: rawPath, ok: true, ...(result.messageId ? { messageId: result.messageId } : {}) }
+    }
+    context.log.warn(context.prefix + ': 附件' + context.failLabel + ': ' + (result.error ?? 'unknown'))
+    return { path: rawPath, ok: false, error: result.error ?? 'upload failed' }
+  } catch (error) {
+    context.log.warn(context.prefix + ': 附件' + context.errorLabel + ': ' + (error instanceof Error ? error.message : String(error)))
+    return { path: rawPath, ok: false, error: String(error) }
+  }
+}
+
 /** 创建附件投递函数(根守卫 → 平台映射 → 逐路径上传; 全部失败形态诚实回报不抛) */
 export function createAttachDelivery(opts: AttachDeliveryOptions): AttachDeliveryFn {
   const log = LogManager.getInstance()
@@ -117,29 +188,20 @@ export function createAttachDelivery(opts: AttachDeliveryOptions): AttachDeliver
     const upload = opts.upload ?? ((args: UploadArgs) => FileTransferManager.getInstance().uploadToIM(args))
     const outcomes: AttachDeliveryOutcome[] = []
     for (const rawPath of params.paths.slice(0, ATTACH_MAX_PER_MESSAGE)) {
-      if (!isPathWithinRoots(rawPath, roots)) {
-        log.warn('AttachDelivery: 附件路径位于允许根外, 诚实丢弃(根守卫; 通道=' + params.channelId + ')')
-        outcomes.push({ path: rawPath, ok: false, error: 'path is outside allowed roots' })
-        continue
-      }
-      try {
-        const result = await upload({
+      outcomes.push(
+        await deliverAttachment(rawPath, {
           platform,
-          filePath: path.resolve(rawPath.trim()),
           channelId: params.channelId,
           targetUserId: params.targetUserId,
-          ...(config?.apiBaseUrl ? { apiBaseUrl: config.apiBaseUrl } : {}),
-        })
-        if (result.ok) {
-          outcomes.push({ path: rawPath, ok: true, ...(result.messageId ? { messageId: result.messageId } : {}) })
-        } else {
-          log.warn('AttachDelivery: 附件上传失败: ' + (result.error ?? 'unknown'))
-          outcomes.push({ path: rawPath, ok: false, error: result.error ?? 'upload failed' })
-        }
-      } catch (error) {
-        log.warn('AttachDelivery: 附件投递异常(非致命): ' + (error instanceof Error ? error.message : String(error)))
-        outcomes.push({ path: rawPath, ok: false, error: String(error) })
-      }
+          roots,
+          config,
+          upload,
+          log,
+          prefix: 'AttachDelivery',
+          failLabel: '上传失败',
+          errorLabel: '投递异常(非致命)',
+        }),
+      )
     }
     recordDelivery(params, outcomes)
     return outcomes
@@ -193,31 +255,20 @@ export function createAttachResubmit(opts: AttachDeliveryOptions): (id: string) 
     const upload = opts.upload ?? ((args: UploadArgs) => FileTransferManager.getInstance().uploadToIM(args))
     const outcomes: AttachDeliveryOutcome[] = []
     for (const outcome of failed) {
-      const rawPath = outcome.path
-      // 根守卫重校验: 允许根配置可能自原始投递后已变 —— 重投时逐次再校验(注入面更窄)
-      if (!isPathWithinRoots(rawPath, roots)) {
-        log.warn('AttachResubmit: 附件路径位于允许根外, 诚实丢弃(根守卫; 通道=' + entry.channelId + ')')
-        outcomes.push({ path: rawPath, ok: false, error: 'path is outside allowed roots' })
-        continue
-      }
-      try {
-        const result = await upload({
+      outcomes.push(
+        await deliverAttachment(outcome.path, {
           platform,
-          filePath: path.resolve(rawPath.trim()),
           channelId: entry.channelId,
           targetUserId: entry.targetUserId,
-          ...(config?.apiBaseUrl ? { apiBaseUrl: config.apiBaseUrl } : {}),
-        })
-        if (result.ok) {
-          outcomes.push({ path: rawPath, ok: true, ...(result.messageId ? { messageId: result.messageId } : {}) })
-        } else {
-          log.warn('AttachResubmit: 附件重投失败: ' + (result.error ?? 'unknown'))
-          outcomes.push({ path: rawPath, ok: false, error: result.error ?? 'upload failed' })
-        }
-      } catch (error) {
-        log.warn('AttachResubmit: 附件重投异常(非致命): ' + (error instanceof Error ? error.message : String(error)))
-        outcomes.push({ path: rawPath, ok: false, error: String(error) })
-      }
+          roots,
+          config,
+          upload,
+          log,
+          prefix: 'AttachResubmit',
+          failLabel: '重投失败',
+          errorLabel: '重投异常(非致命)',
+        }),
+      )
     }
     // 血缘入账: 重投尝试以独立条目入账(sourceId 指向原条目; 原条目保留 —— 历史诚实)
     ledger.record({
