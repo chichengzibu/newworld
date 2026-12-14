@@ -12,6 +12,8 @@
  *    (openclaw 运行通道重启后继续重试死信纪律等价; 超窗不再自动重试 —— 如实声明)。
  *  - 窗长可配置(inc-333): resolveMaxDelayMs 注入动态窗长(openclaw longer if configured 语义等价),
  *    非法/缺位诚实归一到默认 5 分钟。
+ *  - 参数族可配置(inc-334): resolveInitialDelayMs / resolveMaxAttempts 动态注入(初始延迟与尝试上限),
+ *    与窗长同族同归一纪律。
  *
  * 【如实声明】openclaw 以 outcome.retryable 区分可重试/拒绝; 本方上传结果无 retryable 标志,
  * 以 attempt 上限(ATTACH_RETRY_MAX_ATTEMPTS=5)诚实收口, 避免对永久性失败(如文件已删)无限重试。
@@ -47,6 +49,31 @@ export function normalizeAttachRetryWindowMinutes(raw: unknown): number {
   return ATTACH_RETRY_DEFAULT_WINDOW_MINUTES
 }
 
+/** 【inc-334】默认初始延迟(秒; 与 ATTACH_RETRY_INITIAL_MS=2000 同值) */
+export const ATTACH_RETRY_DEFAULT_INITIAL_SECONDS = 2
+
+/** 【inc-334】初始延迟可配置上界(秒; 5 分钟封顶防误配置) */
+export const ATTACH_RETRY_INITIAL_MAX_SECONDS = 300
+
+/** 【inc-334】尝试上限可配置上界(次; 50 封顶防误配置成长期空转) */
+export const ATTACH_RETRY_ATTEMPT_CAP_MAX = 50
+
+/** 【inc-334】初始延迟诚实归一: 仅接受 1..300 整数秒, 其余回落默认 2 秒 */
+export function normalizeAttachRetryInitialSeconds(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= ATTACH_RETRY_INITIAL_MAX_SECONDS) {
+    return raw
+  }
+  return ATTACH_RETRY_DEFAULT_INITIAL_SECONDS
+}
+
+/** 【inc-334】尝试上限诚实归一: 仅接受 1..50 整数次, 其余回落默认 5 次 */
+export function normalizeAttachRetryAttemptCap(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= ATTACH_RETRY_ATTEMPT_CAP_MAX) {
+    return raw
+  }
+  return ATTACH_RETRY_MAX_ATTEMPTS
+}
+
 /** 自动重试可续排的 kind(其余 kind 终态即停) */
 const RETRYABLE_KINDS: readonly AttachResubmitResult['kind'][] = ['upload-failed', 'upload-partial']
 
@@ -60,6 +87,10 @@ export interface AttachAutoRetryOptions {
   random?: () => number
   /** 【inc-333】动态窗长解析(优先于 maxDelayMs; 非法/缺位回落常量 —— ConfigStore 配置面注入) */
   resolveMaxDelayMs?: () => number
+  /** 【inc-334】动态初始延迟解析(优先于 initialDelayMs; 非法/缺位回落常量) */
+  resolveInitialDelayMs?: () => number
+  /** 【inc-334】动态尝试上限解析(非法/缺位回落 ATTACH_RETRY_MAX_ATTEMPTS) */
+  resolveMaxAttempts?: () => number
 }
 
 /** 自动重试调度器句柄 */
@@ -102,11 +133,22 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
     const v = opts.resolveMaxDelayMs?.()
     return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : max
   }
+
+  // 【inc-334】初始延迟与尝试上限动态解析 —— 同族同归一纪律(非法/缺位回落常量)
+  const initialNow = (): number => {
+    const v = opts.resolveInitialDelayMs?.()
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : initial
+  }
+
+  const attemptCapNow = (): number => {
+    const v = opts.resolveMaxAttempts?.()
+    return typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : ATTACH_RETRY_MAX_ATTEMPTS
+  }
   const states = new Map<string, RetryState>()
 
   // 退避公式与 openclaw delayFor 同构: 指数增长封顶后叠加 ±20% 抖动(防同步风暴)
   const delayFor = (attempt: number): number => {
-    const base = Math.min(maxNow(), initial * 2 ** (attempt - 1))
+    const base = Math.min(maxNow(), initialNow() * 2 ** (attempt - 1))
     return Math.round(base * (0.8 + 0.2 * random()))
   }
 
@@ -135,7 +177,7 @@ export function createAttachAutoRetry(opts: AttachAutoRetryOptions): AttachAutoR
       const result = await opts.resubmit(id)
       state.running = false
       const retryable = RETRYABLE_KINDS.includes(result.kind)
-      if (retryable && state.attempt < ATTACH_RETRY_MAX_ATTEMPTS) {
+      if (retryable && state.attempt < attemptCapNow()) {
         // 保留 states 占位(互斥): 重投入账事件回环触发的 consider 命中占位即跳过
         state.attempt += 1
         arm(id, state)

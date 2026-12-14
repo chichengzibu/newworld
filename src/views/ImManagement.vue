@@ -267,6 +267,10 @@
                 style="width: 110px"
                 @change="handleAttachRetryWindowChange"
               />
+              <span class="muted">初始(秒)</span>
+              <el-input-number :model-value="attachRetryInitialSeconds" :min="1" :max="300" size="small" controls-position="right" style="width: 100px" @change="handleAttachRetryInitialChange" />
+              <span class="muted">次数</span>
+              <el-input-number :model-value="attachRetryMaxAttempts" :min="1" :max="50" size="small" controls-position="right" style="width: 100px" @change="handleAttachRetryAttemptsChange" />
               <el-button size="small" :loading="attachLedgerLoading" @click="refreshAttachLedger">
                 刷新台账
               </el-button>
@@ -2055,6 +2059,9 @@ const attachAutoRetryEnabled = ref(true)
 const attachRetryStatus = ref<any[]>([])
 // 【inc-333】重试窗长(分钟; 缺位/越界归一 5, 与主进程 normalizeAttachRetryWindowMinutes 同语义)
 const attachRetryWindowMinutes = ref(5)
+// 【inc-334】初始延迟(秒)与尝试上限(次; 缺位/越界归一 2/5, 与主进程 normalize 同语义)
+const attachRetryInitialSeconds = ref(2)
+const attachRetryMaxAttempts = ref(5)
 
 /** 【inc-332】下次自动重试时刻提示(最快一项; 快照随台账刷新同步, 不加独立定时器) */
 const attachRetryNextHint = computed(() => {
@@ -2075,6 +2082,16 @@ async function loadAttachRetryState(): Promise<void> {
       attachRetryWindowMinutes.value =
         typeof win.data === 'number' && Number.isInteger(win.data) && win.data >= 1 && win.data <= 1440 ? win.data : 5
     }
+    const ini = await window.electronAPI.config.get('attachRetryInitialSeconds')
+    if (ini?.success) {
+      attachRetryInitialSeconds.value =
+        typeof ini.data === 'number' && Number.isInteger(ini.data) && ini.data >= 1 && ini.data <= 300 ? ini.data : 2
+    }
+    const cap = await window.electronAPI.config.get('attachRetryMaxAttempts')
+    if (cap?.success) {
+      attachRetryMaxAttempts.value =
+        typeof cap.data === 'number' && Number.isInteger(cap.data) && cap.data >= 1 && cap.data <= 50 ? cap.data : 5
+    }
   } catch {
     // 配置面缺位: 保持默认启用(与主进程缺位=启用同语义, 诚实退化)
   }
@@ -2084,6 +2101,30 @@ async function loadAttachRetryState(): Promise<void> {
   } catch {
     attachRetryStatus.value = []
   }
+}
+
+/** 【inc-334】参数族持久化 —— ConfigStore 通用键(越界归一与主进程 normalize 同语义; 下次排期即生效) */
+async function persistAttachRetryConfig(key: string, next: number, label: string): Promise<void> {
+  try {
+    await window.electronAPI.config.set(key, next)
+    ElMessage.success('附件自动重试' + label + '已保存(' + next + ')')
+  } catch (e) {
+    ElMessage.error('保存' + label + '失败：' + String(e))
+  }
+}
+
+/** 【inc-334】初始延迟变更(1..300 整数秒, 越界归一 2) */
+async function handleAttachRetryInitialChange(value: unknown): Promise<void> {
+  const next = typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 300 ? value : 2
+  attachRetryInitialSeconds.value = next
+  await persistAttachRetryConfig('attachRetryInitialSeconds', next, '初始延迟')
+}
+
+/** 【inc-334】尝试上限变更(1..50 整数次, 越界归一 5) */
+async function handleAttachRetryAttemptsChange(value: unknown): Promise<void> {
+  const next = typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 50 ? value : 5
+  attachRetryMaxAttempts.value = next
+  await persistAttachRetryConfig('attachRetryMaxAttempts', next, '尝试上限')
 }
 
 /** 【inc-333】窗长变更 —— 持久化到 ConfigStore(越界归一 5, 与主进程同语义; 下次排期即生效) */

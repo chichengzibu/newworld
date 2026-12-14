@@ -29,7 +29,15 @@ import { resolveReplyToMode } from '../channel/ReplyToMode'
 import { listBotThreadOwnership, botThreadOwnershipSize, BOT_THREAD_OWNERSHIP_LIST_LIMIT } from '../channel/BotThreadOwnership'
 import { AttachDeliveryLedger } from '../channel/AttachDeliveryLedger'
 import { createAttachResubmit } from '../channel/AttachDelivery'
-import { createAttachAutoRetry, ATTACH_RETRY_MAX_MS, normalizeAttachRetryWindowMinutes } from '../channel/AttachAutoRetry'
+import {
+  createAttachAutoRetry,
+  ATTACH_RETRY_MAX_MS,
+  ATTACH_RETRY_INITIAL_MS,
+  ATTACH_RETRY_MAX_ATTEMPTS,
+  normalizeAttachRetryWindowMinutes,
+  normalizeAttachRetryInitialSeconds,
+  normalizeAttachRetryAttemptCap,
+} from '../channel/AttachAutoRetry'
 import type { AttachAutoRetry } from '../channel/AttachAutoRetry'
 import { channelChannels, imPermissionChannels } from './channelRegistry'
 import type { IpcContext } from './types'
@@ -51,6 +59,25 @@ export function registerChannelIpc(ctx: IpcContext): void {
       }
     }
 
+    // 【inc-334】初始延迟与尝试上限解析 —— ConfigStore 通用键 attachRetryInitialSeconds /
+    // attachRetryMaxAttempts; 非法/缺位诚实归一默认值(与窗长同族同纪律)。
+    const resolveAttachRetryInitialMs = (): number => {
+      try {
+        const raw = ConfigStore.getInstance().get('attachRetryInitialSeconds')
+        return normalizeAttachRetryInitialSeconds(raw) * 1000
+      } catch {
+        return ATTACH_RETRY_INITIAL_MS // 配置面异常: 默认初始延迟(诚实退化)
+      }
+    }
+    const resolveAttachRetryAttemptCap = (): number => {
+      try {
+        const raw = ConfigStore.getInstance().get('attachRetryMaxAttempts')
+        return normalizeAttachRetryAttemptCap(raw)
+      } catch {
+        return ATTACH_RETRY_MAX_ATTEMPTS // 配置面异常: 默认尝试上限(诚实退化)
+      }
+    }
+
     // 【inc-330】附件自动重试调度器(惰性单例 —— 首个入账事件到达后才构建;
     // 构造期不求值任何 bootstrap 绑定, 单测 bootstrap mock 纪律兼容) ——
     // openclaw publication-retry 退避/互斥纪律等价, 实现见 AttachAutoRetry.ts。
@@ -62,6 +89,8 @@ export function registerChannelIpc(ctx: IpcContext): void {
           getEntry: (id) => AttachDeliveryLedger.getInstance().get(id),
           listEntries: () => AttachDeliveryLedger.getInstance().list(),
           resolveMaxDelayMs: resolveAttachRetryWindowMs,
+          resolveInitialDelayMs: resolveAttachRetryInitialMs,
+          resolveMaxAttempts: resolveAttachRetryAttemptCap,
         })
       }
       return attachAutoRetry

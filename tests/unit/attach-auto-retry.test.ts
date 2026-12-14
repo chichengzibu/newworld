@@ -3,6 +3,8 @@ import {
   createAttachAutoRetry,
   ATTACH_RETRY_MAX_ATTEMPTS,
   normalizeAttachRetryWindowMinutes,
+  normalizeAttachRetryInitialSeconds,
+  normalizeAttachRetryAttemptCap,
 } from '../../electron/channel/AttachAutoRetry'
 import type { AttachDeliveryLedgerEntry } from '../../electron/channel/AttachDeliveryLedger'
 import type { AttachResubmitResult } from '../../electron/channel/AttachDelivery'
@@ -246,5 +248,72 @@ describe('inc-333: 窗长可配置', () => {
     await vi.advanceTimersByTimeAsync(1800)
     expect(calls2).toEqual(['att-1'])
     dyn.stop()
+  })
+})
+
+describe('inc-334: 参数族可配置', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('normalizeAttachRetryInitialSeconds 诚实归一', () => {
+    expect(normalizeAttachRetryInitialSeconds(undefined)).toBe(2)
+    expect(normalizeAttachRetryInitialSeconds(10)).toBe(10)
+    expect(normalizeAttachRetryInitialSeconds(300)).toBe(300)
+    expect(normalizeAttachRetryInitialSeconds(0)).toBe(2)
+    expect(normalizeAttachRetryInitialSeconds(301)).toBe(2)
+    expect(normalizeAttachRetryInitialSeconds(2.5)).toBe(2)
+    expect(normalizeAttachRetryInitialSeconds('5')).toBe(2)
+  })
+
+  it('normalizeAttachRetryAttemptCap 诚实归一', () => {
+    expect(normalizeAttachRetryAttemptCap(undefined)).toBe(5)
+    expect(normalizeAttachRetryAttemptCap(10)).toBe(10)
+    expect(normalizeAttachRetryAttemptCap(50)).toBe(50)
+    expect(normalizeAttachRetryAttemptCap(0)).toBe(5)
+    expect(normalizeAttachRetryAttemptCap(51)).toBe(5)
+    expect(normalizeAttachRetryAttemptCap(3.5)).toBe(5)
+  })
+
+  it('resolveInitialDelayMs/resolveMaxAttempts 注入: 延迟与收口取动态值', async () => {
+    const ledger = [mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }])]
+    const calls: string[] = []
+    const retry = createAttachAutoRetry({
+      resubmit: async (id) => { calls.push(id); return { kind: 'upload-failed', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+      resolveInitialDelayMs: () => 500,
+      resolveMaxAttempts: () => 2,
+    })
+    retry.consider('att-1')
+    // attempt1 延迟 = min(5min, 500) * 0.9 = 450
+    await vi.advanceTimersByTimeAsync(450)
+    expect(calls).toHaveLength(1)
+    // attempt2 延迟 = min(5min, 1000) * 0.9 = 900
+    await vi.advanceTimersByTimeAsync(900)
+    expect(calls).toHaveLength(2)
+    // 达动态上限(2)诚实收口
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(calls).toHaveLength(2)
+    expect(retry.pending()).toBe(0)
+  })
+
+  it('resolveMaxAttempts 非法值 → 回落默认 5', async () => {
+    const ledger = [mkEntry('att-1', [{ path: '/a', ok: false, error: 'boom' }])]
+    const calls: string[] = []
+    const retry = createAttachAutoRetry({
+      resubmit: async (id) => { calls.push(id); return { kind: 'upload-failed', id } },
+      getEntry: (id) => ledger.find((e) => e.id === id),
+      listEntries: () => ledger,
+      random: R,
+      resolveMaxAttempts: () => -1,
+    })
+    retry.consider('att-1')
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(60000)
+    }
+    expect(calls).toHaveLength(5)
+    expect(retry.pending()).toBe(0)
+    retry.stop()
   })
 })
