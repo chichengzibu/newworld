@@ -527,7 +527,7 @@
                     </el-select>
                   </div>
                   <template v-for="(finding, findingIdx) in cliPanelFindings" :key="'cli-diag-finding-' + findingIdx">
-                    <div :style="{ color: finding.severity === 'error' ? 'var(--el-color-danger)' : 'var(--el-text-color-regular)' }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, cliActiveDiagnostic) }}</div>
+                    <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, cliActiveDiagnostic) }}</div>
                     <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                     <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, cliActiveDiagnostic) }}</div>
                   </template>
@@ -560,7 +560,7 @@
                     </template>
                     <div v-if="cliHistoryExpandedRows.includes(rowIdx)" style="margin-top: 2px; display: flex; flex-direction: column; gap: 2px;">
                       <template v-for="(finding, findingIdx) in row.diagnostic.findings" :key="'cli-hist-finding-' + rowIdx + '-' + findingIdx">
-                        <div :style="{ color: finding.severity === 'error' ? 'var(--el-color-danger)' : 'var(--el-text-color-regular)' }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, row.diagnostic) }}</div>
+                        <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, row.diagnostic) }}</div>
                         <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                         <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, row.diagnostic) }}</div>
                       </template>
@@ -1516,6 +1516,14 @@ const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, save
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
 const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatFindingMessage, formatFindingFixHint, formatFindingCategory, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory, cliFindingSeverityShown, cliFindingCheckIdFilter, cliFindingSeverityCounts, cliFindingCheckIdOptions, cliFindingCategoryFilter, cliFindingCategoryOptions, loadAudioCliFilterSettings, cliPanelFindings } = useAudioCliSettings({ t });
+
+/** inc-365: finding severity 呈现色(error=danger / warning=warning / info 及其他=regular;
+ * warning 级检查面呈现闭环 —— 两渲染环活动面板与历史行展开共用)。 */
+function findingSeverityColor(severity: string): string {
+  if (severity === 'error') return 'var(--el-color-danger)'
+  if (severity === 'warning') return 'var(--el-color-warning)'
+  return 'var(--el-text-color-regular)'
+}
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑

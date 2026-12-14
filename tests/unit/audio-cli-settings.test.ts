@@ -26,6 +26,7 @@ import {
   hasAudioCliConfig,
   getAudioCliWavRequired,
   setAudioCliWavRequired,
+  getAudioCliArgsDiagnostic,
 } from '../../electron/llm/audioCliSettings'
 
 const KEY_COMMAND = 'nova.audio.cli.command'
@@ -179,5 +180,48 @@ describe('[inc-350] language/prompt 读取与归一', () => {
     store.data.set(KEY_ARGS, '["-m"]')
     store.data.set('nova.audio.cli.language', 123)
     expect(getAudioCliEntry()?.language).toBe('')
+  })
+})
+
+describe('getAudioCliArgsDiagnostic', () => {
+  it('未配置 → present false valid false', () => {
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false })
+  })
+
+  it('空白串 → present false', () => {
+    store.data.set(KEY_ARGS, '   ')
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false })
+  })
+
+  it('非法 JSON → present true valid false', () => {
+    store.data.set(KEY_ARGS, '{not-json')
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false })
+  })
+
+  it('合法 JSON 非数组 → valid false', () => {
+    store.data.set(KEY_ARGS, '{"a": 1}')
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false })
+  })
+
+  it('空数组 → valid false', () => {
+    store.data.set(KEY_ARGS, '[]')
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false })
+  })
+
+  it('非字符串元素 → valid false', () => {
+    store.data.set(KEY_ARGS, JSON.stringify(['-m', 42]))
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: false })
+  })
+
+  it('合法数组 → present true valid true', () => {
+    store.data.set(KEY_ARGS, JSON.stringify(['-m', 'model.bin']))
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: true, valid: true })
+  })
+
+  it('ConfigStore 抛错 → 防御回退 present false', () => {
+    getSpy.mockImplementation(() => {
+      throw new Error('boom')
+    })
+    expect(getAudioCliArgsDiagnostic()).toEqual({ present: false, valid: false })
   })
 })

@@ -1126,3 +1126,59 @@ describe('useAudioCliSettings: inc-364 过滤配置会话持久化面', () => {
     expect(m.cliFindingCheckIdFilter.value).toBe('audio-cli/command-not-found')
   })
 })
+
+describe('[inc-365] warning 级检查面本地化映射(args-invalid-format + config-value-unused)', () => {
+  function spySetup() {
+    const calls: Array<[string, Record<string, unknown> | undefined]> = []
+    const spyT = (key: string, named?: Record<string, unknown>) => {
+      calls.push([key, named])
+      return key
+    }
+    const m = useAudioCliSettings({ t: spyT })
+    return { m, calls }
+  }
+
+  function finding(over: Partial<AudioCliFindingView>): AudioCliFindingView {
+    return {
+      checkId: 'audio-cli/args-invalid-format',
+      severity: 'warning',
+      message: 'raw message',
+      path: null,
+      fixHint: 'raw hint',
+      category: 'fix-now',
+      ...over,
+    }
+  }
+
+  it('args-invalid-format: message 与 fixHint 静态 i18n 键无 named', () => {
+    const { m, calls } = spySetup()
+    const f = finding({})
+    expect(m.formatFindingMessage(f)).toBe('models.cliDiagMsgArgsInvalidFormat')
+    expect(m.formatFindingFixHint(f)).toBe('models.cliDiagHintArgsInvalidFormat')
+    expect(calls).toEqual([
+      ['models.cliDiagMsgArgsInvalidFormat', undefined],
+      ['models.cliDiagHintArgsInvalidFormat', undefined],
+    ])
+  })
+
+  it('config-value-unused language 变体: message 与 fixHint token+path 具名插值', () => {
+    const { m, calls } = spySetup()
+    const f = finding({ checkId: 'audio-cli/config-value-unused', path: 'nova.audio.cli.language', category: 'recommended' })
+    expect(m.formatFindingMessage(f)).toBe('models.cliDiagMsgConfigValueUnused')
+    expect(m.formatFindingFixHint(f)).toBe('models.cliDiagHintConfigValueUnused')
+    expect(calls).toEqual([
+      ['models.cliDiagMsgConfigValueUnused', { token: '{{Language}}', path: 'nova.audio.cli.language' }],
+      ['models.cliDiagHintConfigValueUnused', { token: '{{Language}}', path: 'nova.audio.cli.language' }],
+    ])
+  })
+
+  it('config-value-unused prompt 变体: token 推导循 path', () => {
+    const { m, calls } = spySetup()
+    const f = finding({ checkId: 'audio-cli/config-value-unused', path: 'nova.audio.cli.prompt', category: 'recommended' })
+    expect(m.formatFindingMessage(f)).toBe('models.cliDiagMsgConfigValueUnused')
+    expect(calls[0]).toEqual([
+      'models.cliDiagMsgConfigValueUnused',
+      { token: '{{Prompt}}', path: 'nova.audio.cli.prompt' },
+    ])
+  })
+})

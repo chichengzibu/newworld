@@ -13,6 +13,8 @@
  * 与 audioSettings(inc-343)同构同纪律。
  * [inc-350] 语言提示 + 初始提示词面: nova.audio.cli.language / nova.audio.cli.prompt
  * (读取时归一: language 循 openclaw local-audio 主语言子标签纪律 zh-CN → zh)。
+ * [inc-365] warning 级检查面支撑: getAudioCliArgsDiagnostic 诊断原语(args 已配置但无效检测)
+ * + parseAudioCliArgs 有效性判定单一真源(getAudioCliEntry 与诊断面共用, 行为不变)。
  */
 import { ConfigStore } from '../core/ConfigStore'
 
@@ -41,27 +43,47 @@ function normalizeLanguage(raw: unknown): string {
   return trimmed.split(/[-_]/, 1)[0]
 }
 
+/** [inc-365] args JSON 字符串数组解析(有效性单一真源: getAudioCliEntry 与诊断面共用)。 */
+function parseAudioCliArgs(raw: unknown): { ok: true; args: string[] } | { ok: false } {
+  if (typeof raw !== 'string') return { ok: false }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return { ok: false }
+  if (!parsed.every((a) => typeof a === 'string')) return { ok: false }
+  return { ok: true, args: parsed as string[] }
+}
+
 export function getAudioCliEntry(): AudioCliEntry | null {
   try {
     const cs = ConfigStore.getInstance()
     const command = cs.get(KEY_COMMAND)
     const argsRaw = cs.get(KEY_ARGS)
     if (typeof command !== 'string' || command.trim() === '') return null
-    if (typeof argsRaw !== 'string') return null
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(argsRaw)
-    } catch {
-      return null
-    }
-    if (!Array.isArray(parsed) || parsed.length === 0) return null
-    if (!parsed.every((a) => typeof a === 'string')) return null
+    const parsedArgs = parseAudioCliArgs(argsRaw)
+    if (!parsedArgs.ok) return null
     const language = normalizeLanguage(cs.get(KEY_LANGUAGE))
     const promptRaw = cs.get(KEY_PROMPT)
     const prompt = typeof promptRaw === 'string' ? promptRaw.trim() : ''
-    return { command: command.trim(), args: parsed as string[], language, prompt }
+    return { command: command.trim(), args: parsedArgs.args, language, prompt }
   } catch {
     return null
+  }
+}
+
+/** [inc-365] args 原始诊断(doctor 检查面): present = 键为非空字符串(已配置); valid = 可解析为合法 JSON 字符串数组。
+ * 静默失效检测依赖本原语 —— 检测只报告不改配置纪律下, 配置了但无效的 args 由 doctor 点名。 */
+export function getAudioCliArgsDiagnostic(): { present: boolean; valid: boolean } {
+  try {
+    const raw = ConfigStore.getInstance().get(KEY_ARGS)
+    const present = typeof raw === 'string' && raw.trim() !== ''
+    if (!present) return { present: false, valid: false }
+    return { present: true, valid: parseAudioCliArgs(raw).ok }
+  } catch {
+    return { present: false, valid: false }
   }
 }
 

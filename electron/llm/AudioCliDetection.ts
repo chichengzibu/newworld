@@ -16,11 +16,13 @@
  * type-only import + 函数声明调用期解析, 循环 import 安全。
  * 生产暴露面(Settings 诊断按钮 / 启动检查)需 IPC 注册 —— 与三守卫登记面
  * 一并挂账; 本轮为已测试的主进程面 + 转写执行路径的 doctor 级错误增强。
+ * inc-365: warning 级检查面 —— args-invalid-format(已配置但无效格式静默禁用) + config-value-unused
+ * (language/prompt 已配置但模板未引用静默不生效); warning 档从预留到产出, category 独立维度解耦兑现。
  */
 import * as os from 'node:os'
 import { defaultSpawnCli } from './AudioCliTranscription'
 import type { CliSpawnImpl } from './AudioCliTranscription'
-import { getAudioCliEntry, getAudioCliWavRequired } from './audioCliSettings'
+import { getAudioCliArgsDiagnostic, getAudioCliEntry, getAudioCliWavRequired } from './audioCliSettings'
 
 /** CLI 在位检测超时(毫秒)—— where/which 为快速命令, 5s 已宽裕 */
 export const AUDIO_CLI_DETECT_TIMEOUT_MS = 5_000
@@ -188,6 +190,21 @@ export async function diagnoseAudioCli(
     }
   }
 
+  // [inc-365] args 无效格式检查: args 已配置(非空串)但非合法 JSON 字符串数组 → 当前按未配置处理,
+  // CLI 回退静默不执行(诚实降级但用户不可知; doctor 点名精确配置键)。warning 级定级循 openclaw
+  // doctor-model-reference-check 语义: 配置了但可疑 = warning(系统降级存活不硬失败, 严格于 error)。
+  const argsDiag = getAudioCliArgsDiagnostic()
+  if (argsDiag.present && !argsDiag.valid) {
+    findings.push({
+      checkId: 'audio-cli/args-invalid-format',
+      severity: 'warning',
+      message: 'nova.audio.cli.args is set but not a valid JSON string array (treated as unconfigured; CLI fallback will not run)',
+      path: 'nova.audio.cli.args',
+      fixHint: 'set nova.audio.cli.args as a JSON string array (e.g. ["-m", "model.bin"]) or clear the key (detection never changes configuration automatically)',
+      category: 'fix-now',
+    })
+  }
+
   // [inc-350] 占位符未配置检查: args 引用 {{Language}}/{{Prompt}} 但配置为空 → info finding
   // (转写时含占位符的整参数将被丢弃, openclaw languageArgs omit 纪律; doctor 点名精确配置键)
   if (entry) {
@@ -209,6 +226,29 @@ export async function diagnoseAudioCli(
         message: 'args template references {{Prompt}} but nova.audio.cli.prompt is not set (the argument will be dropped at transcription time)',
         path: 'nova.audio.cli.prompt',
         fixHint: 'set nova.audio.cli.prompt or remove {{Prompt}} from the args template (detection never changes configuration automatically)',
+        category: 'recommended',
+      })
+    }
+    // [inc-365] 配置值未使用检查: language/prompt 已配置但 args 未引用对应占位符 → 配置值静默不生效。
+    // placeholder-unset 的镜像(彼为引用但未配置, 此为配置但未引用); warning 级定级循 openclaw 目录警告参照
+    // (配置值不生效家族); 双变体循 placeholder-unset 先例; recommended: 转写功能存活仅提示词面未生效。
+    if ((entry.language ?? '') !== '' && !argsText.includes('{{Language}}')) {
+      findings.push({
+        checkId: 'audio-cli/config-value-unused',
+        severity: 'warning',
+        message: 'nova.audio.cli.language is set but the args template does not reference {{Language}} (the language will not be passed to the CLI)',
+        path: 'nova.audio.cli.language',
+        fixHint: 'add {{Language}} to the args template or clear nova.audio.cli.language (detection never changes configuration automatically)',
+        category: 'recommended',
+      })
+    }
+    if ((entry.prompt ?? '') !== '' && !argsText.includes('{{Prompt}}')) {
+      findings.push({
+        checkId: 'audio-cli/config-value-unused',
+        severity: 'warning',
+        message: 'nova.audio.cli.prompt is set but the args template does not reference {{Prompt}} (the prompt will not be passed to the CLI)',
+        path: 'nova.audio.cli.prompt',
+        fixHint: 'add {{Prompt}} to the args template or clear nova.audio.cli.prompt (detection never changes configuration automatically)',
         category: 'recommended',
       })
     }

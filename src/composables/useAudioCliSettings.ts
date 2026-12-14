@@ -18,6 +18,8 @@
  * inc-363 category 过滤面: 操作者优先级过滤轴(单选下拉 全部/去重, 选项显示名循 inc-362 映射); cliPanelFindings AND 语义扩展; 仅作用活动面板(inc-359 纪律)。
  * inc-364 过滤配置会话持久化面: 三轴过滤态 ConfigStore 五键持久化 + 启动恢复逐键防御
  * + watch 写回 nextTick 消解 + fail-open; 谓词精化排除 filter 子路径防误触诊断复核。
+ * inc-365 warning 级检查面映射: args-invalid-format + config-value-unused 两新 checkId 入 message/fixHint
+ * 本地化 switch(config-value-unused 以 path 区分双变体循 findingPlaceholderToken 先例; 未知 checkId 原串回退不变)。
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -430,6 +432,13 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
           token: findingPlaceholderToken(finding),
           path: finding.path ?? '',
         });
+      case 'audio-cli/args-invalid-format':
+        return t('models.cliDiagMsgArgsInvalidFormat');
+      case 'audio-cli/config-value-unused':
+        return t('models.cliDiagMsgConfigValueUnused', {
+          token: findingPlaceholderToken(finding),
+          path: finding.path ?? '',
+        });
       case 'audio-cli/candidates-detected':
         return finding.message.startsWith(CANDIDATES_MESSAGE_PREFIX)
           ? t('models.cliDiagMsgCandidates', { candidates: finding.message.slice(CANDIDATES_MESSAGE_PREFIX.length) })
@@ -450,6 +459,13 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
         return t('models.cliDiagHintFfmpegNotFound');
       case 'audio-cli/placeholder-unset':
         return t('models.cliDiagHintPlaceholderUnset', {
+          token: findingPlaceholderToken(finding),
+          path: finding.path ?? '',
+        });
+      case 'audio-cli/args-invalid-format':
+        return t('models.cliDiagHintArgsInvalidFormat');
+      case 'audio-cli/config-value-unused':
+        return t('models.cliDiagHintConfigValueUnused', {
           token: findingPlaceholderToken(finding),
           path: finding.path ?? '',
         });
