@@ -1,0 +1,284 @@
+/**
+ * inc-339: ffmpeg 媒体内核单测 —— openclaw media-runtime 纪律的融合等价。
+ * 取证: .tmp-build-logs/inc339-openclaw-{ffmpeg-limits,audio-transcode,ffmpeg-exec}.ts
+ * + inc321-openclaw-feishu-media.ts(isOggOpusAudio 精确算法/时长探测诚实缺位纪律)。
+ * DI 缝: fake runner 注入; default runner 仅验证二进制缺位(ENOENT)诚实拒绝路径。
+ */
+
+import { describe, it, expect } from 'vitest'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import {
+  isOggOpusAudio,
+  probeMediaDurationMs,
+  transcodeAudioToOpus,
+  defaultMediaCommandRunner,
+  MEDIA_FFPROBE_TIMEOUT_MS,
+  MEDIA_FFMPEG_TIMEOUT_MS,
+  MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS,
+  OPUS_DEFAULT_SAMPLE_RATE_HZ,
+  OPUS_DEFAULT_BITRATE,
+  OPUS_DEFAULT_CHANNELS,
+  type MediaCommandResult,
+  type MediaCommandRunner,
+} from '../../electron/core/media/FfmpegMedia'
+
+/** 合成合法 OggS+OpusHead 缓冲(openclaw isOggOpusAudio 算法的正例形态) */
+function synthOggOpus(segmentCount = 1): Buffer {
+  const packetOffset = 27 + segmentCount
+  const buffer = Buffer.alloc(packetOffset + 24)
+  buffer.write('OggS', 0, 4, 'latin1')
+  buffer[26] = segmentCount
+  buffer.write('OpusHead', packetOffset, 8, 'latin1')
+  return buffer
+}
+
+function okResult(stdout = ''): MediaCommandResult {
+  return { stdout, stderr: '', code: 0, timedOut: false }
+}
+
+interface CallRecord {
+  bin: string
+  args: string[]
+  timeoutMs: number
+}
+
+describe('inc-339: 内核常量钉死(openclaw ffmpeg-limits 等价)', () => {
+  it('超时/时长上限/Opus 缺省逐项等价', () => {
+    expect(MEDIA_FFPROBE_TIMEOUT_MS).toBe(10_000)
+    expect(MEDIA_FFMPEG_TIMEOUT_MS).toBe(45_000)
+    expect(MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS).toBe(20 * 60)
+    expect(OPUS_DEFAULT_SAMPLE_RATE_HZ).toBe(48_000)
+    expect(OPUS_DEFAULT_BITRATE).toBe('64k')
+    expect(OPUS_DEFAULT_CHANNELS).toBe(1)
+  })
+})
+
+describe('inc-339: isOggOpusAudio(openclaw 精确算法等价)', () => {
+  it('合法 OggS + 非零段数 + 正确偏移 OpusHead → true', () => {
+    expect(isOggOpusAudio(synthOggOpus(1))).toBe(true)
+    expect(isOggOpusAudio(synthOggOpus(5))).toBe(true)
+  })
+
+  it('负例: 无 OggS 魔数/段数零/OpusHead 损毁/过短/空 → false', () => {
+    expect(isOggOpusAudio(Buffer.from('RIFFxxxxWAVE'))).toBe(false)
+    const noMagic = synthOggOpus(1)
+    noMagic.write('XXXX', 0, 4, 'latin1')
+    expect(isOggOpusAudio(noMagic)).toBe(false)
+    const zeroSegments = synthOggOpus(1)
+    zeroSegments[26] = 0
+    expect(isOggOpusAudio(zeroSegments)).toBe(false)
+    const brokenHead = synthOggOpus(1)
+    brokenHead.write('XXXXXXXX', 28, 8, 'latin1')
+    expect(isOggOpusAudio(brokenHead)).toBe(false)
+    expect(isOggOpusAudio(Buffer.alloc(10))).toBe(false)
+    expect(isOggOpusAudio(undefined)).toBe(false)
+    expect(isOggOpusAudio(null)).toBe(false)
+  })
+
+  it('段数偏移纪律: OpusHead 必须在 27+segmentCount, 固定 27 不算', () => {
+    const buffer = Buffer.alloc(60)
+    buffer.write('OggS', 0, 4, 'latin1')
+    buffer[26] = 3
+    buffer.write('OpusHead', 27, 8, 'latin1')
+    expect(isOggOpusAudio(buffer)).toBe(false)
+    buffer.write('OpusHead', 30, 8, 'latin1')
+    expect(isOggOpusAudio(buffer)).toBe(true)
+  })
+})
+
+describe('inc-339: probeMediaDurationMs(fake runner DI)', () => {
+  it('秒 → 毫秒(12.345 → 12345); ffprobe 参数形状与缺省超时钉死', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult('12.345\n')
+    }
+    const duration = await probeMediaDurationMs({ filePath: '/tmp/a.mp3', runner })
+    expect(duration).toBe(12345)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].bin).toBe('ffprobe')
+    expect(calls[0].args).toEqual([
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration',
+      '-of',
+      'csv=p=0',
+      '/tmp/a.mp3',
+    ])
+    expect(calls[0].timeoutMs).toBe(MEDIA_FFPROBE_TIMEOUT_MS)
+  })
+
+  it('亚秒时长换算: 0.5 → 500; 0.0004 → 1(Math.max(1, round) 纪律)', async () => {
+    const runner: MediaCommandRunner = async (_bin, _args) => okResult('0.5\n')
+    expect(await probeMediaDurationMs({ filePath: 'a', runner })).toBe(500)
+    const tinyRunner: MediaCommandRunner = async () => okResult('0.0004\n')
+    expect(await probeMediaDurationMs({ filePath: 'a', runner: tinyRunner })).toBe(1)
+  })
+
+  it('NaN/非正/垃圾输出 → undefined 诚实缺位(openclaw 纪律等价)', async () => {
+    for (const garbage of ['N/A\n', '-3\n', '0\n', '']) {
+      const runner: MediaCommandRunner = async () => okResult(garbage)
+      expect(await probeMediaDurationMs({ filePath: 'a', runner })).toBeUndefined()
+    }
+  })
+
+  it('code≠0/超时/runner 异常 → undefined 且不抛(warn + 缺位纪律)', async () => {
+    const failRunner: MediaCommandRunner = async () => ({
+      stdout: '',
+      stderr: 'boom',
+      code: 1,
+      timedOut: false,
+    })
+    expect(await probeMediaDurationMs({ filePath: 'a', runner: failRunner })).toBeUndefined()
+    const timeoutRunner: MediaCommandRunner = async () => ({
+      stdout: '5',
+      stderr: '',
+      code: null,
+      timedOut: true,
+    })
+    expect(await probeMediaDurationMs({ filePath: 'a', runner: timeoutRunner })).toBeUndefined()
+    const throwRunner: MediaCommandRunner = async () => {
+      throw new Error('spawn ENOENT')
+    }
+    expect(await probeMediaDurationMs({ filePath: 'a', runner: throwRunner })).toBeUndefined()
+  })
+
+  it('自定义 timeoutMs 透传', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult('1\n')
+    }
+    await probeMediaDurationMs({ filePath: 'a', runner, timeoutMs: 1234 })
+    expect(calls[0].timeoutMs).toBe(1234)
+  })
+})
+
+describe('inc-339: transcodeAudioToOpus(openclaw 参数逐项等价)', () => {
+  it('缺省参数序列钉死(-t 缺位时无时长截断)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    const inputPath = 'in-audio.mp3'
+    const output = await transcodeAudioToOpus({ inputPath, runner })
+    expect(calls[0].bin).toBe('ffmpeg')
+    expect(calls[0].args).toEqual([
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      inputPath,
+      '-vn',
+      '-sn',
+      '-dn',
+      '-c:a',
+      'libopus',
+      '-b:a',
+      OPUS_DEFAULT_BITRATE,
+      '-ar',
+      String(OPUS_DEFAULT_SAMPLE_RATE_HZ),
+      '-ac',
+      String(OPUS_DEFAULT_CHANNELS),
+      '-f',
+      'opus',
+      output,
+    ])
+    expect(calls[0].timeoutMs).toBe(MEDIA_FFMPEG_TIMEOUT_MS)
+    expect(output.startsWith(path.join(os.tmpdir(), 'nw-voice-'))).toBe(true)
+    expect(output.endsWith('.ogg')).toBe(true)
+  })
+
+  it('maxDurationSeconds → -t 插在 -dn 之后(openclaw 位置等价)', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    await transcodeAudioToOpus({
+      inputPath: 'a.mp3',
+      runner,
+      maxDurationSeconds: MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS,
+    })
+    const args = calls[0].args
+    const dnIndex = args.indexOf('-dn')
+    expect(args[dnIndex + 1]).toBe('-t')
+    expect(args[dnIndex + 2]).toBe(String(MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS))
+    expect(args[dnIndex + 3]).toBe('-c:a')
+  })
+
+  it('sampleRate/bitrate/channels 自定义透传', async () => {
+    const calls: CallRecord[] = []
+    const runner: MediaCommandRunner = async (bin, args, options) => {
+      calls.push({ bin, args, timeoutMs: options.timeoutMs })
+      return okResult()
+    }
+    await transcodeAudioToOpus({
+      inputPath: 'a.mp3',
+      runner,
+      sampleRateHz: 24_000,
+      bitrate: '32k',
+      channels: 2,
+    })
+    const args = calls[0].args
+    expect(args[args.indexOf('-b:a') + 1]).toBe('32k')
+    expect(args[args.indexOf('-ar') + 1]).toBe('24000')
+    expect(args[args.indexOf('-ac') + 1]).toBe('2')
+  })
+
+  it('非法 maxDurationSeconds(0/负/NaN/Infinity) → throw 且不调 runner', async () => {
+    let called = false
+    const runner: MediaCommandRunner = async () => {
+      called = true
+      return okResult()
+    }
+    for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(
+        transcodeAudioToOpus({ inputPath: 'a.mp3', runner, maxDurationSeconds: bad }),
+      ).rejects.toThrow('maxDurationSeconds must be a positive finite number')
+    }
+    expect(called).toBe(false)
+  })
+
+  it('code≠0 → throw(stderr 前 300 字符); timedOut → throw', async () => {
+    const failRunner: MediaCommandRunner = async () => ({
+      stdout: '',
+      stderr: 'x'.repeat(400),
+      code: 1,
+      timedOut: false,
+    })
+    const failure = await transcodeAudioToOpus({ inputPath: 'a.mp3', runner: failRunner }).catch(
+      (error: Error) => error,
+    )
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe('x'.repeat(300))
+    const timeoutRunner: MediaCommandRunner = async () => ({
+      stdout: '',
+      stderr: '',
+      code: null,
+      timedOut: true,
+    })
+    await expect(
+      transcodeAudioToOpus({ inputPath: 'a.mp3', runner: timeoutRunner }),
+    ).rejects.toThrow('timed out')
+  })
+
+  it('显式 outputPath 原样返回; 缺省命名连续调用不重复', async () => {
+    const runner: MediaCommandRunner = async () => okResult()
+    const output = await transcodeAudioToOpus({ inputPath: 'a.mp3', runner, outputPath: 'fixed.ogg' })
+    expect(output).toBe('fixed.ogg')
+    const first = await transcodeAudioToOpus({ inputPath: 'a.mp3', runner })
+    const second = await transcodeAudioToOpus({ inputPath: 'a.mp3', runner })
+    expect(first).not.toBe(second)
+  })
+
+  it('default runner: 二进制缺位(ENOENT) → 诚实拒绝', async () => {
+    await expect(
+      defaultMediaCommandRunner('definitely-not-a-real-bin-xyz-9468', [], { timeoutMs: 5000 }),
+    ).rejects.toThrow()
+  })
+})

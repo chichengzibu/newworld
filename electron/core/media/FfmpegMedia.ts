@@ -1,0 +1,230 @@
+/**
+ * New World - electron/core/media/FfmpegMedia (inc-339)
+ * ═══════════════════════════════════════════════════════════════
+ * ffmpeg 媒体内核 —— openclaw media-runtime(ffmpeg-exec + audio-transcode
+ * + ffmpeg-limits)纪律的融合等价, 为飞书语音气泡(inc-339)与后续媒体面供数。
+ *
+ * 【对标取证(归档 .tmp-build-logs/)】
+ *  - inc339-openclaw-ffmpeg-limits.ts: MEDIA_FFPROBE_TIMEOUT_MS=10s /
+ *    MEDIA_FFMPEG_TIMEOUT_MS=45s / MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS=20min /
+ *    MEDIA_FFMPEG_MAX_BUFFER_BYTES=10MB。
+ *  - inc339-openclaw-audio-transcode.ts: 转码参数逐项一致 ——
+ *    -hide_banner -loglevel error -y -i <in> -vn -sn -dn [-t <secs>]
+ *    -c:a libopus -b:a 64k -ar 48000 -ac 1 -f opus <out>;
+ *    maxDurationSeconds 校验(非正有限数 throw)。
+ *  - inc339-openclaw-ffmpeg-exec.ts: ffprobe 时长参数 -v error
+ *    -show_entries format=duration -of csv=p=0; 超时/kill 纪律。
+ *  - inc321-openclaw-feishu-media.ts: isOggOpusAudio 精确算法与时长探测纪律
+ *    (NaN/≤0 → undefined; 探测失败 warn + 诚实缺位)。
+ *
+ * 【设计偏离(如实声明)】openclaw 的 buffer IO 经临时工作区(withTempWorkspace);
+ * 此处为路径版: 输入/输出即真实文件路径, 避免双份缓冲拷贝;
+ * requireSystemBin 信任目录语义退化为 spawn ENOENT → 调用方诚实降级。
+ */
+
+import { spawn } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { LogManager } from '../LogManager'
+
+/** ffprobe 探测超时(openclaw MEDIA_FFPROBE_TIMEOUT_MS 等价) */
+export const MEDIA_FFPROBE_TIMEOUT_MS = 10_000
+/** ffmpeg 转码超时(openclaw MEDIA_FFMPEG_TIMEOUT_MS 等价) */
+export const MEDIA_FFMPEG_TIMEOUT_MS = 45_000
+/** 音频转码时长上限(openclaw MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS 等价: 20 分钟) */
+export const MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS = 20 * 60
+/** 输出捕获上限(openclaw MEDIA_FFMPEG_MAX_BUFFER_BYTES 等价: 10MB; 超限 kill) */
+export const MEDIA_FFMPEG_MAX_BUFFER_BYTES = 10 * 1024 * 1024
+/** Opus 默认采样率(openclaw DEFAULT_OPUS_SAMPLE_RATE_HZ 等价) */
+export const OPUS_DEFAULT_SAMPLE_RATE_HZ = 48_000
+/** Opus 默认码率(openclaw DEFAULT_OPUS_BITRATE 等价) */
+export const OPUS_DEFAULT_BITRATE = '64k'
+/** Opus 默认声道(openclaw DEFAULT_OPUS_CHANNELS 等价: 单声道) */
+export const OPUS_DEFAULT_CHANNELS = 1
+
+/** 子进程执行结果: stdout/stderr 已捕获; 超时以 timedOut 标记 */
+export interface MediaCommandResult {
+  stdout: string
+  stderr: string
+  code: number | null
+  timedOut: boolean
+}
+
+/** DI 缝: 单测注入 fake runner; 生产缺省 defaultMediaCommandRunner */
+export type MediaCommandRunner = (
+  bin: string,
+  args: string[],
+  options: { timeoutMs: number },
+) => Promise<MediaCommandResult>
+
+/**
+ * 缺省 runner: spawn + windowsHide + 超时 kill + 输出上限。
+ * 二进制缺位(ENOENT) → reject, 由调用方决定诚实降级。
+ */
+export const defaultMediaCommandRunner: MediaCommandRunner = (bin, args, { timeoutMs }) => {
+  return new Promise<MediaCommandResult>((resolve, reject) => {
+    const child = spawn(bin, args, { windowsHide: true })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill('SIGKILL')
+    }, timeoutMs)
+    if (typeof timer.unref === 'function') timer.unref()
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8')
+      if (stdout.length > MEDIA_FFMPEG_MAX_BUFFER_BYTES) child.kill('SIGKILL')
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8')
+      if (stderr.length > MEDIA_FFMPEG_MAX_BUFFER_BYTES) child.kill('SIGKILL')
+    })
+    child.on('error', (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ stdout, stderr, code, timedOut })
+    })
+  })
+}
+
+/**
+ * Ogg/Opus 容器嗅探(openclaw isOggOpusAudio 精确算法等价):
+ * OggS 魔数 + 首页段计数非零 + 27+段数偏移处 OpusHead 标识。
+ */
+export function isOggOpusAudio(buffer: Buffer | undefined | null): boolean {
+  if (!buffer || buffer.length < 27) return false
+  const segmentCount = buffer[26]
+  if (!segmentCount || buffer.toString('latin1', 0, 4) !== 'OggS') {
+    return false
+  }
+  const packetOffset = 27 + segmentCount
+  return (
+    buffer.length >= packetOffset + 19 &&
+    buffer.toString('latin1', packetOffset, packetOffset + 8) === 'OpusHead'
+  )
+}
+
+/**
+ * 媒体时长探测(毫秒; 路径版, 差异见头注释)。纪律与 openclaw 等价:
+ * NaN/≤0 → undefined; 探测失败 → warn + undefined, 上传方诚实缺位。
+ */
+export async function probeMediaDurationMs(params: {
+  filePath: string
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+}): Promise<number | undefined> {
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_FFPROBE_TIMEOUT_MS
+  try {
+    const result = await runner(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'csv=p=0',
+        params.filePath,
+      ],
+      { timeoutMs },
+    )
+    if (result.timedOut) throw new Error(`ffprobe timed out after ${timeoutMs}ms`)
+    if (result.code !== 0) {
+      throw new Error(result.stderr.slice(0, 300) || `ffprobe exited ${result.code ?? 'unknown'}`)
+    }
+    const seconds = Number.parseFloat(result.stdout.trim())
+    if (!Number.isFinite(seconds) || seconds <= 0) return undefined
+    return Math.max(1, Math.round(seconds * 1000))
+  } catch (error) {
+    LogManager.getInstance().warn('[FfmpegMedia] media duration probe failed; upload will omit duration:', error)
+    return undefined
+  }
+}
+
+let defaultOutputSeq = 0
+
+function removeFileQuietly(filePath: string): void {
+  try {
+    fs.unlinkSync(filePath)
+  } catch {
+    // 尽力清理: 失败仅系统临时目录残留
+  }
+}
+
+/**
+ * 音频 → Opus 转码(openclaw transcodeAudioBufferToOpus 参数逐项等价; 路径版)。
+ * 输出缺省 os.tmpdir() 唯一命名; 失败(code≠0/超时/ENOENT) → throw, 由调用方
+ * 诚实降级; 缺省生成的输出文件失败时尽力清理。
+ */
+export async function transcodeAudioToOpus(params: {
+  inputPath: string
+  outputPath?: string
+  runner?: MediaCommandRunner
+  timeoutMs?: number
+  sampleRateHz?: number
+  bitrate?: string
+  channels?: number
+  maxDurationSeconds?: number
+}): Promise<string> {
+  const maxDurationSeconds = params.maxDurationSeconds
+  if (
+    maxDurationSeconds !== undefined &&
+    (!Number.isFinite(maxDurationSeconds) || maxDurationSeconds <= 0)
+  ) {
+    throw new Error('maxDurationSeconds must be a positive finite number')
+  }
+  const runner = params.runner ?? defaultMediaCommandRunner
+  const timeoutMs = params.timeoutMs ?? MEDIA_FFMPEG_TIMEOUT_MS
+  const ownsOutput = params.outputPath === undefined
+  const outputPath =
+    params.outputPath ??
+    path.join(
+      os.tmpdir(),
+      `nw-voice-${Date.now()}-${process.pid}-${(defaultOutputSeq += 1)}.ogg`,
+    )
+  const args = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    params.inputPath,
+    '-vn',
+    '-sn',
+    '-dn',
+    ...(maxDurationSeconds === undefined ? [] : ['-t', String(maxDurationSeconds)]),
+    '-c:a',
+    'libopus',
+    '-b:a',
+    params.bitrate ?? OPUS_DEFAULT_BITRATE,
+    '-ar',
+    String(params.sampleRateHz ?? OPUS_DEFAULT_SAMPLE_RATE_HZ),
+    '-ac',
+    String(params.channels ?? OPUS_DEFAULT_CHANNELS),
+    '-f',
+    'opus',
+    outputPath,
+  ]
+  try {
+    const result = await runner('ffmpeg', args, { timeoutMs })
+    if (result.timedOut) throw new Error(`ffmpeg transcode timed out after ${timeoutMs}ms`)
+    if (result.code !== 0) {
+      throw new Error(result.stderr.slice(0, 300) || `ffmpeg exited ${result.code ?? 'unknown'}`)
+    }
+    return outputPath
+  } catch (error) {
+    if (ownsOutput) removeFileQuietly(outputPath)
+    throw error
+  }
+}

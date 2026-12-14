@@ -7,16 +7,26 @@
  *  - resolveFeishuOutboundMediaKind: 图片 → im/v1/images + image_key + msg_type image(内联图泡);
  *    文档/音视频 → im/v1/files + file_type(mp4/mp3/opus/pdf/doc/xls/ppt/stream) + msg_type file。
  *  - FEISHU_MAX_IMAGE_UPLOAD_BYTES = 10MB(图片端点上限, 严于文件 30MB)。
- *  - openclaw 另有 ffmpeg 语音转 opus/视频封面/时长探测 —— 依赖 ffmpeg 面, 挂账 backlog。
+ *  - openclaw 另有 ffmpeg 语音转 opus/时长探测 —— inc-339 已融合(electron/core/media/FfmpegMedia); 视频封面仍挂账。
  *
  * 【设计】纯函数: 扩展名白名单 → image; svg 一律不内联(与 inc-323 入站白名单同口径);
  * contentType image/*(非 svg)兜底; 文档扩展名 → 飞书预览 file_type; 其余 stream。
  */
 
 import * as path from 'node:path'
+import { isOggOpusAudio } from '../core/media/FfmpegMedia'
 
 /** 图片端点上限(10MB; openclaw FEISHU_MAX_IMAGE_UPLOAD_BYTES 等价) */
 export const FEISHU_MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024
+
+/** 可转码为 Opus 的音频扩展名(openclaw FEISHU_TRANSCODABLE_AUDIO_EXTS 逐项等价, 12 个) */
+export const FEISHU_TRANSCODABLE_AUDIO_EXTS: ReadonlySet<string> = new Set([
+  '.aac', '.aiff', '.alac', '.amr', '.caf', '.flac',
+  '.m4a', '.mp3', '.oga', '.wav', '.webm', '.wma',
+])
+
+/** 语音气泡文件名(openclaw FEISHU_VOICE_FILE_NAME 等价) */
+export const FEISHU_VOICE_FILE_NAME = 'voice.ogg'
 
 /** 栅格图片扩展名白名单(与 inc-323 入站 reader 同口径; svg 不在列 —— 脚本面不内联) */
 const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -40,24 +50,30 @@ const FEISHU_FILE_TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
 
 /** 出站媒体种类描述符 */
 export interface FeishuOutboundMediaKind {
-  /** image → im/v1/images + image_key 内联; file → im/v1/files + file_key */
-  msgType: 'image' | 'file'
+  /** image → im/v1/images + image_key 内联; audio → 语音气泡(file_key + duration); file → im/v1/files + file_key */
+  msgType: 'image' | 'file' | 'audio'
   /** 上传 file_type(文件面; 图片面不使用) —— 缺省 stream */
   fileType: string
 }
 
 /**
- * 种类路由(纯函数): 扩展名白名单优先 → contentType image/*(非 svg)兜底 →
- * 文档扩展名 file_type 映射 → stream 缺省。诚实纪律: svg 不内联(两端同口径)。
+ * 种类路由(纯函数): 扩展名白名单优先 → svg 不内联 → 容器嗅探(inc-339, 原生
+ * ogg/opus → audio 语音气泡) → contentType image/*(非 svg)兜底 → 文档扩展名
+ * file_type 映射 → stream 缺省。诚实纪律: svg 不内联(两端同口径)。
  */
 export function resolveOutboundMediaKind(params: {
   fileName?: unknown
   contentType?: unknown
+  /** 【inc-339】文件头部字节(尽力读取); 供 isOggOpusAudio 容器嗅探 —— 原生 ogg/opus 恒走语音气泡 */
+  buffer?: Buffer
 }): FeishuOutboundMediaKind {
   const fileName = typeof params.fileName === 'string' ? params.fileName : ''
   const ext = path.extname(fileName).toLowerCase()
   if (IMAGE_EXTENSIONS.has(ext)) return { msgType: 'image', fileType: 'stream' }
   if (ext === '.svg') return { msgType: 'file', fileType: 'stream' }
+  if (params.buffer && isOggOpusAudio(params.buffer)) {
+    return { msgType: 'audio', fileType: 'opus' }
+  }
   const contentType =
     typeof params.contentType === 'string' ? params.contentType.trim().toLowerCase() : ''
   if (contentType.startsWith('image/') && contentType !== 'image/svg+xml') {

@@ -1111,6 +1111,16 @@
           <span class="muted">本通道覆盖台账面板的全局开关; 跟随全局 = 不写显式值</span>
         </el-form-item>
 
+        <!-- 【inc-339】语音气泡(audioAsVoice, openclaw 等价): 非原生 Opus 音频经本地 ffmpeg 转语音气泡;
+             失败/ffmpeg 缺位诚实降级文件发送。原生 ogg/opus 恒走语音气泡, 无需门控。 -->
+        <el-form-item
+          v-if="formData.kind === 'im-feishu' || formData.kind === 'im-lark'"
+          label="语音气泡"
+        >
+          <el-switch v-model="formData.audioAsVoice" />
+          <span class="muted">开启后非 Opus 音频(mp3/wav/m4a 等)经本地 ffmpeg 转语音气泡; 失败降级文件发送; 原生 ogg/opus 恒走语音气泡</span>
+        </el-form-item>
+
         <el-form-item label="启用">
           <el-switch v-model="formData.enabled" />
         </el-form-item>

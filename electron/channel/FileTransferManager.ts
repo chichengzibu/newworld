@@ -7,7 +7,17 @@
 
 import { LogManager } from '../core/LogManager'
 import { IMConfigStore, type IMConfig } from './IMConfigStore'
-import { resolveOutboundMediaKind, FEISHU_MAX_IMAGE_UPLOAD_BYTES } from './FeishuOutboundMedia'
+import {
+  resolveOutboundMediaKind,
+  FEISHU_MAX_IMAGE_UPLOAD_BYTES,
+  FEISHU_TRANSCODABLE_AUDIO_EXTS,
+  FEISHU_VOICE_FILE_NAME,
+} from './FeishuOutboundMedia'
+import {
+  MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS,
+  probeMediaDurationMs,
+  transcodeAudioToOpus,
+} from '../core/media/FfmpegMedia'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
@@ -62,6 +72,31 @@ const DEFAULT_BASE_URLS: Record<SupportedUploadPlatform, string> = {
 interface UploadOutcome {
   messageId?: string
   fileId?: string
+}
+
+/**
+ * 【inc-339】文件头部字节尽力读取 —— 供 isOggOpusAudio 容器嗅探。
+ * 读取失败返回 undefined, 路由诚实退化为纯扩展名口径。
+ * (openclaw 嗅探全量缓冲; 此处仅读前 64KB, 偏离如实写入调研报告。)
+ */
+function readMediaHeadBytes(filePath: string, maxBytes: number): Buffer | undefined {
+  let handle: number | undefined
+  try {
+    handle = fs.openSync(filePath, 'r')
+    const buffer = Buffer.alloc(maxBytes)
+    const bytesRead = fs.readSync(handle, buffer, 0, maxBytes, 0)
+    return bytesRead > 0 ? buffer.subarray(0, bytesRead) : undefined
+  } catch {
+    return undefined
+  } finally {
+    if (handle !== undefined) {
+      try {
+        fs.closeSync(handle)
+      } catch {
+        // 尽力关闭: 失败仅影响本次探测, 不影响发送结果
+      }
+    }
+  }
 }
 
 class ImTokenError extends Error {}
@@ -273,72 +308,122 @@ export class FileTransferManager {
     config: IMConfig | undefined,
     baseUrl: string,
   ): Promise<UploadOutcome> {
-    // 【inc-325】出站媒体种类路由(openclaw sendMediaFeishu resolveFeishuOutboundMediaKind 等价):
+    // 【inc-325/inc-339】出站媒体种类路由(openclaw sendMediaFeishu resolveFeishuOutboundMediaKind 等价):
     // 图片走 im/v1/images + image_key 内联图泡; 文档带飞书预览 file_type; 其余照旧 stream。
-    const kind = resolveOutboundMediaKind({ fileName: path.basename(args.filePath) })
+    // 【inc-339】容器嗅探: 文件头部字节经 isOggOpusAudio; 原生 ogg/opus 恒走语音气泡(无需门控)。
+    let kind = resolveOutboundMediaKind({
+      fileName: path.basename(args.filePath),
+      buffer: readMediaHeadBytes(args.filePath, 64 * 1024),
+    })
     if (kind.msgType === 'image') {
       return this.uploadFeishuImage(args, config, baseUrl)
     }
-    const upload = await this.withTenantTokenRetry(
-      args,
-      config,
-      baseUrl,
-      async (token) => {
-        const form = await this.fileForm(args.filePath)
-        form.set('file_type', kind.fileType)
-        form.set('file_name', path.basename(args.filePath))
-        const uploadResponse = await this.request(`${baseUrl}/open-apis/im/v1/files`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          body: form,
+    // 【inc-339】语音气泡意图门控(openclaw audioAsVoice 等价): 非原生 Opus 音频经本地
+    // ffmpeg 转码为 opus; 转码失败/ffmpeg 缺位 → warn + 诚实降级文件发送, 不静默。
+    let effectivePath = args.filePath
+    let effectiveName = path.basename(args.filePath)
+    let tempTranscoded: string | undefined
+    const audioExt = path.extname(args.filePath).toLowerCase()
+    if (
+      config?.audioAsVoice === true &&
+      kind.msgType !== 'audio' &&
+      FEISHU_TRANSCODABLE_AUDIO_EXTS.has(audioExt)
+    ) {
+      try {
+        tempTranscoded = await transcodeAudioToOpus({
+          inputPath: args.filePath,
+          maxDurationSeconds: MEDIA_FFMPEG_MAX_AUDIO_DURATION_SECS,
         })
-        const data = await this.json<{
-          code?: number
-          msg?: string
-          data?: { file_key?: string }
-        }>(uploadResponse)
-        this.throwIfTokenFailure(data)
-        if (data.code !== 0 || !data.data?.file_key) {
-          throw new Error(data.msg || `Feishu upload failed (${data.code ?? 'unknown'})`)
-        }
-        return data
-      },
-    )
-    args.onProgress?.(75)
-
-    const latestConfig = IMConfigStore.getInstance().get(args.platform) ?? config
-    const receiveId = args.channelId || args.targetUserId
-    const sent = await this.withTenantTokenRetry(
-      args,
-      latestConfig,
-      baseUrl,
-      async (token) => {
-        const sendResponse = await this.request(
-          `${baseUrl}/open-apis/im/v1/messages?receive_id_type=chat_id`,
-          {
+        // 转码产物头部重走同一路由(单一代码路径; ffmpeg -f opus 产物必然命中 audio 分支)
+        kind = resolveOutboundMediaKind({
+          fileName: FEISHU_VOICE_FILE_NAME,
+          buffer: readMediaHeadBytes(tempTranscoded, 64 * 1024),
+        })
+        effectivePath = tempTranscoded
+        effectiveName = FEISHU_VOICE_FILE_NAME
+      } catch (error) {
+        this.log.warn('[FileTransfer] 音频转 opus 失败, 诚实降级为文件发送', error)
+      }
+    }
+    // 【inc-339】语音气泡时长探测(openclaw durationMs 纪律: audio 上传时携带;
+    // 探测失败/缺位 → undefined 诚实缺位, openclaw 纪律等价)。
+    const voiceDurationMs =
+      kind.msgType === 'audio'
+        ? await probeMediaDurationMs({ filePath: effectivePath })
+        : undefined
+    try {
+      const upload = await this.withTenantTokenRetry(
+        args,
+        config,
+        baseUrl,
+        async (token) => {
+          const form = await this.fileForm(effectivePath)
+          form.set('file_type', kind.fileType)
+          form.set('file_name', effectiveName)
+          if (voiceDurationMs !== undefined) {
+            form.set('duration', String(voiceDurationMs))
+          }
+          const uploadResponse = await this.request(`${baseUrl}/open-apis/im/v1/files`, {
             method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
+            headers: { Authorization: `Bearer ${token}` },
+            body: form,
+          })
+          const data = await this.json<{
+            code?: number
+            msg?: string
+            data?: { file_key?: string }
+          }>(uploadResponse)
+          this.throwIfTokenFailure(data)
+          if (data.code !== 0 || !data.data?.file_key) {
+            throw new Error(data.msg || `Feishu upload failed (${data.code ?? 'unknown'})`)
+          }
+          return data
+        },
+      )
+      args.onProgress?.(75)
+
+      const latestConfig = IMConfigStore.getInstance().get(args.platform) ?? config
+      const receiveId = args.channelId || args.targetUserId
+      const sent = await this.withTenantTokenRetry(
+        args,
+        latestConfig,
+        baseUrl,
+        async (token) => {
+          const sendResponse = await this.request(
+            `${baseUrl}/open-apis/im/v1/messages?receive_id_type=chat_id`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                receive_id: receiveId,
+                msg_type: kind.msgType === 'audio' ? 'audio' : 'file',
+                content: JSON.stringify({ file_key: upload.data?.file_key }),
+              }),
             },
-            body: JSON.stringify({
-              receive_id: receiveId,
-              msg_type: 'file',
-              content: JSON.stringify({ file_key: upload.data?.file_key }),
-            }),
-          },
-        )
-        const data = await this.json<{
-          code?: number
-          msg?: string
-          data?: { message_id?: string }
-        }>(sendResponse)
-        this.throwIfTokenFailure(data)
-        if (data.code !== 0) throw new Error(data.msg || `Feishu send failed (${data.code ?? 'unknown'})`)
-        return data
-      },
-    )
-    return { fileId: upload.data?.file_key, messageId: sent.data?.message_id }
+          )
+          const data = await this.json<{
+            code?: number
+            msg?: string
+            data?: { message_id?: string }
+          }>(sendResponse)
+          this.throwIfTokenFailure(data)
+          if (data.code !== 0) throw new Error(data.msg || `Feishu send failed (${data.code ?? 'unknown'})`)
+          return data
+        },
+      )
+      return { fileId: upload.data?.file_key, messageId: sent.data?.message_id }
+    } finally {
+      if (tempTranscoded !== undefined) {
+        try {
+          fs.unlinkSync(tempTranscoded)
+        } catch {
+          // 尽力清理: 失败仅系统临时目录残留, 不影响发送结果
+        }
+      }
+    }
   }
 
   /**

@@ -190,7 +190,7 @@ describe('RT-1: 入站 → LLM → 出站 真 HTTP 往返', () => {
 
     // 1) 入站真的从 Bot API 拉取
     expect(getUpdates).toBeDefined()
-    expect(getUpdates!.body).toMatchObject({ offset: 0, allowed_updates: ['message'] })
+    expect(getUpdates!.body).toMatchObject({ offset: 0, allowed_updates: ['message', 'message_reaction'] })
 
     // 2) 消息真的进了 LLM，且是用户原文
     expect(llmCall).toBeDefined()

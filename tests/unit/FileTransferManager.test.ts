@@ -690,3 +690,89 @@ describe('飞书出站媒体种类路由(inc-325)', () => {
     expect(allForms).toMatch(/name="file_type"[\s\S]{0,8}stream/)
   })
 })
+
+describe('inc-339: 飞书语音气泡融合(openclaw media-runtime 纪律)', () => {
+  function synthOggOpusBuffer(): Buffer {
+    const buffer = Buffer.alloc(28 + 24)
+    buffer.write('OggS', 0, 4, 'latin1')
+    buffer[26] = 1
+    buffer.write('OpusHead', 28, 8, 'latin1')
+    return buffer
+  }
+
+  it('原生 ogg/opus 文件 → msg_type audio 语音气泡(无需 audioAsVoice 门控)', async () => {
+    let sendBody = ''
+    api = await startMockApi((pathname, _req, body, res) => {
+      if (pathname === '/open-apis/im/v1/messages') {
+        sendBody = body.toString('utf8')
+        json(res, { code: 0, data: { message_id: 'feishu-message' } })
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'voice.bin')
+    fs.writeFileSync(filePath, synthOggOpusBuffer())
+    IMConfigStore.getInstance().set('im-feishu', { appId: 'app', appSecret: 'secret', enabled: true })
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-feishu',
+      filePath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })
+
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      fileId: 'feishu-file',
+      messageId: 'feishu-message',
+      stub: false,
+    })
+    const sendPayload = JSON.parse(sendBody) as { msg_type: string; content: string }
+    expect(sendPayload.msg_type).toBe('audio')
+    expect(JSON.parse(sendPayload.content)).toEqual({ file_key: 'feishu-file' })
+    // 上传面: file_type opus + 原文件名; ffprobe 缺位/失败 → 诚实不带 duration
+    const uploadBody = api.uploadBodies[0].toString('latin1')
+    expect(uploadBody).toContain('opus')
+    expect(uploadBody).toContain('voice.bin')
+    expect(uploadBody).not.toContain('name="duration"')
+  })
+
+  it('audioAsVoice + 非 Opus 音频(ffmpeg 缺位/失败) → 诚实降级文件发送', async () => {
+    let sendBody = ''
+    api = await startMockApi((pathname, _req, body, res) => {
+      if (pathname === '/open-apis/im/v1/messages') {
+        sendBody = body.toString('utf8')
+        json(res, { code: 0, data: { message_id: 'feishu-message' } })
+        return true
+      }
+      return false
+    })
+    const filePath = path.join(tmpDir, 'note.mp3')
+    fs.writeFileSync(filePath, 'not-really-audio')
+    IMConfigStore.getInstance().set('im-feishu', {
+      appId: 'app',
+      appSecret: 'secret',
+      enabled: true,
+      audioAsVoice: true,
+    })
+
+    const result = await FileTransferManager.getInstance().uploadToIM({
+      platform: 'im-feishu',
+      filePath,
+      channelId: 'oc_chat',
+      targetUserId: '',
+      apiBaseUrl: api.baseUrl,
+    })
+
+    expect(result, result.error).toMatchObject({
+      ok: true,
+      fileId: 'feishu-file',
+      messageId: 'feishu-message',
+    })
+    // 诚实降级: msg_type 回落 file, 上传内容仍是原文件(不伪造转码产物)
+    const sendPayload = JSON.parse(sendBody) as { msg_type: string }
+    expect(sendPayload.msg_type).toBe('file')
+    expect(api.uploadBodies[0].includes(Buffer.from('not-really-audio'))).toBe(true)
+  })
+})

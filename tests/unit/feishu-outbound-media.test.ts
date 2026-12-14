@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   resolveOutboundMediaKind,
   FEISHU_MAX_IMAGE_UPLOAD_BYTES,
+  FEISHU_TRANSCODABLE_AUDIO_EXTS,
+  FEISHU_VOICE_FILE_NAME,
 } from '../../electron/channel/FeishuOutboundMedia'
 
 /**
@@ -47,5 +49,40 @@ describe('inc-325: resolveOutboundMediaKind', () => {
 
   it('图片上限常量钉死(10MB, openclaw 等价)', () => {
     expect(FEISHU_MAX_IMAGE_UPLOAD_BYTES).toBe(10 * 1024 * 1024)
+  })
+})
+
+describe('inc-339: 容器嗅探与转码白名单(openclaw media-runtime 融合)', () => {
+  function synthOggOpusBuffer(): Buffer {
+    const buffer = Buffer.alloc(28 + 24)
+    buffer.write('OggS', 0, 4, 'latin1')
+    buffer[26] = 1
+    buffer.write('OpusHead', 28, 8, 'latin1')
+    return buffer
+  }
+
+  it('原生 ogg/opus 头部缓冲 → audio + opus(恒走语音气泡, 无需门控)', () => {
+    expect(resolveOutboundMediaKind({ fileName: 'voice.bin', buffer: synthOggOpusBuffer() })).toEqual({
+      msgType: 'audio',
+      fileType: 'opus',
+    })
+  })
+
+  it('扩展名图片白名单先行(inc-325 契约保留): .png 带缓冲仍 image', () => {
+    expect(resolveOutboundMediaKind({ fileName: 'a.png', buffer: synthOggOpusBuffer() }).msgType).toBe('image')
+  })
+
+  it('非 ogg 缓冲 → 不走 audio(诚实退化既有映射不变)', () => {
+    expect(resolveOutboundMediaKind({ fileName: 'a.mp3', buffer: Buffer.from('ID3') }).msgType).toBe('file')
+    expect(resolveOutboundMediaKind({ fileName: 'a.mp3' })).toEqual({ msgType: 'file', fileType: 'mp3' })
+  })
+
+  it('转码白名单 12 项与语音文件名钉死(openclaw 逐项等价)', () => {
+    expect(FEISHU_TRANSCODABLE_AUDIO_EXTS.size).toBe(12)
+    expect([...FEISHU_TRANSCODABLE_AUDIO_EXTS].sort()).toEqual([
+      '.aac', '.aiff', '.alac', '.amr', '.caf', '.flac',
+      '.m4a', '.mp3', '.oga', '.wav', '.webm', '.wma',
+    ].sort())
+    expect(FEISHU_VOICE_FILE_NAME).toBe('voice.ogg')
   })
 })

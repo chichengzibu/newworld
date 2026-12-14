@@ -77,6 +77,12 @@ export interface IMConfig {
    */
   attachAutoRetryEnabled?: boolean
   /**
+   * 【inc-339】语音气泡意图门控(openclaw audioAsVoice 等价): true = 非原生 Opus
+   * 音频经本地 ffmpeg 转码为飞书语音气泡; 失败/ffmpeg 缺位 → 诚实降级文件发送。
+   * 原生 ogg/opus 恒走语音气泡, 无需门控。消费方: FileTransferManager.uploadFeishu。
+   */
+  audioAsVoice?: boolean
+  /**
    * 【inc-23 企业微信回调端点】
    *   · callbackToken          —— 回调 URL 验证 / 消息签名的 token。
    *   · callbackEncodingAesKey —— 43 位 EncodingAESKey(回调消息加密密钥)。
