@@ -145,3 +145,94 @@ export function createAttachDelivery(opts: AttachDeliveryOptions): AttachDeliver
     return outcomes
   }
 }
+
+/** 【inc-328】重投结果 kind(openclaw dead-letter resubmit kind 状态机等价):
+ * resubmitted = 全部成功 / upload-partial = 部分成功 / upload-failed = 全部失败 /
+ * not-found = 条目缺位或已被有界环逐出 / nothing-to-resubmit = 无失败附件 / no-upload-surface = 通道无上传面 */
+export type AttachResubmitKind =
+  | 'resubmitted'
+  | 'upload-partial'
+  | 'upload-failed'
+  | 'not-found'
+  | 'nothing-to-resubmit'
+  | 'no-upload-surface'
+
+/** 【inc-328】重投结果(kind 诚实状态机 + 逐路径 outcomes) */
+export interface AttachResubmitResult {
+  kind: AttachResubmitKind
+  id: string
+  outcomes?: AttachDeliveryOutcome[]
+  error?: string
+}
+
+/**
+ * 【inc-328】创建重投函数 —— 台账失败附件重新投递(openclaw dead-letter resubmit 纪律等价):
+ * 条目缺位/已逐出 → not-found 诚实拒绝; 无失败附件 → nothing-to-resubmit; 无上传面 → no-upload-surface;
+ * 根守卫每次重投重新校验(允许根配置可能已变); 重投尝试以独立条目入账(sourceId 血缘, 原条目保留)。
+ *
+ * 【如实声明】仅手动重投面 —— openclaw 默认 5 分钟自动重试窗未实现(挂账); 无 in-flight 互斥
+ * (UI 按钮 loading 态为缓解, 并发重投可能重复上传)。
+ */
+export function createAttachResubmit(opts: AttachDeliveryOptions): (id: string) => Promise<AttachResubmitResult> {
+  const log = LogManager.getInstance()
+  const ledger = AttachDeliveryLedger.getInstance()
+  return async (id: string): Promise<AttachResubmitResult> => {
+    const key = typeof id === 'string' ? id.trim() : ''
+    if (!key) return { kind: 'not-found', id: key }
+    const entry = ledger.get(key)
+    if (!entry) return { kind: 'not-found', id: key }
+    const failed = entry.outcomes.filter((o) => !o.ok)
+    if (failed.length === 0) return { kind: 'nothing-to-resubmit', id: entry.id }
+    const platform = UPLOAD_PLATFORM_BY_CHANNEL_KIND[entry.channelKind]
+    if (!platform) {
+      log.info('AttachResubmit: 通道无出站附件上传面, 诚实拒绝(channelKind=' + entry.channelKind + ')')
+      return { kind: 'no-upload-surface', id: entry.id, error: 'channel kind has no outbound attachment upload' }
+    }
+    const config = IMConfigStore.getInstance().get(entry.channelKind)
+    const roots = resolveAttachAllowedRoots(opts.resolveRoot(), config)
+    const upload = opts.upload ?? ((args: UploadArgs) => FileTransferManager.getInstance().uploadToIM(args))
+    const outcomes: AttachDeliveryOutcome[] = []
+    for (const outcome of failed) {
+      const rawPath = outcome.path
+      // 根守卫重校验: 允许根配置可能自原始投递后已变 —— 重投时逐次再校验(注入面更窄)
+      if (!isPathWithinRoots(rawPath, roots)) {
+        log.warn('AttachResubmit: 附件路径位于允许根外, 诚实丢弃(根守卫; 通道=' + entry.channelId + ')')
+        outcomes.push({ path: rawPath, ok: false, error: 'path is outside allowed roots' })
+        continue
+      }
+      try {
+        const result = await upload({
+          platform,
+          filePath: path.resolve(rawPath.trim()),
+          channelId: entry.channelId,
+          targetUserId: entry.targetUserId,
+          ...(config?.apiBaseUrl ? { apiBaseUrl: config.apiBaseUrl } : {}),
+        })
+        if (result.ok) {
+          outcomes.push({ path: rawPath, ok: true, ...(result.messageId ? { messageId: result.messageId } : {}) })
+        } else {
+          log.warn('AttachResubmit: 附件重投失败: ' + (result.error ?? 'unknown'))
+          outcomes.push({ path: rawPath, ok: false, error: result.error ?? 'upload failed' })
+        }
+      } catch (error) {
+        log.warn('AttachResubmit: 附件重投异常(非致命): ' + (error instanceof Error ? error.message : String(error)))
+        outcomes.push({ path: rawPath, ok: false, error: String(error) })
+      }
+    }
+    // 血缘入账: 重投尝试以独立条目入账(sourceId 指向原条目; 原条目保留 —— 历史诚实)
+    ledger.record({
+      channelKind: entry.channelKind,
+      channelId: entry.channelId,
+      targetUserId: entry.targetUserId,
+      requestedCount: failed.length,
+      outcomes,
+      sourceId: entry.id,
+    })
+    const okCount = outcomes.filter((o) => o.ok).length
+    return {
+      kind: okCount === outcomes.length ? 'resubmitted' : okCount > 0 ? 'upload-partial' : 'upload-failed',
+      id: entry.id,
+      outcomes,
+    }
+  }
+}

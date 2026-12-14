@@ -263,7 +263,13 @@
             <el-table-column label="时间" width="170">
               <template #default="{ row }">{{ formatLedgerTs(row.atMs) }}</template>
             </el-table-column>
-            <el-table-column label="通道" prop="channelId" width="130" />
+            <el-table-column label="通道" width="150">
+              <template #default="{ row }">
+                {{ row.channelId }}
+                <!-- 【inc-328】重投尝试条目标记(sourceId 血缘可见) -->
+                <el-tag v-if="row.sourceId" size="small" type="info" disable-transitions>重投</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="结果" width="100">
               <template #default="{ row }">
                 <el-tag v-if="row.outcomes.length > 0 && attachDeliveredCount(row) === row.outcomes.length" type="success" size="small" disable-transitions>全部投递</el-tag>
@@ -280,6 +286,22 @@
                 <div v-if="row.requestedCount > row.outcomes.length" class="muted">
                   另有 {{ row.requestedCount - row.outcomes.length }} 张超出单消息封顶未尝试
                 </div>
+              </template>
+            </el-table-column>
+            <!-- 【inc-328】重投操作列 —— 有失败附件才显示(openclaw dead-letter resubmit 等价) -->
+            <el-table-column label="操作" width="90">
+              <template #default="{ row }">
+                <el-button
+                  v-if="attachHasFailed(row)"
+                  size="small"
+                  type="warning"
+                  plain
+                  :loading="attachResubmittingId === row.id"
+                  @click="handleResubmitAttach(row)"
+                >
+                  重投
+                </el-button>
+                <span v-else class="deadletter-no-payload">—</span>
               </template>
             </el-table-column>
           </el-table>
@@ -1964,6 +1986,48 @@ async function refreshAttachLedger(): Promise<void> {
 /** 台账行成功投递条数(结果标签判定依据) */
 function attachDeliveredCount(row: any): number {
   return Array.isArray(row?.outcomes) ? row.outcomes.filter((o: any) => o.ok).length : 0
+}
+
+const attachResubmittingId = ref('')
+
+/** 【inc-328】台账行是否有失败附件(重投按钮显隐依据) */
+function attachHasFailed(row: any): boolean {
+  return Array.isArray(row?.outcomes) && row.outcomes.some((o: any) => !o.ok)
+}
+
+/** 【inc-328】重投 —— 失败附件重新投递(重复上传风险诚实确认; kind 状态机诚实回报) */
+async function handleResubmitAttach(row: any): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      '重投将重新上传失败附件的本地文件(根守卫重新校验; 文件已删除将如实失败回报)。重投尝试会入台账(血缘可查)。确定继续?',
+      '重投确认',
+      { confirmButtonText: '继续重投', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  attachResubmittingId.value = row.id
+  try {
+    const res = await window.electronAPI.channel.attachDeliveryResubmit(row.id)
+    const data = res?.data as { kind?: string; outcomes?: Array<{ ok: boolean; error?: string }> } | undefined
+    if (res?.success && data) {
+      const okCount = Array.isArray(data.outcomes) ? data.outcomes.filter((o) => o.ok).length : 0
+      if (data.kind === 'resubmitted') ElMessage.success('附件已重投(' + okCount + ' 张已投递)')
+      else if (data.kind === 'upload-partial') ElMessage.warning('重投部分成功(' + okCount + '/' + (data.outcomes?.length ?? 0) + ' 张已投递)')
+      else if (data.kind === 'upload-failed') ElMessage.error('重投失败: ' + (data.outcomes?.[0]?.error ?? '未知错误'))
+      else if (data.kind === 'not-found') ElMessage.warning('条目已不存在(可能已被有界台账裁剪), 已刷新台账')
+      else if (data.kind === 'nothing-to-resubmit') ElMessage.info('该条目无失败附件, 无需重投')
+      else if (data.kind === 'no-upload-surface') ElMessage.warning('该通道无附件上传面, 无法重投')
+      else ElMessage.error('重投失败: ' + (res?.error ?? '未知错误'))
+    } else {
+      ElMessage.error('重投失败: ' + (res?.error ?? '未知错误'))
+    }
+    await refreshAttachLedger()
+  } catch (e) {
+    ElMessage.error('重投失败: ' + String(e))
+  } finally {
+    attachResubmittingId.value = ''
+  }
 }
 
 // ---------- 【inc-239】发送失败台账（dead letter）----------

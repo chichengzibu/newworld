@@ -25,6 +25,8 @@ export interface AttachDeliveryLedgerEntry {
   /** 回复携带的附件指令数(超封顶部分未尝试投递, 诚实可见) */
   requestedCount: number
   outcomes: AttachDeliveryOutcome[]
+  /** 【inc-328】重投血缘: 本次尝试指向的原始台账条目 id(缺位 = 原始投递非重投) */
+  sourceId?: string
 }
 
 /** 台账上限(有界环; openclaw dead-letter 默认 limit 100 纪律等价) */
@@ -50,6 +52,11 @@ class AttachDeliveryLedgerStore {
       this.entries.length = ATTACH_LEDGER_MAX_ENTRIES
     }
     return entry
+  }
+
+  /** 【inc-328】按 id 查找(重投面消费; 缺位/已被有界环逐出 → undefined 诚实) */
+  get(id: string): AttachDeliveryLedgerEntry | undefined {
+    return this.entries.find((e) => e.id === id)
   }
 
   /** 查询(新在前; limit 缺省 = 全量有界集) */

@@ -1738,6 +1738,7 @@ export const channelChannels = {
   pinEvents: 'channel:pin-events',
   readInboundMedia: 'channel:read-inbound-media',
   attachDeliveryLedger: 'channel:attach-delivery-ledger',
+  attachDeliveryResubmit: 'channel:attach-delivery-resubmit',
 } as const
 
 export type ChannelChannelKey = keyof typeof channelChannels
@@ -1809,6 +1810,16 @@ export type AttachDeliveryLedgerEntryView = {
   targetUserId: string
   requestedCount: number
   outcomes: Array<{ path: string; ok: boolean; error?: string; messageId?: string }>
+  /** 【inc-328】重投血缘: 本次尝试指向的原始台账条目 id(缺位 = 原始投递) */
+  sourceId?: string
+}
+
+/** 【inc-328】附件重投结果视图 —— 与 AttachDelivery.AttachResubmitResult 同构(openclaw dead-letter resubmit kind 状态机等价) */
+export type AttachResubmitView = {
+  kind: 'resubmitted' | 'upload-partial' | 'upload-failed' | 'not-found' | 'nothing-to-resubmit' | 'no-upload-surface'
+  id: string
+  outcomes?: Array<{ path: string; ok: boolean; error?: string; messageId?: string }>
+  error?: string
 }
 
 /** 【inc-294】消息反应操作请求(openclaw message action react 等价消费面) —— 平台消息 id + 会话参照锚定,
@@ -2059,6 +2070,11 @@ export interface ChannelChannelSchemas {
   attachDeliveryLedger: {
     request: never
     response: AttachDeliveryLedgerEntryView[]
+  }
+  /** 【inc-328】附件重投面 —— 失败附件重新投递(kind 状态机诚实拒绝) */
+  attachDeliveryResubmit: {
+    request: { id: string }
+    response: AttachResubmitView
   }
   sendFailureResend: {
     request: { id: string }

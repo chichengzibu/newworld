@@ -1036,7 +1036,16 @@ export interface NWElectronAPI {
       targetUserId: string
       requestedCount: number
       outcomes: Array<{ path: string; ok: boolean; error?: string; messageId?: string }>
+      /** 【inc-328】重投血缘: 本次尝试指向的原始台账条目 id(缺位 = 原始投递) */
+      sourceId?: string
     }>>>
+    /** 【inc-328】附件重投面 —— 失败附件重新投递(openclaw dead-letter resubmit kind 状态机等价; 重投尝试入账 sourceId 血缘) */
+    attachDeliveryResubmit: (id: string) => Promise<IpcResponse<{
+      kind: 'resubmitted' | 'upload-partial' | 'upload-failed' | 'not-found' | 'nothing-to-resubmit' | 'no-upload-surface'
+      id: string
+      outcomes?: Array<{ path: string; ok: boolean; error?: string; messageId?: string }>
+      error?: string
+    }>>
     /** inc-240: 失败冷却态 —— 每通道冷却截止/连续失败数 */
     sendGuardState: () => Promise<IpcResponse<Array<{
       channelId: string

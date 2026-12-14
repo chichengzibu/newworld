@@ -27,10 +27,16 @@ import { IMPermissionManager } from '../channel/IMPermissionManager'
 import { resolveReplyToMode } from '../channel/ReplyToMode'
 import { listBotThreadOwnership, botThreadOwnershipSize, BOT_THREAD_OWNERSHIP_LIST_LIMIT } from '../channel/BotThreadOwnership'
 import { AttachDeliveryLedger } from '../channel/AttachDeliveryLedger'
+import { createAttachResubmit } from '../channel/AttachDelivery'
 import { channelChannels, imPermissionChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
 export function registerChannelIpc(ctx: IpcContext): void {
+
+    // 【inc-328】附件重投函数(根守卫 + 平台映射 + FileTransferManager 上传; 与投递面同源同纪律)
+    // resolveRoot 惰性求值包装(AttachDeliveryOptions 契约: setInboundMediaRoot 之后生效;
+    // 且避免注册期顶层绑定求值 —— 单测 bootstrap mock 面纪律兼容)
+    const attachResubmit = createAttachResubmit({ resolveRoot: () => resolveInboundMediaRoot() })
     // ========== Channel 能力域 (W3 新增 / IM 真连通:去掉恒假桩) ==========
     ipcMain.handle(channelChannels.list, async () => {
       try {
@@ -183,6 +189,19 @@ export function registerChannelIpc(ctx: IpcContext): void {
     ipcMain.handle(channelChannels.attachDeliveryLedger, async () => {
       try {
         return { success: true, data: AttachDeliveryLedger.getInstance().list() };
+      } catch (error) {
+        return { success: false, error: String(error) };
+      }
+    });
+
+    // 【inc-328】附件重投面 —— 失败附件重新投递(openclaw dead-letter resubmit kind 状态机等价:
+    // not-found/nothing-to-resubmit/no-upload-surface 诚实拒绝; 重投尝试入账 sourceId 血缘)
+    ipcMain.handle(channelChannels.attachDeliveryResubmit, async (_event, req: unknown) => {
+      try {
+        const id = (req as { id?: unknown } | undefined)?.id
+        if (typeof id !== 'string' || !id) return { success: false, error: 'id is required' }
+        const result = await attachResubmit(id)
+        return { success: true, data: result }
       } catch (error) {
         return { success: false, error: String(error) };
       }

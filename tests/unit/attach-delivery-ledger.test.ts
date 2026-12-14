@@ -4,7 +4,7 @@ import {
   AttachDeliveryLedger,
   ATTACH_LEDGER_MAX_ENTRIES,
 } from '../../electron/channel/AttachDeliveryLedger'
-import { createAttachDelivery, ATTACH_MAX_PER_MESSAGE } from '../../electron/channel/AttachDelivery'
+import { createAttachDelivery, createAttachResubmit, ATTACH_MAX_PER_MESSAGE } from '../../electron/channel/AttachDelivery'
 import { IMConfigStore } from '../../electron/channel/IMConfigStore'
 
 /**
@@ -103,5 +103,104 @@ describe('inc-327: createAttachDelivery 台账入账', () => {
     expect(list).toHaveLength(1)
     expect(list[0].requestedCount).toBe(ATTACH_MAX_PER_MESSAGE + 2)
     expect(list[0].outcomes).toHaveLength(ATTACH_MAX_PER_MESSAGE)
+  })
+})
+
+describe('inc-328: 附件重投面', () => {
+  const p1 = path.join('/data/media', 'a.png')
+
+  it('台账 get: 按 id 查找 + 缺位 undefined', () => {
+    const entry = AttachDeliveryLedger.getInstance().record({ channelKind: 'im-telegram', channelId: 'c', targetUserId: 'u', requestedCount: 1, outcomes: [{ path: p1, ok: true }] })
+    expect(AttachDeliveryLedger.getInstance().get(entry.id)).toMatchObject({ id: entry.id })
+    expect(AttachDeliveryLedger.getInstance().get('att-missing')).toBeUndefined()
+  })
+
+  it('条目缺位 → not-found 诚实拒绝(不触上传)', async () => {
+    let called = 0
+    const resubmit = createAttachResubmit({ resolveRoot: () => '/data/media', upload: async () => { called += 1; return okResult } })
+    const r = await resubmit('att-nope')
+    expect(r.kind).toBe('not-found')
+    expect(called).toBe(0)
+  })
+
+  it('无失败附件 → nothing-to-resubmit(不新增条目)', async () => {
+    const delivery = createAttachDelivery({ resolveRoot: () => '/data/media', upload: async () => ({ ...okResult, messageId: 'm-1' }) })
+    await delivery({ channelKind: 'im-telegram', channelId: 'im-telegram', targetUserId: 'u1', paths: [p1] })
+    const entry = AttachDeliveryLedger.getInstance().list()[0]
+    const resubmit = createAttachResubmit({ resolveRoot: () => '/data/media', upload: async () => okResult })
+    const r = await resubmit(entry.id)
+    expect(r.kind).toBe('nothing-to-resubmit')
+    expect(AttachDeliveryLedger.getInstance().list()).toHaveLength(1)
+  })
+
+  it('失败附件重投成功 → kind resubmitted + sourceId 血缘入账', async () => {
+    let failUpload = true
+    const delivery = createAttachDelivery({
+      resolveRoot: () => '/data/media',
+      upload: async () => failUpload ? { ...okResult, ok: false, error: 'boom' } : okResult,
+    })
+    await delivery({ channelKind: 'im-telegram', channelId: 'im-telegram', targetUserId: 'u1', paths: [p1] })
+    const original = AttachDeliveryLedger.getInstance().list()[0]
+    expect(original.outcomes[0].ok).toBe(false)
+    failUpload = false
+    const resubmit = createAttachResubmit({
+      resolveRoot: () => '/data/media',
+      upload: async () => ({ ...okResult, messageId: 'm-2' }),
+    })
+    const r = await resubmit(original.id)
+    expect(r.kind).toBe('resubmitted')
+    expect(r.outcomes).toEqual([{ path: p1, ok: true, messageId: 'm-2' }])
+    const list = AttachDeliveryLedger.getInstance().list()
+    expect(list).toHaveLength(2)
+    expect(list[0].sourceId).toBe(original.id)
+    expect(list[0].requestedCount).toBe(1)
+    expect(list[0].outcomes[0].ok).toBe(true)
+    expect(list[1].id).toBe(original.id)
+  })
+
+  it('根守卫重校验: 原投递根外路径重投仍诚实失败(不触上传)', async () => {
+    let called = 0
+    const delivery = createAttachDelivery({
+      resolveRoot: () => '/data/media',
+      upload: async () => { called += 1; return okResult },
+    })
+    await delivery({ channelKind: 'im-telegram', channelId: 'im-telegram', targetUserId: 'u1', paths: ['/etc/passwd'] })
+    const original = AttachDeliveryLedger.getInstance().list()[0]
+    const resubmit = createAttachResubmit({
+      resolveRoot: () => '/data/media',
+      upload: async () => { called += 1; return okResult },
+    })
+    const r = await resubmit(original.id)
+    expect(r.kind).toBe('upload-failed')
+    expect(r.outcomes?.[0]).toMatchObject({ ok: false, error: 'path is outside allowed roots' })
+    expect(called).toBe(0)
+  })
+
+  it('无上传面通道 → no-upload-surface 诚实拒绝', async () => {
+    const delivery = createAttachDelivery({ resolveRoot: () => '/data/media', upload: async () => okResult })
+    await delivery({ channelKind: 'im-qq', channelId: 'im-qq', targetUserId: 'u1', paths: [p1] })
+    const entry = AttachDeliveryLedger.getInstance().list()[0]
+    const resubmit = createAttachResubmit({ resolveRoot: () => '/data/media', upload: async () => okResult })
+    const r = await resubmit(entry.id)
+    expect(r.kind).toBe('no-upload-surface')
+  })
+
+  it('部分成功 → upload-partial(逐路径结果诚实)', async () => {
+    const p2 = path.join('/data/media', 'b.png')
+    const delivery = createAttachDelivery({
+      resolveRoot: () => '/data/media',
+      upload: async () => ({ ...okResult, ok: false, error: 'boom' }),
+    })
+    await delivery({ channelKind: 'im-telegram', channelId: 'im-telegram', targetUserId: 'u1', paths: [p1, p2] })
+    const original = AttachDeliveryLedger.getInstance().list()[0]
+    let n = 0
+    const resubmit = createAttachResubmit({
+      resolveRoot: () => '/data/media',
+      upload: async () => { n += 1; return n === 1 ? { ...okResult, messageId: 'm-ok' } : { ...okResult, ok: false, error: 'boom' } },
+    })
+    const r = await resubmit(original.id)
+    expect(r.kind).toBe('upload-partial')
+    expect(r.outcomes?.[0]).toMatchObject({ ok: true, messageId: 'm-ok' })
+    expect(r.outcomes?.[1]).toMatchObject({ ok: false, error: 'boom' })
   })
 })

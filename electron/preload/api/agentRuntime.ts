@@ -52,6 +52,10 @@ export const channel = {
     // 【inc-327】附件投递台账 —— 逐路径诚实结果可见(根守卫丢弃/无上传面/上传失败均如实入账)
     attachDeliveryLedger: (): Promise<IpcResponse<any[]>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_ATTACH_DELIVERY_LEDGER),
+
+    // 【inc-328】附件重投面 —— 失败附件重新投递(kind 状态机诚实拒绝; 重投尝试入账血缘)
+    attachDeliveryResubmit: (id: string): Promise<IpcResponse<any>> =>
+      ipcRenderer.invoke(IpcChannels.CHANNEL_ATTACH_DELIVERY_RESUBMIT, { id }),
     sendFailureResend: (id: string): Promise<IpcResponse<{ ok: boolean; kind: string; error?: string }>> =>
       ipcRenderer.invoke(IpcChannels.CHANNEL_SEND_FAILURE_RESEND, { id }),
 
