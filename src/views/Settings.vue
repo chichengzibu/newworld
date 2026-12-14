@@ -497,6 +497,18 @@
                   <el-option v-for="p in audioProviderOptions" :key="p.value" :label="p.label" :value="p.value" />
                 </el-select>
                 <el-input v-model="audioModel" :placeholder="t('models.audioModelPlaceholder')" style="width: 260px" />
+              </div>
+              <!-- inc-382 转写限制用户可配置面: 时长(秒) / 大小(MB) / 字数; 空或 0 = 默认上限 -->
+              <div class="vision-config__row">
+                <span>{{ t('models.audioMaxDuration') }}</span>
+                <el-input-number v-model="audioMaxDurationSeconds" :min="0" :step="60" :controls="false" style="width: 180px" />
+                <span>{{ t('models.audioMaxBytes') }}</span>
+                <el-input-number v-model="audioMaxBytesMb" :min="0" :step="5" :controls="false" style="width: 160px" />
+                <span>{{ t('models.audioMaxChars') }}</span>
+                <el-input-number v-model="audioMaxChars" :min="0" :step="100" :controls="false" style="width: 160px" />
+              </div>
+              <div class="vision-config__desc">{{ t('models.audioLimitsHint') }}</div>
+              <div class="vision-config__row">
                 <el-button @click="saveAudioSettings">{{ t('common.save') }}</el-button>
               </div>
             </div>
@@ -1585,7 +1597,7 @@ const {
 } = useVisionSettings({ t });
 
 // 入站语音转写配置簇(useAudioSettings, inc-343):OpenAI 兼容转写面 provider+model
-const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
+const { audioProviderOptions, audioProvider, audioModel, audioMaxDurationSeconds, audioMaxBytesMb, audioMaxChars, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
 const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, cliStartupDiagnosticAt, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatFindingMessage, formatFindingFixHint, formatFindingCategory, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory, cliHistoryImporting, importAudioCliDiagnosticHistory, cliDialogMemoryClearing, clearAudioCliDialogMemory, cliFindingSeverityShown, cliFindingCheckIdFilter, cliFindingSeverityCounts, cliFindingCheckIdOptions, cliFindingCategoryFilter, cliFindingCategoryOptions, loadAudioCliFilterSettings, cliPanelFindings, cliAcknowledgedCheckIds, cliAcknowledgedExpanded, cliAcknowledgedHiddenCount, acknowledgeCliFinding, unacknowledgeCliFinding, clearCliAcknowledgedFindings, loadAudioCliAcknowledgedSettings } = useAudioCliSettings({ t });

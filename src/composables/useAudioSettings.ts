@@ -9,6 +9,11 @@
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 
+/** [inc-382] 正有限数透传; 其余 undefined(空/0 = 跟随默认限制)。 */
+function positiveNumberOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 export interface UseAudioSettingsOptions {
   /** i18n 翻译函数(与 Settings.vue 同一 t 实例)。 */
   t: (key: string, named?: Record<string, unknown>) => string;
@@ -24,15 +29,25 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
   ];
   const audioProvider = ref<string>('');
   const audioModel = ref<string>('');
+  // [inc-382] 转写限制用户可配置面: 空/0 = 默认限制(时长秒 / 大小 MB / 字数)
+  const audioMaxDurationSeconds = ref<number | undefined>(undefined);
+  const audioMaxBytesMb = ref<number | undefined>(undefined);
+  const audioMaxChars = ref<number | undefined>(undefined);
 
   async function loadAudioSettings() {
     try {
-      const [p, m] = await Promise.all([
+      const [p, m, d, s, c] = await Promise.all([
         window.electronAPI?.config?.get?.('nova.audio.provider'),
         window.electronAPI?.config?.get?.('nova.audio.model'),
+        window.electronAPI?.config?.get?.('nova.audio.maxDurationSeconds'),
+        window.electronAPI?.config?.get?.('nova.audio.maxBytesMb'),
+        window.electronAPI?.config?.get?.('nova.audio.maxChars'),
       ]);
       audioProvider.value = typeof p?.data === 'string' ? p.data : '';
       audioModel.value = typeof m?.data === 'string' ? m.data : '';
+      audioMaxDurationSeconds.value = positiveNumberOrUndefined(d?.data);
+      audioMaxBytesMb.value = positiveNumberOrUndefined(s?.data);
+      audioMaxChars.value = positiveNumberOrUndefined(c?.data);
     } catch {
       // 读不到就用空(语音卸载不执行, 事实行兜底), 不阻塞设置页
     }
@@ -43,6 +58,9 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
       await Promise.all([
         window.electronAPI?.config?.set?.('nova.audio.provider', audioProvider.value),
         window.electronAPI?.config?.set?.('nova.audio.model', audioModel.value.trim()),
+        window.electronAPI?.config?.set?.('nova.audio.maxDurationSeconds', audioMaxDurationSeconds.value ?? 0),
+        window.electronAPI?.config?.set?.('nova.audio.maxBytesMb', audioMaxBytesMb.value ?? 0),
+        window.electronAPI?.config?.set?.('nova.audio.maxChars', audioMaxChars.value ?? 0),
       ]);
       ElMessage.success(t('models.audioSaved'));
     } catch (e) {
@@ -54,6 +72,9 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
     audioProviderOptions,
     audioProvider,
     audioModel,
+    audioMaxDurationSeconds,
+    audioMaxBytesMb,
+    audioMaxChars,
     loadAudioSettings,
     saveAudioSettings,
   };

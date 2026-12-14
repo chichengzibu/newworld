@@ -16,12 +16,27 @@ import type { LlmProvider } from './types'
 
 const KEY_PROVIDER = 'nova.audio.provider'
 const KEY_MODEL = 'nova.audio.model'
+/** [inc-382] 转写限制用户可配置面: 0 或缺失 = 跟随默认常量(laravel OPENAI_AUDIO_FILE_SIZE_LIMIT_MB 可配置先例) */
+const KEY_MAX_DURATION = 'nova.audio.maxDurationSeconds'
+const KEY_MAX_BYTES_MB = 'nova.audio.maxBytesMb'
+const KEY_MAX_CHARS = 'nova.audio.maxChars'
 
 export interface AudioSettings {
   /** 空 = 未配置(语音卸载不执行, 不回落文本 provider) */
   provider: LlmProvider | ''
   /** 空 = 跟随该 provider 的默认模型 */
   model: string
+  /** [inc-382] 转写时长上限(秒); 未设或非正 = 跟随默认常量(AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS) */
+  maxDurationSeconds?: number
+  /** [inc-382] 转写大小上限(MB); 未设或非正 = 跟随默认常量(AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES 25MB); laravel OPENAI_AUDIO_FILE_SIZE_LIMIT_MB 同口径 */
+  maxBytesMb?: number
+  /** [inc-382] 转写字数上限(字); 未设或非正 = 跟随默认常量(INBOUND_AUDIO_OFFLOAD_MAX_CHARS 500) */
+  maxChars?: number
+}
+
+/** [inc-382] 正有限数透传; 0/负/NaN/非数 → undefined(跟随默认, 诚实归一) */
+function positiveOrUndefined(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
 export function getAudioSettings(): AudioSettings {
@@ -30,6 +45,9 @@ export function getAudioSettings(): AudioSettings {
     return {
       provider: (cs.get(KEY_PROVIDER) as LlmProvider | '') || '',
       model: (cs.get(KEY_MODEL) as string) || '',
+      maxDurationSeconds: positiveOrUndefined(cs.get(KEY_MAX_DURATION)),
+      maxBytesMb: positiveOrUndefined(cs.get(KEY_MAX_BYTES_MB)),
+      maxChars: positiveOrUndefined(cs.get(KEY_MAX_CHARS)),
     }
   } catch {
     return { provider: '', model: '' }
@@ -41,6 +59,9 @@ export function setAudioSettings(settings: AudioSettings): boolean {
     const cs = ConfigStore.getInstance()
     cs.set(KEY_PROVIDER, settings.provider ?? '')
     cs.set(KEY_MODEL, settings.model ?? '')
+    cs.set(KEY_MAX_DURATION, settings.maxDurationSeconds ?? 0)
+    cs.set(KEY_MAX_BYTES_MB, settings.maxBytesMb ?? 0)
+    cs.set(KEY_MAX_CHARS, settings.maxChars ?? 0)
     return true
   } catch {
     return false

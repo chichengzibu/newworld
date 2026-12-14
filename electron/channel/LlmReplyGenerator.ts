@@ -159,8 +159,13 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
     })
     if (audioSplit.candidates.length > 0 && (hasAudioConfig() || audioCli)) {
       const audio = getAudioSettings()
+      // [inc-382] 用户可配置限制面单点解析: 正值覆盖默认常量(get 侧已归一 undefined); CLI 面与 provider 面时长同源。
+      const maxDurationSeconds = audio.maxDurationSeconds ?? AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS
+      const maxBytes = audio.maxBytesMb ? audio.maxBytesMb * 1024 * 1024 : AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES
       const audioResults = await transcribeInboundAudio({
         candidates: audioSplit.candidates,
+        // [inc-382] 用户可配置转写字数上限; 未设(undefined) → 内部默认 INBOUND_AUDIO_OFFLOAD_MAX_CHARS
+        maxChars: audio.maxChars,
         transcribe: async (candidate) => {
           if (audio.provider && audio.model) {
             const res = await LlmClient.getInstance().transcribeAudio({
@@ -169,10 +174,9 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               mime: candidate.mime,
               provider: audio.provider,
               model: audio.model,
-              // [inc-380] 与 CLI 面同一上限常量(单点策略; 下方 transcribeWithCli 接线同构)
-              maxDurationSeconds: AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS,
-              // [inc-381] provider API 大小预检(Whisper 25 MB; 通道下载面已有更严 20 MB 封顶, 本面保护直接调用者)
-              maxBytes: AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES,
+              // [inc-382] 单点解析上限(用户可配置覆盖默认常量; 下方 transcribeWithCli 接线同源)
+              maxDurationSeconds: maxDurationSeconds,
+              maxBytes: maxBytes,
             })
             if (res.ok) return res.content ?? ''
             if (!audioCli) throw new Error(res.error || 'audio transcription failed')
@@ -186,7 +190,7 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
               },
               {
                 wavRequired: audioCliWavRequired,
-                maxDurationSeconds: AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS,
+                maxDurationSeconds: maxDurationSeconds,
               },
             )
             if (cliRes.ok) return cliRes.content

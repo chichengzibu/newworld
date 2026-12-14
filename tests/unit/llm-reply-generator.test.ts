@@ -589,3 +589,102 @@ describe('LG-9: 本地 CLI 转写回退面(inc-344)', () => {
     }
   })
 })
+
+describe('LG-10: 转写限制可配置面(inc-382)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const writeVoice = async (root: string) => {
+    await writeFile(nodePath.join(root, 'a.opus'), Buffer.alloc(2048, 65))
+  }
+
+  const voiceMedia = (root: string): InboundMediaInfo[] => [
+    { kind: 'audio', fileName: 'a.opus', path: nodePath.join(root, 'a.opus') },
+  ]
+
+  it('配置限制 → provider 面收到解析后上限(时长 60s / 大小 10MB)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1', maxDurationSeconds: 60, maxBytesMb: 10 })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc382-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const tArgs = transcribeSpy.mock.calls[0][0]
+      expect(tArgs.maxDurationSeconds).toBe(60)
+      expect(tArgs.maxBytes).toBe(10 * 1024 * 1024)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('provider 失败 → CLI 回退收到同一时长上限', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue({ command: 'whisper-cli', args: [] })
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1', maxDurationSeconds: 60 })
+    transcribeSpy.mockResolvedValue({ ok: false, provider: 'openai', model: 'whisper-1', content: '', durationMs: 1, error: 'provider down' })
+    cliSpy.mockResolvedValue({ ok: true, content: 'CLI 转写', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc382-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      expect(cliSpy).toHaveBeenCalledTimes(1)
+      expect(cliSpy.mock.calls[0][2].maxDurationSeconds).toBe(60)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('配置字数上限 → 转写文本截断(maxChars 50)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1', maxChars: 50 })
+    transcribeSpy.mockResolvedValue({ ok: true, content: 'x'.repeat(200), durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc382-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const content = chatSpy.mock.calls[0][0].messages[1].content
+      expect(content).toContain('[入站语音理解] 语音 a.opus: ' + 'x'.repeat(50))
+      expect(content).not.toContain('x'.repeat(51))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('未配置限制 → 默认常量(时长 1200 mock / 大小 25MB 真实常量)', async () => {
+    hasAudioConfigSpy.mockReturnValue(true)
+    getAudioSettingsSpy.mockReturnValue({ provider: 'openai', model: 'whisper-1' })
+    transcribeSpy.mockResolvedValue({ ok: true, content: '转写占位', durationMs: 5 })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc382-'))
+    try {
+      await writeVoice(root)
+      await createLlmReplyGenerator({ mediaRoot: () => root })({
+        ...ctx,
+        cleanContent: '听一下这条语音',
+        media: voiceMedia(root),
+      })
+      const tArgs = transcribeSpy.mock.calls[0][0]
+      expect(tArgs.maxDurationSeconds).toBe(1200)
+      expect(tArgs.maxBytes).toBe(25 * 1024 * 1024)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
