@@ -11,6 +11,7 @@
  * 差分(SonarQube 分析间语义: checkId 身份键 added/removed)。
  * inc-356 来源标签: 历史条目携带触发来源(startup/recheck/pull, k8s Event Source 等价)。
  * inc-357 行展开面: 历史行展开当次完整 findings(与活动面板 message+fixHint 呈现合流, 披露模式 aria-expanded)。
+ * inc-358 导出面: 历史块一键导出诊断历史为自描述信封 JSON(dialog.saveFile 分离模式, k8s EventList metadata 对标)。
  */
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -72,6 +73,7 @@ interface IpcNovaAudioCliApi {
   diagnoseAudioCli?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
   getAudioCliStartupDiagnostic?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticView; error?: string }>;
   getAudioCliDiagnosticHistory?: () => Promise<{ success: boolean; data?: AudioCliDiagnosticHistoryEntryView[]; error?: string }>;
+  exportAudioCliDiagnosticHistory?: (req: { path: string }) => Promise<{ success: boolean; data?: { path: string; entryCount: number }; error?: string }>;
 }
 
 export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
@@ -197,6 +199,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   const cliHistoryLoading = ref(false);
   /** inc-357: 展开行索引集合(历史行展开完整 findings 面; 加载成功清空 —— 行被替换旧索引失效)。 */
   const cliHistoryExpandedRows = ref<number[]>([]);
+  const cliHistoryExporting = ref(false);
 
   async function loadAudioCliDiagnosticHistory() {
     cliHistoryLoading.value = true;
@@ -221,6 +224,41 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
       ElMessage.error(t('models.cliHistoryFail', { error: String(e) }));
     } finally {
       cliHistoryLoading.value = false;
+    }
+  }
+  /** inc-358: 诊断历史导出面(附证导出; 分离模式循备份面: dialog.saveFile 选路径 -> 主进程写信封盘)。 */
+  async function exportAudioCliDiagnosticHistory(): Promise<void> {
+    cliHistoryExporting.value = true;
+    try {
+      const w = window as unknown as {
+        electronAPI?: {
+          nova?: IpcNovaAudioCliApi;
+          dialog?: {
+            saveFile?: (options: {
+              title?: string;
+              defaultPath?: string;
+              filters?: Array<{ name: string; extensions: string[] }>;
+            }) => Promise<{ canceled?: boolean; filePath?: string } | undefined>;
+          };
+        };
+      };
+      const picked = await w.electronAPI?.dialog?.saveFile?.({
+        title: t('models.cliHistoryExport'),
+        defaultPath: 'audio-cli-diagnostic-history.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      // 用户取消(或未返回路径): 静默, 循备份面纪律。
+      if (!picked || picked.canceled || !picked.filePath) return;
+      const r = await w.electronAPI?.nova?.exportAudioCliDiagnosticHistory?.({ path: picked.filePath });
+      if (r?.success) {
+        ElMessage.success(t('models.cliHistoryExported', { path: r.data?.path ?? picked.filePath }));
+      } else {
+        ElMessage.error(r?.error ?? t('models.cliHistoryExportFail'));
+      }
+    } catch (e) {
+      ElMessage.error(t('models.cliHistoryExportFail', { error: String(e) }));
+    } finally {
+      cliHistoryExporting.value = false;
     }
   }
 
@@ -293,5 +331,7 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     formatHistorySource,
     cliHistoryExpandedRows,
     toggleCliHistoryRow,
+    cliHistoryExporting,
+    exportAudioCliDiagnosticHistory,
   };
 }

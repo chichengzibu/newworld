@@ -19,6 +19,7 @@ import { getWebSearchSettings, setWebSearchEnabled } from '../llm/webSearchSetti
 import { diagnoseAudioCli } from '../llm/AudioCliDetection'
 import { runStartupAudioCliDiagnostic } from '../llm/AudioCliStartupDiagnostic'
 import { AudioCliDiagnosticHistory } from '../llm/AudioCliDiagnosticHistory'
+import fs from 'node:fs'
 import { novaChannels } from './channelRegistry'
 import type { NovaVoiceSettingsPatch } from './channelRegistry'
 import type { IpcContext } from './types'
@@ -166,6 +167,24 @@ export function registerNovaIpc(ctx: IpcContext): void {
       ipcMain.handle(novaChannels.audioCliHistory, async () => {
         try {
           return { success: true, data: new AudioCliDiagnosticHistory().list() };
+        } catch (error) {
+          return { success: false, error: String(error as Error) };
+        }
+      });
+
+      // ========== inc-358 诊断历史导出面: 自描述信封落盘(k8s EventList metadata 对标) ==========
+      // 分离模式: 渲染端先经通用 dialog.saveFile 选路径(用户取消静默), 本 handler 只负责写盘;
+      // 空历史仍导出空信封(entryCount 0, 诚实不特判)。path 经系统对话框选定, 与 dialog 通道同级信任。
+      ipcMain.handle(novaChannels.audioCliHistoryExport, async (_: unknown, req: { path?: string }) => {
+        const target = typeof req?.path === 'string' ? req.path.trim() : '';
+        if (!target) {
+          return { success: false, error: 'path 必填(非空字符串)' };
+        }
+        try {
+          const entries = new AudioCliDiagnosticHistory().list();
+          const envelope = { exportedAt: Date.now(), entryCount: entries.length, entries };
+          fs.writeFileSync(target, JSON.stringify(envelope, null, 2), 'utf8');
+          return { success: true, data: { path: target, entryCount: entries.length } };
         } catch (error) {
           return { success: false, error: String(error as Error) };
         }

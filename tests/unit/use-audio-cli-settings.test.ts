@@ -28,6 +28,11 @@ const novaApi = vi.hoisted(() => ({
   diagnoseAudioCli: vi.fn(),
   getAudioCliStartupDiagnostic: vi.fn(),
   getAudioCliDiagnosticHistory: vi.fn(),
+  exportAudioCliDiagnosticHistory: vi.fn(),
+}))
+
+const dialogApi = vi.hoisted(() => ({
+  saveFile: vi.fn(),
 }))
 
 import { useAudioCliSettings } from '../../src/composables/useAudioCliSettings'
@@ -46,8 +51,9 @@ beforeEach(() => {
   ui.errors = []
   for (const fn of Object.values(configApi)) fn.mockReset()
   for (const fn of Object.values(novaApi)) fn.mockReset()
+  for (const fn of Object.values(dialogApi)) fn.mockReset()
   ;(globalThis as any).window = (globalThis as any).window || {}
-  ;(globalThis as any).window.electronAPI = { config: configApi, nova: novaApi }
+  ;(globalThis as any).window.electronAPI = { config: configApi, nova: novaApi, dialog: dialogApi }
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -650,5 +656,72 @@ describe('[inc-357] 历史行展开完整 findings 面', () => {
     m.toggleCliHistoryRow(3)
     await m.loadAudioCliDiagnosticHistory()
     expect(m.cliHistoryExpandedRows.value).toEqual([])
+  })
+})
+
+
+describe('[inc-358] 诊断历史导出面', () => {
+  it('导出成功: 对话框选路径 -> 主进程写信封 -> 成功提示', async () => {
+    dialogApi.saveFile.mockResolvedValue({ canceled: false, filePath: 'C:/tmp/evidence.json' })
+    novaApi.exportAudioCliDiagnosticHistory.mockResolvedValue({
+      success: true,
+      data: { path: 'C:/tmp/evidence.json', entryCount: 2 },
+    })
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(dialogApi.saveFile).toHaveBeenCalledTimes(1)
+    expect(novaApi.exportAudioCliDiagnosticHistory).toHaveBeenCalledWith({ path: 'C:/tmp/evidence.json' })
+    expect(ui.success).toEqual(['models.cliHistoryExported'])
+    expect(ui.errors).toEqual([])
+    expect(m.cliHistoryExporting.value).toBe(false)
+  })
+
+  it('用户取消: 静默, 不调用导出通道', async () => {
+    dialogApi.saveFile.mockResolvedValue({ canceled: true })
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(novaApi.exportAudioCliDiagnosticHistory).not.toHaveBeenCalled()
+    expect(ui.success).toEqual([])
+    expect(ui.errors).toEqual([])
+    expect(m.cliHistoryExporting.value).toBe(false)
+  })
+
+  it('未返回路径且非取消: 静默', async () => {
+    dialogApi.saveFile.mockResolvedValue({})
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(novaApi.exportAudioCliDiagnosticHistory).not.toHaveBeenCalled()
+    expect(ui.errors).toEqual([])
+    expect(m.cliHistoryExporting.value).toBe(false)
+  })
+
+  it('写失败: 呈现主进程错误文案', async () => {
+    dialogApi.saveFile.mockResolvedValue({ canceled: false, filePath: 'C:/tmp/evidence.json' })
+    novaApi.exportAudioCliDiagnosticHistory.mockResolvedValue({ success: false, error: 'EACCES' })
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(ui.errors).toEqual(['EACCES'])
+    expect(m.cliHistoryExporting.value).toBe(false)
+  })
+
+  it('对话框异常: 错误文案含导出失败键', async () => {
+    dialogApi.saveFile.mockRejectedValue(new Error('dialog down'))
+    const m = setup()
+    await m.exportAudioCliDiagnosticHistory()
+    expect(ui.errors.length).toBe(1)
+    expect(ui.errors[0]).toContain('models.cliHistoryExportFail')
+    expect(m.cliHistoryExporting.value).toBe(false)
+  })
+
+  it('exporting 标志: 在飞 true, 完成 false', async () => {
+    let release: (v: { canceled: boolean }) => void = () => {}
+    dialogApi.saveFile.mockReturnValue(new Promise((resolve) => { release = resolve }))
+    const m = setup()
+    const p = m.exportAudioCliDiagnosticHistory()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(m.cliHistoryExporting.value).toBe(true)
+    release({ canceled: true })
+    await p
+    expect(m.cliHistoryExporting.value).toBe(false)
   })
 })

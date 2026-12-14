@@ -472,6 +472,7 @@ export const novaChannels = {
   audioCliDiagnose: 'nova:audio:cli:diagnose',
   audioCliStartup: 'nova:audio:cli:startup',
   audioCliHistory: 'nova:audio:cli:history',
+  audioCliHistoryExport: 'nova:audio:cli:history:export',
 } as const
 
 export type NovaChannelKey = keyof typeof novaChannels
@@ -539,6 +540,10 @@ export interface NovaChannelSchemas {
   audioCliHistory: {
     request: never
     response: AudioCliDiagnosticHistoryEntry[]
+  },
+  audioCliHistoryExport: {
+    request: { path: string }
+    response: { path: string; entryCount: number }
   }
 }
 

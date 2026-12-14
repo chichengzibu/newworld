@@ -49,6 +49,9 @@ export const nova = {
     // ========== inc-355 诊断历史对比面: 启动诊断历史读取侧 ==========
     getAudioCliDiagnosticHistory: (): Promise<IpcResponse<AudioCliDiagnosticHistoryEntry[]>> =>
       ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_HISTORY),
+    // ========== inc-358 诊断历史导出面: Settings 历史块导出按钮 ==========
+    exportAudioCliDiagnosticHistory: (req: { path: string }): Promise<IpcResponse<{ path: string; entryCount: number }>> =>
+      ipcRenderer.invoke(IpcChannels.NOVA_AUDIO_CLI_HISTORY_EXPORT, req),
 };
 
 // ========== Phase 4 Task 4: Auto-updater API ==========

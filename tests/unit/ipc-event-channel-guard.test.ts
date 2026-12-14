@@ -274,7 +274,8 @@ describe('IPC 事件面桥接守卫', () => {
     // inc-352 新增 app:recovery:request-safe-mode, 用户主动安全模式请求接线(设置页「重启到安全模式」行), 有真实渲染端消费者: 309→310。
     // inc-355 新增 nova:audio:cli:history, 诊断历史对比面读取侧(设置页历史时间线 +
     // 相邻条目比较), 有真实渲染端消费者: 310→311。
-    expect(registryWires.size).toBe(311)
+    // inc-358 新增 nova:audio:cli:history:export, 诊断历史导出面(设置页历史块导出按钮), 有真实渲染端消费者: 311->312。
+    expect(registryWires.size).toBe(312)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

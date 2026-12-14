@@ -63,7 +63,8 @@ const domains = [
     name: 'nova',
     mapName: 'novaChannels',
     channels: novaChannels,
-    expectedCount: 9,
+    // inc-358 诊断历史导出面追加 1 通道(nova:audio:cli:history:export, 设置页导出按钮): 9->10。
+    expectedCount: 10,
     src: readFileSync(join(root, 'electron/ipc/nova.ts'), 'utf8'),
     // 不遵循 :on* 命名约定的事件通道显式排除:
     // nova:boot-event 是 main→splash 的 boot 日志流推送(ipcRenderer.on 订阅),
