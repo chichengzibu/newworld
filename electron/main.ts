@@ -38,7 +38,7 @@ import { PluginManager } from './plugin/PluginManager';
 import { TrendAlertMonitor } from './insight/TrendAlertMonitor';
 import { McpConfigStore } from './mcp/McpConfigStore';
 import { registerMcpToolsChangeBridge } from './mcp/mcpToolsChangeBridge';
-import { initChannels, shutdownChannels } from './channel/bootstrap';
+import { initChannels, shutdownChannels, setInboundMediaRoot } from './channel/bootstrap';
 // 应用内浏览器面板 IPC（v4.16）—— 静态 import 让 SSR build inline，避免运行时 require 路径问题
 import { registerBrowserPanelIpc } from './browser/browserIpc';
 
@@ -596,6 +596,8 @@ app.whenReady().then(async () => {
         boot.pushBootLog('WARN', '安全模式：已跳过 IM 通道与入站轮询', 'channels');
       } else {
         try {
+          // 【inc-322】入站媒体持久化根(userData 纪律 —— main.ts setPath 之后, initChannels 之前)
+          setInboundMediaRoot(join(app.getPath('userData'), 'media', 'feishu-inbound'));
           initChannels();
           boot.pushBootLog('INFO', 'IM 通道已注册', 'channels');
         } catch (e) {

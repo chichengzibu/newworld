@@ -21,6 +21,9 @@
  *    saveMediaStreamWithIdleTimeout 空闲超时 —— v1 无 Lark SDK, 接缝可注入可测,
  *    真实接线待媒体持久化目录 + 理解 runner(inc-322 挂账);
  *  - 持久化路径 = save 接缝注入(openclaw media-store roots 经 media-contract-api 插件契约);
+ *  - 【inc-322】facts 基下载编排 resolveFeishuMediaFactsFromKeys —— FeishuInboundMediaStore
+ *    真实接线面(tenant_access_token + 媒体持久化目录 + 落盘); Buffer 基纪律不变,
+ *    新增 Content-Length 预检(超大资源早拒, openclaw 流式 maxBytes 纪律等价);
  *  - 下载失败事实保留 key(openclaw 仅保留 kind) —— key 为事件事实非编造,
  *    信息量更大且诚实(供重试/理解面消费);
  *  - mentionedOpenIds 面不移植(与 extractMentionTargets 出站渲染同源, 挂账)。
@@ -301,8 +304,71 @@ export function resolveFeishuMediaKeyFacts(messageType: string, content: string)
   }))
 }
 
-/** 持久化接缝(产出本地路径; openclaw media-store roots 等价 —— 真实接线 inc-322) */
+/** 持久化接缝(产出本地路径; openclaw media-store roots 等价 —— 真实接线 FeishuInboundMediaStore.saveResource) */
 export type FeishuMediaSaver = (resource: DownloadedFeishuResource) => Promise<string> | string
+
+/**
+ * 单条媒体事实下载编排(inc-322): 无键 → 事实原样保留; 下载/落盘失败 → 事实原样保留
+ * (openclaw resolveFeishuMediaList 逐资源 try/catch 降级纪律等价 —— 媒体事实不吞)。
+ */
+export async function resolveFeishuMediaFactWithFallback(params: {
+  fact: InboundMediaInfo
+  type: 'image' | 'file'
+  download: {
+    fetcher: FeishuResourceFetcher
+    messageId: string
+    maxBytes: number
+    save: FeishuMediaSaver
+  }
+}): Promise<InboundMediaInfo> {
+  const fact = params.fact
+  if (!fact.key) return fact
+  try {
+    const downloaded = await downloadFeishuMessageResource({
+      fetcher: params.download.fetcher,
+      messageId: params.download.messageId,
+      fileKey: fact.key,
+      type: params.type,
+      maxBytes: params.download.maxBytes,
+      ...(fact.fileName ? { originalFilename: fact.fileName } : {}),
+    })
+    const savedPath = await params.download.save(downloaded)
+    return {
+      ...fact,
+      path: savedPath,
+      ...(downloaded.contentType ? { contentType: downloaded.contentType } : {}),
+    }
+  } catch {
+    return fact
+  }
+}
+
+/**
+ * facts 基媒体下载编排(inc-322 真实接线面 —— 回调侧已持键事实, 不再解析原文)。
+ * type 推导: kind image → image, 其余 → file(与 collectFeishuMediaResources 类型纪律一致:
+ * document/audio/video 均走 file 端点, 502 file → media 重试随之生效); 逐资源降级同 resolveFeishuMediaFacts。
+ */
+export async function resolveFeishuMediaFactsFromKeys(params: {
+  facts: InboundMediaInfo[]
+  download: {
+    fetcher: FeishuResourceFetcher
+    messageId: string
+    maxBytes: number
+    save: FeishuMediaSaver
+  }
+}): Promise<InboundMediaInfo[]> {
+  const out: InboundMediaInfo[] = []
+  for (const fact of params.facts) {
+    out.push(
+      await resolveFeishuMediaFactWithFallback({
+        fact,
+        type: fact.kind === 'image' ? 'image' : 'file',
+        download: params.download,
+      }),
+    )
+  }
+  return out
+}
 
 /**
  * 媒体事实解析(openclaw resolveFeishuMediaList 全形态等价):
@@ -327,28 +393,17 @@ export async function resolveFeishuMediaFacts(params: {
       ...(item.key ? { key: item.key } : {}),
       ...(item.fileName ? { fileName: item.fileName } : {}),
     }
-    if (!params.download || !item.key) {
+    if (!params.download) {
       out.push(base)
       continue
     }
-    try {
-      const downloaded = await downloadFeishuMessageResource({
-        fetcher: params.download.fetcher,
-        messageId: params.download.messageId,
-        fileKey: item.key,
+    out.push(
+      await resolveFeishuMediaFactWithFallback({
+        fact: base,
         type: item.type,
-        maxBytes: params.download.maxBytes,
-        originalFilename: item.fileName,
-      })
-      const path = await params.download.save(downloaded)
-      out.push({
-        ...base,
-        path,
-        ...(downloaded.contentType ? { contentType: downloaded.contentType } : {}),
-      })
-    } catch {
-      out.push(base)
-    }
+        download: params.download,
+      }),
+    )
   }
   return out
 }

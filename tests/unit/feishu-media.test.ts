@@ -10,6 +10,7 @@
  *  ⑤ 下载编排(maxBytes 超限抛 / 502 file→media 重试 / 重试失败抛原错误 / 无效键抛 / 非 Buffer 载荷抛);
  *  ⑥ 资源清单(白名单; post kind:key 去重 + kind 映射; 无键 → [{kind}] 诚实降级);
  *  ⑦ resolveFeishuMediaFacts(无下载 → 键事实; 成功 → path+contentType; 失败 → 键事实保留)。
+ *  ⑧ resolveFeishuMediaFactsFromKeys(inc-322 facts 基编排: type 推导 + 逐资源降级同 ⑦)。
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -20,7 +21,9 @@ import {
   parseFeishuMediaResource,
   readHeaderValue,
   recoverUtf8FileNameFromLatin1Header,
+  resolveFeishuMediaFactWithFallback,
   resolveFeishuMediaFacts,
+  resolveFeishuMediaFactsFromKeys,
   resolveFeishuMediaKeyFacts,
   resolveFeishuMediaKind,
 } from '../../electron/channel/FeishuMedia'
@@ -261,5 +264,83 @@ describe('FeishuMedia —— 资源清单与媒体事实', () => {
     })
     expect(facts).toEqual([{ kind: 'image' }])
     expect(fetcher).not.toHaveBeenCalled()
+  })
+})
+
+describe('inc-322: resolveFeishuMediaFactsFromKeys —— facts 基下载编排(FeishuInboundMediaStore 真实接线面)', () => {
+  it('type 推导: kind image → image; document/audio/video → file', async () => {
+    const fetcher = vi.fn().mockResolvedValue({ bytes: Buffer.from('x'), headers: {} })
+    const save = vi.fn().mockReturnValue('/tmp/p')
+    const facts = await resolveFeishuMediaFactsFromKeys({
+      facts: [
+        { kind: 'image', key: 'img_1' },
+        { kind: 'document', key: 'file_1' },
+        { kind: 'audio', key: 'aud_1' },
+        { kind: 'video', key: 'vid_1' },
+      ],
+      download: { fetcher, messageId: 'om_1', maxBytes: 1024, save },
+    })
+    expect(fetcher.mock.calls.map((call) => call[0].type)).toEqual(['image', 'file', 'file', 'file'])
+    expect(facts.map((f) => f.path)).toEqual(['/tmp/p', '/tmp/p', '/tmp/p', '/tmp/p'])
+  })
+
+  it('成功 → path + contentType; 键事实原样保留', async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      bytes: Buffer.from('abc'),
+      headers: { 'content-type': 'image/png' },
+    })
+    const save = vi.fn().mockResolvedValue('C:/media/om_1/1-a.png')
+    const facts = await resolveFeishuMediaFactsFromKeys({
+      facts: [{ kind: 'image', key: 'img_1', fileName: 'a.png' }],
+      download: { fetcher, messageId: 'om_1', maxBytes: 1024, save },
+    })
+    expect(facts).toEqual([
+      { kind: 'image', key: 'img_1', fileName: 'a.png', path: 'C:/media/om_1/1-a.png', contentType: 'image/png' },
+    ])
+    expect(fetcher).toHaveBeenCalledWith({ messageId: 'om_1', fileKey: 'img_1', type: 'image' })
+  })
+
+  it('fetch 失败 → 事实原样保留(逐资源降级纪律)', async () => {
+    const fetcher = vi.fn().mockRejectedValue(Object.assign(new Error('HTTP 500'), { status: 500 }))
+    const save = vi.fn()
+    const facts = await resolveFeishuMediaFactsFromKeys({
+      facts: [{ kind: 'document', key: 'file_1' }],
+      download: { fetcher, messageId: 'om_1', maxBytes: 1024, save },
+    })
+    expect(facts).toEqual([{ kind: 'document', key: 'file_1' }])
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('save 失败 → 事实原样保留', async () => {
+    const fetcher = vi.fn().mockResolvedValue({ bytes: Buffer.from('abc'), headers: {} })
+    const save = vi.fn().mockRejectedValue(new Error('disk'))
+    const facts = await resolveFeishuMediaFactsFromKeys({
+      facts: [{ kind: 'image', key: 'img_1' }],
+      download: { fetcher, messageId: 'om_1', maxBytes: 1024, save },
+    })
+    expect(facts).toEqual([{ kind: 'image', key: 'img_1' }])
+  })
+
+  it('无键事实 → 原样保留不触发下载', async () => {
+    const fetcher = vi.fn()
+    const facts = await resolveFeishuMediaFactsFromKeys({
+      facts: [{ kind: 'image' }],
+      download: { fetcher, messageId: 'om_1', maxBytes: 1024, save: vi.fn() },
+    })
+    expect(facts).toEqual([{ kind: 'image' }])
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('502 重试纪律随 facts 编排生效(file 端点 → media 端点)', async () => {
+    const fetcher = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('HTTP 502'), { status: 502 }))
+      .mockResolvedValueOnce({ bytes: Buffer.from('abc'), headers: { 'content-type': 'video/mp4' } })
+    const save = vi.fn().mockReturnValue('/tmp/v')
+    const facts = await resolveFeishuMediaFactsFromKeys({
+      facts: [{ kind: 'video', key: 'vid_1' }],
+      download: { fetcher, messageId: 'om_1', maxBytes: 1024, save },
+    })
+    expect(fetcher.mock.calls.map((call) => call[0].type)).toEqual(['file', 'media'])
+    expect(facts[0].path).toBe('/tmp/v')
   })
 })

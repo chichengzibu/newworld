@@ -54,7 +54,7 @@ import {
   BoundedHttpBodyError,
   readBoundedRawBody,
 } from '../../core/BoundedHttpBody'
-import type { ChannelMessage, ChannelInboundReactionEvent } from '../../contracts/types'
+import type { ChannelMessage, ChannelInboundReactionEvent, InboundMediaInfo } from '../../contracts/types'
 import { IMConfigStore, type IMConfig } from '../IMConfigStore'
 import { normalizeCallbackPort } from './CallbackPort'
 import { normalizeProviderTimestamp } from '../InboundEnvelope'
@@ -96,6 +96,12 @@ export interface FeishuCallbackServerOptions {
    * 缺位/未解析 → 存在性启发回落(inc-249 原语义, 不倒退不编造)。
    */
   getBotOpenId?: () => string | undefined
+  /**
+   * 【inc-322】入站媒体异步下载钩子 —— pushMessage 成功后 fire-and-forget(不阻塞 3 秒
+   * 应答纪律); 钩子内部下载完成后就地更新 message.media(台账同引用, 消息查看器可见)。
+   * 缺位 = 仅键事实入站(inc-321 语义)。
+   */
+  resolveMedia?: (args: { message: ChannelMessage; media: InboundMediaInfo[] }) => Promise<void> | void
   host?: string
   port?: number
   maxBodyBytes?: number
@@ -362,6 +368,7 @@ export class FeishuCallbackServer {
   private readonly pushMessage?: FeishuCallbackServerOptions['pushMessage']
   private readonly pushReactionEvent?: FeishuCallbackServerOptions['pushReactionEvent']
   private readonly getBotOpenId?: FeishuCallbackServerOptions['getBotOpenId']
+  private readonly resolveMedia?: FeishuCallbackServerOptions['resolveMedia']
   private readonly host: string
   private readonly port: number
   private readonly maxBodyBytes: number
@@ -379,6 +386,7 @@ export class FeishuCallbackServer {
     this.pushMessage = options.pushMessage
     this.pushReactionEvent = options.pushReactionEvent
     this.getBotOpenId = options.getBotOpenId
+    this.resolveMedia = options.resolveMedia
     this.host = options.host ?? '127.0.0.1'
     this.port = normalizeCallbackPort(options.port)
     this.maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES
@@ -658,6 +666,14 @@ export class FeishuCallbackServer {
     this.rememberEventId(eventId)
     this.accept()
     this.sendJson(res, 200, {})
+    // 【inc-322】媒体异步下载 —— 应答后触发(3 秒纪律); fire-and-forget, 失败仅告警不影响 200。
+    const media = parsed.message.media
+    if (media && media.length > 0 && this.resolveMedia) {
+      const message = parsed.message
+      void Promise.resolve()
+        .then(() => this.resolveMedia?.({ message, media }))
+        .catch((error) => this.log.warn('[FeishuCallbackServer] media resolve failed', error))
+    }
   }
 
   /**

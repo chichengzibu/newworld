@@ -60,7 +60,10 @@ import {
   type WhatsAppCallbackServerStatus,
 } from './vendor/WhatsAppCallbackServer'
 import type { ChannelKind } from './ChannelTypes'
-import type { ChannelMessage, ChannelInboundReactionEvent, ChannelInboundPinEvent } from '../contracts/types'
+import * as nodePath from 'node:path'
+import { EventBus } from '../runtime/bridge/EventBus'
+import { FeishuInboundMediaStore } from './FeishuInboundMediaStore'
+import type { ChannelMessage, ChannelInboundReactionEvent, ChannelInboundPinEvent, InboundMediaInfo } from '../contracts/types'
 
 /** 通道里支持"免公网真入站"的接收器 */
 interface InboundReceiver {
@@ -83,6 +86,54 @@ let feishuCallbackServer: FeishuCallbackServer | null = null
 let feishuInboundCount = 0
 /** inc-251:Lark 事件订阅回调端点(飞书/Lark 族 —— 同类 FeishuCallbackServer, im-lark 配置源; 需用户侧自行公网暴露) */
 let larkCallbackServer: FeishuCallbackServer | null = null
+
+/** 【inc-322】入站媒体持久化根 —— main.ts 于 initChannels 前注入 userData/media/feishu-inbound;
+ *  未注入(单测上下文)回落 cwd 目录 —— 解析器仅在回调启动且配置在位时惰性构造 */
+let inboundMediaRoot: string | null = null
+
+/** 【inc-322】入站媒体持久化根注入面(main.ts 调用) */
+export function setInboundMediaRoot(root: string): void {
+  inboundMediaRoot = root
+}
+
+function resolveInboundMediaRoot(): string {
+  return inboundMediaRoot ?? nodePath.join(process.cwd(), 'data', 'media', 'feishu-inbound')
+}
+
+/**
+ * 【inc-322】入站媒体下载解析器 —— FeishuInboundMediaStore 真实接线(inc-321 键事实 → 本地路径):
+ * 推送先行(键事实入台账), 下载异步(3 秒应答纪律; openclaw 为等待式下载 —— 其走长连接无此约束,
+ * 偏离如实声明); 成功 → 就地回写 message.media(台账同引用 —— 消息查看器可见)+ 发布
+ * im:message:media-updated; 失败/providerMessageId 缺位 → 键事实保留(诚实降级, inc-321 纪律)。
+ */
+function createInboundMediaResolver(
+  channelId: 'im-feishu' | 'im-lark',
+  domain: 'feishu' | 'lark',
+): (args: { message: ChannelMessage; media: InboundMediaInfo[] }) => Promise<void> {
+  const store = new FeishuInboundMediaStore({
+    getCredentials: () => {
+      const config = IMConfigStore.getInstance().get(channelId)
+      return config ? { appId: config.appId, appSecret: config.appSecret } : undefined
+    },
+    domain,
+    mediaRoot: resolveInboundMediaRoot(),
+  })
+  return async ({ message, media }) => {
+    if (!message.providerMessageId) return
+    const resolved = await store.resolveResources({
+      messageId: message.providerMessageId,
+      facts: media,
+    })
+    const gained = resolved.some((item, index) => Boolean(item.path) && !media[index]?.path)
+    if (!gained) return
+    message.media = resolved
+    await EventBus.getInstance().publish(
+      'im:message:media-updated',
+      { channelId, messageId: message.providerMessageId },
+      'bootstrap',
+    )
+  }
+}
 let larkInboundCount = 0
 /** inc-30:钉钉企业机器人 HTTP 模式回调端点(厂商回调,需用户侧自行公网暴露) */
 let dingtalkCallbackServer: DingTalkCallbackServer | null = null
@@ -485,6 +536,8 @@ async function startFeishuCallback(): Promise<void> {
       const ch = router.get('im-feishu') as { botOpenId?: () => string | undefined } | undefined
       return ch && typeof ch.botOpenId === 'function' ? ch.botOpenId() : undefined
     },
+    // 【inc-322】入站媒体异步下载(tenant_access_token + 持久化目录 + 落盘; 3 秒纪律 fire-and-forget)
+    resolveMedia: createInboundMediaResolver('im-feishu', 'feishu'),
     port: listenPort,
   })
   feishuCallbackServer = server
@@ -552,6 +605,8 @@ async function startLarkCallback(): Promise<void> {
       const ch = router.get('im-lark') as { botOpenId?: () => string | undefined } | undefined
       return ch && typeof ch.botOpenId === 'function' ? ch.botOpenId() : undefined
     },
+    // 【inc-322】入站媒体异步下载(Lark 域同构 —— open.larksuite.com)
+    resolveMedia: createInboundMediaResolver('im-lark', 'lark'),
     port: listenPort,
   })
   larkCallbackServer = server

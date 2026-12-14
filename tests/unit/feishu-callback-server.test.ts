@@ -8,7 +8,7 @@ import {
 } from '../../electron/channel/vendor/FeishuCallbackServer'
 import { FEISHU_POST_FALLBACK_TEXT } from '../../electron/channel/FeishuPostContent'
 import type { IMConfig } from '../../electron/channel/IMConfigStore'
-import type { ChannelMessage } from '../../electron/contracts/types'
+import type { ChannelMessage, InboundMediaInfo } from '../../electron/contracts/types'
 
 const ENCRYPT_KEY = 'test key'
 const VERIFICATION_TOKEN = 'vtoken-abc'
@@ -143,6 +143,8 @@ interface HarnessOptions {
   /** true = 不提供注入点(503 路径) */
   noPush?: boolean
   maxBodyBytes?: number
+  /** 【inc-322】入站媒体异步下载钩子(异步触发用例) */
+  resolveMedia?: (args: { message: ChannelMessage; media: InboundMediaInfo[] }) => Promise<void> | void
   port?: number
 }
 
@@ -164,6 +166,7 @@ async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
     host: '127.0.0.1',
     port: options.port ?? 0,
     ...(options.maxBodyBytes !== undefined ? { maxBodyBytes: options.maxBodyBytes } : {}),
+    ...(options.resolveMedia !== undefined ? { resolveMedia: options.resolveMedia } : {}),
   })
   const result = await server.start()
   if (!result.ok) throw new Error('harness start failed: ' + result.error)
@@ -1559,5 +1562,111 @@ describe('inc-321: 直连媒体类型媒体事实入站(resolveFeishuMediaKeyFac
     expect(res.status).toBe(200)
     expect(harness.pushed[0].text).toBe('T\n\nx')
     expect('media' in harness.pushed[0]).toBe(false)
+  })
+})
+
+describe('inc-322: resolveMedia 钩子 —— 入站媒体异步下载(3 秒纪律 fire-and-forget)', () => {
+  it('媒体消息 → 推送后异步触发钩子(message + 媒体事实); 应答仍 200', async () => {
+    const calls: Array<{ message: ChannelMessage; media: InboundMediaInfo[] }> = []
+    await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+      resolveMedia: (args) => {
+        calls.push({ message: args.message, media: args.media })
+      },
+    })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        messageType: 'image',
+        content: JSON.stringify({ image_key: 'img_1' }),
+        eventId: 'evt-media-hook',
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(calls).toHaveLength(1)
+    expect(calls[0].message.providerMessageId).toBe('om_1')
+    expect(calls[0].media).toEqual([{ kind: 'image', key: 'img_1' }])
+  })
+
+  it('钩子同步抛错 → 应答仍 200, 推送不受影响', async () => {
+    const harness = await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+      resolveMedia: () => {
+        throw new Error('download exploded')
+      },
+    })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        messageType: 'file',
+        content: JSON.stringify({ file_key: 'file_1' }),
+        eventId: 'evt-hook-throw',
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(1)
+  })
+
+  it('钩子异步拒绝 → 应答不受影响', async () => {
+    const harness = await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+      resolveMedia: () => Promise.reject(new Error('async fail')),
+    })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        messageType: 'image',
+        content: JSON.stringify({ image_key: 'img_2' }),
+        eventId: 'evt-hook-reject',
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(1)
+  })
+
+  it('text 消息 → 钩子不触发', async () => {
+    let hookCalls = 0
+    const harness = await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+      resolveMedia: () => {
+        hookCalls += 1
+      },
+    })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({ eventId: 'evt-text-nohook' })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(hookCalls).toBe(0)
+    expect(harness.pushed).toHaveLength(1)
+  })
+
+  it('无钩子媒体消息 → 行为不变(inc-321 键事实语义)', async () => {
+    const harness = await startHarness({
+      config: { verificationToken: VERIFICATION_TOKEN },
+    })
+    const res = await request({
+      method: 'POST',
+      path: FEISHU_CALLBACK_PATH,
+      body: JSON.stringify(v2TextEvent({
+        messageType: 'image',
+        content: JSON.stringify({ image_key: 'img_3' }),
+        eventId: 'evt-nohook',
+      })),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(res.status).toBe(200)
+    expect(harness.pushed).toHaveLength(1)
+    expect(harness.pushed[0].media).toEqual([{ kind: 'image', key: 'img_3' }])
   })
 })
