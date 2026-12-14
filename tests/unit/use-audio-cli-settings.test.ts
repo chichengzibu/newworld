@@ -725,3 +725,77 @@ describe('[inc-358] 诊断历史导出面', () => {
     expect(m.cliHistoryExporting.value).toBe(false)
   })
 })
+
+
+describe('[inc-359] finding 过滤面', () => {
+  const findingError = { checkId: 'audio-cli/command-not-found', severity: 'error', message: 'm-err', path: 'nova.audio.cli.command', fixHint: 'h1', category: 'fix-now' }
+  const findingInfo = { checkId: 'audio-cli/candidates-detected', severity: 'info', message: 'm-info', path: null, fixHint: 'h2', category: 'recommended' }
+  const findingInfo2 = { checkId: 'audio-cli/candidates-detected', severity: 'info', message: 'm-info2', path: null, fixHint: 'h3', category: 'recommended' }
+
+  async function runWithFindings(findings: unknown[]) {
+    novaApi.diagnoseAudioCli.mockResolvedValue({
+      success: true,
+      data: { configured: true, command: 'whisper-cli', commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, findings },
+    })
+    const m = setup()
+    await m.runAudioCliDiagnostic()
+    return m
+  }
+
+  it('默认: 三 severity 全可见, 面板 findings 全量且计数与选项准确', async () => {
+    const m = await runWithFindings([findingError, findingInfo])
+    expect(m.cliPanelFindings.value).toHaveLength(2)
+    expect(m.cliFindingSeverityCounts.value).toEqual({ info: 1, warning: 0, error: 1 })
+    expect(m.cliFindingCheckIdOptions.value).toEqual(['audio-cli/command-not-found', 'audio-cli/candidates-detected'])
+  })
+
+  it('取消勾选 error: 面板排除该级, 计数保持未过滤口径', async () => {
+    const m = await runWithFindings([findingError, findingInfo])
+    m.cliFindingSeverityShown.value.error = false
+    expect(m.cliPanelFindings.value).toHaveLength(1)
+    expect(m.cliPanelFindings.value[0].checkId).toBe('audio-cli/candidates-detected')
+    expect(m.cliFindingSeverityCounts.value.error).toBe(1)
+  })
+
+  it('全取消勾选: 面板空(模板渲染诚实空态, 不复用健康行)', async () => {
+    const m = await runWithFindings([findingError])
+    m.cliFindingSeverityShown.value.error = false
+    expect(m.cliPanelFindings.value).toHaveLength(0)
+  })
+
+  it('checkId 单选 only: 仅看该检查; 选项去重', async () => {
+    const m = await runWithFindings([findingError, findingInfo, findingInfo2])
+    expect(m.cliFindingCheckIdOptions.value).toHaveLength(2)
+    m.cliFindingCheckIdFilter.value = 'audio-cli/candidates-detected'
+    expect(m.cliPanelFindings.value).toHaveLength(2)
+    m.cliFindingCheckIdFilter.value = ''
+    expect(m.cliPanelFindings.value).toHaveLength(3)
+  })
+
+  it('组合语义 AND: severity 隐藏时该 checkId 亦不呈现', async () => {
+    const m = await runWithFindings([findingError, findingInfo])
+    m.cliFindingSeverityShown.value.error = false
+    m.cliFindingCheckIdFilter.value = 'audio-cli/command-not-found'
+    expect(m.cliPanelFindings.value).toHaveLength(0)
+  })
+
+  it('过滤状态跨诊断重跑保持(无隐藏自动重置)', async () => {
+    const m = await runWithFindings([findingError, findingInfo])
+    m.cliFindingSeverityShown.value.error = false
+    novaApi.diagnoseAudioCli.mockResolvedValue({
+      success: true,
+      data: { configured: true, command: 'whisper-cli', commandFound: false, commandPath: null, wavRequired: false, ffmpegFound: false, findings: [findingInfo2] },
+    })
+    await m.runAudioCliDiagnostic()
+    expect(m.cliFindingSeverityShown.value.error).toBe(false)
+    expect(m.cliPanelFindings.value).toHaveLength(1)
+    expect(m.cliPanelFindings.value[0].message).toBe('m-info2')
+  })
+
+  it('无激活诊断: 面板 findings 空数组, 选项空, 计数全零', () => {
+    const m = setup()
+    expect(m.cliPanelFindings.value).toEqual([])
+    expect(m.cliFindingCheckIdOptions.value).toEqual([])
+    expect(m.cliFindingSeverityCounts.value).toEqual({ info: 0, warning: 0, error: 0 })
+  })
+})

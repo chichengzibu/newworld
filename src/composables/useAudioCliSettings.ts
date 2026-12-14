@@ -12,6 +12,7 @@
  * inc-356 来源标签: 历史条目携带触发来源(startup/recheck/pull, k8s Event Source 等价)。
  * inc-357 行展开面: 历史行展开当次完整 findings(与活动面板 message+fixHint 呈现合流, 披露模式 aria-expanded)。
  * inc-358 导出面: 历史块一键导出诊断历史为自描述信封 JSON(dialog.saveFile 分离模式, k8s EventList metadata 对标)。
+ * inc-359 过滤面: severity 复选框(带分面计数) + checkId 下拉(全部/去重), 仅作用活动面板; 过滤空态诚实不伪报健康。
  */
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -193,6 +194,43 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
   /** 激活结果是否来自启动自动诊断(来源标签: 如实声明应用启动缓存新鲜度)。 */
   const cliDiagnosticFromStartup = computed(() => cliDiagnostic.value === null && cliActiveDiagnostic.value !== null);
 
+  // ===== inc-359 finding 过滤面: severity 复选框 + checkId 下拉(仅作用活动面板) =====
+  /** severity 可见性(skip 语义: 取消勾选 = 排除该级; 默认全 true)。 */
+  const cliFindingSeverityShown = ref<{ info: boolean; warning: boolean; error: boolean }>({
+    info: true,
+    warning: true,
+    error: true,
+  });
+  /** checkId 单选 only 过滤('' = 全部); 选项按当次 findings 出现顺序去重。 */
+  const cliFindingCheckIdFilter = ref<string>('');
+  /** 分面计数(按未过滤全量, 用户可预判过滤后果; warning 级当前恒 0 如实预留)。 */
+  const cliFindingSeverityCounts = computed(() => {
+    const counts = { info: 0, warning: 0, error: 0 };
+    const d = cliActiveDiagnostic.value;
+    if (d !== null) {
+      for (const f of d.findings) counts[f.severity]++;
+    }
+    return counts;
+  });
+  /** 当次 findings 去重 checkId(出现顺序; 新检查项自动入选项, 无需静态注册表)。 */
+  const cliFindingCheckIdOptions = computed<string[]>(() => {
+    const d = cliActiveDiagnostic.value;
+    if (d === null) return [];
+    const seen: string[] = [];
+    for (const f of d.findings) {
+      if (!seen.includes(f.checkId)) seen.push(f.checkId);
+    }
+    return seen;
+  });
+  /** 过滤后面板 findings(severity 显示 且 checkId 匹配或全部; AND 语义)。 */
+  const cliPanelFindings = computed<AudioCliFindingView[]>(() => {
+    const d = cliActiveDiagnostic.value;
+    if (d === null) return [];
+    const shown = cliFindingSeverityShown.value;
+    const cid = cliFindingCheckIdFilter.value;
+    return d.findings.filter((f) => shown[f.severity] && (cid === '' || f.checkId === cid));
+  });
+
   // ===== inc-355 诊断历史对比面: 历史读取 + 时间线 + 相邻条目差分 =====
   /** null = 尚未加载(按需按钮触发前的诚实状态); 空数组 = 已加载但无历史。 */
   const cliDiagnosticHistory = ref<AudioCliDiagnosticHistoryEntryView[] | null>(null);
@@ -333,5 +371,10 @@ export function useAudioCliSettings(options: UseAudioCliSettingsOptions) {
     toggleCliHistoryRow,
     cliHistoryExporting,
     exportAudioCliDiagnosticHistory,
+    cliFindingSeverityShown,
+    cliFindingCheckIdFilter,
+    cliFindingSeverityCounts,
+    cliFindingCheckIdOptions,
+    cliPanelFindings,
   };
 }

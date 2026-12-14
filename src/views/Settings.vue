@@ -510,9 +510,23 @@
                 <div v-if="cliDiagnosticFromStartup" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagSourceStartup') }}</div>
                 <div v-if="!cliActiveDiagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</div>
                 <div v-else-if="cliActiveDiagnostic.findings.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</div>
-                <template v-for="(finding, findingIdx) in cliActiveDiagnostic.findings" :key="'cli-diag-finding-' + findingIdx">
-                  <div :style="{ color: finding.severity === 'error' ? 'var(--el-color-danger)' : 'var(--el-text-color-regular)' }">{{ finding.message }}</div>
-                  <div style="color: var(--el-text-color-secondary);">{{ finding.fixHint }}</div>
+                <!-- inc-359 finding 过滤面: severity 复选框(带分面计数) + checkId 下拉(全部/去重); 过滤空态诚实不伪报健康 -->
+                <template v-else>
+                  <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                    <span style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingFilterLabel') }}</span>
+                    <el-checkbox v-model="cliFindingSeverityShown.error">{{ t('models.cliFindingSeverityError') }} ({{ cliFindingSeverityCounts.error }})</el-checkbox>
+                    <el-checkbox v-model="cliFindingSeverityShown.warning">{{ t('models.cliFindingSeverityWarning') }} ({{ cliFindingSeverityCounts.warning }})</el-checkbox>
+                    <el-checkbox v-model="cliFindingSeverityShown.info">{{ t('models.cliFindingSeverityInfo') }} ({{ cliFindingSeverityCounts.info }})</el-checkbox>
+                    <el-select v-model="cliFindingCheckIdFilter" style="width: 240px">
+                      <el-option :label="t('models.cliFindingFilterAll')" value="" />
+                      <el-option v-for="cid in cliFindingCheckIdOptions" :key="cid" :label="cid" :value="cid" />
+                    </el-select>
+                  </div>
+                  <template v-for="(finding, findingIdx) in cliPanelFindings" :key="'cli-diag-finding-' + findingIdx">
+                    <div :style="{ color: finding.severity === 'error' ? 'var(--el-color-danger)' : 'var(--el-text-color-regular)' }">{{ finding.message }}</div>
+                    <div style="color: var(--el-text-color-secondary);">{{ finding.fixHint }}</div>
+                  </template>
+                  <div v-if="cliPanelFindings.length === 0" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingFilteredEmpty') }}</div>
                 </template>
               </div>
               <!-- inc-355 诊断历史对比面: 启动诊断历史读取侧(inc-354 持久化面) +
@@ -1495,7 +1509,7 @@ const {
 const { audioProviderOptions, audioProvider, audioModel, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
 
 // 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
-const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory } = useAudioCliSettings({ t });
+const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory, cliFindingSeverityShown, cliFindingCheckIdFilter, cliFindingSeverityCounts, cliFindingCheckIdOptions, cliPanelFindings } = useAudioCliSettings({ t });
 
 // 模型管理簇(useProviderManager):对话框状态 / 表单数据与校验规则 /
 // provider 增删改与启停 / 连通测试与模型拉取 / 模型列表编辑
