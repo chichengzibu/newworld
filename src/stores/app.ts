@@ -278,6 +278,21 @@ export const useAppStore = defineStore('app', () => {
     return window.electronAPI.app.cancelSafeModeRequest();
   }
 
+  /** inc-373: 安全模式请求状态可见面 —— 读 runtimeInfo 的一次性请求挂起态(fail-open: 无 API 或失败回 null, 可见面是建议态) */
+  async function fetchSafeModeRequestState(): Promise<{ requested: boolean; reason: string | null } | null> {
+    if (!window.electronAPI) return null;
+    try {
+      const result = await window.electronAPI.app.getRuntimeInfo();
+      if (!result.success || !result.data) return null;
+      return {
+        requested: result.data.safeModeRequested === true,
+        reason: result.data.safeModeRequestReason ?? null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   return {
     // 状态
     version,
@@ -304,5 +319,6 @@ export const useAppStore = defineStore('app', () => {
     rollbackUpdate,
     requestSafeMode,
     cancelSafeModeRequest,
+    fetchSafeModeRequestState,
   };
 });

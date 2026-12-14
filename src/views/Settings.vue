@@ -102,6 +102,14 @@
                   @click="handleAutostartChange(!autostart)"
                 />
               </div>
+              <!-- inc-373: 安全模式请求状态可见面 —— 挂起的一次性请求可观测(pisper staleSentinel 询问界面先例 + StackDock getLaunchInfo 状态透出先例; 与 inc-372 取消面成对) -->
+              <div v-if="safeModeRequestPending" class="setting-row">
+                <div>
+                  <div class="setting-label">{{ t('settings.safeModeRequestPendingLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.safeModeRequestPendingDesc') }}</div>
+                  <div v-if="safeModeRequestReason" class="setting-desc">{{ t('settings.safeModeRequestPendingReason', { reason: safeModeRequestReason }) }}</div>
+                </div>
+              </div>
               <!-- inc-352: 恢复模式路径接线 —— 设置页「重启到安全模式」(requestSafeMode 一次性请求 + relaunch, 下次启动 beginBoot 消费) -->
               <div class="setting-row">
                 <div>
@@ -1487,6 +1495,8 @@ async function handleSafeModeRestart(): Promise<void> {
     safeModeRestarting.value = false;
     ElMessage.error(t('settings.safeModeRestartFail', { error: String(e) }));
   }
+  // inc-373: 请求面后刷新可见面(成功且窗口存活时挂起提示即时可见; 失败时如实无挂起)
+  void loadSafeModeRequestState();
 }
 
 // inc-372: 安全模式请求取消面 —— 取消待处理的一次性请求(诚实返回 data.canceled:
@@ -1507,6 +1517,19 @@ async function handleSafeModeCancel(): Promise<void> {
     ElMessage.error(t('settings.safeModeCancelFail', { error: String(e) }));
   } finally {
     safeModeCanceling.value = false;
+  }
+  // inc-373: 取消面后刷新可见面(挂起提示诚实更新)
+  void loadSafeModeRequestState();
+}
+// inc-373: 安全模式请求状态可见面 —— runtimeInfo.safeModeRequested 挂起态观测
+// (pisper staleSentinel 询问界面先例 + StackDock getLaunchInfo 状态透出先例; 与 inc-372 取消面成对: 可见 + 可撤销)
+const safeModeRequestPending = ref(false);
+const safeModeRequestReason = ref<string | null>(null);
+async function loadSafeModeRequestState(): Promise<void> {
+  const state = await appStore.fetchSafeModeRequestState();
+  if (state) {
+    safeModeRequestPending.value = state.requested;
+    safeModeRequestReason.value = state.reason;
   }
 }
 // web_fetch 内网放行开关簇(useWebFetchNetworkPolicy,inc-194):SSRF 守卫显式放行配置接线
@@ -1701,6 +1724,7 @@ onMounted(async () => {
   loadShortcutConfig();
   void loadWindowMode();
   void loadAutostart();
+  void loadSafeModeRequestState();
   void loadGatewayToken();
   hermesMemoryStore.fetchMemories();
   loadEmbeddingConfig();

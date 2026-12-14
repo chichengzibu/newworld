@@ -44,6 +44,9 @@ export interface StartupRecoveryRuntimeInfo extends StartupRecoveryDecision {
   lastHealthyAt: number | null
   lastFailureAt: number | null
   lastFailureReason: string | null
+  // inc-373: 安全模式请求状态可见面 —— 一次性请求挂起态透出(持久化既有字段; 取消面对应面)
+  safeModeRequested: boolean
+  safeModeRequestReason: string | null
 }
 
 interface PersistedStartupRecoveryState {
@@ -298,6 +301,8 @@ export class StartupRecoveryLedger {
       lastHealthyAt: this.state.lastHealthyAt,
       lastFailureAt: this.state.lastFailureAt,
       lastFailureReason: this.state.lastFailureReason,
+      safeModeRequested: this.state.safeModeRequested,
+      safeModeRequestReason: this.state.safeModeRequestReason,
     }
   }
 

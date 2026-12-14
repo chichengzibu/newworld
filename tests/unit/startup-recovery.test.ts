@@ -252,3 +252,38 @@ describe('StartupRecoveryLedger cancelSafeModeRequest (inc-372)', () => {
     expect(decision.reason).toBe('requested')
   })
 })
+
+describe('StartupRecoveryLedger getRuntimeInfo safe-mode request visibility (inc-373)', () => {
+  it('exposes the pending one-shot request state after requestSafeMode', () => {
+    const filePath = createLedgerFile()
+    const ledger = new StartupRecoveryLedger({ filePath, now: () => 1000 })
+    ledger.requestSafeMode('user-requested safe mode restart (settings)')
+
+    expect(ledger.getRuntimeInfo()).toMatchObject({
+      safeModeRequested: true,
+      safeModeRequestReason: 'user-requested safe mode restart (settings)',
+    })
+  })
+
+  it('shows the cleared state after cancelSafeModeRequest', () => {
+    const filePath = createLedgerFile()
+    const ledger = new StartupRecoveryLedger({ filePath, now: () => 1000 })
+    ledger.requestSafeMode('user-requested safe mode restart (settings)')
+    expect(ledger.cancelSafeModeRequest()).toBe(true)
+
+    expect(ledger.getRuntimeInfo()).toMatchObject({
+      safeModeRequested: false,
+      safeModeRequestReason: null,
+    })
+  })
+
+  it('reports no pending request on a clean ledger', () => {
+    const filePath = createLedgerFile()
+    const ledger = new StartupRecoveryLedger({ filePath, now: () => 1000 })
+
+    expect(ledger.getRuntimeInfo()).toMatchObject({
+      safeModeRequested: false,
+      safeModeRequestReason: null,
+    })
+  })
+})

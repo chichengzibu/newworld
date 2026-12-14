@@ -280,6 +280,9 @@ export interface StartupRecoveryRuntimeInfo {
   lastHealthyAt: number | null
   lastFailureAt: number | null
   lastFailureReason: string | null
+  // inc-373: 安全模式请求状态可见面 —— 一次性请求挂起态透出
+  safeModeRequested: boolean
+  safeModeRequestReason: string | null
 }
 
 export interface UpdateRecoveryRuntimeInfo {

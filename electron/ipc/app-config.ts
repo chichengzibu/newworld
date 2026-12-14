@@ -67,6 +67,8 @@ export function registerAppConfigIpc(ctx: IpcContext): void {
               lastHealthyAt: null,
               lastFailureAt: null,
               lastFailureReason: null,
+              safeModeRequested: false,
+              safeModeRequestReason: null,
             }),
             updateRecovery,
             persistence,
