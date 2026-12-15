@@ -106,6 +106,7 @@ const { api } = vi.hoisted(() => {
 import { useChatStore, type Conversation, type ChatMessage } from '../../../src/stores/chat'
 import { useModelRouterStore } from '../../../src/stores/modelRouter'
 import { useModelsStore } from '../../../src/stores/models'
+import { waitForEvent } from '../../helpers/eventual'
 
 const now = 1700000000000
 
@@ -1442,8 +1443,11 @@ describe('useChatStore', () => {
       data: makeConv({ providerId: 'last-p', modelId: 'last-m' }),
     })
     store.selectConversation('conv-1')
-    // 等异步 update 完成
-    await new Promise(resolve => setTimeout(resolve, 10))
+    // 等异步 update 完成(确定性等待: 随真实到达自适应, 不与机器负载绑定)
+    await waitForEvent(
+      () => api.chat.updateConversation.mock.calls.length >= 1,
+      'updateConversation 未在预算内被调用',
+    )
     expect(api.chat.updateConversation).toHaveBeenCalled()
   })
 

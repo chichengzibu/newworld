@@ -46,16 +46,3 @@ export function killPids(pids: number[]): void {
     }
   }
 }
-
-export async function waitFor(
-  predicate: () => boolean | Promise<boolean>,
-  timeoutMs: number,
-  intervalMs = 250,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    if (await predicate()) return true
-    if (Date.now() >= deadline) return false
-    await new Promise(resolve => setTimeout(resolve, intervalMs))
-  }
-}

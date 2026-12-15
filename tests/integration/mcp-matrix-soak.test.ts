@@ -22,7 +22,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { McpManager } from '../../electron/mcp/McpManager'
-import { findServerPids, killPids, waitFor } from '../helpers/mcp-process-injection'
+import { findServerPids, killPids } from '../helpers/mcp-process-injection'
+import { waitFor } from '../helpers/eventual'
 
 const soakEnabled = process.env.NW_MCP_MATRIX_SOAK === '1'
 const soakMinutes = Math.max(1, Number(process.env.NW_MCP_SOAK_MINUTES ?? '30'))

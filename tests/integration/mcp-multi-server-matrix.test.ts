@@ -35,7 +35,8 @@ import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { McpManager } from '../../electron/mcp/McpManager'
-import { findServerPids, killPids, waitFor } from '../helpers/mcp-process-injection'
+import { findServerPids, killPids } from '../helpers/mcp-process-injection'
+import { waitFor } from '../helpers/eventual'
 
 const repoRoot = path.resolve(__dirname, '..', '..')
 // 默认矩阵目录在仓库 .tmp-mcp-matrix/（gitignored）。AppContainer 下 node

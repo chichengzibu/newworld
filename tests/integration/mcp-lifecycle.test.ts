@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { McpManager } from '../../electron/mcp/McpManager'
 import type { McpProgressEvent, McpResourceUpdatedEvent } from '../../electron/mcp/types'
+import { waitForEvent } from '../helpers/eventual'
 
 const openServers: Array<{ close: () => Promise<void> }> = []
 
@@ -141,7 +142,10 @@ describe('MCP notification lifecycle', () => {
       'file:///workspace/report.md',
       event => updates.push(event),
     )).resolves.toMatchObject({ success: true })
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await waitForEvent(
+      () => updates.length >= 1,
+      '资源更新通知未在预算内到达(server: lifecycle-stdio)',
+    )
     expect(updates).toEqual([
       expect.objectContaining({
         server: 'lifecycle-stdio',
@@ -358,7 +362,10 @@ describe('MCP notification lifecycle', () => {
       'file:///workspace/report.md',
       event => updates.push(event),
     )).resolves.toMatchObject({ success: true })
-    await new Promise(resolve => setTimeout(resolve, 80))
+    await waitForEvent(
+      () => updates.length >= 1,
+      '资源更新通知未在预算内到达(server: lifecycle-resource-http)',
+    )
     expect(updates).toEqual([
       expect.objectContaining({
         server: 'lifecycle-resource-http',
@@ -506,7 +513,10 @@ describe('MCP notification lifecycle', () => {
       'file:///workspace/legacy.md',
       event => updates.push(event),
     )).resolves.toMatchObject({ success: true })
-    await new Promise(resolve => setTimeout(resolve, 80))
+    await waitForEvent(
+      () => updates.length >= 1,
+      '资源更新通知未在预算内到达(server: lifecycle-legacy-sse)',
+    )
     expect(updates).toEqual([
       expect.objectContaining({
         server: 'lifecycle-legacy-sse',
