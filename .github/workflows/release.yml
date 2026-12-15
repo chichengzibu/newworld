@@ -32,7 +32,7 @@ jobs:
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       # 【CI 修复 inc-401】packageManager 声明 npm@11.7.0, lockfile 由 npm 11 生成;

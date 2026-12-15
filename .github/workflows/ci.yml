@@ -18,7 +18,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
-        node-version: [20]
+        # 【CI 修复 inc-401】Node 20 → 22: 依赖树 engines 已要求 >=22(CI 日志 EBADENGINE:
+        # @electron/get@5.1.0 / @electron/rebuild@4.2.1 / @intlify/core-base 等 require node>=22),
+        # 本地开发基线即 Node 22.16, CI 对齐开发环境避免双运行时偏差; Node 20 在 Actions
+        # runner 上亦已标记 deprecated(强制以 Node 24 运行 actions)。
+        node-version: [22]
 
     steps:
       - name: Checkout
@@ -169,10 +173,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       # 【CI 修复 inc-401】packageManager 声明 npm@11.7.0, lockfile 由 npm 11 生成;
