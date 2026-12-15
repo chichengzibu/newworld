@@ -98,39 +98,20 @@ jobs:
       #   产物出现 new Function 即会在 build 步被 build-report 隐患4 门禁拦下。
       #   所以这里验证 CSP 收紧形态, 而不是验证 eval 放行。
       - name: Verify CSP hardened + element-plus icons registered in bundle
-        # 两道防线:
-        #   1) dist/index.html CSP 为 script-src 'self' 且不含 unsafe-eval / unsafe-inline
-        #   2) main bundle 包含 element-plus 图标的实际组件名
-        #      (vite 会重命名 import,但组件的 name 属性保留原始字符串,
-        #       可作为 'icons registered' 的可靠信号)
-        # 【CI 修复 inc-401】此步为 bash 语法(grep/for/if); windows-latest 默认 shell 是
-        # pwsh, 必须显式声明 bash(GitHub runner 自带), 否则 windows 任务必挂在这一步。
-        shell: bash
-        run: |
-          if ! grep -q "script-src 'self'" dist/index.html; then
-            echo "❌ dist/index.html CSP missing \"script-src 'self'\" (CSP 加固回退)"
-            exit 1
-          fi
-          if grep -q "unsafe-eval" dist/index.html; then
-            echo "❌ dist/index.html still contains 'unsafe-eval' (CSP 加固回退, i18n 必须走 AST 预编译管线)"
-            exit 1
-          fi
-          if grep -q "unsafe-inline" dist/index.html; then
-            echo "❌ dist/index.html still contains 'unsafe-inline' in CSP (加固回退)"
-            exit 1
-          fi
-          missing=0
-          for icon in ChatDotRound HomeFilled Setting Box Cpu; do
-            if ! grep -q "$icon" dist/assets/index-*.js; then
-              echo "❌ main bundle missing icon component: $icon"
-              missing=$((missing+1))
-            fi
-          done
-          if [ $missing -gt 0 ]; then
-            echo "❌ $missing icons missing - element-plus icons not bundled"
-            exit 1
-          fi
-          echo "✅ Build artifacts: CSP safe + 5 critical icons bundled"
+        # 【CI 修复 inc-404】原 bash grep 方案语义错误, run 49443797561 ubuntu/macos 同挂此步
+        # (彼时 vitest 8372 passed/0 failed, 分支覆盖率 69.07% 已过 68 门禁, smoke 25/0 全绿):
+        #   ① grep 全文匹配, index.html 的 CSP 说明注释含 "unsafe-eval"/"unsafe-inline" 字面文本,
+        #      且 vite 构建保留 HTML 注释 → 误报加固回退;
+        #   ② CSP meta 有意保留 style-src 'unsafe-inline' (Element Plus 动态样式注入 + boot-splash
+        #      内联样式), grep "unsafe-inline" 恒误报 —— 该检查在现行设计下永远无法通过。
+        # 改为 scripts/verify-csp-bundle.mjs 指令级语义断言(跨平台 node, 无 bash 依赖, 三平台一致):
+        #   script-src 严格等于 'self'(放宽需显式再校准门禁), 任一指令不含 unsafe-eval,
+        #   style-src unsafe-inline 为文档化例外; 图标 bundle 检查语义不变(dist/assets/index-*.js
+        #   含 5 个关键组件名)。
+        # 【inc-404 附带】图标清单 HomeFilled → House: 旧清单为 UI 重构前残留, src/ 全树无
+        #   HomeFilled 引用(注册中心 src/icons/runtimeIcons.ts 用 House), 产物实测 5 图标齐全;
+        #   测试守卫断言清单图标必须真实存在于源码, 防清单再次腐化。
+        run: node scripts/verify-csp-bundle.mjs
 
       - name: Sandbox selfcheck
         run: node scripts/sandbox-selfcheck.mjs || echo "sandbox soft-fail no docker in CI"
