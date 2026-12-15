@@ -57,9 +57,15 @@ test.describe('IM 入站连通性面板', () => {
   })
 
   test('说明文字里没有裸露的 Markdown 星号', async ({ window }) => {
-    const hint = await window.locator('.inbound-hint').innerText()
-    expect(hint).not.toContain('**')
-    expect(hint).toContain('无公网 IP')
+    // 【inc-405】面板现有多个 .inbound-hint 说明(通道/冷却/死信/附件/总线/所有权),
+    // 旧单数 innerText 在多元素场景必触发 strict mode violation(run 49454266332 实测
+    // 解析到 6 个元素); 改为全集断言: 每条都不得有裸露 Markdown 星号, 且「无公网 IP」说明在集内。
+    const hints = await window.locator('.inbound-hint').allInnerTexts()
+    expect(hints.length).toBeGreaterThan(0)
+    for (const hint of hints) {
+      expect(hint).not.toContain('**')
+    }
+    expect(hints.join('\n')).toContain('无公网 IP')
   })
 
   test('刷新入站状态按钮可用', async ({ window }) => {

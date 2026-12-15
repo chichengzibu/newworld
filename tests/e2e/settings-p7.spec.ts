@@ -246,7 +246,21 @@ test.describe('Settings P7', () => {
     const configRaw = fs.readFileSync(path.join(freshUserData, 'config.json'), 'utf8')
     const encryptedPath = path.join(freshUserData, 'embedding-config.json.enc')
     expect(configRaw).not.toContain(secret)
-    expect(fs.readFileSync(encryptedPath, 'utf8')).not.toContain(secret)
+    // 【inc-405】safeStorage 在 OS 安全存储不可用时 fail-open 为明文(Linux CI runner 无
+    // keyring;secureJsonStore.writeSecureJson 的文档化行为,run 49454266332 ubuntu 实测
+    // .enc 内含明文)。"加密文件不得含明文"断言仅在加密可用时成立:经 git:credentials:status
+    // (isSecureStorageAvailable 单一真源)探测后分支断言,不可用时钉住 fail-open 行为。
+    const encryptionAvailable = await window.evaluate(async () => {
+      const r = await (window as any).electronAPI.gitCredentials.status()
+      return r?.data?.encryptionAvailable === true
+    })
+    const encRaw = fs.readFileSync(encryptedPath, 'utf8')
+    if (encryptionAvailable) {
+      expect(encRaw).not.toContain(secret)
+    } else {
+      // fail-open: .enc 为明文 JSON 但配置仍可读;不得泄漏进 config.json(上方已断言)
+      expect(encRaw).toContain('embeddingConfig')
+    }
 
     await card.locator('[data-testid="embedding-save"]').click()
     const retained = await window.evaluate(async () => {

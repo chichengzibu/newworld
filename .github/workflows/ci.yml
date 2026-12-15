@@ -114,6 +114,11 @@ jobs:
         run: node scripts/verify-csp-bundle.mjs
 
       - name: Sandbox selfcheck
+        # 【CI 修复 inc-405】`|| echo` 软失败只在 bash 语义下成立: GHA 的 pwsh 包装器以失败
+        # 原生命令的 $LASTEXITCODE 作为步骤退出码(echo 是 cmdlet 不重置它), windows 任务必红在
+        # 这一步(run 49454266332 windows 实测: selfcheck 自身打印 4/7 + soft-fail 文案, 步骤仍 exit 1)。
+        # GitHub runner 三平台均自带 bash, 显式声明统一软失败语义。
+        shell: bash
         run: node scripts/sandbox-selfcheck.mjs || echo "sandbox soft-fail no docker in CI"
 
       # 【M4-Q】e2e 全量进门禁

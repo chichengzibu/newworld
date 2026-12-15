@@ -33,13 +33,15 @@ test.describe('UI interaction smoke test', () => {
   })
 
   test('navigate through main pages', async ({ window }) => {
-    // 【v4.7】四层信息架构:rail 只常驻 3 个工作对象(对话/技能/定时任务)
-    // + 底部设置,共 4 个。配置页收进设置页,输入能力下沉到输入区,
-    // 内容浏览收进「更多」面板 —— 不再是平铺的 8 个图标。
+    // 【v4.8】四层信息架构:rail = 3 个工作对象(对话/技能/定时任务) + 内容浏览项
+    // (私有技能仓库 ClawHub,「更多」抽屉退役直接上 rail) + 底部设置,共 5 个。
+    // 配置页收进设置页,输入能力下沉到输入区 —— 不再是平铺的 8 个图标。
+    // 【inc-405】旧断言「4 图标 + 更多面板」是 v4.7 残留,v4.8 抽屉已退役(nav-config.ts
+    // 验收反馈),all-nav-routes 已按 v4.8 钉住,这里对齐(run 49454266332 实测 5 个)。
     const navItems = window.locator('nav.sidenav a.nav-icon')
-    await expect(navItems).toHaveCount(4, { timeout: 10_000 })
+    await expect(navItems).toHaveCount(5, { timeout: 10_000 })
 
-    const expectedPaths = ['#/chat', '#/skills', '#/schedule', '#/settings']
+    const expectedPaths = ['#/chat', '#/skills', '#/schedule', '#/clawhub', '#/settings']
     for (const p of expectedPaths) {
       const item = window.locator(`nav.sidenav a.nav-icon[href$="${p}"]`)
       await expect(item, `侧栏缺入口 ${p}`).toHaveCount(1)
@@ -52,29 +54,25 @@ test.describe('UI interaction smoke test', () => {
       await expect(window.locator(`nav.sidenav a.nav-icon[href$="${p}"]`), `${p} 不该在 rail`).toHaveCount(0)
     }
 
-    // 「更多」面板承载 1 个内容浏览项（模型对比/帮助中心 v4.9 已下线）
-    const trigger = window.locator('[data-testid="nav-more-trigger"]')
-    await expect(trigger).toBeVisible()
-    await trigger.click()
-    const panel = window.locator('[data-testid="nav-more-panel"]')
-    await expect(panel).toBeVisible({ timeout: 8_000 })
-    for (const p of ['#/clawhub']) {
-      const item = panel.locator(`a.nav-more-item[href$="${p}"]`)
-      await expect(item, `更多菜单缺入口 ${p}`).toHaveCount(1)
-      await expect(item.locator('.nav-more-item-title')).toHaveText(/\S+/)
+    // 【v4.8/inc-405】「更多」抽屉已退役(触发器/面板一并移除),ClawHub 入口直接在
+    // rail 上(上方 expectedPaths 已覆盖);模型对比/帮助中心 v4.9 已下线,不得回流。
+    await expect(window.locator('[data-testid="nav-more-trigger"]')).toHaveCount(0)
+    for (const p of ['#/model-compare', '#/help']) {
+      await expect(window.locator(`nav.sidenav a.nav-icon[href$="${p}"]`), `${p} 不该在 rail`).toHaveCount(0)
     }
-    await window.keyboard.press('Escape')
-    await expect(panel).toHaveCount(0)
 
     await window.screenshot({ path: 'test-results/ui-smoke-sidenav.png' })
 
-    // 设置页「配置中心」集中 4 个配置入口；模型管理是内建 tab，不重复列出
+    // 设置页「配置中心」集中 3 个配置入口(2f9e147 移除远程控制页后 4→3,nav-config.ts SETTINGS_LINKS 为准);
+    // 模型管理是内建 tab,不重复列出
     await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
     await window.waitForURL(/#\/settings/, { timeout: 5_000 })
     await expect(window.locator('.settings-page, [class*="settings-view"]').first()).toBeVisible({ timeout: 5_000 })
     const configNav = window.locator('[data-testid="settings-config-nav"]')
     await expect(configNav).toBeVisible({ timeout: 5_000 })
-    await expect(configNav.locator('a.settings-link')).toHaveCount(4)
+    // 【inc-405】SETTINGS_LINKS 实际 3 项(im-management/permissions/im-accounts);旧断言 4 是 2f9e147
+    // 移除远程控制页前的残留,且此前 CI 总被上方 rail 断言先拦、从未跑到这行,本地实跑暴露。
+    await expect(configNav.locator('a.settings-link')).toHaveCount(3)
     await expect(configNav.locator('a.settings-link[href$="#/models"]')).toHaveCount(0)
 
     // 模型管理入口唯一：设置页内建 tab

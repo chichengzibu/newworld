@@ -1,7 +1,6 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { homedir, tmpdir } from 'node:os'
 
 /**
  * T+420: 状态持久化到磁盘验证
@@ -14,28 +13,15 @@ import { homedir, tmpdir } from 'node:os'
  * RS3: 会话写入 chat.json
  * RS4: 全部文件存在 + 解析成功
  *
- * 注:Playwright Electron userDataDir 参数在 Windows + Electron 30 似乎被忽略,
- * app 实际写入 %APPDATA%/<appName>。测试验证实际写入位置,而不是 fixture 路径。
+ * 注:【inc-405】fixture 显式传 --user-data-dir=<每测试独立临时目录>(M4-K 隔离修复),
+ * app 的 userData 在各平台即该目录;旧实现猜 %APPDATA%/<appName> 在 Linux/macOS 恒落空
+(run 49454266332 ubuntu e2e RS1-RS4 全红根因),现直接读 fixture 目录,平台无关。
  */
-
-function findUserDataPath(): string {
-  // Electron 30 + 没有 productName,默认 userData = %APPDATA%/Electron
-  // 也可能写到 newworld / New World(legacy)
-  const candidates = [
-    join(homedir(), 'AppData', 'Roaming', 'Electron'),
-    join(homedir(), 'AppData', 'Roaming', 'newworld'),
-    join(homedir(), 'AppData', 'Roaming', 'New World'),
-  ]
-  for (const c of candidates) {
-    if (existsSync(c)) return c
-  }
-  return candidates[0]
-}
 
 test.describe('T+420 状态持久化到磁盘', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
-  test('RS1: theme 设置写入 config.json', async ({ window }) => {
+  test('RS1: theme 设置写入 config.json', async ({ window, freshUserData }) => {
     await window.waitForSelector('#app', { timeout: 10_000 })
     await window.waitForTimeout(800)
 
@@ -65,7 +51,7 @@ test.describe('T+420 状态持久化到磁盘', () => {
     expect(configTheme).toBe('light')
 
     // config.json 应该在 userData 目录
-    const userData = findUserDataPath()
+    const userData = freshUserData // 【inc-405】fixture 独立 userData(--user-data-dir 落点), 平台无关
     const configPath = join(userData, 'config.json')
     expect(existsSync(configPath)).toBe(true)
     const raw = readFileSync(configPath, 'utf-8')
@@ -75,7 +61,7 @@ test.describe('T+420 状态持久化到磁盘', () => {
     expect(themeValue).toBe('light')
   })
 
-  test('RS2: 模型 provider 持久化(list API 验证)', async ({ window }) => {
+  test('RS2: 模型 provider 持久化(list API 验证)', async ({ window, freshUserData }) => {
     await window.waitForSelector('#app', { timeout: 10_000 })
     await window.waitForTimeout(800)
 
@@ -118,7 +104,7 @@ test.describe('T+420 状态持久化到磁盘', () => {
     expect(after).toContain('Ollama Persistence Test (T+420)')
 
     // 也验证磁盘文件存在(写盘可能晚一拍,但应该存在)
-    const userData = findUserDataPath()
+    const userData = freshUserData // 【inc-405】fixture 独立 userData(--user-data-dir 落点), 平台无关
     const modelsPath = join(userData, 'models.json')
     if (existsSync(modelsPath)) {
       const raw = readFileSync(modelsPath, 'utf-8')
@@ -127,7 +113,7 @@ test.describe('T+420 状态持久化到磁盘', () => {
     }
   })
 
-  test('RS3: 会话写入 chat.json', async ({ window }) => {
+  test('RS3: 会话写入 chat.json', async ({ window, freshUserData }) => {
     await window.waitForSelector('#app', { timeout: 10_000 })
     await window.waitForTimeout(800)
 
@@ -151,7 +137,7 @@ test.describe('T+420 状态持久化到磁盘', () => {
     expect(after).toBe(before + 1)
 
     // 找 chat 持久化文件
-    const userData = findUserDataPath()
+    const userData = freshUserData // 【inc-405】fixture 独立 userData(--user-data-dir 落点), 平台无关
     const possiblePaths = [
       join(userData, 'chat.json'),
       join(userData, 'chat', 'conversations.json'),
@@ -167,11 +153,11 @@ test.describe('T+420 状态持久化到磁盘', () => {
     }
   })
 
-  test('RS4: userData 目录有持久化文件 + 关键文件存在', async ({ window }) => {
+  test('RS4: userData 目录有持久化文件 + 关键文件存在', async ({ window, freshUserData }) => {
     await window.waitForSelector('#app', { timeout: 10_000 })
     await window.waitForTimeout(1500)
 
-    const userData = findUserDataPath()
+    const userData = freshUserData // 【inc-405】fixture 独立 userData(--user-data-dir 落点), 平台无关
     expect(existsSync(userData)).toBe(true)
     const files = readdirSync(userData)
     expect(files.length).toBeGreaterThan(0)

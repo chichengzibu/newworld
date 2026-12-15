@@ -55,7 +55,11 @@ test('crash-loop opens a real safe-mode workspace and preserves user data', asyn
   writeFileSync(
     path.join(userDataDir, 'startup-recovery.json'),
     JSON.stringify({
-      schemaVersion: 1,
+      // 【inc-405】StartupRecovery ledger schema v2(inc-203): v1 ledger 会被
+      // normalizeState 归一为干净链(崩溃计数清零), 种 v1 永远触发不了 crash-loop
+      // 安全模式 —— run 49454266332 ubuntu e2e safe-mode-banner 10s 不可见根因。
+      // 注意 snapshot.json 仍用 v1(UpdateRecoveryManager STATE_SCHEMA_VERSION=1), 勿一并改。
+      schemaVersion: 2,
       bootInProgress: true,
       consecutiveUncleanStarts: 1,
       lastBootStartedAt: Date.now() - 10_000,

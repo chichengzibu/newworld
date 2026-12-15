@@ -5,7 +5,7 @@
  * 模拟 OpenAI chat/completions 端点,返回可控响应。
  * 用法:
  *   node scripts/mock-llm-server.mjs [port]
- *   默认端口 9999,可通过 MOCK_LLM_PORT 环境变量覆盖
+ *   默认端口 9999; 端口解析优先级: 命令行参数 > MOCK_LLM_PORT 环境变量 > 9999 (inc-405)
  *
  * 行为:
  *   - POST /v1/chat/completions:返回 { choices: [{ message: { content: "MOCK_RESPONSE_<ts>" } }] }
@@ -19,7 +19,14 @@
 
 import { createServer } from 'node:http'
 
-const port = parseInt(process.env.MOCK_LLM_PORT || process.argv[2] || '9999', 10)
+// 【inc-405】端口解析优先级: 命令行参数 > MOCK_LLM_PORT 环境变量 > 9999。
+// 旧实现 env 优先于参数: e2e-ci.mjs 向 Playwright 子进程注入 MOCK_LLM_PORT=11434,
+// spec 以 argv 显式起 9971/9972/9974/9975/9976 等自有 mock 时实际监听 11434
+// (与 launcher 已占端口相撞 EADDRINUSE 即退, stdio ignore 无声), 轮询自己的端口恒超时
+// → run 49454266332 ubuntu e2e 的 9 处「mock LLM server 未能在 xxxx 起来」同源。
+// 显式参数永远比环境更具体(CLI 惯例), 集成测试(llm-mock-server.test.ts)与 e2e-ci
+// launcher 均 argv/env 同值传入, 优先级调整对二者语义不变。
+const port = parseInt(process.argv[2] || process.env.MOCK_LLM_PORT || '9999', 10)
 let requestCount = 0
 
 const server = createServer((req, res) => {

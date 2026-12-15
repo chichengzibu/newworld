@@ -44,13 +44,16 @@ export async function completeFirstLaunchGuide(_window: Page): Promise<boolean> 
 /**
  * 侧栏导航 —— v4.4 起侧栏是 **icon-only rail**:`nav.sidenav > a.nav-icon`。
  *
- * v4.7 四层信息架构:
- *   · rail    → 3 个工作对象 + 底部设置(`a.nav-icon`,选择器不变)
- *   · 更多    → 3 个内容浏览项(`a.nav-more-item`)
- *   · 设置页  → 4 个配置入口(`a.settings-link`) + 内嵌模型 tab
+ * v4.8 四层信息架构(「更多」抽屉已退役, 见 nav-config.ts 验收反馈):
+ *   · rail    → 3 个工作对象 + 内容浏览项(私有技能仓库 ClawHub) + 底部设置(`a.nav-icon`,选择器不变)
+ *   · 设置页  → 3 个配置入口(`a.settings-link`) + 内嵌模型 tab(2f9e147 后,inc-405 注释同步)
  *   · 输入区  → 语音能力(`.input-tool-btn`)；联网搜索已改为「给模型用的开关」
- * 本 helper 按真实用户路径依次尝试 rail → 输入区 → 更多 → 设置页配置中心,
+ *   · 命令面板 Ctrl+K → 所有页面的兜底入口
+ * 本 helper 按真实用户路径依次尝试 rail → 输入区 → 设置页配置中心,
  * 这样既有 spec 无需改动,新架构的可达性也由同一条路径验证。
+ * 【inc-405】旧 tryGotoByMore 分支是 v4.7「更多」抽屉残留: 抽屉退役后函数定义已不存在,
+ * 配置类路径(如 /im-management)走到该分支必抛 ReferenceError(run 49454266332 ubuntu
+ * e2e im-channel-ipc IM4 实测), 已移除 —— 配置类路径直接落设置页配置中心兜底。
  */
 // v4.8：/search 的 ChatInput 按钮已从「跳转手动搜索页」改为「模型联网开关」，
 // 点它不会改 hash。不能再把它当跳转型输入工具，否则 gotoBySideNav 会等 URL 超时。
@@ -69,7 +72,8 @@ export async function gotoBySideNav(window: Page, path: string): Promise<void> {
   } else if (DIRECT_ROUTE_PATHS.includes(path)) {
     // /models 独立页：配置中心已去重（模型管理是设置页内建 tab），走直达路由
     await gotoRoute(window, path)
-  } else if (!(await tryGotoByMore(window, path))) {
+  } else {
+    // v4.8: 「更多」抽屉已退役, 配置类路径直接落设置页配置中心(inc-405 移除死分支)
     await gotoViaSettings(window, path)
   }
   await window.waitForURL(new RegExp(`#${path.replace('/', '\\/')}`), { timeout: 10_000 })

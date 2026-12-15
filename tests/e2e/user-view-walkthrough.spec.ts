@@ -361,21 +361,20 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
   })
 
   /**
-   * U6 —— 四层信息架构重组后的视觉回归（v4.7）
-   * rail 只剩 3 个工作对象 + 底部设置;输入能力下沉到 ChatInput,
-   * 配置页收进 Settings 配置中心,「更多」面板只留 3 个浏览项。
-   * 深浅主题各截图,供目视确认分组、间距、文字对比度是否合理。
+   * U6 —— 四层信息架构重组后的视觉回归（v4.8:「更多」抽屉退役）
+   * rail = 3 个工作对象 + ClawHub 浏览项 + 底部设置(共 5);输入能力下沉到 ChatInput,
+   * 配置页收进 Settings 配置中心。深浅主题各截图,供目视确认分组、间距、文字对比度是否合理。
+   * 【inc-405】旧 U6 钉 nav-more-trigger/panel(v4.7 残留),v4.8 抽屉已退役,对齐新 IA
+   * (run 49454266332 ubuntu e2e 实测: trigger 不存在)。
    */
-  test('U6: 四层导航与「更多」面板 —— 深浅主题截图', async ({ window }) => {
-    const trigger = window.locator('[data-testid="nav-more-trigger"]')
-    const panel = window.locator('[data-testid="nav-more-panel"]')
-
-    // 深色：rail 收起态
+  test('U6: 四层导航与 ClawHub rail 入口 —— 深浅主题截图', async ({ window }) => {
+    // 深色:rail 完整形态(5 图标 = 3 工作对象 + ClawHub + 底部设置)
     await setThemeViaUi(window, 1)
     await gotoRoute(window, '/chat')
     await window.waitForTimeout(500)
-    await expect(trigger).toBeVisible()
-    await expect(window.locator('nav.sidenav a.nav-icon')).toHaveCount(4)
+    await expect(window.locator('nav.sidenav a.nav-icon')).toHaveCount(5)
+    await expect(window.locator('nav.sidenav a.nav-icon[href$="#/clawhub"]')).toHaveCount(1)
+    await expect(window.locator('[data-testid="nav-more-trigger"]')).toHaveCount(0)
     await window.screenshot({ path: `${DIR}/37-sidenav-rail-dark.png` })
 
     // ChatInput 输入能力工具条（搜索 / 语音）
@@ -383,15 +382,9 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     await expect(window.locator('.input-tool-btn[data-path="/voice"]')).toBeVisible()
     await window.screenshot({ path: `${DIR}/40-chat-input-tools-dark.png` })
 
-    // 「更多」面板：现在只有 3 个同质浏览项
-    await trigger.click()
-    await expect(panel).toBeVisible({ timeout: 8_000 })
-    await window.waitForTimeout(400) // 等 more-pop 过渡稳定
-    await window.screenshot({ path: `${DIR}/38-nav-more-dark.png` })
-
-    await expect(panel.locator('a.nav-more-item')).toHaveCount(1)
-    const metrics = await window.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-more-panel"]') as HTMLElement | null
+    // ClawHub 入口的 rail 视觉指标: 不溢出不越界,入口有可读文案
+    const railMetrics = await window.evaluate(() => {
+      const el = document.querySelector('nav.sidenav') as HTMLElement | null
       if (!el) return null
       return {
         overflowX: el.scrollWidth - el.clientWidth,
@@ -400,32 +393,30 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
         viewportH: window.innerHeight,
       }
     })
-    expect(metrics, '更多面板应存在').not.toBeNull()
-    if (metrics) {
-      expect(metrics.overflowX, '更多面板不得横向溢出').toBeLessThanOrEqual(2)
-      expect(metrics.overflowY, '入口应一屏可见,不该需要滚动').toBeLessThanOrEqual(2)
-      expect(metrics.bottom, '面板不得超出窗口底部').toBeLessThanOrEqual(metrics.viewportH - 4)
+    expect(railMetrics, 'rail 应存在').not.toBeNull()
+    if (railMetrics) {
+      expect(railMetrics.overflowX, 'rail 不得横向溢出').toBeLessThanOrEqual(2)
+      expect(railMetrics.overflowY, '入口应一屏可见,不该需要滚动').toBeLessThanOrEqual(2)
+      // 【inc-405】rail 本就铺满到窗口底部(bottom == viewportH 是正常形态),
+      // 断言语义是「不超出」; 去掉任意 -4 容差(第一轮本地实跑 800<=796 误报),
+      // +1 仅吸收子像素取整。
+      expect(railMetrics.bottom, 'rail 不得超出窗口底部').toBeLessThanOrEqual(railMetrics.viewportH + 1)
     }
-    const labels = await panel.locator('.nav-more-item-title').allTextContents()
-    expect(labels.filter((s) => s.trim()).length, '入口都应有可读名称').toBe(1)
+    const clawhubLabel = await window.locator('nav.sidenav a.nav-icon[href$="#/clawhub"]').getAttribute('aria-label')
+    expect((clawhubLabel ?? '').trim(), 'ClawHub 入口应有可读名称').not.toBe('')
 
-    // Settings 配置中心：4 个独立入口（模型管理是内建 tab，不重复列出）
-    await window.keyboard.press('Escape')
-    await expect(panel).toHaveCount(0)
+    // Settings 配置中心：3 个独立入口（模型管理是内建 tab，不重复列出；2f9e147 移除远程控制页后 4→3）
     await gotoRoute(window, '/settings')
     await window.waitForTimeout(400)
     const configNav = window.locator('[data-testid="settings-config-nav"]')
     await expect(configNav).toBeVisible({ timeout: 8_000 })
-    await expect(configNav.locator('a.settings-link')).toHaveCount(4)
+    await expect(configNav.locator('a.settings-link')).toHaveCount(3) // 【inc-405】对齐 SETTINGS_LINKS 实际数量
     await window.screenshot({ path: `${DIR}/41-settings-config-nav-dark.png` })
 
-    // 浅色：「更多」面板再截一张
+    // 浅色：rail 再截一张
     await setThemeViaUi(window, 0)
     await gotoRoute(window, '/chat')
     await window.waitForTimeout(500)
-    await trigger.click()
-    await expect(panel).toBeVisible({ timeout: 8_000 })
-    await window.waitForTimeout(400)
-    await window.screenshot({ path: `${DIR}/39-nav-more-light.png` })
+    await window.screenshot({ path: `${DIR}/39-sidenav-rail-light.png` })
   })
 })
