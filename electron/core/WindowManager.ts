@@ -158,6 +158,17 @@ export class WindowManager {
     // 【M4-N】初次缩放(窗口初宽可能已经小于设计宽度)
     this.applyContentScale();
 
+    // 【inc-406】上面的创建时初次缩放会被静默丢弃: 此刻 webContents 尚未加载文档,
+    // setZoomFactor 对空白文档不生效(最小复现实测: 调用后 getZoomFactor 仍为 1,
+    // 加载 file:// 后 innerWidth 仍是物理宽)。窄屏(1366×768 开 125% 缩放 → CSS 宽
+    // 1092, 或 1024 宽的 CI 虚拟屏)下缩放永久丢失, #app(min-width:1280) 向右溢出
+    // 视口 —— run 49460944913 windows e2e 5 败同根因(发送按钮 elementFromPoint
+    // 越界返回 null 被误报为「悬浮控件遮挡」)。修复: 文档加载完成/导航后重施加;
+    // 宽屏 scale=1 时 applyContentScale 早退, 零行为变化。运行时 resize 路径本就
+    // 正常(verification-small-screen 一直通过), 因为 resize 发生在文档加载之后。
+    this.mainWindow.webContents.on('did-finish-load', () => this.applyContentScale());
+    this.mainWindow.webContents.on('did-navigate', () => this.applyContentScale());
+
     this.mainWindow.once('ready-to-show', () => {
       this.log.info('窗口准备就绪，显示窗口');
       this.initialized = true;

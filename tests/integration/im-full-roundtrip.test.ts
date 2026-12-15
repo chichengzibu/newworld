@@ -183,6 +183,10 @@ describe('RT-1: 入站 → LLM → 出站 真 HTTP 往返', () => {
 
     await p.pollOnce()
     await waitFor(() => records.some((r) => r.url.includes('/sendMessage')))
+    // 【inc-406】ChannelRouter 在 send 成功后才把 'out' 记入 IMMessageStore(ChannelRouter.ts:171),
+    // 晚于 mock server 记录 /sendMessage(HTTP 代理信号); run 49460944913 高负载 ubuntu runner 上
+    // waitFor 抢在台账写入前返回, toHaveLength(2) 实测拿到 1。台账到位才是真完成条件, 等它再断言。
+    await waitFor(() => IMMessageStore.getInstance().query({ channelId: 'im-telegram' }).length === 2)
 
     const getUpdates = records.find((r) => r.url.includes('/getUpdates'))
     const llmCall = records.find((r) => r.url.includes('/v1/chat/completions'))

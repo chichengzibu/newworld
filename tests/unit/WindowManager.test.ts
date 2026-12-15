@@ -27,4 +27,12 @@ describe('WindowManager focus/blur handlers removal', () => {
   it('WindowManager retains sendMaximizeChange IPC bridge', () => {
     expect(source).toContain("send('window:onMaximizeChange'")
   })
+
+  it('inc-406: 文档加载完成/导航后重施加内容缩放(创建时 setZoomFactor 对未加载文档不生效)', () => {
+    // 根因: createMainWindow 里创建时的 applyContentScale() 会被静默丢弃
+    // (最小复现: setZoomFactor 后 getZoomFactor 仍为 1)。窄屏下 M4-N 缩放永久
+    // 丢失, #app(min-width:1280) 溢出视口 —— run 49460944913 windows e2e 5 败同根因。
+    expect(source).toMatch(/webContents\.on\(['"]did-finish-load['"],\s*\(\)\s*=>\s*this\.applyContentScale\(\)/)
+    expect(source).toMatch(/webContents\.on\(['"]did-navigate['"],\s*\(\)\s*=>\s*this\.applyContentScale\(\)/)
+  })
 })
