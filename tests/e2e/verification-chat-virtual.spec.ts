@@ -1,6 +1,5 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
-import { spawn, type ChildProcess } from 'node:child_process'
-import path from 'node:path'
+import { spawnMockLlm, type MockLlmHandle } from './helpers/mock-llm-spawn'
 
 /**
  * VERIFICATION D5 —— 50+ 条消息 + 虚拟滚动
@@ -23,24 +22,11 @@ const MOCK_PROVIDER_NAME = 'Mock LLM (VERIFICATION D5)'
 test.describe('VERIFICATION D5 · 50+ 条消息 + 虚拟滚动', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
-  let mock: ChildProcess | null = null
+  let mock: MockLlmHandle | null = null
 
   test.beforeAll(async () => {
-    // 起 mock LLM(仓库自带);失败则该 spec 直接失败 —— 不允许静默跳过
-    const repoRoot = path.resolve(__dirname, '..', '..')
-    mock = spawn(process.execPath, [path.join(repoRoot, 'scripts', 'mock-llm-server.mjs'), String(MOCK_PORT)], {
-      cwd: repoRoot,
-      stdio: 'ignore',
-    })
-    // 等它起来
-    for (let i = 0; i < 30; i++) {
-      try {
-        const r = await fetch(`http://127.0.0.1:${MOCK_PORT}/health`)
-        if (r.ok) return
-      } catch { /* 还没起来 */ }
-      await new Promise((r) => setTimeout(r, 200))
-    }
-    throw new Error(`mock LLM server 未能在 ${MOCK_PORT} 起来`)
+    // 【inc-407】统一 helper 启动: 失败则该 spec 直接失败并带 stderr 诊断 —— 不允许静默跳过(C1 教训)
+    mock = await spawnMockLlm(MOCK_PORT)
   })
 
   test.afterAll(() => {

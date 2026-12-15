@@ -144,11 +144,30 @@ jobs:
 
       - name: Playwright e2e - FULL suite (ubuntu, hard-fail)
         if: matrix.os == 'ubuntu-latest'
+        env:
+          # 【inc-407】钉住 e2e 初始窗口尺寸(scale=1 路径), 布局断言与 xvfb 虚拟屏解耦
+          NW_E2E_WINDOW_SIZE: 1280x800
         run: xvfb-run -a npm run test:e2e:ci -- --reporter=line
 
       - name: Playwright e2e - FULL suite (windows, hard-fail)
         if: matrix.os == 'windows-latest'
+        env:
+          # 【inc-407】钉 1000x700(scale<1 路径): 与 runner 1024 虚拟屏解耦, 同时让
+          # W1 窄屏缩放的回归探测常态化(每跑必过一遍窄屏初次加载路径)
+          NW_E2E_WINDOW_SIZE: 1000x700
         run: npm run test:e2e:ci -- --reporter=line
+
+      - name: Upload Playwright artifacts on failure
+        # 【inc-407】失败即传 HTML 报告 + trace/截图, 缩短下轮 triage(不再只靠原始日志抠)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts-${{ matrix.os }}
+          path: |
+            tests/e2e-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
 
   # 【P1 迭代】夜间真实模型 e2e: ubuntu runner 装 Ollama + 拉 qwen3.5:9b,

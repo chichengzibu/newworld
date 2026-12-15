@@ -1,7 +1,6 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 import { addProviderAndReload, createConversationViaUi } from './helpers/electron-app'
-import { spawn, type ChildProcess } from 'node:child_process'
-import path from 'node:path'
+import { spawnMockLlm, type MockLlmHandle } from './helpers/mock-llm-spawn'
 
 /**
  * T+150: 长对话历史 + 滚动
@@ -28,22 +27,11 @@ const MOCK_PROVIDER = 'Mock LLM (T+150)'
 test.describe('T+150 Chat 长对话历史', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
-  let mock: ChildProcess | null = null
+  let mock: MockLlmHandle | null = null
 
   test.beforeAll(async () => {
-    const repoRoot = path.resolve(__dirname, '..', '..')
-    mock = spawn(process.execPath, [path.join(repoRoot, 'scripts', 'mock-llm-server.mjs'), String(MOCK_PORT)], {
-      cwd: repoRoot,
-      stdio: 'ignore',
-    })
-    for (let i = 0; i < 30; i++) {
-      try {
-        const r = await fetch(`http://127.0.0.1:${MOCK_PORT}/health`)
-        if (r.ok) return
-      } catch { /* 还没起来 */ }
-      await new Promise((r) => setTimeout(r, 200))
-    }
-    throw new Error(`mock LLM server 未能在 ${MOCK_PORT} 起来`)
+    // 【inc-407】统一 helper 启动: 启动失败带 stderr 诊断响亮抛出(C1 静默教训, run 49454266332)
+    mock = await spawnMockLlm(MOCK_PORT)
   })
 
   test.afterAll(() => {

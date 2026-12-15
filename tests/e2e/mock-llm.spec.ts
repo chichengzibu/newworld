@@ -1,7 +1,6 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 import { addProviderAndReload, createConversationViaUi } from './helpers/electron-app'
-import { spawn } from 'node:child_process'
-import path from 'node:path'
+import { spawnMockLlm } from './helpers/mock-llm-spawn'
 
 /**
  * mock LLM 与 app 的流式链路（M4-Q）
@@ -26,20 +25,8 @@ test.describe('mock LLM · 流式链路', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
   test('app 能把 mock 的回复真的显示出来', async ({ window }) => {
-    const repoRoot = path.resolve(__dirname, '..', '..')
-    const mock = spawn(
-      process.execPath,
-      [path.join(repoRoot, 'scripts', 'mock-llm-server.mjs'), '9974'],
-      { cwd: repoRoot, stdio: 'ignore' },
-    )
-    // 等 mock 起来
-    for (let i = 0; i < 30; i++) {
-      try {
-        const r = await fetch('http://127.0.0.1:9974/health')
-        if (r.ok) break
-      } catch { /* 还没起来 */ }
-      await new Promise((r) => setTimeout(r, 200))
-    }
+    // 【inc-407】统一 helper 启动: 启动失败带 stderr 诊断响亮抛出(C1 静默教训)
+    const mock = await spawnMockLlm(9974)
 
     try {
       // providerId 必须一路传到底:不传 → agent 路径拿不到 provider

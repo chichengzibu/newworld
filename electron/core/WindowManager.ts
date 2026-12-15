@@ -128,8 +128,23 @@ export class WindowManager {
     // 【M4-N 小屏等比缩放】屏幕比设计宽度窄时,**窗口占满屏幕宽度**
     // (窗口也不可能比屏幕宽),剩下的交给缩放:页面按 DESIGN_WIDTH 铺开、整体缩小
     // → 一点都不裁切。屏幕够宽时行为不变(仍是 1280)。
-    const defaultWidth = Math.min(WindowManager.DESIGN_WIDTH, screenWidth);
-    const defaultHeight = Math.min(800, screenHeight * 0.8);
+    let defaultWidth = Math.min(WindowManager.DESIGN_WIDTH, screenWidth);
+    let defaultHeight = Math.min(800, screenHeight * 0.8);
+
+    // 【inc-407】e2e 确定性: NW_E2E_WINDOW_SIZE="WxH" 钉住初始窗口尺寸, 让布局断言
+    // 与 runner 虚拟屏宽度解耦 —— windows runner 的 1024 宽屏正是 W1 窄屏溢出
+    // 最初暴露的环境; 钉住后 ubuntu(1280x800, scale=1 路径)与 windows(1000x700,
+    // scale<1 路径, W1 回归探测器)各跑一条确定性路径, 三平台一致。
+    // 仅 NW_E2E=1 时生效; 格式非法 fail-open(回落屏幕推导默认并告警)。
+    if (process.env.NW_E2E === '1' && process.env.NW_E2E_WINDOW_SIZE) {
+      const m = /^(\d{3,4})x(\d{3,4})$/.exec(process.env.NW_E2E_WINDOW_SIZE.trim());
+      if (m) {
+        defaultWidth = Number(m[1]);
+        defaultHeight = Number(m[2]);
+      } else {
+        this.log.warn('NW_E2E_WINDOW_SIZE 格式非法, 回落屏幕推导默认尺寸', { value: process.env.NW_E2E_WINDOW_SIZE });
+      }
+    }
 
     this.log.info('创建主窗口', { isDev, defaultWidth, defaultHeight });
 

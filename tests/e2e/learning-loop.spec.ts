@@ -1,6 +1,6 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 import { addProviderAndReload, createConversationViaUi } from './helpers/electron-app'
-import { spawn } from 'node:child_process'
+import { spawnMockLlm } from './helpers/mock-llm-spawn'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -30,19 +30,8 @@ test.describe('学习闭环 · 端到端', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
   test('一次成功的对话 → 落成观察记录 + 技能效果统计', async ({ window, freshUserData }) => {
-    const repoRoot = process.cwd()
-    const mock = spawn(
-      process.execPath,
-      [join(repoRoot, 'scripts', 'mock-llm-server.mjs'), '9975'],
-      { cwd: repoRoot, stdio: 'ignore' },
-    )
-    for (let i = 0; i < 30; i++) {
-      try {
-        const r = await fetch('http://127.0.0.1:9975/health')
-        if (r.ok) break
-      } catch { /* 还没起来 */ }
-      await new Promise((r) => setTimeout(r, 200))
-    }
+    // 【inc-407】统一 helper 启动: 失败带 stderr 诊断响亮抛出(旧轮询失败不抛错是 C1 温床)
+    const mock = await spawnMockLlm(9975)
 
     try {
       // 注入 provider(mock LLM)
@@ -116,19 +105,8 @@ test.describe('学习闭环 · 端到端', () => {
   })
 
   test('工具调用链:LLM 要工具 → 真的调了 → 观察里有步骤 → tracker 有工具级记录', async ({ window, freshUserData }) => {
-    const repoRoot = process.cwd()
-    const mock = spawn(
-      process.execPath,
-      [join(repoRoot, 'scripts', 'mock-llm-server.mjs'), '9976'],
-      { cwd: repoRoot, stdio: 'ignore' },
-    )
-    for (let i = 0; i < 30; i++) {
-      try {
-        const r = await fetch('http://127.0.0.1:9976/health')
-        if (r.ok) break
-      } catch { /* 还没起来 */ }
-      await new Promise((r) => setTimeout(r, 200))
-    }
+    // 【inc-407】统一 helper 启动: 失败带 stderr 诊断响亮抛出(旧轮询失败不抛错是 C1 温床)
+    const mock = await spawnMockLlm(9976)
 
     try {
       const providerId = await addProviderAndReload(window, {

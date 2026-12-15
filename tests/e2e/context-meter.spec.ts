@@ -1,7 +1,6 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 import { addProviderAndReload, createConversationViaUi } from './helpers/electron-app'
-import { spawn } from 'node:child_process'
-import path from 'node:path'
+import { spawnMockLlm } from './helpers/mock-llm-spawn'
 
 /**
  * 上下文用量仪表 · e2e（v4.9）
@@ -22,21 +21,9 @@ import path from 'node:path'
 
 const MOCK_PORT = 9976
 
-async function startMock(): Promise<ReturnType<typeof spawn>> {
-  const repoRoot = path.resolve(__dirname, '..', '..')
-  const mock = spawn(
-    process.execPath,
-    [path.join(repoRoot, 'scripts', 'mock-llm-server.mjs'), String(MOCK_PORT)],
-    { cwd: repoRoot, stdio: 'ignore' },
-  )
-  for (let i = 0; i < 30; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${MOCK_PORT}/health`)
-      if (r.ok) return mock
-    } catch { /* 还没起来 */ }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  throw new Error('mock LLM 未能启动')
+async function startMock(): Promise<MockLlmHandle> {
+  // 【inc-407】统一 helper 启动: 失败带 stderr 诊断响亮抛出(C1 静默教训)
+  return spawnMockLlm(MOCK_PORT)
 }
 
 test.describe('上下文用量仪表', () => {

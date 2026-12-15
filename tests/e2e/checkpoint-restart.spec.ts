@@ -1,6 +1,6 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { spawn } from 'node:child_process'
+import { spawnMockLlm, type MockLlmHandle } from './helpers/mock-llm-spawn'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -33,35 +33,20 @@ async function launch(userDataDir: string): Promise<{ app: ElectronApplication; 
   return { app, window }
 }
 
-async function waitForMock(): Promise<void> {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${mockPort}/health`)
-      if (response.ok) return
-    } catch {
-      // server is still starting
-    }
-    await new Promise((resolve) => setTimeout(resolve, 200))
-  }
-  throw new Error('mock LLM server did not start')
-}
-
 test.describe('run checkpoint across a real process restart', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
   test('an interrupted run survives a forced restart and can be resumed', async () => {
     test.setTimeout(120_000)
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-checkpoint-restart-'))
-    const mock = spawn(
-      process.execPath,
-      [path.join(repoRoot, 'scripts', 'mock-llm-server.mjs'), String(mockPort)],
-      { cwd: repoRoot, stdio: 'ignore' },
-    )
 
+    let mock: MockLlmHandle | null = null
     let app: ElectronApplication | null = null
     let restarted: ElectronApplication | null = null
     try {
-      await waitForMock()
+      // 【inc-407】统一 helper 启动: 失败带 stderr 诊断响亮抛出(C1 静默教训);
+      // 放 try 内保持 userDataDir 的 finally 清理语义
+      mock = await spawnMockLlm(mockPort)
       const first = await launch(userDataDir)
       app = first.app
 
@@ -164,7 +149,7 @@ test.describe('run checkpoint across a real process restart', () => {
     } finally {
       if (app) await app.close().catch(() => {})
       if (restarted) await restarted.close().catch(() => {})
-      mock.kill()
+      mock?.kill()
       fs.rmSync(userDataDir, { recursive: true, force: true })
     }
   })

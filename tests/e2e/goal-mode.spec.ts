@@ -1,7 +1,6 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 import { addProviderAndReload, createConversationViaUi } from './helpers/electron-app'
-import { spawn } from 'node:child_process'
-import path from 'node:path'
+import { spawnMockLlm, type MockLlmHandle } from './helpers/mock-llm-spawn'
 
 /**
  * /goal 目标持续推进 · e2e（v4.9）
@@ -23,25 +22,9 @@ import path from 'node:path'
 
 const MOCK_PORT = 9975
 
-async function startMock(): Promise<ReturnType<typeof spawn>> {
-  const repoRoot = path.resolve(__dirname, '..', '..')
-  const mock = spawn(
-    process.execPath,
-    [path.join(repoRoot, 'scripts', 'mock-llm-server.mjs'), String(MOCK_PORT)],
-    {
-      cwd: repoRoot,
-      stdio: 'ignore',
-      env: { ...process.env, MOCK_GOAL_DONE_AFTER: '1' },
-    },
-  )
-  for (let i = 0; i < 30; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${MOCK_PORT}/health`)
-      if (r.ok) return mock
-    } catch { /* 还没起来 */ }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  throw new Error('mock LLM 未能启动')
+async function startMock(): Promise<MockLlmHandle> {
+  // 【inc-407】统一 helper 启动: MOCK_GOAL_DONE_AFTER 经 env 注入; 失败带 stderr 诊断响亮抛出
+  return spawnMockLlm(MOCK_PORT, { env: { MOCK_GOAL_DONE_AFTER: '1' } })
 }
 
 test.describe('/goal 目标模式', () => {
