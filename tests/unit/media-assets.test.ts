@@ -132,7 +132,10 @@ describe('loadImageAsset', () => {
   })
 
   it('workspace 外绝对路径 → 拒绝', async () => {
-    const r = await loadImageAsset('C:\\Windows\\win.ini')
+    // win32 的 C:\ 盘符路径在 POSIX 上是合法相对文件名, 同一字符串测不到同一条
+    // 边界; 用各平台自己的绝对路径形态钉住同一语义(词法越界拒绝先于存在性检查)。
+    const outside = process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/etc/hostname'
+    const r = await loadImageAsset(outside)
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error).toContain('工作区')

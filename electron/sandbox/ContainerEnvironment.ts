@@ -8,6 +8,10 @@ const WINDOWS_CHILD_ENV_KEYS = [
   'WINDIR',
   'SystemDrive',
   'ComSpec',
+  // PowerShell 等 shell 的模块解析路径(机器级、非敏感): 不继承时容器内
+  // PowerShell 加载核心模块只能靠二进制内置回退, 跨 runner 镜像行为不一
+  // (CI 实测容器内核心 cmdlet 不识别)。继承机器级值保证确定性。
+  'PSModulePath',
   'USERNAME',
   'USERDOMAIN',
   'COMPUTERNAME',

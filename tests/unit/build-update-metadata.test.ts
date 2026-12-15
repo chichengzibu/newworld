@@ -46,13 +46,15 @@ function makeFakeInstaller(dir: string, name: string, bytes = 2048): string {
   return full
 }
 
+// ① 组全部用 .exe 夹具, 必须显式 --platform=win: 脚本缺省按运行平台找安装包,
+// Linux CI 上会去找 AppImage/deb/rpm 而 "has no linux installer" 跳过, 测试即失效。
 describe('① gen-update-metadata：latest.yml 格式正确', () => {
   it('生成 latest.yml，字段齐全且 sha512 是 base64（不是 hex）', () => {
     const dir = path.join(sandboxDir, 'release')
     fs.mkdirSync(dir, { recursive: true })
     makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-Setup.exe')
 
-    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], {
+    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--platform=win'], {
       encoding: 'utf-8',
       cwd: repoRoot,
     })
@@ -82,7 +84,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     fs.mkdirSync(dir, { recursive: true })
     makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-Setup.exe')
 
-    spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
+    spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--platform=win'], { encoding: 'utf-8', cwd: repoRoot })
 
     const sumsPath = path.join(dir, 'SHA256SUMS.txt')
     expect(fs.existsSync(sumsPath)).toBe(true)
@@ -100,7 +102,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-Setup.__uninstaller.exe', 4096)
     makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-Setup.exe', 2048)
 
-    spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
+    spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--platform=win'], { encoding: 'utf-8', cwd: repoRoot })
     const yml = fs.readFileSync(path.join(dir, 'latest.yml'), 'utf-8')
     expect(yml).toContain('path: NewWorld-4.5.0-alpha-Setup.exe')
     expect(yml).not.toContain('uninstaller')
@@ -111,7 +113,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, 'notes.txt'), 'x')
 
-    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
+    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--platform=win'], { encoding: 'utf-8', cwd: repoRoot })
     expect(r.status).toBe(0)
     expect(fs.existsSync(path.join(dir, 'latest.yml'))).toBe(false)
     expect(r.stdout).toContain('has no win32 installer')
@@ -124,7 +126,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     fs.writeFileSync(`${exe}.blockmap`, 'dummy')
     fs.writeFileSync(path.join(dir, 'latest.yml'), 'ORIGINAL_CONTENT')
 
-    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
+    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--platform=win'], { encoding: 'utf-8', cwd: repoRoot })
     expect(r.status).toBe(0)
     expect(fs.readFileSync(path.join(dir, 'latest.yml'), 'utf-8')).toBe('ORIGINAL_CONTENT')
     expect(r.stdout).toContain('keeping builder output')
@@ -139,7 +141,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     fs.writeFileSync(`${exe}.blockmap`, 'dummy')
     fs.writeFileSync(path.join(dir, 'latest.yml'), 'ORIGINAL_CONTENT')
 
-    spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
+    spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--platform=win'], { encoding: 'utf-8', cwd: repoRoot })
 
     const sumsPath = path.join(dir, 'SHA256SUMS.txt')
     expect(fs.existsSync(sumsPath)).toBe(true)
@@ -153,7 +155,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     fs.mkdirSync(dir, { recursive: true })
     makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-Setup.exe')
 
-    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`], { encoding: 'utf-8', cwd: repoRoot })
+    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--platform=win'], { encoding: 'utf-8', cwd: repoRoot })
     // 告警在 stdout（console.warn 也走 stderr，两者都收）
     const all = (r.stdout || '') + (r.stderr || '')
     expect(all).toContain('missing blockmap')
@@ -165,7 +167,7 @@ describe('① gen-update-metadata：latest.yml 格式正确', () => {
     fs.mkdirSync(dir, { recursive: true })
     makeFakeInstaller(dir, 'NewWorld-4.5.0-alpha-Setup.exe')
 
-    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--dry'], {
+    const r = spawnSync(process.execPath, [GEN_SCRIPT, `--dir=${dir}`, '--platform=win', '--dry'], {
       encoding: 'utf-8',
       cwd: repoRoot,
     })

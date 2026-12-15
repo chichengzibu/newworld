@@ -1,6 +1,7 @@
 // P5-UX E: Ollama 宕机 / 网络异常 / 错误模型 — New World 降级 UX
 import { describe, it, expect } from 'vitest'
 import { vi } from 'vitest'
+import * as http from 'node:http'
 
 vi.mock('electron', () => ({
   app: {
@@ -98,25 +99,32 @@ describe('P5-UX E: Ollama 宕机降级', () => {
   })
 
   it('E5: 模型不存在 → HTTP 404 透传', async () => {
-    // 先重置 store(避免 E3 / E4 状态污染)
-    const store = LlmConfigStore.getInstance()
-    store.set('openai', { apiKey: 'x', apiBaseUrl: ALIVE_URL, defaultModel: MODEL, enabled: true })
-    const client = LlmClient.getInstance()
-    // 调试:确认 store 状态
-    const active = store.getActive()
-    const allConfigs = store.list().map((c) => `${c.provider}:${c.apiBaseUrl}`)
-    console.log(`  E5 active: apiBase=${active?.apiBaseUrl}, model=${active?.defaultModel}, enabled=${active?.enabled}`)
-    console.log(`  E5 allConfigs: ${allConfigs.join(' | ')}`)
-    await new Promise((r) => setTimeout(r, 200))
-    const r = await client.chat({
-      model: 'nonexistent-model-xxx',
-      messages: [{ role: 'user', content: 'hi' }],
-      maxTokens: 50,
+    // 自包含 404 端点: 原实现依赖本机恰好运行 Ollama(11434)才有真 404 可断言,
+    // CI 无此服务即挂(连接错误不含 404)。改为本地起最小 HTTP 服务, 返回真实
+    // OpenAI 形态的 404 错误体, 钉住"适配器透传 HTTP 状态"语义, 三平台确定。
+    const server = http.createServer((_req, res) => {
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'The model `nonexistent-model-xxx` does not exist.', code: 'model_not_found' } }))
     })
-    expect(r.ok).toBe(false)
-    const errorOk = r.error?.includes('404') || r.error?.includes('not found')
-    expect(errorOk).toBe(true)
-    console.log(`  E5: error: ${(r.error || '').slice(0, 150)}`)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+    try {
+      const store = LlmConfigStore.getInstance()
+      store.set('openai', { apiKey: 'x', apiBaseUrl: `http://127.0.0.1:${port}/v1`, defaultModel: MODEL, enabled: true })
+      const client = LlmClient.getInstance()
+      const r = await client.chat({
+        model: 'nonexistent-model-xxx',
+        messages: [{ role: 'user', content: 'hi' }],
+        maxTokens: 50,
+      })
+      expect(r.ok).toBe(false)
+      const errorOk = r.error?.includes('404') || r.error?.includes('not found')
+      expect(errorOk).toBe(true)
+      console.log(`  E5: error: ${(r.error || '').slice(0, 150)}`)
+    } finally {
+      await new Promise<void>((resolve) => { server.close(() => resolve()) })
+    }
   }, 30000)
 
   it('E6: 没有任何 provider 启用 → 友好错误', async () => {

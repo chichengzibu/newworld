@@ -251,10 +251,10 @@ describe('P0-7 checkpoint 故障矩阵: 钩子与存储故障', () => {
       reason: 'padding line to push the store over the compaction threshold',
       ts: Date.now(),
     })
-    let filler = ''
-    while (Buffer.byteLength(filler, 'utf8') < 2 * 1024 * 1024) {
-      filler += padLine + '\n'
-    }
+    // 一次算好行字节数再 repeat: 原 while + 每轮 Buffer.byteLength 全量重扫累积串
+    // 是 O(n²), 共享 runner 负载下 15s 测试超时打不住(ubuntu CI 实测超时)。
+    const line = padLine + '\n'
+    const filler = line.repeat(Math.ceil((2 * 1024 * 1024 + 1) / Buffer.byteLength(line, 'utf8')))
     fs.appendFileSync(file, filler, 'utf8')
     expect(fs.statSync(file).size).toBeGreaterThanOrEqual(2 * 1024 * 1024)
 

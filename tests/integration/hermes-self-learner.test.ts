@@ -24,7 +24,7 @@ vi.mock('electron-log', () => ({
  *
  * 验证 SelfLearner 的核心链路:
  * - T2.1: 观察执行 → 3 次不同指令 → 记录到 observations
- * - T2.2: 手动构造 SkillProposal → saveSkillFromProposal 落盘 skill.md
+ * - T2.2: 手动构造 SkillProposal → saveSkillFromProposal 落盘 SKILL.md
  * - T2.3: saveSkillFromProposal 后 SkillLoader.reloadSkills 立即可查
  */
 
@@ -101,7 +101,7 @@ describe('P2-T2.1: SelfLearner observeExecution records patterns', () => {
   })
 })
 
-describe('P2-T2.2: saveSkillFromProposal 落盘 skill.md', () => {
+describe('P2-T2.2: saveSkillFromProposal 落盘 SKILL.md', () => {
   beforeEach(() => {
     ;(SelfLearner as unknown as { instance: SelfLearner | null }).instance = null
     ;(SkillLoader as unknown as { instance: SkillLoader | null }).instance = null
@@ -127,7 +127,7 @@ describe('P2-T2.2: saveSkillFromProposal 落盘 skill.md', () => {
     }
   }
 
-  it('T2.2: 保存 proposal → skills/<id>/skill.md 文件落盘', () => {
+  it('T2.2: 保存 proposal → skills/<id>/SKILL.md 文件落盘', () => {
     const learner = SelfLearner.getInstance()
     const result = learner.saveSkillFromProposal(makeProposal())
     expect(result.success).toBe(true)
@@ -139,21 +139,23 @@ describe('P2-T2.2: saveSkillFromProposal 落盘 skill.md', () => {
     const firstDir = dirs[0]
     expect(firstDir).toMatch(/^test-proposal-001/)  // 含 id,可能带时间戳后缀
 
-    // 验证 skill.md 落盘
-    const skillMdPath = path.join(SKILLS_DIR, firstDir, 'skill.md')
+    // 验证 SKILL.md 落盘
+    // 生产代码按 Anthropic 规范写大写 SKILL.md(SelfLearner.ts); 此前小写断言
+    // 靠 Windows 大小写不敏感文件系统掩盖, Linux CI 上暴露为文件不存在。
+    const skillMdPath = path.join(SKILLS_DIR, firstDir, 'SKILL.md')
     expect(fs.existsSync(skillMdPath)).toBe(true)
-    // skill.md 只写 fullInstructions(包含 name + description + 步骤)
+    // SKILL.md 只写 fullInstructions(包含 name + description + 步骤)
     const skillMd = fs.readFileSync(skillMdPath, 'utf-8')
     expect(skillMd).toContain('文件列表助手')
     expect(skillMd).toContain('读取用户指定目录')
   })
 
-  it('T2.2: skill.md 包含 fullInstructions 完整内容', () => {
+  it('T2.2: SKILL.md 包含 fullInstructions 完整内容', () => {
     const learner = SelfLearner.getInstance()
     learner.saveSkillFromProposal(makeProposal())
 
     const dirs = fs.readdirSync(SKILLS_DIR)
-    const skillMd = fs.readFileSync(path.join(SKILLS_DIR, dirs[0], 'skill.md'), 'utf-8')
+    const skillMd = fs.readFileSync(path.join(SKILLS_DIR, dirs[0], 'SKILL.md'), 'utf-8')
     // 完整写入 fullInstructions 字段
     expect(skillMd).toContain('## 文件列表助手')
     expect(skillMd).toContain('返回文件列表')
@@ -185,7 +187,7 @@ describe('P2-T2.3: hot reload new skill', () => {
     const initialCount = loader1.getAllSkills().length
 
     // 2. SelfLearner 保存一个 skill
-    // skill.md 格式必须含 # name + ## 触发关键词 + ## 操作步骤 才能被 parseSkillMd 解析
+    // SKILL.md 格式必须含 # name + ## 触发关键词 + ## 操作步骤 才能被 parseSkillMd 解析
     const learner = SelfLearner.getInstance()
     learner.saveSkillFromProposal({
       id: 'hot-reload-001',

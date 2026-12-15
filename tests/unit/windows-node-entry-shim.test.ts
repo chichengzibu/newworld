@@ -27,7 +27,11 @@ afterEach(() => {
   }
 })
 
-describe('WindowsNodeEntryShim', () => {
+// 整套钉的是 Windows 专属语义: isNodeRuntimeCommand 的盘符路径识别、
+// buildWindowsNodeEntryArgs 仅 win32 生效(其余平台生产代码即返回 null)、
+// bootstrap realpath 补丁的 Win32 8.3 短名回退。POSIX 上必然失败,
+// 按 windows-job-object.test.ts 同款模式整体门控。
+describe.skipIf(process.platform !== 'win32')('WindowsNodeEntryShim', () => {
   it('recognizes node runtimes only', () => {
     expect(isNodeRuntimeCommand('node')).toBe(true)
     expect(isNodeRuntimeCommand('node.exe')).toBe(true)

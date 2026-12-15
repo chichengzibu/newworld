@@ -71,6 +71,10 @@ jobs:
         run: npm run lint
 
       - name: Vitest unit (with coverage thresholds)
+        # 应用目标时区 zh-CN/+0800: SMTP Date 头偏移、邮件摘要时间等依赖本地时区的
+        # 用例在 CI runner(默认 UTC)上会漂移; 显式对齐开发者本机环境, 三平台一致。
+        env:
+          TZ: Asia/Shanghai
         run: npx vitest run --reporter=verbose --coverage
 
       - name: Upload coverage summary

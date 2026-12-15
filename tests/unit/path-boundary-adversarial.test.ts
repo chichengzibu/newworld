@@ -189,12 +189,27 @@ describe('文件路径面边界对抗矩阵 (inc-151)', () => {
       }
     })
 
-    it('C3 NTFS 交换数据流形态(相对): 拒绝', () => {
-      expect(() => policy.resolveAgentPath('notes.txt:hidden')).toThrow(/ADS|交换数据流/)
+    // C3/C4 的对抗形态是 Windows 路径语义专属(NTFS ADS 冒号流 / 反斜杠 .. 链);
+    // POSIX 上同为合法字面文件名 —— 按 C2 先例平台分支: win32 钉拒绝, 其余平台
+    // 钉"按字面文件名词法解析、不抛错、落在根内"这一诚实行为。
+    it('C3 NTFS 交换数据流形态(相对): win32 拒绝; 非 win32 按字面文件名处理', () => {
+      if (process.platform === 'win32') {
+        expect(() => policy.resolveAgentPath('notes.txt:hidden')).toThrow(/ADS|交换数据流/)
+      } else {
+        const r = policy.resolveAgentPath('notes.txt:hidden')
+        expect(typeof r).toBe('string')
+        expect(policy.isInside(r)).toBe(true)
+      }
     })
 
-    it('C4 相对路径 .. 链越出全部根: 拒绝', () => {
-      expect(() => policy.resolveAgentPath('..\\..\\..\\..\\..\\inc151-evil.txt')).toThrow(/越出/)
+    it('C4 相对路径 .. 链越出全部根: win32 拒绝; 非 win32 反斜杠是文件名字符', () => {
+      if (process.platform === 'win32') {
+        expect(() => policy.resolveAgentPath('..\\..\\..\\..\\..\\inc151-evil.txt')).toThrow(/越出/)
+      } else {
+        const r = policy.resolveAgentPath('..\\..\\..\\..\\..\\inc151-evil.txt')
+        expect(typeof r).toBe('string')
+        expect(policy.isInside(r)).toBe(true)
+      }
     })
 
     it('C5 相对既有文件: 解析到工作区内既有候选', () => {

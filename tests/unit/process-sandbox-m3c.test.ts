@@ -212,7 +212,9 @@ describe('M3-C ProcessSandbox', () => {
       { timeoutMs: 8000 },
     )
     expect(r.ok).toBe(false)
-    expect(r.stderr).toContain('spawn')
+    // 错误文案随 spawn 形态不同: win32 直接 spawn 报 ENOENT(含 'spawn'); POSIX 经
+    // ulimit 包装层由 sh 报 'not found'。两者都是诚实失败上报, 按平台分别钉住。
+    expect(r.stderr).toContain(process.platform === 'win32' ? 'spawn' : 'not found')
   })
 
   it('Windows Job Object 缺失时拒绝执行，不静默降级', async () => {

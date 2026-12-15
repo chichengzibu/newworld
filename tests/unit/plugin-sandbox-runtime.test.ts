@@ -14,6 +14,7 @@ import {
   type SandboxLogger,
 } from '../../electron/plugin/sandbox/PluginSandboxRuntime'
 import { resolveWindowsJobRunnerPath } from '../../electron/sandbox/WindowsJobObject'
+import { waitForEvent } from '../helpers/eventual'
 
 const BOOTSTRAP = path.resolve(process.cwd(), 'electron', 'plugin', 'sandbox', 'plugin-sandbox-bootstrap.cjs')
 
@@ -341,7 +342,13 @@ describe('PluginSandboxRuntime(真实子进程)', () => {
     const handle = await runtime.start({ pluginId: 'noisy', pluginDir: dir, entryPath: path.join(dir, 'index.cjs') })
     liveHandles.push(handle)
     await handle.invoke('noisy', {})
-    expect(logger.warns.some((m) => m.includes('plugin stderr line'))).toBe(true)
+    // 工具结果走 stdout 协议, stderr 是独立管道, 两者到达顺序无保证 ——
+    // invoke 返回后立即断言在 Linux 上踩竞态(stderr 事件晚一拍)。轮询等待
+    // warn 到达, 与 inc-401 确定性等待原语同款模式。
+    await waitForEvent(
+      () => logger.warns.some((m) => m.includes('plugin stderr line')),
+      '插件 stderr 未能在预算内转发为 warn 日志',
+    )
   })
 
   it.skipIf(process.platform !== 'win32' || !resolveWindowsJobRunnerPath().available)(
