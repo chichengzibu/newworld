@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { chatSpy, visionSpy, transcribeSpy, cliSpy, getEnabledProviders, getLastProvider, getLastModel, getActive, getVisionSettingsSpy, hasVisionConfigSpy, getAudioSettingsSpy, hasAudioConfigSpy, hasAudioCliConfigSpy, getAudioCliEntrySpy, getAudioCliWavRequiredSpy } = vi.hoisted(() => ({
+const { chatSpy, visionSpy, transcribeSpy, cliSpy, getEnabledProviders, getLastProvider, getLastModel, getActive, getVisionSettingsSpy, hasVisionConfigSpy, getAudioSettingsSpy, hasAudioConfigSpy, hasAudioCliConfigSpy, getAudioCliEntrySpy, getAudioCliWavRequiredSpy, getSubtitleTranslateTargetSpy } = vi.hoisted(() => ({
   chatSpy: vi.fn(),
   visionSpy: vi.fn(),
   transcribeSpy: vi.fn(),
@@ -22,6 +22,7 @@ const { chatSpy, visionSpy, transcribeSpy, cliSpy, getEnabledProviders, getLastP
   hasAudioCliConfigSpy: vi.fn(() => false),
   getAudioCliEntrySpy: vi.fn(() => null as { command: string; args: string[] } | null),
   getAudioCliWavRequiredSpy: vi.fn(() => false),
+  getSubtitleTranslateTargetSpy: vi.fn(() => ''),
 }))
 
 vi.mock('../../electron/llm/LlmClient', () => ({
@@ -53,6 +54,11 @@ vi.mock('../../electron/llm/audioCliSettings', () => ({
   hasAudioCliConfig: hasAudioCliConfigSpy,
   getAudioCliWavRequired: getAudioCliWavRequiredSpy,
 }))
+vi.mock('../../electron/llm/subtitleTranslateSettings', async (importOriginal) => {
+  // [inc-400] 仅 spy 读取函数; 常量导出保留真实值(SubtitleTranslation 模块依赖)
+  const actual = await importOriginal<typeof import('../../electron/llm/subtitleTranslateSettings')>()
+  return { ...actual, getSubtitleTranslateTarget: getSubtitleTranslateTargetSpy }
+})
 vi.mock('../../electron/llm/AudioCliTranscription', () => ({
   transcribeWithCli: cliSpy,
   AUDIO_CLI_TIMEOUT_MS: 60000,
@@ -91,6 +97,7 @@ beforeEach(() => {
   getAudioCliEntrySpy.mockReturnValue(null)
   cliSpy.mockResolvedValue({ ok: true, content: 'CLI 转写占位', durationMs: 5 })
   getAudioCliWavRequiredSpy.mockReturnValue(false)
+  getSubtitleTranslateTargetSpy.mockReturnValue('')
 })
 
 describe('LG-1: provider 解析', () => {
@@ -1747,6 +1754,105 @@ describe('LG-21: 字幕产物告知行(inc-398)', () => {
       const msg = chatSpy.mock.calls[0][0].messages[1].content
       expect(msg).toContain('[入站语音理解] 语音 a.opus: 语音转写')
       expect(msg).not.toContain('[入站字幕产物]')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('LG-22: 字幕翻译产物面(inc-400)', () => {
+  beforeEach(() => {
+    getEnabledProviders.mockReturnValue([{
+      id: 'p1', name: 'Ollama', type: 'ollama', enabled: true,
+      baseUrl: 'http://localhost:11434', models: [], defaultModel: 'qwen3.5:9b',
+    }])
+  })
+
+  const cliEntry = { command: 'whisper-cli', args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}', '-osrt', '-of', '{{OutputBase}}'] }
+  const SRT = '1\n00:00:00,000 --> 00:00:02,000\nhello\n'
+
+  it('目标语言已配置 → 译文 sidecar 落盘 + 翻译告知行与原字幕告知行并存', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue(cliEntry)
+    getAudioSettingsSpy.mockReturnValue({})
+    getSubtitleTranslateTargetSpy.mockReturnValue('zh')
+    cliSpy.mockResolvedValue({ ok: true, content: '语音转写', durationMs: 5, subtitles: SRT })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc400a-'))
+    try {
+      const file = nodePath.join(root, 'a.opus')
+      await writeFile(file, Buffer.alloc(2048, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        translateSubtitleComplete: async () => '你好',
+      })({
+        ...ctx,
+        cleanContent: '听这条语音',
+        media: [{ kind: 'audio', fileName: 'a.opus', path: file }],
+      })
+      const msg = chatSpy.mock.calls[0][0].messages[1].content
+      expect(msg).toContain('[入站字幕产物] 语音 a.opus: 字幕已存: ' + nodePath.join(root, 'a.srt'))
+      expect(msg).toContain('语音 a.opus: 字幕翻译已存: ' + nodePath.join(root, 'a.zh.srt'))
+      const translated = await readFile(nodePath.join(root, 'a.zh.srt'), 'utf8')
+      expect(translated).toContain('00:00:00,000 --> 00:00:02,000')
+      expect(translated).toContain('你好')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('译文行数不符 → 静默跳过: 无译文文件, 原字幕告知行仍在', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue(cliEntry)
+    getAudioSettingsSpy.mockReturnValue({})
+    getSubtitleTranslateTargetSpy.mockReturnValue('zh')
+    cliSpy.mockResolvedValue({ ok: true, content: '语音转写', durationMs: 5, subtitles: SRT })
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc400b-'))
+    try {
+      const file = nodePath.join(root, 'a.opus')
+      await writeFile(file, Buffer.alloc(2048, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        translateSubtitleComplete: async () => '一\n二\n三',
+      })({
+        ...ctx,
+        cleanContent: '听这条语音',
+        media: [{ kind: 'audio', fileName: 'a.opus', path: file }],
+      })
+      const msg = chatSpy.mock.calls[0][0].messages[1].content
+      expect(msg).toContain('字幕已存: ' + nodePath.join(root, 'a.srt'))
+      expect(msg).not.toContain('字幕翻译已存')
+      await expect(readFile(nodePath.join(root, 'a.zh.srt'))).rejects.toBeDefined()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('目标语言未配置 → 零回归: 翻译补全缝不被调用, 无译文文件', async () => {
+    hasAudioConfigSpy.mockReturnValue(false)
+    hasAudioCliConfigSpy.mockReturnValue(true)
+    getAudioCliEntrySpy.mockReturnValue(cliEntry)
+    getAudioSettingsSpy.mockReturnValue({})
+    cliSpy.mockResolvedValue({ ok: true, content: '语音转写', durationMs: 5, subtitles: SRT })
+    const seam = vi.fn(async () => '你好')
+    const root = await mkdtemp(nodePath.join(os.tmpdir(), 'piclaw-inc400c-'))
+    try {
+      const file = nodePath.join(root, 'a.opus')
+      await writeFile(file, Buffer.alloc(2048, 65))
+      await createLlmReplyGenerator({
+        mediaRoot: () => root,
+        translateSubtitleComplete: seam,
+      })({
+        ...ctx,
+        cleanContent: '听这条语音',
+        media: [{ kind: 'audio', fileName: 'a.opus', path: file }],
+      })
+      const msg = chatSpy.mock.calls[0][0].messages[1].content
+      expect(msg).toContain('字幕已存: ' + nodePath.join(root, 'a.srt'))
+      expect(msg).not.toContain('字幕翻译已存')
+      expect(seam).not.toHaveBeenCalled()
+      await expect(readFile(nodePath.join(root, 'a.zh.srt'))).rejects.toBeDefined()
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -59,10 +59,12 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
   const audioVadMinSilenceSeconds = ref<number | undefined>(undefined);
   // [inc-396] VAD 灵敏度预设档('' = 无预设; 显式旋钮优先于预设, 预设优先于默认常量)
   const audioVadPreset = ref<string>('');
+  // [inc-400] 字幕翻译目标语言('' = 关闭; 非空 = CLI 字幕 sidecar 落盘后模型逐行翻译译文 sidecar)
+  const subtitleTranslateTarget = ref<string>('');
 
   async function loadAudioSettings() {
     try {
-    const [p, m, d, s, c, n, k, v, vadDb, vadSec, vadPre] = await Promise.all([
+    const [p, m, d, s, c, n, k, v, vadDb, vadSec, vadPre, subT] = await Promise.all([
         window.electronAPI?.config?.get?.('nova.audio.provider'),
         window.electronAPI?.config?.get?.('nova.audio.model'),
         window.electronAPI?.config?.get?.('nova.audio.maxDurationSeconds'),
@@ -74,6 +76,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.get?.('nova.audio.providerVadNoiseDb'),
         window.electronAPI?.config?.get?.('nova.audio.providerVadMinSilenceSeconds'),
         window.electronAPI?.config?.get?.('nova.audio.vadPreset'),
+        window.electronAPI?.config?.get?.('nova.audio.subtitle.translateTo'),
       ]);
       audioProvider.value = typeof p?.data === 'string' ? p.data : '';
       audioModel.value = typeof m?.data === 'string' ? m.data : '';
@@ -86,6 +89,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
       audioVadNoiseDb.value = vadNoiseDbOrUndefined(vadDb?.data);
       audioVadMinSilenceSeconds.value = vadMinSilenceOrUndefined(vadSec?.data);
       audioVadPreset.value = vadPresetOrString(vadPre?.data);
+      subtitleTranslateTarget.value = typeof subT?.data === 'string' ? subT.data : '';
     } catch {
       // 读不到就用空(语音卸载不执行, 事实行兜底), 不阻塞设置页
     }
@@ -105,6 +109,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
         window.electronAPI?.config?.set?.('nova.audio.providerVadNoiseDb', audioVadNoiseDb.value ?? 0),
         window.electronAPI?.config?.set?.('nova.audio.providerVadMinSilenceSeconds', audioVadMinSilenceSeconds.value ?? 0),
         window.electronAPI?.config?.set?.('nova.audio.vadPreset', audioVadPreset.value),
+        window.electronAPI?.config?.set?.('nova.audio.subtitle.translateTo', subtitleTranslateTarget.value.trim()),
       ]);
       ElMessage.success(t('models.audioSaved'));
     } catch (e) {
@@ -125,6 +130,7 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
     audioVadNoiseDb,
     audioVadMinSilenceSeconds,
     audioVadPreset,
+    subtitleTranslateTarget,
     loadAudioSettings,
     saveAudioSettings,
   };

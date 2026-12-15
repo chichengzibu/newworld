@@ -29,6 +29,8 @@ export interface InboundSubtitleArtifactNotice {
   label: string
   artifactPath: string
   itemNoun?: string
+  /** [inc-400] 译文产物告知(缺省 false = 原字幕已存文案; true → '字幕翻译已存' 文案) */
+  translated?: boolean
 }
 
 /** [inc-398] 格式探测: WEBVTT 头(大小写不敏感, 前导空白容忍) → vtt; 其余 → srt(诚实缺省) */
@@ -86,7 +88,7 @@ export async function saveSubtitleArtifact(params: {
  */
 export function formatInboundSubtitleArtifactNotice(notices: InboundSubtitleArtifactNotice[]): string {
   if (!Array.isArray(notices) || notices.length === 0) return ''
-  const entries: Array<{ label: string; artifactPath: string; count: number; itemNoun?: string }> = []
+  const entries: Array<{ label: string; artifactPath: string; count: number; itemNoun?: string; translated?: boolean }> = []
   for (const item of notices) {
     if (item === null || typeof item !== 'object') continue
     const artifactPath = typeof item.artifactPath === 'string' ? item.artifactPath.trim() : ''
@@ -98,14 +100,16 @@ export function formatInboundSubtitleArtifactNotice(notices: InboundSubtitleArti
       existing.count += 1
     } else {
       const itemNoun = typeof item.itemNoun === 'string' && item.itemNoun.trim() === 'video' ? 'video' : undefined
-      entries.push({ label, artifactPath: clipped, count: 1, ...(itemNoun ? { itemNoun } : {}) })
+      // [inc-400] 译文产物标志(严格 true; 去重键仍 label+path —— 译文路径天然不同)
+      const translated = item.translated === true
+      entries.push({ label, artifactPath: clipped, count: 1, ...(itemNoun ? { itemNoun } : {}), ...(translated ? { translated: true } : {}) })
     }
   }
   if (entries.length === 0) return ''
   const shown = entries.slice(0, INBOUND_SUBTITLE_ARTIFACT_NOTICE_MAX)
   const parts = shown.map((entry) => {
     const suffix = entry.count > 1 ? ' (×' + String(entry.count) + ')' : ''
-    return (entry.itemNoun === 'video' ? '视频 ' : '语音 ') + entry.label + ': 字幕已存: ' + entry.artifactPath + suffix
+    return (entry.itemNoun === 'video' ? '视频 ' : '语音 ') + entry.label + ': ' + (entry.translated ? '字幕翻译已存: ' : '字幕已存: ') + entry.artifactPath + suffix
   })
   const overflow = entries.length - shown.length
   if (overflow > 0) parts.push('还有 ' + String(overflow) + ' 条字幕产物提示未展示')

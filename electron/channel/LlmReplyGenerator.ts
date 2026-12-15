@@ -58,6 +58,8 @@ import type { AudioSettings } from '../llm/audioSettings'
 import { getAudioCliEntry, hasAudioCliConfig, getAudioCliWavRequired } from '../llm/audioCliSettings'
 import { saveSubtitleArtifact, formatInboundSubtitleArtifactNotice } from './InboundSubtitleArtifacts'
 import type { InboundSubtitleArtifactNotice } from './InboundSubtitleArtifacts'
+import { getSubtitleTranslateTarget } from '../llm/subtitleTranslateSettings'
+import { translateSubtitleArtifact } from './SubtitleTranslation'
 import { transcribeWithCli, AUDIO_TRANSCRIPTION_MAX_DURATION_SECONDS } from '../llm/AudioCliTranscription'
 import { AUDIO_TRANSCRIPTION_PROVIDER_MAX_BYTES } from '../llm/AudioTranscription'
 
@@ -73,7 +75,7 @@ const SYSTEM_PROMPT =
   '[入站语音失败提示] 行是入站语音/视频音轨转写失败的告知(ASR 端点或本地 CLI 报告, 含音轨抽取失败阶段): 应如实向用户转述哪条语音未能转写与原因(主体也可为视频文件名 —— 视频音轨转写或音轨抽取失败); 行内给出可行建议时一并转述; 不得编造语音内容, 不得假装已收到并理解语音。' +
   '[入站视频理解] 行是入站视频均匀抽帧的视觉模型描述(帧集生成, 非完整视频直读): 可如实转述作为辅助理解; 抽帧可能遗漏画面, 不得编造视频内容。' +
   '[入站视频转写] 行是入站视频音轨的转写文本(ASR 模型或本地 CLI 生成, 非人工听录): 可如实转述作为辅助理解; 转写可能有误差, 不得编造视频声音内容。' +
-  '[入站字幕产物] 行告知已为入站语音/视频在本地保存字幕文件(本地 CLI 转写生成的 SRT/VTT sidecar, 与源文件同目录同基名): 应如实向用户转述字幕文件路径, 供其打开查看或后续处理; 不得编造字幕内容。' +
+  '[入站字幕产物] 行告知已为入站语音/视频在本地保存字幕文件(本地 CLI 转写生成的 SRT/VTT sidecar, 与源文件同目录同基名): 应如实向用户转述字幕文件路径, 供其打开查看或后续处理; 其中"字幕翻译已存"条目为模型逐行翻译的译文 sidecar(时间码与原文档一致, 仅内容行翻译); 不得编造字幕内容。' +
   '用户要求发送本地文件时可附加附件指令标签 [[attach:<绝对路径>]]: 路径必须位于允许根(入站媒体目录或用户配置的附件根)内的已存在文件, 根外或不存在的路径会被自动丢弃; 单条回复至多 3 个附件; 附件指令为投递元数据, 投递前自动剥离, 永不向用户展示标签本身。'
 
 /** IM 单轮回复的硬超时，避免桥接被慢模型永久挂住 */
@@ -144,9 +146,17 @@ export interface LlmReplyGeneratorOptions {
   extractAudioTrack?: (inputPath: string, outputDir: string) => Promise<string>
   /** [inc-391] hasAudio 前置探测守卫注入缝(单测 DI); 缺省 FfmpegMedia.probeHasAudioStream(无音轨 → 跳过非错误) */
   probeHasAudio?: (filePath: string) => Promise<boolean | undefined>
+  /** [inc-400] 字幕翻译补全注入缝(单测 DI); 缺省 LlmClient.getInstance().complete(vision 卸载同源) */
+  translateSubtitleComplete?: (prompt: string, opts: { maxTokens: number }) => Promise<string>
 }
 
 export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyGenerator {
+  // [inc-400] 字幕翻译补全缝缺省实现: LlmClient.complete(provider 选择 + 配置解析复用 chat 面);
+  // 失败/超时 → 空串(翻译内核按行数不符诚实放弃, 增强面不打扰主链路)。
+  const translateComplete = opts?.translateSubtitleComplete ?? (async (prompt: string, o: { maxTokens: number }) => {
+    const res = await LlmClient.getInstance().complete(prompt, { maxTokens: o.maxTokens })
+    return res.ok ? (res.content ?? '') : ''
+  })
   return async (ctx: ReplyContext): Promise<string> => {
     const resolved = resolveModel()
     // 【inc-324/inc-342】媒体理解面: 事实行文本化 + 单读单遍分拆(内联/卸载)。
@@ -267,6 +277,25 @@ export function createLlmReplyGenerator(opts?: LlmReplyGeneratorOptions): ReplyG
                   artifactPath: saved.artifactPath,
                   ...(args.subtitleItemNoun === 'video' ? { itemNoun: 'video' } : {}),
                 })
+                // [inc-400] 字幕翻译产物面(配置门控: nova.audio.subtitle.translateTo 未设 = 零回归);
+                // 行数不符/模型失败/译文已存在 → 静默跳过(增强面纪律, 与 inc-398 落盘失败同构)。
+                const translateTarget = getSubtitleTranslateTarget()
+                if (translateTarget) {
+                  const tr = await translateSubtitleArtifact({
+                    subtitles: cliRes.subtitles,
+                    artifactPath: saved.artifactPath,
+                    target: translateTarget,
+                    complete: translateComplete,
+                  })
+                  if (tr.ok && tr.translatedPath) {
+                    subtitleArtifactNotices.push({
+                      label: candidate.label,
+                      artifactPath: tr.translatedPath,
+                      translated: true,
+                      ...(args.subtitleItemNoun === 'video' ? { itemNoun: 'video' } : {}),
+                    })
+                  }
+                }
               }
             }
             return cliRes.content

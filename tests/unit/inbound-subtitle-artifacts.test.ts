@@ -134,6 +134,15 @@ describe('formatInboundSubtitleArtifactNotice', () => {
     expect(line).toContain('语音 未知资源: 字幕已存:')
   })
 
+  it('[inc-400] translated 标志 → 字幕翻译已存文案; 缺省条目文案不变(零回归)', () => {
+    const line = formatInboundSubtitleArtifactNotice([
+      { label: 'a.opus', artifactPath: 'C:\\media\\a.srt' },
+      { label: 'a.opus', artifactPath: 'C:\\media\\a.zh.srt', translated: true },
+    ])
+    expect(line).toContain('语音 a.opus: 字幕已存: C:\\media\\a.srt')
+    expect(line).toContain('语音 a.opus: 字幕翻译已存: C:\\media\\a.zh.srt')
+  })
+
   it('去重聚合(×N) + 封顶 + 溢出折叠 + 路径 200 字符截断', () => {
     expect(INBOUND_SUBTITLE_ARTIFACT_NOTICE_MAX).toBe(3)
     expect(INBOUND_SUBTITLE_ARTIFACT_PATH_MAX_CHARS).toBe(200)
