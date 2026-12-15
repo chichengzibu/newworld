@@ -415,6 +415,47 @@ export function subtitleContentToPlainText(content: string, format: 'srt' | 'vtt
 }
 
 /**
+ * [inc-399] 实测段长累积偏移内核(纯函数): 段长序列(秒) → 各段起始累积偏移。
+ * 全有或全无纪律: 任一段 undefined/NaN/负值 → null(调用方回退名义偏移 —— 混合实测/名义
+ * 会产生时间轴跳变, 比统一名义更坏); 空数组 → null(无测量)。零秒段如实接受(muxer 行为);
+ * offsets[0] 恒 0, 返回长度恒等于输入长度。
+ */
+export function computeCumulativeSegmentOffsets(durations: Array<number | undefined>): number[] | null {
+  if (durations.length === 0) return null
+  const offsets: number[] = [0]
+  for (let i = 0; i < durations.length; i += 1) {
+    const d = durations[i]
+    if (typeof d !== 'number' || !Number.isFinite(d) || d < 0) return null
+    offsets.push(offsets[i] + d)
+  }
+  offsets.pop()
+  return offsets
+}
+
+/**
+ * [inc-399] 单段实测时长探测(ffprobe): -v error -show_entries format=duration -of csv=p=0
+ * (inc-345 defaultProbeDurationMs 参数逐项等价; 返回秒非毫秒 —— 时间码重序列化需小数精度)。
+ * 超时/spawn 失败/非零退出/NaN/负值 → undefined(诚实缺位, 调用方按全有或全无纪律回退名义)。
+ * 零秒接受; 探测经注入缝 spawnImpl, 测试全替身可控。
+ */
+export async function probeSegmentDurationSeconds(spawnImpl: CliSpawnImpl, filePath: string): Promise<number | undefined> {
+  try {
+    const res = await spawnImpl(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath],
+      { timeoutMs: AUDIO_PROBE_TIMEOUT_MS },
+    )
+    if (res.timedOut || res.spawnError) return undefined
+    if (typeof res.exitCode !== 'number' || res.exitCode !== 0) return undefined
+    const seconds = Number.parseFloat(typeof res.stdout === 'string' ? res.stdout.trim() : '')
+    if (!Number.isFinite(seconds) || seconds < 0) return undefined
+    return seconds
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * [inc-393] CLI 分块转写内核(inc-386 provider 分块面同构, 执行器为 CLI):
  * 超限音频 → ffmpeg segment 分段 → 逐段 CLI 调用 → 空格拼接。
  * 段间上下文条件化: i > 0 → 前段已得文本尾部 → {{ContextPrompt}}(inc-392 buildChunkedContextPrompt 复用)。
@@ -514,6 +555,17 @@ async function runChunkedCli(p: {
     .filter((f) => f.startsWith('segment-') && (f.endsWith('.wav') || f.endsWith('.mp3')))
     .sort()
   if (segments.length === 0) return p.fail('audio segmentation produced no segments')
+  // [inc-399] 固定分段实测段长偏移面: 名义 i*segmentSeconds 有 muxer/编码器帧粒度偏差且误差逐段累积;
+  // ffprobe 逐段实测 → 累积偏移。任一段探测失败 → 全有或全无 → 保持名义(如实声明)。
+  // VAD 面已有实际切点(segStarts 非空)不参与; 顺序探测上限 CLI_CHUNK_MAX_SEGMENTS 与既有循环同纪律。
+  if (segStarts.length === 0) {
+    const durations: Array<number | undefined> = []
+    for (const seg of segments) {
+      durations.push(await probeSegmentDurationSeconds(p.spawnImpl, path.join(p.outputDir, seg)))
+    }
+    const measured = computeCumulativeSegmentOffsets(durations)
+    if (measured) for (const start of measured) segStarts.push(start)
+  }
   const texts: string[] = []
   // [inc-397] 段级结构化字幕收集(.srt/.vtt 输出时; 原文 + 偏移 + 格式)
   const subtitleParts: Array<{ content: string; offsetSeconds: number; format: 'srt' | 'vtt' }> = []
@@ -582,7 +634,7 @@ async function runChunkedCli(p: {
     if (subtitleRaw) {
       subtitleParts.push({
         content: subtitleRaw.content,
-        // [inc-397] VAD 段 = 实际切点偏移; 缺位(固定分段 muxer 或发现不齐) = 名义 i*segmentSeconds(粒度如实声明)
+        // [inc-397] VAD 段 = 实际切点偏移; [inc-399] 固定分段 = ffprobe 实测累积偏移; 双缺位(探测失败回退) = 名义 i*segmentSeconds(如实声明)
         offsetSeconds: i < segStarts.length ? segStarts[i] : i * segmentSeconds,
         format: subtitleRaw.format,
       })

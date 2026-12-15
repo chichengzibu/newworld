@@ -25,6 +25,8 @@ import {
   shiftSubtitleContent,
   stitchSubtitleSegments,
   subtitleContentToPlainText,
+  computeCumulativeSegmentOffsets,
+  probeSegmentDurationSeconds,
 } from '../../electron/llm/AudioCliTranscription'
 import type { AudioCliEntry, AudioCliStaging, CliSpawnResult } from '../../electron/llm/AudioCliTranscription'
 
@@ -587,6 +589,10 @@ describe('[inc-393] CLI 分块转写面', () => {
   const makeChunkedSpawn = (cfg: { segCount: number; segTexts: string[]; failAt?: number }) => {
     const cliCalls: string[][] = []
     const impl = async (command: string, args: string[], _o: { timeoutMs: number }): Promise<CliSpawnResult> => {
+      if (command === 'ffprobe') {
+        // [inc-399] 实测长度探测显式路由: 失败探测 → 名义偏移回退(inc-393 行为保留, 零回归)
+        return okSpawn({ exitCode: 1, stderr: 'probe failed' })
+      }
       if (command === 'ffmpeg') {
         const pattern = args[args.length - 1]
         const dir = pattern.slice(0, pattern.lastIndexOf(nodePath.sep))
@@ -770,6 +776,10 @@ describe('[inc-394] CLI VAD 分段面', () => {
     const cliCalls: string[][] = []
     const sliceArgsList: string[][] = []
     const impl = async (command: string, args: string[], _o: { timeoutMs: number }): Promise<CliSpawnResult> => {
+      if (command === 'ffprobe') {
+        // [inc-399] 实测长度探测显式路由: 失败探测 → 名义偏移回退(固定分段面既有行为保留)
+        return okSpawn({ exitCode: 1, stderr: 'probe failed' })
+      }
       if (command === 'ffmpeg') {
         if (args.includes('-af') && args.some((a) => a.includes('silencedetect'))) {
           if (cfg.detectStderr === null) return okSpawn({ exitCode: 1, stderr: 'detect boom' })
@@ -1019,10 +1029,20 @@ describe('[inc-397] CLI 分块结构化字幕面(段间时间戳连续)', () => 
     args: ['-m', 'models/ggml-base.bin', '-f', '{{AudioPath}}', '-osrt', '-of', '{{OutputDir}}/{{OutputBase}}'],
   }
 
-  const makeSubtitleSpawn = (cfg: { segCount: number; segSrts: string[]; segTxts?: string[]; vad?: boolean; detectStderr?: string }) => {
+  const makeSubtitleSpawn = (cfg: { segCount: number; segSrts: string[]; segTxts?: string[]; vad?: boolean; detectStderr?: string; segDurations?: Array<number | null> }) => {
     const cliCalls: string[][] = []
     const sliceArgsList: string[][] = []
+    // [inc-399] 实测段长探测计数(替身按调用序消费 segDurations)
+    let probeCount = 0
     const impl = async (command: string, args: string[], _o: { timeoutMs: number }): Promise<CliSpawnResult> => {
+      if (command === 'ffprobe') {
+        // [inc-399] 显式路由: segDurations[idx] 为数值 → stdout 时长; null/缺位 → exit 1(探测失败 → 名义回退)。
+        // 不入 cliCalls —— 转写调用索引映射零污染(既有测试断言不动)。
+        const d = cfg.segDurations ? cfg.segDurations[probeCount] : undefined
+        probeCount += 1
+        if (typeof d === 'number') return okSpawn({ stdout: String(d) })
+        return okSpawn({ exitCode: 1, stderr: 'probe failed' })
+      }
       if (command === 'ffmpeg') {
         if (args.includes('-af') && args.some((a) => a.includes('silencedetect'))) {
           return okSpawn({ stderr: cfg.detectStderr ?? '' })
@@ -1135,5 +1155,79 @@ describe('[inc-397] CLI 分块结构化字幕面(段间时间戳连续)', () => 
     if (!res.ok) return
     expect(res.content).toBe('plain plain')
     expect(res.subtitles).toBeUndefined()
+  })
+
+  it('[inc-399] 固定分段实测段长 → 累积起始偏移替代名义(10.5s 非 1200s)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl } = makeSubtitleSpawn({ segCount: 2, segSrts: [SRT_0, SRT_1], segDurations: [10.5, 20.25] })
+    const res = await transcribeWithCli(
+      srtEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.content).toBe('hello world')
+    // 段 2 起始 = 段 1 实测段长 10.5s → 00:00:10,500(名义 00:20:00 被替代)
+    expect(res.subtitles).toContain('00:00:10,500 --> 00:00:12,000')
+    expect(res.subtitles).not.toContain('00:20:00')
+  })
+
+  it('[inc-399] 任一段探测失败 → 全有或全无名义回退(混合实测/名义跳变比统一名义更坏)', async () => {
+    const probe = vi.fn(async () => 1500_000)
+    const { impl } = makeSubtitleSpawn({ segCount: 2, segSrts: [SRT_0, SRT_1], segDurations: [10.5, null] })
+    const res = await transcribeWithCli(
+      srtEntry,
+      { bytes: Buffer.alloc(2048, 65), fileName: 'a.opus' },
+      { stagingRoot: root, spawnImpl: impl, probeImpl: probe, maxDurationSeconds: 1200, chunkedUpload: true },
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.content).toBe('hello world')
+    expect(res.subtitles).toContain('00:20:00,000')
+    expect(res.subtitles).not.toContain('00:00:10,500')
+  })
+})
+
+describe('inc-399: 实测段长累积偏移纯函数面 + ffprobe 探测面', () => {
+  it('computeCumulativeSegmentOffsets 累积和: [10.5, 20.25, 30] → [0, 10.5, 30.75]', () => {
+    expect(computeCumulativeSegmentOffsets([10.5, 20.25, 30])).toEqual([0, 10.5, 30.75])
+  })
+
+  it('单段 → [0]; 零秒段如实接受 → [0, 0]', () => {
+    expect(computeCumulativeSegmentOffsets([7.5])).toEqual([0])
+    expect(computeCumulativeSegmentOffsets([0, 5])).toEqual([0, 0])
+  })
+
+  it('任一段 undefined/NaN/负值 → null(全有或全无)', () => {
+    expect(computeCumulativeSegmentOffsets([1, undefined, 2])).toBeNull()
+    expect(computeCumulativeSegmentOffsets([1, Number.NaN])).toBeNull()
+    expect(computeCumulativeSegmentOffsets([-0.5])).toBeNull()
+  })
+
+  it('空数组 → null(无测量)', () => {
+    expect(computeCumulativeSegmentOffsets([])).toBeNull()
+  })
+
+  it('probeSegmentDurationSeconds: 正常秒数/零秒接受', async () => {
+    const spawn = vi.fn(async () => okSpawn({ stdout: '10.5' }))
+    expect(await probeSegmentDurationSeconds(spawn, 'x.mp3')).toBe(10.5)
+    const spawn0 = vi.fn(async () => okSpawn({ stdout: '0\n' }))
+    expect(await probeSegmentDurationSeconds(spawn0, 'x.mp3')).toBe(0)
+  })
+
+  it('probeSegmentDurationSeconds: NaN/负值/非零退出/spawn 失败/超时/异常 → undefined', async () => {
+    const nan = vi.fn(async () => okSpawn({ stdout: 'N/A' }))
+    expect(await probeSegmentDurationSeconds(nan, 'x.mp3')).toBeUndefined()
+    const neg = vi.fn(async () => okSpawn({ stdout: '-1' }))
+    expect(await probeSegmentDurationSeconds(neg, 'x.mp3')).toBeUndefined()
+    const nonzero = vi.fn(async () => okSpawn({ exitCode: 1, stderr: 'invalid data' }))
+    expect(await probeSegmentDurationSeconds(nonzero, 'x.mp3')).toBeUndefined()
+    const spawnErr = vi.fn(async () => okSpawn({ spawnError: 'ENOENT' }))
+    expect(await probeSegmentDurationSeconds(spawnErr, 'x.mp3')).toBeUndefined()
+    const timeout = vi.fn(async () => okSpawn({ timedOut: true }))
+    expect(await probeSegmentDurationSeconds(timeout, 'x.mp3')).toBeUndefined()
+    const boom = vi.fn(async () => { throw new Error('boom') })
+    expect(await probeSegmentDurationSeconds(boom, 'x.mp3')).toBeUndefined()
   })
 })
