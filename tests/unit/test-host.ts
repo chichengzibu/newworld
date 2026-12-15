@@ -34,10 +34,16 @@ import type {
  * worker 内测试文件串行执行,setup 的 beforeEach 每用例清空本 worker 目录,
  * 持久化类断言("初始为空 / 重启恢复")在串行下稳定成立。
  */
-export const TEST_USER_DATA = pathNode.join(
-  os.tmpdir(),
-  `newworld-test-userdata-${process.pid}`,
-)
+export const TEST_USER_DATA = (() => {
+  const base = pathNode.join(os.tmpdir(), `newworld-test-userdata-${process.pid}`)
+  // 【inc-403】macOS 的 os.tmpdir() 位于 /var → /private/var 符号链接下: 生产边界
+  // 判定(WorkspacePolicy.resolveSafe / filesystem-server shim)realpath 优先, TEST_USER_DATA
+  // 若保持符号链接形态, "输入词法路径 vs 根真实路径"永不相等(CI macOS 实测复数内置根
+  // 与默认项目目录误判越界)。定义期 realpath 一次, 全部派生路径与生产同坐标系;
+  // 无符号链接的平台为无操作。
+  fsNode.mkdirSync(base, { recursive: true })
+  return fsNode.realpathSync(base)
+})()
 
 export class TestHost implements PlatformHost {
   platform(): PlatformId {

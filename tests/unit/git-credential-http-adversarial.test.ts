@@ -58,7 +58,10 @@ describe('Git credential HTTP transport adversarial matrix', () => {
   })
 
   function tempRoot(prefix: string): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+    // 【inc-403】realpath: macOS 的 os.tmpdir() 在 /var → /private/var 符号链接下,
+    // 生产侧 resolveGitRemoteInvocation 对 cwd realpath 优先, 词法根永不相等
+    // (CI macOS 实测 E5 链式 -C 的 cwd 断言失败)。无符号链接平台为无操作。
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
     roots.push(root)
     return root
   }

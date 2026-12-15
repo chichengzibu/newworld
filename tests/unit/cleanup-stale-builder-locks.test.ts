@@ -58,7 +58,10 @@ function makeLock(name: string, ageMs: number): string {
 function runCleanup(extraArgs: string[] = []): { status: number | null; stdout: string } {
   const res = spawnSync(process.execPath, [SCRIPT, '--keep', '999', ...extraArgs], {
     encoding: 'utf-8',
-    env: { ...process.env, TEMP: tmpDir, TMP: tmpDir },
+    // 清理脚本按生产口径用 os.tmpdir()(electron-builder 锁就落在那里); os.tmpdir()
+    // 优先取 TMPDIR —— macOS/Linux runner 预置 TMPDIR, 只覆盖 TEMP/TMP 时脚本扫不到
+    // tmpDir(CI macOS 实测锁未被发现), 三个临时目录变量须同覆盖。
+    env: { ...process.env, TEMP: tmpDir, TMP: tmpDir, TMPDIR: tmpDir },
   })
   return { status: res.status, stdout: `${res.stdout ?? ''}${res.stderr ?? ''}` }
 }

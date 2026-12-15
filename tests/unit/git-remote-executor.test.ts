@@ -40,7 +40,9 @@ describe('GitRemoteExecutor transport', () => {
   }
 
   it('resolves clone, fetch, pull and push while preserving bounded -C handling', () => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-git-resolve-'))
+    // 【inc-403】realpath: 同 git-credential-http-adversarial tempRoot —— macOS 符号链接
+    // 基址下生产侧 cwd realpath 优先, 词法期望值永不相等; 无符号链接平台为无操作。
+    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nw-git-resolve-')))
     roots.push(cwd)
     fs.mkdirSync(path.join(cwd, 'subdir'))
     expect(resolveGitRemoteInvocation(cwd, ['--no-pager', 'fetch', 'origin', 'main']))

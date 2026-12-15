@@ -51,7 +51,14 @@ try {
   process.exit(2);
 }
 
-const allowedRoots = allowedPaths.map((p) => path.resolve(p));
+// 【inc-403】根与输入路径同口径 realpath 优先: macOS 的 os.tmpdir() 在 /var →
+// /private/var 符号链接下, 根保持词法而输入被 realpath(resolveInSandbox)时,
+// 白名单内的合法读取会被误判越界(CI macOS 实测写成功/读失败)。根不存在时
+// realpath 失败回退词法解析, 失败关闭语义不变。
+const allowedRoots = allowedPaths.map((p) => {
+  const resolved = path.resolve(p);
+  try { return fs.realpathSync(resolved); } catch { return resolved; }
+});
 
 // ========== 工具定义 (MCP 格式) ==========
 
