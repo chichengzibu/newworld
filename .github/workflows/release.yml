@@ -35,6 +35,13 @@ jobs:
           node-version: '20'
           cache: 'npm'
 
+      # 【CI 修复 inc-401】packageManager 声明 npm@11.7.0, lockfile 由 npm 11 生成;
+      # Node 20 自带 npm 10 无法解析 npm 11 的 lockfile(overrides 记录差异),
+      # npm ci 报 EUSAGE "Missing: minimatch@3.1.5 from lock file"(本地 npx npm@10.8.2 复现)。
+      # 按声明装齐 npm 11, 保证 CI 与本地/lockfile 同一解析器。
+      - name: Install declared npm (packageManager compliance)
+        run: npm install -g npm@11.7.0
+
       - name: Install dependencies
         run: npm ci
 

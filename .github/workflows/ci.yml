@@ -30,6 +30,13 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
 
+      # 【CI 修复 inc-401】packageManager 声明 npm@11.7.0, lockfile 由 npm 11 生成;
+      # Node 20 自带 npm 10 无法解析 npm 11 的 lockfile(overrides 记录差异),
+      # npm ci 报 EUSAGE "Missing: minimatch@3.1.5 from lock file"(本地 npx npm@10.8.2 复现)。
+      # 按声明装齐 npm 11, 保证 CI 与本地/lockfile 同一解析器。
+      - name: Install declared npm (packageManager compliance)
+        run: npm install -g npm@11.7.0
+
       - name: Install dependencies
         run: npm ci
 
@@ -88,6 +95,9 @@ jobs:
         #   2) main bundle 包含 element-plus 图标的实际组件名
         #      (vite 会重命名 import,但组件的 name 属性保留原始字符串,
         #       可作为 'icons registered' 的可靠信号)
+        # 【CI 修复 inc-401】此步为 bash 语法(grep/for/if); windows-latest 默认 shell 是
+        # pwsh, 必须显式声明 bash(GitHub runner 自带), 否则 windows 任务必挂在这一步。
+        shell: bash
         run: |
           if ! grep -q "script-src 'self'" dist/index.html; then
             echo "❌ dist/index.html CSP missing \"script-src 'self'\" (CSP 加固回退)"
@@ -164,6 +174,13 @@ jobs:
         with:
           node-version: 20
           cache: 'npm'
+
+      # 【CI 修复 inc-401】packageManager 声明 npm@11.7.0, lockfile 由 npm 11 生成;
+      # Node 20 自带 npm 10 无法解析 npm 11 的 lockfile(overrides 记录差异),
+      # npm ci 报 EUSAGE "Missing: minimatch@3.1.5 from lock file"(本地 npx npm@10.8.2 复现)。
+      # 按声明装齐 npm 11, 保证 CI 与本地/lockfile 同一解析器。
+      - name: Install declared npm (packageManager compliance)
+        run: npm install -g npm@11.7.0
 
       - name: Install dependencies
         run: npm ci
