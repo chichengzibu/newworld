@@ -108,7 +108,9 @@ scripts/clawhub-dev-ed25519.key
 *.ed25519.key
 
 # ── 本地开发杂物(保留在磁盘,不入仓;见 2026-10-08 用户指示)──
-dev/
+# 【inc-401 修复】dev/ 锚定为 /dev/ —— 未锚定模式匹配任意层级 dev/ 目录,
+# 曾误伤 src/components/dev/(DevPanel.vue 从未入库, CI vue-tsc 报 TS2307)。
+/dev/
 .workbuddy/
 
 # 【M4-L 补】scripts/ 下的临时分析脚本 ——
