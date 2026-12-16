@@ -1,4 +1,4 @@
-import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
+import { test, expect, shouldRunElectronE2E, createConversationViaUi } from './helpers/electron-app'
 
 /**
  * T+570: 键盘 / 快捷键 入口真用户测试
@@ -176,5 +176,49 @@ test.describe('T+570 键盘 / 快捷键入口', () => {
     await window.waitForTimeout(500)
     const closed = await window.locator('.palette:visible, .command-palette:visible').count()
     expect(closed).toBe(0)
+  })
+
+  // inc-408: 会话深链回归 —— 面板「继续对话」/会话搜索一直 push /chat?c=,
+  // 但 Chat.vue 从未消费 ?c(断链)。本用例走全链路: 建会话 → 离开 Chat →
+  // 面板按标题搜 → 点击 → 断言回到 Chat 页且目标会话被选中。
+  test('KS10: 面板搜会话标题 → 点击真正切换会话 (inc-408 深链)', async ({ window }) => {
+    await window.waitForSelector('#app', { timeout: 10_000 })
+    await window.waitForTimeout(800)
+
+    // 1. 建一个会话(走 UI「新建」按钮,与真实用户同路径)
+    await createConversationViaUi(window)
+    const conv = await window.evaluate(async () => {
+      const api = (window as any).electronAPI
+      const list = await api.chat.conversations()
+      const arr = (list?.data || []) as Array<{ id: string; title: string; updatedAt?: number; createdAt?: number }>
+      const sorted = arr.slice().sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
+      return sorted[0] ? { id: sorted[0].id, title: sorted[0].title } : null
+    })
+    expect(conv, '应能拿到刚创建的会话').toBeTruthy()
+    const title = conv!.title
+
+    // 2. 离开 Chat 页(证明点击面板项能回来并切换)
+    await window.evaluate(() => { window.location.hash = '#/settings' })
+    await window.waitForTimeout(800)
+
+    // 3. 打开面板,按会话标题搜索
+    await window.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('cmd:open-palette'))
+    })
+    const input = window.locator('.palette input').first()
+    await input.waitFor({ state: 'visible', timeout: 5_000 })
+    await input.fill(title)
+    await window.waitForTimeout(500)
+
+    // 4. 「会话」组(标签精确匹配,避免与「最近对话」混淆)里应有该会话
+    const convGroup = window.locator('.palette-group:has(.palette-group-label:text-is("会话"))')
+    const item = convGroup.locator('.palette-item').filter({ hasText: title }).first()
+    await expect(item, '会话搜索结果应命中该会话').toBeVisible({ timeout: 5_000 })
+
+    // 5. 点击 → 回 Chat 页且该会话被选中(侧栏 active)
+    await item.click()
+    await window.waitForFunction(() => window.location.hash.includes('#/chat'), undefined, { timeout: 5_000 })
+    const activeTitle = window.locator('.conversation-item.active .conversation-title').first()
+    await expect(activeTitle, '深链点击后应选中目标会话').toHaveText(title, { timeout: 5_000 })
   })
 })

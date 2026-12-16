@@ -520,7 +520,7 @@
 
 <script setup lang="ts">
 import { ref, computed, reactive, onMounted, watch, nextTick, onUnmounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from "element-plus/es/components/message/index"
 import { CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, User, CircleCheck } from '@element-plus/icons-vue';
@@ -553,6 +553,7 @@ import { useMessageActions } from '@/composables/useMessageActions';
 import { useChatScroll } from '@/composables/useChatScroll';
 import { useChatSidebarResize } from '@/composables/useChatSidebarResize';
 import { useChatPresentation } from '@/composables/useChatPresentation';
+import { createChatDeepLinkHandler } from '@/composables/useChatDeepLink';
 
 const chatStore = useChatStore();
 const modelsStore = useModelsStore();
@@ -566,6 +567,13 @@ const permissionsStore = usePermissionsStore();
 const orbStore = useOrbStore();
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
+// inc-408: 命令面板/外部深链 ?c=<会话id> → 真正切换到目标会话(修复 ?c 从未被消费的断链)
+const { consumeConversationDeepLink } = createChatDeepLinkHandler({
+  chatStore,
+  route,
+  router: router as unknown as Parameters<typeof createChatDeepLinkHandler>[0]['router'],
+});
 
 // P1-6: 提前开始加载 markdown 渲染管线, 利用 idle 时间(原 Chat.vue 内联口径)
 void ensureMarkdownLoaded();
@@ -669,6 +677,9 @@ onMounted(async () => {
     inputMessage.value = route.query.prompt as string;
   }
 
+  // inc-408: 消费 ?c=<会话id> 深链(命令面板「继续对话」/ 会话搜索结果),并清理参数
+  await consumeConversationDeepLink();
+
   // 从本地存储恢复聊天侧边栏宽度(解析与边界校验在 useChatSidebarResize 内)
   restoreSavedWidth();
 
@@ -681,6 +692,13 @@ onMounted(async () => {
   nextTick(() => {
     scrollToBottom(true, true);
   });
+});
+
+// inc-408: 已在 Chat 页时,命令面板 push /chat?c= 属应用内导航(不重走 onMounted),
+// watch 补上这条路径;handler 内部会 replace 清掉 c,watch 不会循环。
+watch(() => route.query.c, async (val) => {
+  if (typeof val !== 'string' || !val) return;
+  await consumeConversationDeepLink();
 });
 
 function handleFillChat(e: CustomEvent<{ text: string }>): void {

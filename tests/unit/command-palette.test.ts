@@ -47,6 +47,12 @@ vi.mock('@/stores/app', () => ({
   useAppStore: () => appState,
 }))
 
+// inc-408: CommandPalette 现在消费 chatStore(会话搜索组)。本文件不装 pinia,
+// 与 router/app 一样给本地假实现 —— 空会话列表,面板的会话组自然缺席,不影响过滤/选中/提交断言。
+vi.mock('@/stores/chat', () => ({
+  useChatStore: () => ({ conversations: [] }),
+}))
+
 import CommandPalette from '../../src/components/common/CommandPalette.vue'
 
 /** 面板是否可见(teleport 到 body → 用几何判断) */

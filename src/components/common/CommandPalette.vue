@@ -93,10 +93,12 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted, type Component 
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
+import { useChatStore } from '@/stores/chat'
+import { fuzzyMatch, buildConversationItems, buildSkillItems, type PaletteSkillLike } from '@/components/common/palette-sources'
 
 interface CommandItem {
   id: string
-  kind: 'nav' | 'action' | 'recent' | 'prompt'
+  kind: 'nav' | 'action' | 'recent' | 'prompt' | 'conversation' | 'skill'
   title: string
   subtitle?: string
   icon?: Component | string
@@ -108,6 +110,7 @@ interface CommandItem {
 
 const router = useRouter()
 const appStore = useAppStore()
+const chatStore = useChatStore()
 
 const open = ref(false)
 const query = ref('')
@@ -148,6 +151,63 @@ const recentConversations = computed<CommandItem[]>(() => {
   } catch {
     return []
   }
+})
+
+// ====== inc-408: 跨域检索源(会话 / 技能) ======
+
+const skillIndex = ref<PaletteSkillLike[]>([])
+const skillIndexLoadedAt = ref(0)
+
+/** 技能索引首次打开时懒加载 + 60s TTL;失败 fail-open(组缺席),绝不阻塞面板。 */
+async function ensureSkillIndex(): Promise<void> {
+  if (skillIndex.value.length > 0 && Date.now() - skillIndexLoadedAt.value < 60_000) return
+  try {
+    const res = await (window as any).electronAPI?.skills?.list?.()
+    if (res?.success && Array.isArray(res.data)) {
+      skillIndex.value = res.data as PaletteSkillLike[]
+      skillIndexLoadedAt.value = Date.now()
+    }
+  } catch (err) {
+    console.warn('[CommandPalette] 技能索引加载失败:', err)
+  }
+}
+
+/** 会话搜索: 仅在有关键词时出组(空查询由「最近对话」组承担),排除最近组已展示条目。 */
+const conversationCommands = computed<CommandItem[]>(() => {
+  const q = query.value.trim()
+  if (!q) return []
+  let exclude: string[] = []
+  try {
+    const all = JSON.parse(localStorage.getItem('nw_recent_commands') || '[]') as Array<{ id: string }>
+    exclude = all.slice(0, 5).map((r) => r.id)
+  } catch {
+    // 最近记录损坏不影响搜索
+  }
+  return buildConversationItems(chatStore.conversations, { query: q, limit: 8, excludeIds: exclude }).map((it) => ({
+    id: it.id,
+    kind: 'conversation' as const,
+    title: it.title,
+    subtitle: it.subtitle,
+    icon: it.icon,
+    keywords: it.keywords,
+    action: () => router.push({ path: '/chat', query: { c: it.refId } }),
+  }))
+})
+
+/** 技能搜索: 命中名称/描述/触发词;动作先直达技能管理页(执行入口在页内)。 */
+const skillCommands = computed<CommandItem[]>(() => {
+  const q = query.value.trim()
+  if (!q) return []
+  return buildSkillItems(skillIndex.value, { query: q, limit: 6 }).map((it) => ({
+    id: it.id,
+    kind: 'skill' as const,
+    title: it.title,
+    subtitle: it.subtitle,
+    icon: it.icon,
+    keywords: it.keywords,
+    badge: it.badge,
+    action: () => router.push('/skills'),
+  }))
 })
 
 const navigationCommands = computed<CommandItem[]>(() => {
@@ -271,25 +331,15 @@ const promptTemplates = computed<CommandItem[]>(() => [
 const allCommands = computed<CommandItem[]>(() => [
   ...promptTemplates.value,
   ...actionCommands.value,
+  ...conversationCommands.value,
+  ...skillCommands.value,
   ...navigationCommands.value,
   ...recentConversations.value,
 ])
 
 // ====== 过滤 & 排序 ======
 
-function fuzzyMatch(needle: string, haystack: string): number {
-  if (!needle) return 1
-  const n = needle.toLowerCase()
-  const h = haystack.toLowerCase()
-  if (h.includes(n)) return 2 // 强匹配
-  // 字符顺序匹配
-  let i = 0
-  for (const ch of h) {
-    if (ch === n[i]) i++
-    if (i === n.length) return 1
-  }
-  return 0
-}
+// fuzzyMatch 已迁移至 ./palette-sources (inc-408, 纯函数可单测), 顶部导入
 
 function scoreItem(item: CommandItem, q: string): number {
   if (!q) return 1
@@ -302,9 +352,11 @@ function scoreItem(item: CommandItem, q: string): number {
   //   (实测:输完查询仍列出 5 个模板 + 1 个动作,搜索没起到过滤作用)
   // 现在:匹配不上的条目 best=0 → 被过滤掉。
   if (best > 0) {
-    // recent / prompt 优先级高
+    // recent / prompt 优先级高; inc-408: 会话命中高于技能(用户搜词大多想找对话)
     if (item.kind === 'recent') best += 0.5
     if (item.kind === 'prompt') best += 0.3
+    if (item.kind === 'conversation') best += 0.6
+    if (item.kind === 'skill') best += 0.2
   }
   return best
 }
@@ -331,6 +383,8 @@ const filteredCommands = computed<CommandItem[]>(() => {
 const groupedResults = computed(() => {
   const groups: Record<string, { key: string; label: string; items: CommandItem[] }> = {
     recent: { key: 'recent', label: '最近对话', items: [] },
+    conversation: { key: 'conversation', label: '会话', items: [] },
+    skill: { key: 'skill', label: '技能', items: [] },
     prompt: { key: 'prompt', label: '提示词模板', items: [] },
     action: { key: 'action', label: '动作', items: [] },
     nav: { key: 'nav', label: '页面', items: [] },
@@ -439,6 +493,7 @@ function fillInput(text: string): void {
 function openPalette(): void {
   open.value = true
   query.value = ''
+  void ensureSkillIndex()
   activeGroupIdx.value = 0
   activeItemIdx.value = 0
   nextTick(() => {
