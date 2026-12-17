@@ -16,6 +16,7 @@
 import { computed, markRaw, nextTick, ref, watch, type Ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { SETTINGS_LINKS } from '@/components/layout/nav-config';
+import { SETTINGS_TAB_KEYS } from '@/utils/settingsCatalog';
 import { useModelsStore } from '@/stores/models';
 import ImManagement from '@/views/ImManagement.vue';
 import Permissions from '@/views/Permissions.vue';
@@ -40,10 +41,16 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
   const router = useRouter() as ReturnType<typeof useRouter> | undefined;
 
   // 配置中心四条路由直达时，初始选中对应配置项；否则从基础设置开始
+    // inc-410: 命令面板 ?tab=<key> 深链(防御式取 query: 单测替身 route 可能无 query)
+  const queryTabRaw = (route as { query?: Record<string, unknown> } | undefined)?.query?.tab;
+  const queryTab = typeof queryTabRaw === 'string' ? queryTabRaw : '';
+
   const activeTab = ref(
     initialConfigPath && SETTINGS_LINKS.some((l) => l.path === initialConfigPath)
       ? initialConfigPath
-      : 'basic',
+      : queryTab && SETTINGS_TAB_KEYS.includes(queryTab)
+        ? queryTab
+        : 'basic',
   );
 
   /** 配置中心路由 → 内嵌组件映射（markRaw 防止被响应式代理） */
@@ -79,6 +86,16 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
         activeTab.value = 'basic';
       } else if (p && SETTINGS_LINKS.some((l) => l.path === p)) {
         activeTab.value = p;
+      }
+    },
+  );
+  // inc-410: 已在设置页时面板 push /settings?tab=<key> 属应用内导航(同路径不同 query),
+  // path watch 不触发 —— 单独 watch query 同步选中态;非法键忽略(fail-open)。
+  watch(
+    () => (route as { query?: Record<string, unknown> } | undefined)?.query?.tab,
+    (tab) => {
+      if (typeof tab === 'string' && SETTINGS_TAB_KEYS.includes(tab)) {
+        activeTab.value = tab;
       }
     },
   );

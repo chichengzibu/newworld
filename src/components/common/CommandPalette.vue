@@ -95,10 +95,11 @@ import { Search } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { useChatStore } from '@/stores/chat'
 import { fuzzyMatch, buildConversationItems, buildSkillItems, type PaletteSkillLike } from '@/components/common/palette-sources'
+import { buildSettingsItems } from '@/utils/settingsCatalog'
 
 interface CommandItem {
   id: string
-  kind: 'nav' | 'action' | 'recent' | 'prompt' | 'conversation' | 'skill'
+  kind: 'nav' | 'action' | 'recent' | 'prompt' | 'conversation' | 'skill' | 'settings-tab' | 'settings-section'
   title: string
   subtitle?: string
   icon?: Component | string
@@ -207,6 +208,21 @@ const skillCommands = computed<CommandItem[]>(() => {
     keywords: it.keywords,
     badge: it.badge,
     action: () => router.push('/skills'),
+  }))
+})
+
+/** inc-410: 设置域检索 —— 页签直达或基础设置分区直达(深链 ?tab=&sec=)。 */
+const settingsCommands = computed<CommandItem[]>(() => {
+  const q = query.value.trim()
+  if (!q) return []
+  return buildSettingsItems({ query: q, limit: 8 }).map((it) => ({
+    id: it.id,
+    kind: it.kind,
+    title: it.title,
+    subtitle: it.subtitle,
+    icon: it.icon,
+    keywords: it.keywords,
+    action: () => router.push({ path: '/settings', query: { ...it.query } }),
   }))
 })
 
@@ -333,6 +349,7 @@ const allCommands = computed<CommandItem[]>(() => [
   ...actionCommands.value,
   ...conversationCommands.value,
   ...skillCommands.value,
+  ...settingsCommands.value,
   ...navigationCommands.value,
   ...recentConversations.value,
 ])
@@ -357,6 +374,7 @@ function scoreItem(item: CommandItem, q: string): number {
     if (item.kind === 'prompt') best += 0.3
     if (item.kind === 'conversation') best += 0.6
     if (item.kind === 'skill') best += 0.2
+    if (item.kind === 'settings-tab' || item.kind === 'settings-section') best += 0.4
   }
   return best
 }
@@ -385,6 +403,8 @@ const groupedResults = computed(() => {
     recent: { key: 'recent', label: '最近对话', items: [] },
     conversation: { key: 'conversation', label: '会话', items: [] },
     skill: { key: 'skill', label: '技能', items: [] },
+    'settings-tab': { key: 'settings-tab', label: '设置', items: [] },
+    'settings-section': { key: 'settings-section', label: '基础设置 · 分区', items: [] },
     prompt: { key: 'prompt', label: '提示词模板', items: [] },
     action: { key: 'action', label: '动作', items: [] },
     nav: { key: 'nav', label: '页面', items: [] },

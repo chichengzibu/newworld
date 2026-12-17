@@ -221,4 +221,42 @@ test.describe('T+570 键盘 / 快捷键入口', () => {
     const activeTitle = window.locator('.conversation-item.active .conversation-title').first()
     await expect(activeTitle, '深链点击后应选中目标会话').toHaveText(title, { timeout: 5_000 })
   })
+
+  // inc-410: 设置域深链回归 —— 面板搜「预算」→ 点「成本预算」分区项 →
+  // 跳 /settings?tab=basic&sec=budget 并滚动到该分区(面板第四检索域的端到端兑现)。
+  test('KS11: 面板搜设置分区 → 直达设置页对应分区 (inc-410 深链)', async ({ window }) => {
+    await window.waitForSelector('#app', { timeout: 10_000 })
+    await window.waitForTimeout(800)
+
+    // 打开面板,搜「预算」
+    await window.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('cmd:open-palette'))
+    })
+    const input = window.locator('.palette input').first()
+    await input.waitFor({ state: 'visible', timeout: 5_000 })
+    await input.fill('预算')
+    await window.waitForTimeout(500)
+
+    // 「基础设置 · 分区」组应命中「成本预算」
+    const secItem = window.locator('.palette-item', { hasText: '成本预算' }).first()
+    await expect(secItem, '设置分区搜索应命中成本预算').toBeVisible({ timeout: 5_000 })
+
+    // 点击 → 跳设置页并带 sec 深链
+    await secItem.click()
+    await window.waitForFunction(
+      () => window.location.hash.includes('/settings') && window.location.hash.includes('sec=budget'),
+      undefined,
+      { timeout: 5_000 },
+    )
+    await window.waitForTimeout(400)
+
+    // 锚点元素可见且已滚入视口(scrollIntoView block:start 兑现)
+    const anchorEl = window.locator('#settings-sec-budget')
+    await expect(anchorEl, '成本预算锚点应可见').toBeVisible({ timeout: 5_000 })
+    const inViewport = await anchorEl.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return r.top < window.innerHeight && r.bottom > 0
+    })
+    expect(inViewport, '深链后分区应滚动到视口内').toBe(true)
+  })
 })

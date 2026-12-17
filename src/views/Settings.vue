@@ -88,7 +88,7 @@
               </div>
             </div>
 
-            <section class="settings-section">
+            <section class="settings-section" id="settings-sec-general">
               <div class="setting-row">
                 <div>
                   <div class="setting-label">{{ t('settings.autostartLabel') }}</div>
@@ -276,7 +276,7 @@
               </div>
             </div>
 
-            <section class="settings-section">
+            <section class="settings-section" id="settings-sec-security">
               <div class="setting-row">
                 <div>
                   <div class="setting-label">沙箱档位</div>
@@ -403,7 +403,7 @@
               <div class="settings-h__desc">设定每日花费上限；当日记账成本到达上限的 80% 与 100% 时，聊天工具条会出现提醒 pill。成本以主进程账本为准，未配置定价的模型按 $0 计。</div>
             </div>
 
-            <section class="settings-section">
+            <section class="settings-section" id="settings-sec-budget">
               <div class="setting-row">
                 <div>
                   <div class="setting-label">日预算上限（美元）</div>
@@ -436,7 +436,7 @@
               <div class="settings-h__desc">{{ t('settings.shortcutTip') }}</div>
             </div>
 
-            <section class="settings-section">
+            <section class="settings-section" id="settings-sec-shortcuts">
               <div class="setting-row">
                 <div>
                   <div class="setting-label">{{ t('settings.globalShortcut') }}</div>
@@ -1428,7 +1428,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, nextTick, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import ShortcutRecorder from '@/components/settings/ShortcutRecorder.vue';
 import FeedbackModal from '@/components/common/FeedbackModal.vue';
@@ -1480,6 +1481,7 @@ const { t } = useI18n();
  * 不再出现「点配置入口 → 整页跳走」的割裂感。
  */
 const props = defineProps<{ initialConfigPath?: string }>();
+const route = useRoute(); // inc-410: ?sec 分区深链消费
 
 const appStore = useAppStore();
 const hermesMemoryStore = useHermesMemoryStore();
@@ -1801,6 +1803,23 @@ const {
   selectConfig,
   focusSiblingTab,
 } = useSettingsNavigation({ t, mcpServers, initialConfigPath: props.initialConfigPath });
+
+// inc-410: ?sec=<anchor> 深链 —— 全部面板 v-show(DOM 常驻),挂载后直接滚动;
+// 应用内 query 变化由 watch 补滚;非法/缺省锚点静默忽略(fail-open)。
+function consumeSectionAnchor(): void {
+  const sec = (route.query as Record<string, unknown> | undefined)?.sec;
+  if (typeof sec !== 'string' || !sec) return;
+  const el = document.getElementById(`settings-sec-${sec}`);
+  if (el) el.scrollIntoView({ block: 'start' });
+}
+
+onMounted(() => {
+  void nextTick(() => { consumeSectionAnchor(); });
+});
+
+watch(() => route.query.sec, () => {
+  void nextTick(() => { consumeSectionAnchor(); });
+});
 
 onMounted(async () => {
   loadShortcutConfig();

@@ -46,8 +46,8 @@ import { useSettingsNavigation } from '../../src/composables/useSettingsNavigati
 
 const t = (key: string) => `t:${key}`
 
-function setup(opts: { initialConfigPath?: string; routePath?: string | null; mcpCount?: number; providers?: any[] } = {}) {
-  holder.route = opts.routePath === null ? undefined : reactive({ path: opts.routePath ?? '/settings' })
+function setup(opts: { initialConfigPath?: string; routePath?: string | null; mcpCount?: number; providers?: any[]; query?: Record<string, unknown> } = {}) {
+  holder.route = opts.routePath === null ? undefined : reactive({ path: opts.routePath ?? '/settings', query: opts.query ?? {} })
   holder.router = { replace: vi.fn() }
   holder.models = {
     providers: opts.providers ?? [],
@@ -81,6 +81,43 @@ describe('useSettingsNavigation - activeTab 深链初始化', () => {
   it('无 initialConfigPath 回退 basic', () => {
     const { activeTab } = setup()
     expect(activeTab.value).toBe('basic')
+  })
+})
+
+describe('useSettingsNavigation - inc-410 ?tab= 深链初始化与 watch', () => {
+  it('合法 query.tab → 初始选中该页签', () => {
+    const { activeTab } = setup({ query: { tab: 'mcp' } })
+    expect(activeTab.value).toBe('mcp')
+  })
+
+  it('非法 query.tab → 回退 basic(fail-open)', () => {
+    const { activeTab } = setup({ query: { tab: 'not-a-tab' } })
+    expect(activeTab.value).toBe('basic')
+  })
+
+  it('非字符串 query.tab → 回退 basic', () => {
+    const { activeTab } = setup({ query: { tab: 42 } })
+    expect(activeTab.value).toBe('basic')
+  })
+
+  it('initialConfigPath 优先于 query.tab(路由 props 深链口径不变)', () => {
+    const { activeTab } = setup({ initialConfigPath: '/permissions', query: { tab: 'mcp' } })
+    expect(activeTab.value).toBe('/permissions')
+  })
+
+  it('应用内 query.tab 变化 → watch 同步选中态', async () => {
+    const { activeTab } = setup({ query: { tab: 'basic' } })
+    expect(activeTab.value).toBe('basic')
+    holder.route.query = { tab: 'memory' }
+    await nextTick()
+    expect(activeTab.value).toBe('memory')
+  })
+
+  it('应用内非法 query.tab 变化 → 不动选中态', async () => {
+    const { activeTab } = setup({ query: { tab: 'mcp' } })
+    holder.route.query = { tab: 'garbage' }
+    await nextTick()
+    expect(activeTab.value).toBe('mcp')
   })
 })
 
