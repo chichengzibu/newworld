@@ -259,4 +259,41 @@ test.describe('T+570 键盘 / 快捷键入口', () => {
     })
     expect(inViewport, '深链后分区应滚动到视口内').toBe(true)
   })
+
+  // inc-411: 行级深链回归 —— 面板搜「开机自启」→ 点「设置项」组命中 →
+  // 跳 /settings?tab=basic&row=autostart 并滚动到该行(设置域行级粒度的端到端兑现)。
+  test('KS12: 面板搜具体设置 → 直达设置页该行 (inc-411 行级深链)', async ({ window }) => {
+    await window.waitForSelector('#app', { timeout: 10_000 })
+    await window.waitForTimeout(800)
+
+    // 打开面板,搜「开机自启」(标题级命中,应出现在「设置项」组)
+    await window.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('cmd:open-palette'))
+    })
+    const input = window.locator('.palette input').first()
+    await input.waitFor({ state: 'visible', timeout: 5_000 })
+    await input.fill('开机自启')
+    await window.waitForTimeout(500)
+
+    const rowItem = window.locator('.palette-item', { hasText: '开机自启' }).first()
+    await expect(rowItem, '行级搜索应命中开机自启').toBeVisible({ timeout: 5_000 })
+
+    // 点击 → 跳设置页并带 row 深链
+    await rowItem.click()
+    await window.waitForFunction(
+      () => window.location.hash.includes('/settings') && window.location.hash.includes('row=autostart'),
+      undefined,
+      { timeout: 5_000 },
+    )
+    await window.waitForTimeout(400)
+
+    // 行元素可见且已滚入视口(scrollIntoView block:center 兑现)
+    const rowEl = window.locator('#settings-row-autostart')
+    await expect(rowEl, '开机自启行应可见').toBeVisible({ timeout: 5_000 })
+    const inViewport = await rowEl.evaluate((el) => {
+      const rc = el.getBoundingClientRect()
+      return rc.top < window.innerHeight && rc.bottom > 0
+    })
+    expect(inViewport, '深链后该行应滚动到视口内').toBe(true)
+  })
 })

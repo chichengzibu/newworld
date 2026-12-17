@@ -89,7 +89,7 @@
             </div>
 
             <section class="settings-section" id="settings-sec-general">
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-autostart">
                 <div>
                   <div class="setting-label">{{ t('settings.autostartLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.autostartDesc') }}</div>
@@ -111,7 +111,7 @@
                 </div>
               </div>
               <!-- inc-352: 恢复模式路径接线 —— 设置页「重启到安全模式」(requestSafeMode 一次性请求 + relaunch, 下次启动 beginBoot 消费) -->
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-safe-mode">
                 <div>
                   <div class="setting-label">{{ t('settings.safeModeRestartLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.safeModeRestartDesc') }}</div>
@@ -126,7 +126,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-show-thinking">
                 <div>
                   <div class="setting-label">{{ t('settings.showThinkingLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.showThinkingDesc') }}</div>
@@ -140,7 +140,7 @@
                 />
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-theme">
                 <div>
                   <div class="setting-label">{{ t('settings.themeLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.themeDesc') }}</div>
@@ -158,7 +158,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-default-model">
                 <div>
                   <div class="setting-label">{{ t('settings.defaultModelLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.defaultModelDesc') }}</div>
@@ -185,7 +185,7 @@
                 </select>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-language">
                 <div>
                   <div class="setting-label">{{ t('settings.languageLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.languageDesc') }}</div>
@@ -203,7 +203,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-always-on-top">
                 <div>
                   <div class="setting-label">{{ t('settings.windowAlwaysOnTopLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.windowAlwaysOnTopDesc') }}</div>
@@ -217,7 +217,7 @@
                 />
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-edge-hide">
                 <div>
                   <div class="setting-label">{{ t('settings.windowEdgeHideLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.windowEdgeHideDesc') }}</div>
@@ -235,7 +235,7 @@
                    gateway:auth-token IPC 面此前齐备但产品端零消费,401 guidance 又指向磁盘
                    密文文件,外部集成方无从取得令牌;此处给一条诚实可达路径(默认掩码/显式显示/显式复制)。 -->
               <div class="setting-row setting-row--column gateway-token-row">
-                <div class="setting-row-head">
+                <div class="setting-row-head" id="settings-row-gateway-token">
                   <div>
                     <div class="setting-label">{{ t('settings.gatewayTokenLabel') }}</div>
                     <div class="setting-desc">{{ t('settings.gatewayTokenDesc') }}</div>
@@ -277,7 +277,7 @@
             </div>
 
             <section class="settings-section" id="settings-sec-security">
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-sandbox-tier">
                 <div>
                   <div class="setting-label">沙箱档位</div>
                   <div class="setting-desc">{{ sandboxTierDesc }}</div>
@@ -295,7 +295,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-auto-review">
                 <div>
                   <div class="setting-label">自动审查低风险操作</div>
                   <div class="setting-desc">
@@ -310,7 +310,7 @@
               </div>
 
               <div class="setting-row setting-row--column">
-                <div class="setting-row-head">
+                <div class="setting-row-head" id="settings-row-network-attribution">
                   <div>
                     <div class="setting-label">网络请求记录</div>
                     <div class="setting-desc">
@@ -342,7 +342,7 @@
               </div>
 
               <div class="setting-row setting-row--column">
-                <div class="setting-row-head">
+                <div class="setting-row-head" id="settings-row-web-fetch-private">
                   <div>
                     <div class="setting-label">允许 web_fetch 访问内网地址</div>
                     <div class="setting-desc">
@@ -368,7 +368,7 @@
               </div>
 
               <div class="setting-row setting-row--column">
-                <div class="setting-row-head">
+                <div class="setting-row-head" id="settings-row-workspace-dirs">
                   <div>
                     <div class="setting-label">工作目录</div>
                     <div class="setting-desc">
@@ -404,7 +404,7 @@
             </div>
 
             <section class="settings-section" id="settings-sec-budget">
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-budget-limit">
                 <div>
                   <div class="setting-label">日预算上限（美元）</div>
                   <div class="setting-desc">留空即停用。到达上限只提醒，不会自动停止发送。</div>
@@ -422,7 +422,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-budget-status">
                 <div>
                   <div class="setting-label">今日状态</div>
                   <div class="setting-desc">{{ budgetStatusText }}</div>
@@ -437,7 +437,7 @@
             </div>
 
             <section class="settings-section" id="settings-sec-shortcuts">
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-global-shortcut">
                 <div>
                   <div class="setting-label">{{ t('settings.globalShortcut') }}</div>
                   <div class="setting-desc">{{ shortcutConfig.toggle }}</div>
@@ -452,7 +452,7 @@
                   </button>
                 </div>
               </div>
-              <div class="setting-row">
+              <div class="setting-row" id="settings-row-feedback">
                 <div>
                   <div class="setting-label">{{ t('settings.feedback') }}</div>
                   <div class="setting-desc">{{ t('settings.openFeedback') }}</div>
@@ -1804,21 +1804,43 @@ const {
   focusSiblingTab,
 } = useSettingsNavigation({ t, mcpServers, initialConfigPath: props.initialConfigPath });
 
-// inc-410: ?sec=<anchor> 深链 —— 全部面板 v-show(DOM 常驻),挂载后直接滚动;
+// inc-410: ?sec=<anchor> 分区深链;inc-411: ?row=<key> 行级深链优先(带落点脉冲高亮),
+// 行缺失/非法时回退分区锚点;全部面板 v-show(DOM 常驻),挂载后直接滚动;
 // 应用内 query 变化由 watch 补滚;非法/缺省锚点静默忽略(fail-open)。
-function consumeSectionAnchor(): void {
-  const sec = (route.query as Record<string, unknown> | undefined)?.sec;
+let rowFlashTimer: ReturnType<typeof setTimeout> | undefined;
+
+function flashTargetRow(el: HTMLElement): void {
+  // 先清旧高亮(连续深链不残留双高亮),再脉冲提示「你被带到了这一行」
+  // (VS Code Settings 搜索落点高亮先例);全局 prefers-reduced-motion 规则已压缩该动画。
+  document.querySelectorAll('.settings-row--target').forEach((n) => n.classList.remove('settings-row--target'));
+  el.classList.add('settings-row--target');
+  if (rowFlashTimer) clearTimeout(rowFlashTimer);
+  rowFlashTimer = setTimeout(() => el.classList.remove('settings-row--target'), 3000);
+}
+
+function consumeDeepAnchor(): void {
+  const q = route.query as Record<string, unknown> | undefined;
+  const row = q?.row;
+  if (typeof row === 'string' && row) {
+    const rowEl = document.getElementById(`settings-row-${row}`);
+    if (rowEl) {
+      rowEl.scrollIntoView({ block: 'center' });
+      flashTargetRow(rowEl);
+      return;
+    }
+  }
+  const sec = q?.sec;
   if (typeof sec !== 'string' || !sec) return;
-  const el = document.getElementById(`settings-sec-${sec}`);
-  if (el) el.scrollIntoView({ block: 'start' });
+  const secEl = document.getElementById(`settings-sec-${sec}`);
+  if (secEl) secEl.scrollIntoView({ block: 'start' });
 }
 
 onMounted(() => {
-  void nextTick(() => { consumeSectionAnchor(); });
+  void nextTick(() => { consumeDeepAnchor(); });
 });
 
-watch(() => route.query.sec, () => {
-  void nextTick(() => { consumeSectionAnchor(); });
+watch(() => [route.query.sec, route.query.row], () => {
+  void nextTick(() => { consumeDeepAnchor(); });
 });
 
 onMounted(async () => {

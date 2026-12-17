@@ -95,11 +95,11 @@ import { Search } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { useChatStore } from '@/stores/chat'
 import { fuzzyMatch, buildConversationItems, buildSkillItems, type PaletteSkillLike } from '@/components/common/palette-sources'
-import { buildSettingsItems } from '@/utils/settingsCatalog'
+import { buildSettingsItems, buildSettingsRowItems } from '@/utils/settingsCatalog'
 
 interface CommandItem {
   id: string
-  kind: 'nav' | 'action' | 'recent' | 'prompt' | 'conversation' | 'skill' | 'settings-tab' | 'settings-section'
+  kind: 'nav' | 'action' | 'recent' | 'prompt' | 'conversation' | 'skill' | 'settings-tab' | 'settings-section' | 'settings-row'
   title: string
   subtitle?: string
   icon?: Component | string
@@ -211,11 +211,14 @@ const skillCommands = computed<CommandItem[]>(() => {
   }))
 })
 
-/** inc-410: 设置域检索 —— 页签直达或基础设置分区直达(深链 ?tab=&sec=)。 */
+/** inc-410: 设置域检索 —— 页签直达或基础设置分区直达(深链 ?tab=&sec=)。
+ *  inc-411: 行级索引加入 —— 搜某条具体设置(如「开机自启」)直达那一行(深链 ?tab=&sec=&row=),
+ *  「设置项」组独立展示,与页签/分区共用同一打分口径与动作构造。 */
 const settingsCommands = computed<CommandItem[]>(() => {
   const q = query.value.trim()
   if (!q) return []
-  return buildSettingsItems({ query: q, limit: 8 }).map((it) => ({
+  const sources = [...buildSettingsItems({ query: q, limit: 8 }), ...buildSettingsRowItems({ query: q, limit: 6 })]
+  return sources.map((it) => ({
     id: it.id,
     kind: it.kind,
     title: it.title,
@@ -374,7 +377,7 @@ function scoreItem(item: CommandItem, q: string): number {
     if (item.kind === 'prompt') best += 0.3
     if (item.kind === 'conversation') best += 0.6
     if (item.kind === 'skill') best += 0.2
-    if (item.kind === 'settings-tab' || item.kind === 'settings-section') best += 0.4
+    if (item.kind === 'settings-tab' || item.kind === 'settings-section' || item.kind === 'settings-row') best += 0.4
   }
   return best
 }
@@ -405,6 +408,7 @@ const groupedResults = computed(() => {
     skill: { key: 'skill', label: '技能', items: [] },
     'settings-tab': { key: 'settings-tab', label: '设置', items: [] },
     'settings-section': { key: 'settings-section', label: '基础设置 · 分区', items: [] },
+    'settings-row': { key: 'settings-row', label: '设置项', items: [] },
     prompt: { key: 'prompt', label: '提示词模板', items: [] },
     action: { key: 'action', label: '动作', items: [] },
     nav: { key: 'nav', label: '页面', items: [] },

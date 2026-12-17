@@ -1,7 +1,7 @@
 /**
  * New World - 设置页检索目录 (inc-410)
  *
- * 命令面板 v2 的第四检索域: 设置页签 + 基础设置分区。
+ * 命令面板 v2 的第四检索域: 设置页签 + 基础设置分区 + 行级设置项(inc-411)。
  * 设计动机: inc-408 把会话/技能纳入面板检索后,「搜设置项」成为最高频缺口 ——
  * 用户搜「主题」「沙箱」「预算」时期望直达设置页对应位置,而不是只得到
  * 「系统设置」这一个粗粒度入口。Raycast/Linear 的对象检索同样遵循
@@ -64,6 +64,45 @@ export const BASIC_SECTIONS: readonly SettingsSectionEntry[] = [
   { id: 'shortcuts', title: '快捷键设置', icon: 'Operation', keywords: ['快捷键', '热键', '快捷', 'shortcut', 'hotkey', 'ctrl'] },
 ]
 
+/** 基础设置行级条目(inc-411): 与 Settings.vue 的 settings-row-* 锚点一一对应(契约测试钉住) */
+export interface SettingsRowEntry {
+  /** Settings.vue 内锚点 id 后缀: settings-row-<key> */
+  key: string
+  /** 所属分区 id(BASIC_SECTIONS 之一) —— 深链回退锚点与副标题展示 */
+  section: string
+  /** 展示标题(与页面 setting-label 文案一致; i18n 迁移随面板目录一并处理) */
+  title: string
+  icon: string
+  keywords: string[]
+}
+
+/**
+ * 基础设置行级索引(inc-411) —— VS Code Settings 搜索「直达具体设置行」粒度的采纳:
+ * 搜「开机自启」「沙箱」「预算上限」直接落到那一行并高亮,而不是分区概览。
+ * 覆盖基础设置 4 分区全部 18 条静态行;动态状态行(安全模式挂起请求)不索引。
+ * 其余页签多为动态数据管理(模型/凭据/记忆),行级索引记入 Backlog。
+ */
+export const BASIC_ROWS: readonly SettingsRowEntry[] = [
+  { key: 'autostart', section: 'general', title: '开机自启', icon: 'Lightning', keywords: ['自启', '启动', '登录时', 'autostart', 'launch', '开机'] },
+  { key: 'safe-mode', section: 'general', title: '安全模式', icon: 'Refresh', keywords: ['重启', '恢复模式', '故障排查', 'safe mode', 'relaunch'] },
+  { key: 'show-thinking', section: 'general', title: '显示思维链', icon: 'Memo', keywords: ['思考', '思维链', '推理过程', 'thinking', 'cot'] },
+  { key: 'theme', section: 'general', title: '主题', icon: 'Moon', keywords: ['深色', '浅色', '跟随系统', '外观', 'theme', 'dark', 'light'] },
+  { key: 'default-model', section: 'general', title: '默认模型', icon: 'MagicStick', keywords: ['模型', 'llm', 'provider', '默认对话模型'] },
+  { key: 'language', section: 'general', title: '界面语言', icon: 'Setting', keywords: ['语言', '中文', 'english', 'locale', 'i18n'] },
+  { key: 'always-on-top', section: 'general', title: '窗口置顶', icon: 'Monitor', keywords: ['置顶', '悬浮', '总在最前', 'ontop', 'pin'] },
+  { key: 'edge-hide', section: 'general', title: '贴边隐藏', icon: 'Monitor', keywords: ['贴边', '边缘隐藏', '自动隐藏', 'edge', 'dock'] },
+  { key: 'gateway-token', section: 'general', title: '网关访问令牌', icon: 'Key', keywords: ['令牌', 'token', 'gateway', 'openclaw', '外部接入', '鉴权'] },
+  { key: 'sandbox-tier', section: 'security', title: '沙箱档位', icon: 'Lock', keywords: ['沙箱', 'sandbox', '隔离', '档位', '执行安全'] },
+  { key: 'auto-review', section: 'security', title: '自动审查低风险操作', icon: 'Filter', keywords: ['审查', '自动放行', '低风险', '审批', 'review'] },
+  { key: 'network-attribution', section: 'security', title: '网络请求记录', icon: 'Connection', keywords: ['网络', '审计', '域名', '记录', 'attribution', '日志'] },
+  { key: 'web-fetch-private', section: 'security', title: '允许 web_fetch 访问内网地址', icon: 'Unlock', keywords: ['内网', 'web_fetch', '回环', 'localhost', '私有地址', 'ssrf'] },
+  { key: 'workspace-dirs', section: 'security', title: '工作目录', icon: 'Folder', keywords: ['目录', '文件夹', '读写范围', 'workspace', '越界'] },
+  { key: 'budget-limit', section: 'budget', title: '日预算上限（美元）', icon: 'TrendCharts', keywords: ['预算', '上限', '花费', '限额', '成本', 'budget', 'usd', '美元'] },
+  { key: 'budget-status', section: 'budget', title: '今日状态', icon: 'TrendCharts', keywords: ['今日', '花费', '用量', '状态', 'budget', '今天花了'] },
+  { key: 'global-shortcut', section: 'shortcuts', title: '全局唤起快捷键', icon: 'Operation', keywords: ['快捷键', '热键', '唤起', 'shortcut', 'hotkey', 'ctrl'] },
+  { key: 'feedback', section: 'shortcuts', title: '反馈与帮助', icon: 'EditPen', keywords: ['反馈', '帮助', 'feedback', '建议', '问题上报'] },
+]
+
 export interface SettingsSourceItem extends Omit<PaletteSourceItem, 'kind' | 'refId'> {
   kind: 'settings-tab' | 'settings-section'
   /** 深链 query: tab 必填, sec 仅分区项 */
@@ -122,4 +161,46 @@ export function buildSettingsItems(opts?: { query?: string; limit?: number }): S
   // 相关性降序;Array.sort 稳定 —— 同分保持目录序(页签在前,分区在后)
   scored.sort((a, b) => b.score - a.score)
   return scored.slice(0, limit).map((s) => s.item)
+}
+
+/** 行级检索项(inc-411): query 三参齐全 —— row 主锚点, sec 为行缺失时的回退 */
+export interface SettingsRowItem extends Omit<PaletteSourceItem, 'kind' | 'refId'> {
+  kind: 'settings-row'
+  query: { tab: string; sec: string; row: string }
+}
+
+/**
+ * 行级检索(inc-411): 打分口径与 buildSettingsItems 完全一致(标题/关键词跨字段取最大分,
+ * 相关性降序稳定排序),默认帽 6 —— 行级是精确目标,露出宜少而准。
+ * 空查询返回空,与 inc-408/410 同口径。
+ */
+export function buildSettingsRowItems(opts?: { query?: string; limit?: number }): SettingsRowItem[] {
+  const query = typeof opts?.query === 'string' ? opts.query.trim() : ''
+  if (!query) return []
+  const limit = opts?.limit && opts.limit > 0 ? opts.limit : 6
+
+  const sectionTitle = new Map(BASIC_SECTIONS.map((sec) => [sec.id, sec.title]))
+  const scored: Array<{ item: SettingsRowItem; score: number }> = []
+
+  for (const row of BASIC_ROWS) {
+    const score = fuzzyMatch(query, row.title)
+    let best = score
+    for (const kw of row.keywords) best = Math.max(best, fuzzyMatch(query, kw))
+    if (best === 0) continue
+    scored.push({
+      score: best,
+      item: {
+        id: `settings-row-${row.key}`,
+        kind: 'settings-row',
+        title: row.title,
+        subtitle: `基础设置 · ${sectionTitle.get(row.section) ?? row.section}`,
+        icon: row.icon,
+        keywords: ['settings', '设置', '设置项', row.key, row.section, ...row.keywords],
+        query: { tab: 'basic', sec: row.section, row: row.key },
+      },
+    })
+  }
+
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, limit).map((sc) => sc.item)
 }

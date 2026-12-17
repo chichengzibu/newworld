@@ -1,14 +1,16 @@
 /**
  * inc-410: 设置页检索目录纯函数测试
- * 覆盖: 目录契约(14 页签/4 分区) / 空查询缺席 / 页签命中 / 分区命中带 sec /
- * 关键词命中 / 数量帽 / 相关性排序 / 图标全部已注册
+ * 覆盖: 目录契约(14 页签/4 分区/18 行级) / 空查询缺席 / 页签命中 / 分区命中带 sec /
+ * 行级命中带 row+sec 回退(inc-411) / 关键词命中 / 数量帽 / 相关性排序 / 图标全部已注册
  */
 import { describe, it, expect } from 'vitest'
 import {
   SETTINGS_TAB_KEYS,
   SETTINGS_TABS,
   BASIC_SECTIONS,
+  BASIC_ROWS,
   buildSettingsItems,
+  buildSettingsRowItems,
 } from '../../src/utils/settingsCatalog'
 import { runtimeIcons } from '../../src/icons/runtimeIcons'
 
@@ -82,5 +84,62 @@ describe('buildSettingsItems', () => {
 
   it('无关查询 → 空', () => {
     expect(buildSettingsItems({ query: 'zzz不存在' })).toEqual([])
+  })
+})
+
+describe('BASIC_ROWS 行级注册表契约 (inc-411)', () => {
+  it('18 行, key 唯一, 所属分区都存在于 BASIC_SECTIONS', () => {
+    expect(BASIC_ROWS).toHaveLength(18)
+    const keys = BASIC_ROWS.map((r) => r.key)
+    expect(new Set(keys).size, 'row key 应唯一').toBe(keys.length)
+    const secIds = new Set(BASIC_SECTIONS.map((sec) => sec.id))
+    for (const r of BASIC_ROWS) {
+      expect(secIds.has(r.section), `分区 ${r.section} 不存在`).toBe(true)
+    }
+  })
+
+  it('所有行级图标都是 runtimeIcons 已注册名', () => {
+    for (const r of BASIC_ROWS) {
+      expect(r.icon in runtimeIcons, `icon ${r.icon} 未注册`).toBe(true)
+    }
+  })
+})
+
+describe('buildSettingsRowItems (inc-411)', () => {
+  it('空查询 → 空(与页签/分区/会话/技能同口径)', () => {
+    expect(buildSettingsRowItems()).toEqual([])
+    expect(buildSettingsRowItems({ query: '   ' })).toEqual([])
+  })
+
+  it('搜「开机自启」→ 命中的行级项排最前, query 三参齐全(tab/sec/row)', () => {
+    const items = buildSettingsRowItems({ query: '开机自启' })
+    expect(items.length).toBeGreaterThan(0)
+    expect(items[0]!.id, '标题级命中应排最前').toBe('settings-row-autostart')
+    const row = items.find((i) => i.id === 'settings-row-autostart')
+    expect(row!.query).toEqual({ tab: 'basic', sec: 'general', row: 'autostart' })
+    expect(row!.kind).toBe('settings-row')
+    expect(row!.subtitle).toBe('基础设置 · 通用设置')
+  })
+
+  it('搜「内网」→ 命中的 web_fetch 内网放行列(标题子串)', () => {
+    const items = buildSettingsRowItems({ query: '内网' })
+    expect(items[0]!.id).toBe('settings-row-web-fetch-private')
+  })
+
+  it('关键词跨字段命中: 搜「审计」→ 网络请求记录行', () => {
+    const items = buildSettingsRowItems({ query: '审计' })
+    const row = items.find((i) => i.id === 'settings-row-network-attribution')
+    expect(row, '网络请求记录行应经关键词命中').toBeTruthy()
+  })
+
+  it('数量帽默认 6, 可配置', () => {
+    const def = buildSettingsRowItems({ query: '预算' })
+    expect(def.length).toBeLessThanOrEqual(6)
+    const capped = buildSettingsRowItems({ query: 'budget', limit: 2 })
+    expect(capped.length).toBeLessThanOrEqual(2)
+  })
+
+  it('无关查询 → 空', () => {
+    expect(buildSettingsRowItems({ query: 'zzz不存在' })).toEqual([])
   })
 })
