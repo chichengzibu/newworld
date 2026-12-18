@@ -136,14 +136,6 @@
                     class="message"
                     :class="[row.message.role, { streaming: row.message.status === 'streaming' }]"
                   >
-                  <div class="message-avatar" :class="row.message.role">
-                    <span v-if="row.message.role === 'assistant'" class="pixel-avatar">
-                      <div class="pixel-avatar-inner">
-                        <el-icon class="pixel-pip" :size="20" color="var(--accent-base)"><MagicStick /></el-icon>
-                      </div>
-                    </span>
-                    <span v-else class="user-avatar"><el-icon :size="20"><User /></el-icon></span>
-                  </div>
                 <div class="message-content">
                   <!-- P1-4: thinking 可视化改用 ThinkingBlock (替代原 inline 实现) -->
                   <!-- 【P2】reasoningTokens 来自 provider 真实 usage,未回传时组件不显示计数 -->
@@ -523,7 +515,7 @@ import { ref, computed, reactive, onMounted, watch, nextTick, onUnmounted } from
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from "element-plus/es/components/message/index"
-import { CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, User, CircleCheck } from '@element-plus/icons-vue';
+import { CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, CircleCheck } from '@element-plus/icons-vue';
 // P1-6: marked + highlight.js 改动态导入,避免 vendor-text 988KB 进首屏
 // (用户进入 Chat 页才会触发首条消息渲染,延迟加载 ≈0 感知)
 

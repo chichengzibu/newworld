@@ -4,18 +4,17 @@
       <div class="app-title">
         <PixelGlobe class="app-icon" :size="18" :speed="globeSpeed" />
         <span class="app-name">New World</span>
+        <!-- 网关状态: 只显示状态点(运行=绿/停=灰/异常=红), 原型形态=字标后紧跟状态点。
+             【设计审计 #P1-5】端口号是开发者信息, 收进 hover tooltip, 不常驻标题栏。 -->
+        <div
+          v-if="gatewayStore.status.port"
+          class="gateway-indicator"
+          :class="`is-${gatewayStore.status.state}`"
+          :title="stateTitle"
+        >
+          <span class="gateway-dot"></span>
+        </div>
       </div>
-    </div>
-
-    <!-- 网关状态: 只显示状态点(运行=青/停=灰/异常=红)。
-         【设计审计 #P1-5】端口号是开发者信息, 收进 hover tooltip, 不再常驻标题栏。 -->
-    <div
-      v-if="gatewayStore.status.port"
-      class="gateway-indicator"
-      :class="`is-${gatewayStore.status.state}`"
-      :title="stateTitle"
-    >
-      <span class="gateway-dot"></span>
     </div>
 
     <div class="window-controls">
@@ -170,13 +169,11 @@ onUnmounted(() => {
   padding-left: 12px;
 }
 
-// 右上角(最小化按钮左侧)网关状态:小圆点 + 端口号,无文字装饰
+// 字标后网关状态:小圆点无文字装饰(间距由 .app-title gap 提供)
 .gateway-indicator {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-right: 8px;
-  padding-right: 4px;
   -webkit-app-region: drag;
   user-select: none;
 }

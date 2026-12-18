@@ -125,7 +125,7 @@ test.describe('最终验收 (CSP + 真实 LLM + 用户视角走查)', () => {
     await window.screenshot({ path: `${SCREENSHOT_DIR}/03-chat-streaming.png` })
 
     // assistant 气泡出现
-    const assistantMsg = window.locator('.message').filter({ has: window.locator('.message-avatar.assistant') })
+    const assistantMsg = window.locator('.message.assistant')
     await expect(assistantMsg.first()).toBeVisible({ timeout: 30_000 })
 
     // 流式/最终内容非空(qwen3.5:9b 冷加载首 token 可能 10-30s)
