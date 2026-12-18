@@ -98,8 +98,15 @@ function installApi(over: Record<string, any> = {}) {
       }),
       hubRefresh: vi.fn().mockResolvedValue({ success: true, data: { fetchedAt: Date.now(), count: 34, sources: [] } }),
       hubInstall: vi.fn().mockResolvedValue({ success: true, data: { skillId: 'pdf', skills: [] } }),
-      // 【M4-AC】安装前预览 —— 默认"没有可执行脚本"
-      hubPreview: vi.fn().mockResolvedValue({ success: true, data: { files: ['SKILL.md'], executables: [] } }),
+      // 【M4-AC/inc-415】安装前预览 —— 默认"官方源+已扫描+干净+无脚本" → 信任门不打扰
+      hubPreview: vi.fn().mockResolvedValue({
+        success: true,
+        data: {
+          files: ['SKILL.md'], executables: [],
+          security: { findings: [], hasDanger: false, hasWarn: false },
+          official: true, sourceName: 'Anthropic 官方技能集',
+        },
+      }),
       // 【M4-AG】样本量指引 —— 数字由主进程算，界面只渲染
       trialGuidance: vi.fn().mockResolvedValue({
         success: true,
@@ -398,6 +405,29 @@ describe('M4 技能面板渲染', () => {
     const { ElMessageBox } = await import('element-plus/es/components/message-box/index')
     expect((ElMessageBox.confirm as any).mock.calls.length).toBe(0)
     expect(api.skills.hubInstall).toHaveBeenCalled()
+  })
+
+  it('【inc-415】非官方源 → 信任披露门(未经官方审核), 确认后安装', async () => {
+    vi.clearAllMocks()
+    installApi()
+    api.skills.hubPreview.mockResolvedValue({
+      success: true,
+      data: {
+        files: ['SKILL.md'], executables: [],
+        security: { findings: [], hasDanger: false, hasWarn: false },
+        official: false, sourceName: '我的团队库',
+      },
+    })
+    const w = await mountView()
+    const btn = w.findAll('button').find((b: any) => b.text().includes('下载安装'))
+    await btn!.trigger('click')
+    await flushPromises()
+
+    const { ElMessageBox } = await import('element-plus/es/components/message-box/index')
+    const calls = (ElMessageBox.confirm as any).mock.calls
+    expect(calls.length).toBe(1)
+    expect(String(calls[0][0])).toContain('未经官方审核')
+    expect(api.skills.hubInstall).toHaveBeenCalledWith('anthropic-skills:pdf')
   })
 
   it('【M4-AC】用户取消 → 不安装', async () => {

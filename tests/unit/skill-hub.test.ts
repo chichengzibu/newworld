@@ -8,7 +8,7 @@
  * 无 id 拒绝)/ 推荐(成功写 items+index 并清 searched, 失败静默)/ 索引刷新(成功更新索引+提示+刷推荐,
  * 失败用后端错误串, throw 兜底固定文案, refreshing 终态收口)/
  * 安装(M4-AC 确认门: 预览失败与 throw 均走「安装前预览失败」门、有可执行脚本展示数量与前 10 个清单与
- * 等共 N 个尾巴、无脚本直接装、取消不装; 成功回写技能列表或兜底 reloadSkills; 失败/throw 记录错误 id 并清 installing)/
+ * 等共 N 个尾巴、无脚本直接装、取消不装; inc-415 信任门(官方+已扫描+干净不打扰, 非官方/未扫描/高危各自披露)/ 成功回写技能列表或兜底 reloadSkills; 失败/throw 记录错误 id 并清 installing)/
  * 来源管理(列表成功失败、打开对话框即加载、添加成功清 name/repo/indexUrl 保留 branch/kind、失败与 throw 文案、
  * 删除成功失败提示、allSources builtin 在前带标记)。
  * ElMessage/ElMessageBox 与 window.electronAPI.skills.* 全替身; console.error 经 spy 静默。
@@ -59,8 +59,18 @@ function setup(skills: any[] = []) {
   return { skillsRef, reloadSkills, hub }
 }
 
-function previewOk(executables: string[]) {
-  return { success: true, data: { executables } }
+function previewOk(executables: string[], over: Record<string, unknown> = {}) {
+  return {
+    success: true,
+    data: {
+      executables,
+      // 【inc-415】默认=官方源+已扫描+干净 → 信任门不打扰(hubInstallGate.ts 钉组合)
+      security: { findings: [], hasDanger: false, hasWarn: false },
+      official: true,
+      sourceName: '官方源',
+      ...over,
+    },
+  }
 }
 
 beforeEach(() => {
@@ -260,6 +270,47 @@ describe('useSkillHub - installHubSkill 与 M4-AC 确认门', () => {
     expect(ui.confirmCalls[0].message).toContain('，等共 12 个')
     expect(ui.confirmCalls[0].message).toContain('· s9.sh')
     expect(ui.confirmCalls[0].message).not.toContain('· s10.sh')
+  })
+
+  it('【inc-415】非官方源干净: 信任披露门仍弹(未经官方审核), 确认后安装', async () => {
+    const { hub } = setup([])
+    api.hubPreview.mockResolvedValue(previewOk([], { official: false, sourceName: 'Skill-Shelf 社区技能库' }))
+    api.hubInstall.mockResolvedValue({ success: true, data: { skills: [] } })
+    api.hubRecommend.mockResolvedValue({ success: true, data: { items: [], index: null } })
+    await hub.installHubSkill('s')
+    expect(ui.confirmCalls.length).toBe(1)
+    expect(ui.confirmCalls[0].message).toContain('未经官方审核')
+    expect(ui.confirmCalls[0].message).toContain('Skill-Shelf 社区技能库')
+    expect(api.hubInstall).toHaveBeenCalled()
+  })
+
+  it('【inc-415】扫描命中高危: error 框 + 高危标题, 确认后安装', async () => {
+    const { hub } = setup([])
+    api.hubPreview.mockResolvedValue(previewOk([], {
+      security: {
+        findings: [{ code: 'shell-pipe-exec', severity: 'danger', message: '检测到网络脚本管道执行' }],
+        hasDanger: true,
+        hasWarn: false,
+      },
+    }))
+    api.hubInstall.mockResolvedValue({ success: true, data: { skills: [] } })
+    api.hubRecommend.mockResolvedValue({ success: true, data: { items: [], index: null } })
+    await hub.installHubSkill('s')
+    expect(ui.confirmCalls[0].title).toContain('高危')
+    expect(ui.confirmCalls[0].opts.type).toBe('error')
+    expect(ui.confirmCalls[0].message).toContain('[高危]')
+    expect(api.hubInstall).toHaveBeenCalled()
+  })
+
+  it('【inc-415】正文取不到(security=null): 如实披露未执行安全扫描, 不谎报干净', async () => {
+    const { hub } = setup([])
+    api.hubPreview.mockResolvedValue(previewOk([], { security: null }))
+    api.hubInstall.mockResolvedValue({ success: true, data: { skills: [] } })
+    api.hubRecommend.mockResolvedValue({ success: true, data: { items: [], index: null } })
+    await hub.installHubSkill('s')
+    expect(ui.confirmCalls.length).toBe(1)
+    expect(ui.confirmCalls[0].message).toContain('未执行安全扫描')
+    expect(api.hubInstall).toHaveBeenCalled()
   })
 
   it('用户取消: 不安装且 installing 不落', async () => {

@@ -2,7 +2,7 @@
  * New World - 技能库簇(自 SkillsView.vue 抽出)
  *
  * M4-X 开源技能库:即时搜索(300ms 防抖)/ 推荐 / 联网索引刷新 / 已安装判定(slug 或 name 口径)/
- * 安装前预览确认门(M4-AC: 列出可执行脚本, 用户确认后才安装)/ 下载并安装;
+ * 安装前预览确认门(M4-AC: 列出可执行脚本, 用户确认后才安装)/ inc-415 安装信任门(hubInstallGate.ts 纯函数:安全扫描命中/可执行脚本/来源信任分级 合并为一次确认)/ 下载并安装;
  * M4-AD 来源管理:列表 / 添加 / 删除与 allSources 合并(builtin 标记)。
  * IPC 全走 window.electronAPI.skills.*(preload 契约不变);
  * skills 与 SkillsView 同一响应式源(已安装判定与安装后回写),
@@ -12,6 +12,7 @@
 import { computed, reactive, ref, type Ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
+import { buildHubInstallGate } from './hubInstallGate';
 
 export interface UseSkillHubOptions {
   /** SkillsView 已加载技能列表(已安装判定与安装后回写;与 SkillsView 同一响应式源)。 */
@@ -108,6 +109,7 @@ export function useSkillHub(options: UseSkillHubOptions) {
   /** 下载并安装一个技能 */
   const installHubSkill = async (id: string): Promise<void> => {
     // 【M4-AC】装之前先看一眼包里会进来什么。
+    // 【inc-415】确认门升级为信任门:安全扫描命中、可执行脚本、来源信任分级合并为一次披露。
     // 用户授权了「装完整包（含 scripts）」，但授权不等于闭眼装 ——
     // 列出可执行脚本几乎零成本，却能让人对"agent 接下来可能跑什么"有数。
     let preview: any = null;
@@ -124,16 +126,15 @@ export function useSkillHub(options: UseSkillHubOptions) {
           { type: 'warning', confirmButtonText: '仍然安装', cancelButtonText: '取消' },
         );
       } else {
-        const execs: string[] = preview.data?.executables ?? [];
-        if (execs.length > 0) {
-          const listText = execs.slice(0, 10).map(f => `· ${f}`).join('、')
-          const tail = execs.length > 10 ? `，等共 ${execs.length} 个` : ''
-          await ElMessageBox.confirm(
-            `这个技能包含 ${execs.length} 个可执行脚本：${listText}${tail}。` +
-              '它们只会在 agent 通过 Bash 调用时运行，且仍需通过白名单与确认。仍要安装吗？',
-            '安装前确认',
-            { type: 'warning', confirmButtonText: '仍然安装', cancelButtonText: '取消' },
-          );
+        // 【inc-415 安装信任门】安全扫描命中、可执行脚本、来源信任分级合并为
+        // 单一确认门;文案拼装在纯函数 buildHubInstallGate 里(组合由单测钉住)。
+        const gate = buildHubInstallGate(preview.data);
+        if (gate) {
+          await ElMessageBox.confirm(gate.message, gate.title, {
+            type: gate.boxType,
+            confirmButtonText: gate.confirmText,
+            cancelButtonText: gate.cancelButtonText,
+          });
         }
       }
     } catch {

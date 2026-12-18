@@ -58,8 +58,15 @@ export const skills = {
       hubSourcesRemove: (id: string): Promise<IpcResponse<any>> =>
         ipcRenderer.invoke(IpcChannels.SKILLS_HUB_SOURCES_REMOVE, { id }),
 
-      /** 【M4-AC】安装前预览:列出包内文件与可执行脚本 */
-      hubPreview: (id: string): Promise<IpcResponse<{ files: string[]; executables: string[] }>> =>
+      /** 【M4-AC/inc-415】安装前预览:文件清单 + 可执行脚本 + SKILL.md 内容扫描 + 来源信任 */
+      hubPreview: (id: string): Promise<IpcResponse<{
+        files: string[]
+        executables: string[]
+        /** null = 正文取不到未扫描,确认门须如实披露,不谎报干净 */
+        security: { findings: Array<{ code: string; severity: 'danger' | 'warn'; message: string }>; hasDanger: boolean; hasWarn: boolean } | null
+        official: boolean
+        sourceName: string
+      }>> =>
         ipcRenderer.invoke(IpcChannels.SKILLS_HUB_PREVIEW, { id }),
 
       /** 【M4-X】下载并安装一个技能 */

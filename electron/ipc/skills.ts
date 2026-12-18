@@ -202,6 +202,9 @@ export function registerSkillsIpc(ctx: IpcContext): void {
      *
      * 用户授权了「装完整包」，但授权不等于闭眼装 ——
      * 装之前让他看见"会进来哪些 .py/.sh"，成本几乎为零。
+     *
+     * 【inc-415】追加 SKILL.md 内容扫描(security)与来源信任级别(official/sourceName),
+     * 渲染层确认门据此做信任披露;信封形状只增不改,旧渲染层不受影响。
      */
     ipcMain.handle(skillsChannels.hubPreview, async (_, payload: { id: string }) => {
       try {
@@ -210,7 +213,17 @@ export function registerSkillsIpc(ctx: IpcContext): void {
         if (!entry) return { success: false, error: '索引里找不到该技能(请先刷新索引)' };
         const res = await hub.previewInstall(entry);
         if (!res.ok) return { success: false, error: res.error ?? '预览失败' };
-        return { success: true, data: { files: res.files ?? [], executables: res.executables ?? [] } };
+        // inc-415:透传内容扫描与来源信任元数据,确认门(useSkillHub)据此披露
+        return {
+          success: true,
+          data: {
+            files: res.files ?? [],
+            executables: res.executables ?? [],
+            security: res.security ?? null,
+            official: res.official ?? false,
+            sourceName: res.sourceName ?? '',
+          },
+        };
       } catch (error) {
         ctx.log.error('skills:hub:preview 失败', error);
         return { success: false, error: String(error) };

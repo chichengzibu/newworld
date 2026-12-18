@@ -270,12 +270,14 @@
       <el-table :data="allSources" size="small" style="width: 100%;">
         <el-table-column prop="name" label="名称" min-width="140" />
         <el-table-column prop="repo" label="仓库" min-width="160" />
-        <el-table-column label="类型" width="110">
+        <el-table-column label="信任级别" width="130">
           <!-- 【注意】不要用 `#default="{ row }"` 解构:el-table-column 若没被注册(某些测试桩),
                插槽会以 undefined 调用 → 解构直接抛错。用 scope 并做可选链更稳。 -->
+          <!-- 【inc-415】信任分级如实呈现:官方=内置且上游维护;内置·社区=公开仓库,未经本项目审核;
+               自定义·未审核=用户自行添加的地址。安装确认门(useSkillHub)会按级别披露。 -->
           <template #default="scope">
-            <el-tag size="small" :type="scope?.row?.builtin ? 'info' : 'success'">
-              {{ scope?.row?.builtin ? '内置' : '自定义' }}
+            <el-tag size="small" :type="scope?.row?.builtin ? (scope?.row?.official ? 'warning' : 'info') : 'danger'">
+              {{ scope?.row?.builtin ? (scope?.row?.official ? '官方' : '内置·社区') : '自定义·未审核' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -293,6 +295,11 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- 【inc-415】信任模型如实披露:启发式扫描拦已知攻击模式,不构成安全保证 -->
+      <div class="dir-empty" style="margin-top: 8px;">
+        {{ '信任模型：官方源=内置且上游维护者审核；社区源=公开仓库，内容未经本项目审核；自定义源=你自行添加的地址。安装前会对 SKILL.md 做本地启发式安全扫描（不执行脚本、不保证安全）。' }}
+      </div>
 
       <el-divider content-position="left">{{ '添加自定义源' }}</el-divider>
       <el-form :model="sourceForm" label-width="88px" size="small">

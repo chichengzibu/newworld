@@ -39,6 +39,7 @@ import { LogManager } from '../core/LogManager'
 import { SkillManager } from './SkillManager'
 import { SkillLoader } from './SkillLoader'
 import { ConfigStore } from '../core/ConfigStore'
+import { scanSkillSecurity, type SecurityScanResult } from './SkillSecurityScan'
 
 /** 一个开源技能源 */
 export interface SkillHubSourceDef {
@@ -416,22 +417,38 @@ export class SkillHub {
    * 装之前让他看见"这个包会往你的技能目录里放 3 个 .py"，成本几乎为零，
    * 却能让人对"agent 接下来可能会跑什么"有数。
    *
-   * 【不做的】不在这一步下载正文、不执行任何东西、不做内容安全判定 ——
-   * 只列文件名。判定"这个脚本安不安全"不是本模块能替用户做的。
+   * 【inc-415 安装信任门】公开技能层对标审计 G3②:复用既有安全扫描,把
+   * "装之前看一眼"从文件名清单升级为**内容级启发式扫描** —— 预览时取回
+   * SKILL.md 正文跑 scanSkillSecurity(与 SkillLoader 加载时同一规则集),
+   * 连同来源信任级别(official/sourceName)一起交给确认门呈现。
+   *
+   * 【边界·如实】只扫 SKILL.md(指令面);scripts/ 里的脚本正文**不扫**
+   * (确认门如实披露);不执行任何东西;启发式扫描不构成安全保证 ——
+   * 它拦的是"已知攻击模式",不是全部恶意。取不到正文时 security 为 null,
+   * 确认门会如实披露"未扫描",不谎报干净。
    */
   public async previewInstall(entry: SkillHubEntry): Promise<{
     ok: boolean
     files?: string[]
     executables?: string[]
+    /** SKILL.md 启发式扫描结果;null=取不到正文未扫描(inc-415) */
+    security?: SecurityScanResult | null
+    /** 来源是否官方源(确认门信任披露用,inc-415) */
+    official?: boolean
+    /** 来源展示名(确认门信任披露用,inc-415) */
+    sourceName?: string
     error?: string
   }> {
     try {
       const source = this.getSources().find(s => s.id === entry.sourceId)
       if (!source) return { ok: false, error: `未知来源:${entry.sourceId}` }
 
+      const trust = { official: !!source.official, sourceName: source.name }
+
       if (entry.installKind === 'file') {
         // 单文件技能只有一份 SKILL.md —— 没有脚本
-        return { ok: true, files: [path.basename(entry.sourcePath)], executables: [] }
+        const security = await this.scanSkillMdQuietly(source, entry.sourcePath)
+        return { ok: true, files: [path.basename(entry.sourcePath)], executables: [], security, ...trust }
       }
 
       const fullPaths = await this.listDirFiles(source, entry.sourcePath)
@@ -440,9 +457,29 @@ export class SkillHub {
         .map(p => (p.startsWith(prefix) ? p.slice(prefix.length) : path.basename(p)))
         .filter(Boolean)
         .sort()
-      return { ok: true, files: rel, executables: classifyExecutables(rel) }
+      // 目录技能:清单照旧,另取 SKILL.md 做内容扫描(取不到就 null,不阻断预览)
+      const security = await this.scanSkillMdQuietly(source, prefix + 'SKILL.md')
+      return { ok: true, files: rel, executables: classifyExecutables(rel), security, ...trust }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /**
+   * 【inc-415】取 SKILL.md 正文跑启发式安全扫描(复用 SkillSecurityScan 规则集)。
+   *
+   * 纯"看一眼":只 GET 正文,不执行、不落盘。任何失败(404/超时/坏字节)都返回
+   * null —— 预览的文件清单不该因为正文取不到而陪葬;"未扫描"由确认门如实披露。
+   */
+  private async scanSkillMdQuietly(src: SkillHubSourceDef, mdPath: string): Promise<SecurityScanResult | null> {
+    try {
+      const t = await httpText(this.rawUrl(src, mdPath))
+      return scanSkillSecurity(t)
+    } catch (e) {
+      this.log.warn('[SkillHub] 预览扫描:SKILL.md 取不到,跳过内容扫描', {
+        source: src.id, path: mdPath, error: e instanceof Error ? e.message : String(e),
+      })
+      return null
     }
   }
 
