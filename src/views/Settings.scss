@@ -167,6 +167,13 @@
   max-width: 640px;
 }
 
+/* inc-413: 同页签内第二功能块(插件页签下的生命周期 hooks)——分隔线 + 上间距 */
+.tab-content--section {
+  margin-top: var(--space-lg);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
 /* v4.4 重做: 头部 h2 + desc 描述区 */
 .settings-h {
   margin-bottom: var(--space-3);

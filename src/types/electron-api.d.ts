@@ -852,6 +852,40 @@ export interface PluginRecord {
   activatedAt?: number
 }
 
+/** 用户级生命周期 hook 规则(electron/hooks/HookTypes.ts HookRule 同形镜像,inc-413) */
+export interface HookRule {
+  id: string
+  event: 'PreToolUse' | 'PostToolUse'
+  /** 工具名匹配器:'*' 全匹配;逗号分隔;每段支持尾随 '*' 前缀通配 */
+  matcher: string
+  command: string
+  timeoutMs: number
+  enabled: boolean
+}
+
+/** hooks 存储快照(list/setEnabled/add/update/remove 统一响应载荷) */
+export interface HookSnapshot {
+  enabled: boolean
+  rules: HookRule[]
+}
+
+/** 单次 hook 运行的审计/回报条目(HookOutcome 同形镜像) */
+export interface HookOutcome {
+  ruleId: string
+  event: 'PreToolUse' | 'PostToolUse'
+  toolName: string
+  decision: 'allow' | 'block' | 'error'
+  reason?: string
+  exitCode: number | null
+  durationMs: number
+  timedOut: boolean
+  stdoutTruncated: boolean
+  stderrTruncated: boolean
+  /** 仅「试运行」携带: 供面板核对输出 */
+  stdout?: string
+  stderr?: string
+}
+
 export interface PluginSyncResult {
   added: string[]
   skipped: string[]
@@ -971,6 +1005,16 @@ export interface NWElectronAPI {
     disable: (id: string) => Promise<IpcResponse<PluginDisableResult>>
     refresh: () => Promise<IpcResponse<PluginRefreshResult>>
     install: (zipPath: string) => Promise<IpcResponse<PluginInstallResult>>
+  }
+
+  /** 用户级生命周期 hooks(inc-413;命令以用户权限在本机 shell 执行,总开关可一键停用) */
+  hooks: {
+    list: () => Promise<IpcResponse<HookSnapshot>>
+    setEnabled: (enabled: boolean) => Promise<IpcResponse<HookSnapshot>>
+    add: (payload: { event: HookRule['event']; matcher: string; command: string; timeoutMs?: number; enabled?: boolean }) => Promise<IpcResponse<HookSnapshot>>
+    update: (id: string, patch: Partial<Pick<HookRule, 'event' | 'matcher' | 'command' | 'timeoutMs' | 'enabled'>>) => Promise<IpcResponse<HookSnapshot>>
+    remove: (id: string) => Promise<IpcResponse<HookSnapshot>>
+    test: (id: string) => Promise<IpcResponse<{ outcome: HookOutcome }>>
   }
 
   /** 用户 Office 模板目录(惰性数据,无可执行代码;含 OOXML 母版导入) */

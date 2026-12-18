@@ -83,6 +83,7 @@ import type { Conversation, ChatMessage, ChatSettings } from '../chat/ChatTypes'
 import type { GitCredentialInput, GitCredentialView } from '../git/GitCredentialStore'
 import type { PersistenceHealth } from '../core/persistedJson'
 import type { PluginRecord } from '../plugin/PluginTypes'
+import type { HookOutcome, HookRuleInput, HookSnapshot } from '../hooks/HookTypes'
 import type { ScheduleTask, TaskExecutionHistory } from '../task/ScheduleTask'
 import type { IMWebhookIngressView, IMWebhookServerSettings, RotatedIMWebhookKey } from '../channel/IMWebhookConfigStore'
 import type { IMWebhookServerStatus } from '../channel/IMWebhookServer'
@@ -907,6 +908,56 @@ type PluginSchemaKeysMatchChannelKeys = [keyof PluginChannelSchemas] extends [Pl
   : false
 const pluginSchemaKeysMatchChannelKeys: PluginSchemaKeysMatchChannelKeys = true
 void pluginSchemaKeysMatchChannelKeys
+
+/** hooks 域通道清单:用户级生命周期 hooks(inc-413,G3 生态三件套之 hooks 最小先行) */
+export const hookChannels = {
+  list: 'hooks:list',
+  setEnabled: 'hooks:setEnabled',
+  add: 'hooks:add',
+  update: 'hooks:update',
+  remove: 'hooks:remove',
+  test: 'hooks:test',
+} as const
+
+export type HookChannelKey = keyof typeof hookChannels
+
+/**
+ * hooks:add / update 请求载荷即领域输入形状(校验在 HookConfigStore.fail-closed,
+ * 非法输入走 success:false 分支,无 data 跨界); list/setEnabled/add/update/remove
+ * 统一回 HookSnapshot; test 回单条运行结果(合成载荷,不落工具链)。
+ */
+export interface HookChannelSchemas {
+  list: {
+    request: never
+    response: HookSnapshot
+  }
+  setEnabled: {
+    request: { enabled: boolean }
+    response: HookSnapshot
+  }
+  add: {
+    request: HookRuleInput
+    response: HookSnapshot
+  }
+  update: {
+    request: { id: string; patch: HookRuleInput }
+    response: HookSnapshot
+  }
+  remove: {
+    request: { id: string }
+    response: HookSnapshot
+  }
+  test: {
+    request: { id: string }
+    response: { outcome: HookOutcome }
+  }
+}
+
+type HookSchemaKeysMatchChannelKeys = [keyof HookChannelSchemas] extends [HookChannelKey]
+  ? ([HookChannelKey] extends [keyof HookChannelSchemas] ? true : false)
+  : false
+const hookSchemaKeysMatchChannelKeys: HookSchemaKeysMatchChannelKeys = true
+void hookSchemaKeysMatchChannelKeys
 
 /** schedule 域通道清单:定时任务 CRUD + 历史(应用内 Cron,inc-91 时区支持) */
 export const scheduleChannels = {

@@ -1107,6 +1107,9 @@
           <div class="tab-content">
             <PluginPanel />
           </div>
+          <div class="tab-content tab-content--section" id="settings-sec-hooks">
+            <HookPanel />
+          </div>
         </div>
 
         <div
@@ -1453,6 +1456,7 @@ import GitHubConfigPanel from '@/components/settings/GitHubConfigPanel.vue';
 import MemoryAuditPanel from '@/components/settings/MemoryAuditPanel.vue';
 import InsightsDashboard from '@/components/settings/InsightsDashboard.vue';
 import PluginPanel from '@/components/settings/PluginPanel.vue';
+import HookPanel from '@/components/settings/HookPanel.vue';
 import OfficeTemplatePanel from '@/components/settings/OfficeTemplatePanel.vue';
 import ErrorLedgerPanel from '@/components/settings/ErrorLedgerPanel.vue';
 import EmptyState from '@/components/common/EmptyState.vue';

@@ -24,6 +24,7 @@ import { hermes, learning } from './preload/api/memory';
 import { skills, mcp, d5 } from './preload/api/skillsMcp';
 import { insight } from './preload/api/insight';
 import { plugin, officeTemplate } from './preload/api/pluginsOffice';
+import { hooks } from './preload/api/hooks';
 import { channelConfig, channelWebhook, demo } from './preload/api/imIntegration';
 import { nova, autoUpdater, schedule, browser } from './preload/api/system';
 
@@ -86,6 +87,9 @@ const electronAPI = {
   // ========== 插件 SDK (Plugin SDK) ==========
   // 信任模型:启用插件在主进程内执行,无沙箱;工具默认走 ToolGate 确认门。
   plugin,
+  // ========== 用户级生命周期 hooks (inc-413) ==========
+  // 信任模型:hook 命令以用户权限在本机 shell 执行;总开关可一键停用。
+  hooks,
   // ========== 用户 Office 模板目录 IPC ==========
   officeTemplate,
   // ========== W7.0.2: D5 录屏转技能 IPC ==========

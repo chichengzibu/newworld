@@ -278,7 +278,8 @@ describe('IPC 事件面桥接守卫', () => {
     // inc-370 新增 nova:audio:cli:history:import, 诊断历史导入面(设置页历史块导入按钮, 导出对称面), 有真实渲染端消费者: 312->313。
     // inc-372 新增 app:recovery:cancel-safe-mode, 安全模式请求取消面(设置页取消按钮, 挂起请求可撤销), 有真实渲染端消费者: 313->314。
     // inc-374 新增 config:clearDialogMemory, 对话框记忆清除面(设置页清除按钮, MRU 专用清除入口), 有真实渲染端消费者: 314->315。
-    expect(registryWires.size).toBe(315)
+    // inc-413 新增 hooks:list/hooks:setEnabled/hooks:add/hooks:update/hooks:remove/hooks:test, 用户级生命周期 hooks 管理面(设置页 Hook 面板, 规则增删改查/总开关与逐条启用/试运行), 有真实渲染端消费者: 315->321。
+    expect(registryWires.size).toBe(321)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

@@ -23,6 +23,7 @@ import {
 } from './ContextEngine'
 import { ToolGate, type ToolGateDecision } from './ToolGate'
 import { createToolRbacCheck } from './ToolRbac'
+import { HookEngine } from '../hooks/HookEngine'
 import { WorkspacePolicy } from '../sandbox/WorkspacePolicy'
 import { isWebSearchEnabled } from '../llm/webSearchSettings'
 import { listMcpTools, syncMcpTools, removeMcpToolsOfServerFromMap } from './McpToolAdapter'
@@ -665,6 +666,26 @@ export class LlmAgentBrain implements AgentBrain {
       if (gate.approvalGrant) {
         toolCtx.approvalGrant = gate.approvalGrant
       }
+      // 【inc-413】用户级生命周期 hook (PreToolUse): ToolGate 放行后、副作用
+      // 标记前运行。显式 block (exit 2 / JSON decision=block) 等同权限拒绝,
+      // 原因回喂模型; 引擎对内部异常一律放行 (fail-open, 见 HookEngine 纪律 1)。
+      // 放在 phase='started' 之前 → 被拦截的调用没有副作用标记, 恢复语义完好。
+      const preHook = await HookEngine.getInstance().runPreToolUse({
+        toolName: call.name,
+        args,
+        toolCallId: call.id,
+        runId,
+        iteration: iter,
+        contextKind: toolCtx.contextKind ?? 'headless',
+      })
+      if (preHook.decision === 'block') {
+        const error = `Hook 拦截: ${preHook.reason ?? '未提供原因'}`
+        const durationMs = Date.now() - tStart
+        finishToolCall(call, false, '', error, durationMs)
+        LlmAgentBrainEvents.emit({ type: 'tool_result', runId, iter, name: call.name, toolCallId: call.id, ok: false, result: '', error, durationMs })
+        pushCkpt(takeCkpt('running'))
+        return
+      }
       call.phase = 'started'
       if (call.sideEffect) {
         // A side effect must not run unless the durable "started" marker exists.
@@ -685,6 +706,20 @@ export class LlmAgentBrain implements AgentBrain {
         type: 'tool_result', runId, iter, name: call.name, toolCallId: call.id,
         ok: exec.ok, result: exec.result, error: exec.error, durationMs,
         ...(exec.artifacts?.length ? { artifacts: exec.artifacts } : {}),
+      })
+      // 【inc-413】用户级生命周期 hook (PostToolUse): 结果已定型并已通知 UI,
+      // 观察型运行 (通知/上报/二次加工), 永不改变工具结果 —— 失败也只审计。
+      await HookEngine.getInstance().runPostToolUse({
+        toolName: call.name,
+        args,
+        toolCallId: call.id,
+        runId,
+        iteration: iter,
+        contextKind: toolCtx.contextKind ?? 'headless',
+        ok: exec.ok,
+        durationMs,
+        result: exec.result ?? '',
+        ...(exec.error ? { error: exec.error } : {}),
       })
       pushCkpt(takeCkpt('running'))
     }

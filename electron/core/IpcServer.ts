@@ -44,6 +44,7 @@ import { registerGatewayIpc } from '../ipc/gateway';
 import { registerLearningIpc } from '../ipc/learning';
 import { registerScheduleIpc } from '../ipc/schedule';
 import { registerPluginIpc } from '../ipc/plugin';
+import { registerHooksIpc } from '../ipc/hooks';
 import { registerOfficeTemplateIpc } from '../ipc/officeTemplate';
 import { registerHermesIpc } from '../ipc/hermes';
 import { registerModelUsageIpc } from '../ipc/model-usage';
@@ -407,6 +408,8 @@ export class IpcServer {
     registerScheduleIpc(this.ipcContext());
     // ========== 插件 SDK 管理（已拆到 electron/ipc/plugin.ts） ==========
     registerPluginIpc(this.ipcContext());
+    // ========== 用户级生命周期 hooks（已拆到 electron/ipc/hooks.ts, inc-413） ==========
+    registerHooksIpc(this.ipcContext());
     // ========== 用户 Office 模板目录（已拆到 electron/ipc/officeTemplate.ts） ==========
     registerOfficeTemplateIpc(this.ipcContext());
 

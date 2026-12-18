@@ -416,6 +416,14 @@ export const IpcChannels = {
   PLUGIN_REFRESH: 'plugin:refresh',
   PLUGIN_INSTALL: 'plugin:install',
 
+  // ========== 用户级生命周期 hooks IPC (inc-413, G3 生态三件套) ==========
+  HOOKS_LIST: 'hooks:list',
+  HOOKS_SET_ENABLED: 'hooks:setEnabled',
+  HOOKS_ADD: 'hooks:add',
+  HOOKS_UPDATE: 'hooks:update',
+  HOOKS_REMOVE: 'hooks:remove',
+  HOOKS_TEST: 'hooks:test',
+
   // ========== 用户 Office 模板目录 IPC ==========
   OFFICE_TEMPLATE_LIST: 'officeTemplate:list',
   OFFICE_TEMPLATE_REFRESH: 'officeTemplate:refresh',
