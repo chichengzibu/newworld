@@ -118,6 +118,28 @@
               </div>
             </div>
 
+            <!-- 【inc-420】会话顶栏状态条(原型 .chat-top 契约): 自 composer 工具栏上移 ——
+                 模型 chip / 上下文仪表 / 网关在线; 工具栏只留工具与发送, 空间还给输入 -->
+            <div class="chat-top" role="status">
+              <span class="chat-top-chip" :title="`当前模型: ${chatTopModelLabel}`">
+                <el-icon :size="13"><Cpu /></el-icon>
+                <span class="chat-top-chip-text">{{ chatTopModelLabel }}</span>
+              </span>
+              <ContextMeter
+                :used="orbStore.contextTokens"
+                :limit="orbStore.contextLimit"
+                :source="orbStore.usageSource"
+                :prompt-tokens="orbStore.exactPromptTokens"
+                :completion-tokens="orbStore.exactCompletionTokens"
+                :model="orbStore.usageModel"
+                @reset="orbStore.resetContext()"
+              />
+              <span class="chat-top-chip">
+                <span class="chat-top-dot" :class="`is-${gatewayStore.status.state}`" aria-hidden="true"></span>
+                <span>{{ gatewayOnlineLabel }}</span>
+              </span>
+            </div>
+
             <!-- 虚拟滚动列表:长对话只渲染可视区+缓冲,避免全量 DOM (大厂 Chat 体感优化) -->
             <div class="messages-list" @scroll="handleScroll">
               <div
@@ -176,8 +198,14 @@
                     <span v-html="renderMarkdown(row.message.content)"></span>
                     <span v-if="row.message.status === 'streaming'" class="typing-cursor" aria-hidden="true"></span>
                   </div>
-                  <div class="message-text loading" v-else-if="row.message.status === 'streaming'">
-                    <span class="typing-cursor" aria-hidden="true"></span>
+                  <!-- 【inc-420】原型 think 态契约: 像素地球 + 思考中 + 三墨块(tb-pulse steps),
+                       替代旧单光标 —— 状态语义是「模型在思考, 尚未出字」 -->
+                  <div v-else-if="row.message.status === 'streaming'" class="think-row" role="status">
+                    <PixelGlobe :size="22" :speed="2.6" />
+                    <span class="think-label">思考中</span>
+                    <span class="tb" aria-hidden="true"></span>
+                    <span class="tb" style="animation-delay: 0.2s" aria-hidden="true"></span>
+                    <span class="tb" style="animation-delay: 0.4s" aria-hidden="true"></span>
                   </div>
                   <div class="message-text loading" v-else-if="row.message.status === 'sending'">
                     <span class="loading-dots">...</span>
@@ -213,6 +241,19 @@
                     <!-- 暂时隐藏未完善的功能 -->
                   </div>
                   <div class="message-meta">
+                    <!-- 【inc-420】原型 done 契约: 完成圆点 + 「完成」—— 确定性完成信号。
+                         ChatMessage 未持久化 durationMs, 秒数如实不展示;
+                         pop 仅对「刚完成」(5 秒内)生效, 避免虚拟滚动重挂载时完成点反复弹跳 -->
+                    <span
+                      v-if="row.message.role === 'assistant' && row.message.status === 'sent' && row.message.content"
+                      class="done-line"
+                    >
+                      <span
+                        class="done-dot"
+                        :class="{ pop: Date.now() - row.message.timestamp < 5000 }"
+                        aria-hidden="true"
+                      ></span>完成
+                    </span>
                     <span class="message-time">{{ formatTime(row.message.timestamp) }}</span>
                     <el-tag v-if="row.message.modelId" size="small" type="info" class="model-tag">
                       {{ getModelName(row.message.providerId, row.message.modelId) }}
@@ -293,15 +334,9 @@
           <div class="empty-content stagger-enter">
             <!-- NOVA #002: 空态 72px 生命体 Orb (缩小, 输入框才是主角) -->
             <div class="nova-empty-orb">
-              <NovaOrb
-                :size="72"
-                :state="orbStore.state"
-                :breath-ms="orbStore.breathDuration"
-                :activity="orbStore.activity"
-                :token-rate="orbStore.tokenRate"
-                :context-usage="orbStore.contextUsage"
-                :pulse-seq="orbStore.pulseSeq"
-              />
+              <!-- 【inc-420】原型契约: 主标题上方换像素块地球(boot 同源, 持续慢转);
+                   「活」的信号改由地球转速与顶栏状态条承载 -->
+              <PixelGlobe :size="120" :speed="1" />
             </div>
             <div class="empty-greeting">
               <h2 class="empty-title">{{ greetingText }}</h2>
@@ -515,7 +550,7 @@ import { ref, computed, reactive, onMounted, watch, nextTick, onUnmounted } from
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from "element-plus/es/components/message/index"
-import { CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, CircleCheck } from '@element-plus/icons-vue';
+import { CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, CircleCheck, Cpu } from '@element-plus/icons-vue';
 // P1-6: marked + highlight.js 改动态导入,避免 vendor-text 988KB 进首屏
 // (用户进入 Chat 页才会触发首条消息渲染,延迟加载 ≈0 感知)
 
@@ -528,6 +563,8 @@ import ArtifactPanel from '@/components/chat/ArtifactPanel.vue';
 import ChatSidebar from '@/components/chat/ChatSidebar.vue';
 import ChatInput from '@/components/chat/ChatInput.vue';
 import NovaOrb from '@/components/nova/NovaOrb.vue';
+import PixelGlobe from '@/components/common/PixelGlobe.vue';
+import ContextMeter from '@/components/chat/ContextMeter.vue';
 import { useChatStore } from '@/stores/chat';
 import { useModelsStore } from '@/stores/models';
 import { useExecutionModeStore } from '@/stores/executionMode';
@@ -629,6 +666,21 @@ const {
   getModelName,
   handleProviderChange,
 } = useModelSelection();
+
+/* 【inc-420】.chat-top 状态条数据: 模型 chip「供应商 · 模型」, 在线 chip 跟网关状态 ——
+   状态语义从 composer 工具栏上移, 工具栏只留工具与发送 */
+const chatTopModelLabel = computed(() => {
+  const p = enabledProviders.value.find((x) => x.id === currentProviderId.value);
+  const m = currentModelId.value ? getModelName(currentProviderId.value ?? undefined, currentModelId.value) : '';
+  const parts = [p?.name, m].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : '未选模型';
+});
+const gatewayOnlineLabel = computed(() => {
+  const s = gatewayStore.status.state;
+  if (s === 'running') return '在线';
+  if (s === 'starting') return '启动中';
+  return '离线';
+});
 
 // (P1-3b: displayedConversations / searchKeyword / handleSearch / recentConversations 已抽到 ChatSidebar.vue)
 

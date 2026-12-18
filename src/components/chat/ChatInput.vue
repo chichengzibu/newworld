@@ -128,30 +128,17 @@
       </button>
       </div>
 
-      <el-select
-        class="provider-pill"
-        size="small"
-        v-model="currentProviderId"
-        placeholder="供应商"
-        :disabled="modelRouter.isAutoMode"
-        @change="emit('provider-change', currentProviderId)"
-      >
-        <!-- 【报错修复】无模型的 provider 不再整体禁用 — 之前用户点菜单看到的全是
-             灰项却无任何解释, 像"菜单坏了"。选中后模型 pill 会如实显示"暂无可用模型",
-             两 pill 分工本就是: 供应商随便选, 模型如实反映可用性 -->
-        <el-option
-          v-for="provider in enabledProviders"
-          :key="provider.id"
-          :label="provider.name"
-          :value="provider.id"
-        />
-      </el-select>
+      <!-- 【inc-420】供应商/模型合并为单一模型选择器: 下拉按供应商分组、选项标签带供应商名,
+           选中态显示「供应商 · 模型」; 跨供应商切换由 onModelPillChange 既有 provider-change 链路承接。
+           死锁修复: 旧门控 !canSelectModel 会让零选择状态(新装/新会话)永远点不开下拉 ——
+           合并后下拉自身遍历全部供应商分组, 不再依赖「先选供应商」;
+           无模型时下拉内如实展示禁用的「暂无可用模型」项 -->
       <el-select
         class="model-pill"
         size="small"
         :model-value="combinedModelKey"
         placeholder="选择模型"
-        :disabled="modelRouter.isAutoMode || !canSelectModel"
+        :disabled="modelRouter.isAutoMode"
         @change="onModelPillChange"
       >
         <el-option
@@ -165,7 +152,7 @@
           <el-option
             v-for="m in p.models"
             :key="p.id + '::' + m.id"
-            :label="m.name"
+            :label="`${p.name} · ${m.name}`"
             :value="p.id + '::' + m.id"
           />
         </el-option-group>
@@ -185,17 +172,8 @@
         </span>
 
 
-        <!-- 【v4.9】上下文用量仪表：让用户随时知道模型窗口还剩多少。
-             放在记忆开关之前（左侧是"我给它什么能力"，右侧是"它还装得下多少"） -->
-        <ContextMeter
-          :used="orb.contextTokens"
-          :limit="orb.contextLimit"
-          :source="orb.usageSource"
-          :prompt-tokens="orb.exactPromptTokens"
-          :completion-tokens="orb.exactCompletionTokens"
-          :model="orb.usageModel"
-          @reset="orb.resetContext()"
-        />
+        <!-- 【inc-420】上下文仪表上移到会话顶栏 .chat-top(Chat.vue): 工具栏单行化后
+             运行态组不再挤仪表 —— 状态语义归顶栏, 工具语义归工具栏 -->
 
         <!-- 记忆开关: 状态常驻可见(DeepSeek harness 的"记忆开"同款位置), 点一下切换 -->
         <button
@@ -241,9 +219,7 @@ import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
 import FilePreview from './FilePreview.vue';
 import ExecutionModeSwitch from './ExecutionModeSwitch.vue';
-import ContextMeter from './ContextMeter.vue';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
-import { useOrbStore } from '@/stores/orb';
 import { useModelRouterStore } from '@/stores/modelRouter';
 import { useCostBudgetStore, formatUsd } from '@/stores/costBudget';
 import type { ChatMessage } from '@/stores/chat';
@@ -300,11 +276,8 @@ const emit = defineEmits<{
   (e: 'files-picked', files: File[]): void;
 }>();
 
-// v-model 适配
-const currentProviderId = computed({
-  get: () => props.modelValueProvider,
-  set: v => emit('update:modelValueProvider', v),
-});
+// v-model 适配(inc-420: 供应商 pill 已合并进模型选择器, provider 的 v-model 适配器退役;
+// 跨供应商切换由 onModelPillChange 直接 emit update:modelValueProvider 承接)
 const currentModelId = computed({
   get: () => props.modelValueModel,
   set: v => emit('update:modelValueModel', v),
@@ -357,7 +330,6 @@ function handleSendClick(): void {
 
 /* ===== 附件点击入口 ===== */
 const hermes = useHermesMemoryStore();
-const orb = useOrbStore();
 const modelRouter = useModelRouterStore();
 const costBudget = useCostBudgetStore();
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -467,13 +439,15 @@ function onModelPillChange(v: string | null | undefined): void {
   align-items: center;
   gap: var(--space-2);
   row-gap: var(--space-2);
-  flex-wrap: wrap;
+  /* 【inc-420】单行化: 合并选择器 + 仪表上移后宽度预算单行放得下
+     (手动 ~600px / 自动 ~712px vs 内宽 818px); 宽度不足时模型下拉弹性收缩, 不折行 */
+  flex-wrap: nowrap;
   margin-top: var(--space-1, 4px);
 }
 
-/* 【inc-419】能力组: 圆钮与路由 pill 固定尺寸、整体 nowrap —— 宽度不够时由
-   供应商/模型下拉弹性收缩吸收, 组自身永远不从中折断; 运行态组整体沉第二行。
-   两者共同保证工具栏恒为「能力行 + 运行态行」两行结构, 不出现三行或半行。 */
+/* 【inc-420】能力组: 圆钮与路由 pill 固定尺寸、整体 nowrap —— 宽度不够时由
+   模型下拉弹性收缩吸收, 组自身永远不从中折断; 工具栏恒一行
+   (inc-419 的两行结构随合并选择器 + 仪表上移而退役)。 */
 .toolbar-group {
   display: flex;
   align-items: center;
@@ -482,19 +456,17 @@ function onModelPillChange(v: string | null | undefined): void {
   min-width: 0;
 }
 
-/* 运行态组(发丝线/上下文仪表/记忆/执行模式/发送): margin-left auto 贴右缘,
-   换行后仍右对齐 — 视觉上是一个完整的右簇, 而不是散落的 pill */
+/* 运行态组(发丝线/记忆/执行模式/发送): margin-left auto 贴右缘 — 视觉上
+   是一个完整的右簇, 而不是散落的 pill; 上下文仪表 inc-420 上移至 .chat-top */
 .toolbar-right {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
-  /* 独立行占满整行后 margin-left:auto 无空白可吸收, 右对齐改由 justify 承担 */
+  /* 【inc-420】回归单行: 内容宽 + margin-left auto 贴右缘;
+     运行态组不再恒占独立行(合并选择器 + 仪表上移腾出了宽度预算) */
   justify-content: flex-end;
-  /* 【inc-419】运行态组恒占独立一行: 旧实现靠 flex-wrap 自然换行, 行数随
-     卡片宽度与自动路由模式漂移(首页 720 卡两行 / 会话 844 卡一行差 1px 塞下),
-     用户看到的就是「排布混乱」。flex-basis 100% 把两行结构钉死。 */
-  flex-basis: 100%;
+  flex-shrink: 0;
 }
 
 /* 工具栏语义分组线: 左侧是能力组, 右侧是运行态组; 16px 发丝线居中显形,
@@ -507,24 +479,18 @@ function onModelPillChange(v: string | null | undefined): void {
   flex-shrink: 0;
 }
 
-/* 供应商/模型 pill: 弹性宽度 — 宽裕时长到上限(150/200), 窄时收到下限靠内部省略,
-   不再用固定宽把工具栏顶成水平溢出(inc-205) */
-.provider-pill {
-  flex: 1 1 140px;
-  min-width: 96px;
-  max-width: 260px;
-}
-
+/* 模型 pill(inc-420 合并供应商+模型): 弹性宽度 — 宽裕时长到上限(420),
+   窄时收到下限靠内部省略, 不再用固定宽把工具栏顶成水平溢出(inc-205) */
 .model-pill {
-  flex: 1 1 180px;
-  min-width: 120px;
-  max-width: 360px;
+  /* 【inc-420】合并选择器独自承载供应商+模型, 宽度预算放大到 420 */
+  flex: 1 1 200px;
+  min-width: 140px;
+  max-width: 420px;
 }
 
-/* 【P0 迭代】pill 统一 chip 语言: 五颗 pill(供应商/模型/记忆/执行模式)同底(透明)/
+/* 【P0 迭代】pill 统一 chip 语言: 模型/记忆/执行模式 pill 同底(透明)/
    同描边(1px border-base)/同圆角(9999px)/同高(28px)/同字号(12px),
-   状态只靠"点的颜色"表达 — 供应商/模型是 el-select, 用 :deep 收编进同一语言 */
-.provider-pill,
+   状态只靠"点的颜色"表达 — 模型是 el-select, 用 :deep 收编进同一语言 */
 .model-pill {
   :deep(.el-select__wrapper),
   :deep(.el-input__wrapper) {

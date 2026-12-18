@@ -134,7 +134,7 @@ onMounted(() => { void store.fetchMode() })
 <style scoped>
 .mode-switch { position: relative; display: inline-flex; }
 
-/* 【P0 迭代】chip 语言统一: 与 ChatInput 的 memory-pill / provider-pill / model-pill
+/* 【P0 迭代】chip 语言统一: 与 ChatInput 的 memory-pill / model-pill(inc-420 起 provider 并入模型选择器)
    同底(透明)/同描边(1px border-base)/同圆角(9999px)/同高(28px)/同字号(12px),
    模式状态只靠点的颜色(绿/橙/红)表达 */
 .mode-badge {

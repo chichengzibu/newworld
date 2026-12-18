@@ -114,7 +114,7 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     // 输入卡关键控件齐全
     for (const sel of [
       '.attach-btn',
-      '.provider-pill',
+      /* 【inc-420】合并选择器: provider-pill 退役 */
       '.model-pill',
       '.memory-pill',
       '.send-btn',

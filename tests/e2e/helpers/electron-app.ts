@@ -163,44 +163,25 @@ export async function createConversationViaUi(window: Page): Promise<void> {
 }
 
 /**
- * 在输入卡的两个 pill 里选 provider + model。
+ * 在输入卡的模型选择器里选 provider + model。
  *
- * 【v4.6 修】旧实现找 `.model-selector .el-select` —— 那是**已删除的死 CSS**
- * (Chat.vue 里留了注释:「输入区已抽到 ChatInput.vue」),真实结构是
- * `.provider-pill` / `.model-pill` 两个 el-select。旧 helper 在
- * `providerSelect.click()` 上必等 30s 超时(实测 ER1/ER2 全挂)。
- * 现按真实 DOM 选,并用 :visible 过滤 Teleport 出来、可能同时存在的多个下拉。
+ * 【inc-420】供应商/模型已合并为单一 `.model-pill`: 下拉按供应商分组,
+ * 选项标签为「供应商 · 模型」。providerText 参数保留以兼容调用方 ——
+ * 非空时选项按「供应商+模型」双文本精确过滤; 选中后等 pill 真显示
+ * 选中值再返回(防发送竞态读到旧值)。
  */
 export async function selectProviderAndModel(
   window: Page,
   providerText: string,
   modelText: string,
 ): Promise<void> {
-  const providerPill = window.locator('.provider-pill').first()
-  await providerPill.waitFor({ state: 'visible', timeout: 15_000 })
-  await providerPill.click()
-  const providerOpt = window.locator(
-    `.el-select-dropdown__item:visible:has-text("${providerText}")`,
-  ).first()
-  await providerOpt.waitFor({ state: 'visible', timeout: 10_000 })
-  await providerOpt.click()
-
-  // 【必须验证选中生效】选 provider 会先同步 lastProviderId 再 await 会话更新,
-  // 期间就去点 model,setter 读到的可能是旧 provider → 发送时报
-  // "no LLM provider configured"。故等 pill 真显示选中值再动 model。
-  await window.waitForFunction(
-    (text: string) =>
-      (document.querySelector('.provider-pill')?.textContent ?? '').includes(text),
-    providerText,
-    { timeout: 15_000 },
-  )
-
   const modelPill = window.locator('.model-pill').first()
   await modelPill.waitFor({ state: 'visible', timeout: 15_000 })
   await modelPill.click()
-  const opt = window.locator(
-    `.el-select-dropdown__item:visible:has-text("${modelText}")`,
-  ).first()
+  const optFilter = providerText
+    ? `.el-select-dropdown__item:visible:has-text("${providerText}"):has-text("${modelText}")`
+    : `.el-select-dropdown__item:visible:has-text("${modelText}")`
+  const opt = window.locator(optFilter).first()
   await opt.waitFor({ state: 'visible', timeout: 10_000 })
   await opt.click()
   await window.waitForFunction(

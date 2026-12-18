@@ -213,7 +213,8 @@
 /* 消息入场动画 */
 .message-enter-from {
   opacity: 0;
-  transform: translateY(var(--space-lg));
+  /* 【inc-420】原型 nw-rise 契约: 6px 起步(原 --space-lg 位移过大, 与原型节奏不一致) */
+  transform: translateY(6px);
 }
 
 .message-enter-active {
@@ -250,12 +251,12 @@
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   font-size: var(--font-size-body);
-  line-height: var(--line-height-normal);
+  /* 【inc-420】原型契约: 用户气泡 line-height 1.7 (assistant 段落在上方规则里 1.8) */
+  line-height: 1.7;
   color: var(--fg-primary);
   word-break: break-word;
   word-wrap: break-word;
-  /* 防止流式输出抖动的关键样式 */
-  min-height: 2.5em;
+
   white-space: pre-wrap;
   overflow-wrap: break-word;
 
@@ -322,6 +323,14 @@
 
 .message-text.loading {
   color: var(--el-text-color-secondary);
+  /* 【inc-420】基类的 min-height 移到这里: 发送占位保持行高稳定;
+     普通气泡贴合文字 —— 「气泡和文字不贴合、留有很大空白」的根因就在基类那份 min-height */
+  min-height: 2.5em;
+}
+
+/* 【inc-420】原型 .ast 契约: assistant 正文 1.8, 比气泡(1.7)再松半档 —— 阅读呼吸感 */
+.message.assistant .message-text {
+  line-height: 1.8;
 }
 
 .loading-dots {
@@ -1230,4 +1239,138 @@
 }
 :root[data-theme='light'] .nova-chip:hover {
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.10), inset 0 0 0 1px rgba(160, 168, 186, 0.45);
+}
+
+
+/* ============================================================
+   【inc-420】原型契约状态层 (ui-prototype-2026-12-18)
+   chat-top 状态条 / think 态 / done 态 —— 每个动效各有一个语义:
+   · 状态点呼吸 = 平台在线    · 墨块步进 = 正在思考/工具进行中
+   · 完成点 pop  = 答案已就绪(仅刚完成时弹一次)
+   ============================================================ */
+
+.chat-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 与 .messages-list 同宽同轴, 状态条左缘与消息列对齐 */
+  max-width: 844px;
+  margin: 0 auto var(--space-5);
+}
+
+.chat-top-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: var(--bg-tertiary);
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-secondary);
+  max-width: 320px;
+
+  .el-icon { flex-shrink: 0; }
+}
+
+.chat-top-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 上下文仪表并入 chip 语言: 去描边、同底色(仪表自己的 border 是旧 chip 语言的遗留) */
+.chat-top :deep(.ctx-meter) {
+  background: var(--bg-tertiary);
+  border-color: transparent;
+}
+
+/* 状态点(原型 .dot): 8px 圆点; 在线=绿+3s 软呼吸, 启动中=琥珀快呼吸, 失败=红静止 */
+.chat-top-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 8px;
+  background: var(--border-strong);
+
+  &.is-running {
+    background: var(--el-color-success);
+    animation: nw-soft-pulse 3s ease-in-out infinite;
+  }
+
+  &.is-starting {
+    background: var(--el-color-warning);
+    animation: nw-soft-pulse 1.6s ease-in-out infinite;
+  }
+
+  &.is-failed { background: var(--el-color-danger); }
+}
+
+@keyframes nw-soft-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+/* think 态(原型 .think): 像素地球 + 思考中 + 三墨块 —— 「模型在思考, 尚未出字」 */
+.think-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  color: var(--fg-secondary);
+  font-size: 13px;
+}
+
+/* 原型 tb-pulse 契约: 6px 墨块, steps(2,end) 硬明暗, 三块 0/.2/.4s 错峰 */
+.tb {
+  width: 6px;
+  height: 6px;
+  background: var(--fg-primary);
+  display: inline-block;
+  margin-left: 6px;
+  animation: nw-tb-pulse 1.2s steps(2, end) infinite;
+}
+
+@keyframes nw-tb-pulse {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 0.9; }
+}
+
+/* done 态(原型 .done-line): 完成圆点 + 「完成」—— 确定性完成信号 */
+.done-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-tertiary);
+}
+
+.done-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--el-color-success);
+}
+
+/* 原型 nw-pop 契约: 完成瞬间 160ms scale(.5)→1 —— 只弹一次, 不循环 */
+.pop {
+  animation: nw-pop 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes nw-pop {
+  from { transform: scale(0.5); }
+  to { transform: scale(1); }
+}
+
+/* 【inc-420】reduced-motion 兜底: 保留颜色/不透明度语义, 去掉呼吸与弹跳;
+   思考中/进行中的墨块静止在可见亮度 —— 状态仍可读, 只是不动 */
+@media (prefers-reduced-motion: reduce) {
+  .tb,
+  .pop,
+  .chat-top-dot.is-running,
+  .chat-top-dot.is-starting {
+    animation: none;
+  }
+
+  .chat-top-dot.is-running,
+  .chat-top-dot.is-starting { opacity: 1; }
 }

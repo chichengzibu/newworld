@@ -39,7 +39,7 @@ test.describe('自动模型路由 UI', () => {
     await toggle.click()
     await expect(toggle).toHaveText(/自动/)
     await expect(toggle).toHaveAttribute('aria-pressed', 'true')
-    await expect(window.locator('.provider-pill .el-select__wrapper').first()).toHaveClass(/is-disabled/)
+    /* 【inc-420】供应商/模型合并: 自动路由下禁用的就是唯一的 model-pill */
     await expect(window.locator('.model-pill .el-select__wrapper').first()).toHaveClass(/is-disabled/)
 
     const stored = await window.evaluate(() => localStorage.getItem('nw:model-auto-routing'))

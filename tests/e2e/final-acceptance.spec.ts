@@ -45,7 +45,7 @@ test.describe('最终验收 (CSP + 真实 LLM + 用户视角走查)', () => {
 
     // 用户视角: 主界面关键按键齐全
     await expect(window.locator('.attach-btn')).toBeVisible()
-    await expect(window.locator('.provider-pill')).toBeVisible()
+    /* 【inc-420】供应商/模型合并: provider-pill 退役, model-pill 承载两者 */
     await expect(window.locator('.model-pill')).toBeVisible()
     await expect(window.locator('.send-btn')).toBeVisible()
 
@@ -89,18 +89,8 @@ test.describe('最终验收 (CSP + 真实 LLM + 用户视角走查)', () => {
     const textarea = window.locator('.input-area textarea').first()
     await expect(textarea).toBeVisible({ timeout: 15_000 })
 
-    // 选供应商(如未自动选)
-    const providerPill = window.locator('.provider-pill').first()
-    await providerPill.click()
-    await window.waitForTimeout(500)
-    const provOpt = window.locator('.el-select-dropdown__item:has-text("Ollama 本地 (验收)")').first()
-    if (await provOpt.count()) {
-      await provOpt.click()
-      await window.waitForTimeout(800)
-    } else {
-      await window.keyboard.press('Escape')
-    }
-
+    /* 【inc-420】供应商选择块退役: 合并选择器的选项标签即「供应商 · 模型」,
+       下面这一步同时完成供应商与模型的选择 */
     // 选模型(如未自动选)
     const modelPill = window.locator('.model-pill').first()
     await modelPill.click()

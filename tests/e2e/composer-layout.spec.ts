@@ -49,14 +49,17 @@ test.describe('VERIFICATION · 空态 composer 溢出回归', () => {
   })
 
   /**
-   * 【inc-419】工具栏恒两行结构回归。
-   * 旧实现所有控件平铺在一个 flex-wrap 容器里, 行数随卡片宽度与自动路由模式
-   * 漂移(首页 720 卡三行 / 会话 844 卡一行差 1px 塞下), 用户报障「小功能栏
-   * 挤在一起甚至排第二行、缩小/全屏排布混乱」。现: 能力组 nowrap + 运行态组
-   * 恒占独立行, 任意宽度恰好两行。行数用垂直区间聚类测量(align-items:center
-   * 下同行不同高度元素 offsetTop 本就不同, 按 top 计数会假阳性)。
+   * 【inc-419→inc-420】工具栏行数结构回归。
+   * inc-419: 旧实现所有控件平铺在一个 flex-wrap 容器里, 行数随卡片宽度与自动路由
+   * 模式漂移(首页 720 卡三行 / 会话 844 卡一行差 1px 塞下), 用户报障「小功能栏
+   * 挤在一起甚至排第二行、缩小/全屏排布混乱」。当时以「能力组 nowrap + 运行态组
+   * 恒占独立行」钉成两行。
+   * inc-420: 供应商/模型合并为单一选择器 + 上下文仪表上移 .chat-top 后, 宽度预算
+   * 单行放得下 —— 用户要求「功能按键整个排成一行」。本测试随契约翻转为 rows=1,
+   * 行数测量方法(垂直区间聚类)不变: align-items:center 下同行不同高度元素
+   * offsetTop 本就不同, 按 top 计数会假阳性。
    */
-  test('工具栏恒两行: 1920/1280/1000 三档 rows=2 且无水平溢出', async ({ electronApp, window }) => {
+  test('工具栏恒一行: 1920/1280/1000 三档 rows=1 且无水平溢出', async ({ electronApp, window }) => {
     await gotoBySideNav(window, '/chat')
     await window.waitForTimeout(600)
 
@@ -91,7 +94,7 @@ test.describe('VERIFICATION · 空态 composer 溢出回归', () => {
       await window.waitForTimeout(800)
       const m = await measureRows()
       expect(m, 'composer 没渲染出来').not.toBeNull()
-      expect(m!.rows, `${w} 宽下工具栏行数漂移`).toBe(2)
+      expect(m!.rows, `${w} 宽下工具栏行数漂移`).toBe(1)
       expect(m!.overflow, `${w} 宽下工具栏水平溢出`).toBeLessThanOrEqual(1)
     }
   })

@@ -14,7 +14,7 @@ import { spawnMockLlm } from './helpers/mock-llm-spawn'
  * orb store → setExactUsage → 组件。这条链路断了，单测照样全绿。
  *
  * 【本用例钉住】
- *   ① 工具栏渲染出仪表（data-testid="context-meter"）
+ *   ① 会话顶栏渲染出仪表（data-testid="context-meter"；inc-420 自工具栏上移至 .chat-top）
  *   ② 悬停 title 里有「上下文已用」与「数据来源」
  *   ③ 跑一轮真实对话后，仪表数值真的变了（证明 usage 链路通）
  */
@@ -29,9 +29,11 @@ async function startMock(): Promise<MockLlmHandle> {
 test.describe('上下文用量仪表', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
-  test('工具栏渲染仪表，悬停显示 token 明细', async ({ window }) => {
+  test('会话顶栏渲染仪表，悬停显示 token 明细', async ({ window }) => {
     await window.click('nav.sidenav a.nav-icon[href$="#/chat"]').catch(() => {})
     await window.waitForTimeout(800)
+    /* 【inc-420】仪表随 .chat-top 只在会话视图渲染 —— 先建会话再找仪表 */
+    await createConversationViaUi(window)
 
     const meter = window.locator('[data-testid="context-meter"]')
     await meter.waitFor({ state: 'visible', timeout: 15_000 })

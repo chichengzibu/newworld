@@ -114,7 +114,8 @@
      micro = hover/按压反馈; enter = 视图/列表入场; exit = 离场; panel = 对话框弹簧。
      统一受 global.scss 的 prefers-reduced-motion 守卫关闭。 */
   --motion-micro: 110ms;
-  --motion-enter: 220ms;
+  /* 【inc-420】原型 nw-rise 契约 200ms —— 消息/视图入场与原型同节奏 */
+  --motion-enter: 200ms;
   --motion-exit: 140ms;
   --motion-panel: 280ms;
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);

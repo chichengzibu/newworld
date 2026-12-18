@@ -1789,6 +1789,26 @@ export const useChatStore = defineStore('chat', () => {
           durationMs: Number(d.durationMs ?? 0),
           error: d.error,
         });
+      } else if (ev.type === 'content_delta' || ev.type === 'thinking_delta') {
+        /* 【inc-420】流式契约补线: agent 路径的文本增量此前只喂 trace 可视化,
+           消息正文要等最终 onMessage 才一次性出现 —— 用户看到的是「思考 → 全文」,
+           而不是「字被写出来」(与原型流式契约在此断裂; 实测增长序列 0→130 单跳)。
+           这里把增量写回流式占位: 优先 accumulated(幂等, 不怕重复/乱序),
+           缺失时回退 delta 追加。占位即主进程 assistant_agent_* 占位(经 onMessage
+           临时消息替换规则接管), 状态 streaming 期间唯一。 */
+        const d = ev.data as { delta?: string; accumulated?: string };
+        const conv = conversations.value.find((c) => c.id === data.conversationId);
+        const target = conv?.messages
+          .filter((m) => m.role === 'assistant' && m.status === 'streaming')
+          .pop();
+        if (target) {
+          const next = typeof d.accumulated === 'string' ? d.accumulated : undefined;
+          if (ev.type === 'content_delta') {
+            target.content = next ?? (target.content || '') + String(d.delta ?? '');
+          } else {
+            target.thinking = next ?? (target.thinking || '') + String(d.delta ?? '');
+          }
+        }
       }
       agentTrace.value = [...agentTrace.value];
     }) || null;

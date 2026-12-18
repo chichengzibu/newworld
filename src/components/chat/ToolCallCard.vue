@@ -37,7 +37,12 @@
       <span class="trace-total" v-if="totalDurationMs > 0">
         · {{ formatDuration(totalDurationMs) }}
       </span>
-      <el-icon class="trace-chevron">
+      <!-- 【inc-420】原型 pg 契约: 工具运行中 12 枚墨块逐枚点亮(70ms 错峰, steps 硬切) ——
+         进度用「墨块逐枚亮起」表达, 而不是 spinner 空转 -->
+    <span v-if="running > 0" class="pg-run" aria-hidden="true">
+      <i v-for="n in 12" :key="n" :style="{ animationDelay: (n - 1) * 70 + 'ms' }"></i>
+    </span>
+    <el-icon class="trace-chevron">
         <ArrowUp v-if="expanded" /><ArrowDown v-else />
       </el-icon>
     </button>
@@ -299,4 +304,28 @@ function progressPercent(entry: AgentTraceEntry): number {
 .trace-pre.is-error { color: var(--el-color-danger, #f56c6c); }
 
 .trace-empty { font-size: 11px; opacity: .6; margin: 4px 0; }
+
+/* 【inc-420】原型 pg-on 契约: 8px 墨块逐枚点亮 —— steps(1,end) 硬切 + forwards 驻留,
+   未轮到的块保持 border-base 底色, 形成「进度在推进」的确定感 */
+.pg-run {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.pg-run i {
+  width: 8px;
+  height: 8px;
+  background: var(--border-base);
+  animation: nw-pg-on 200ms steps(1, end) forwards;
+}
+
+@keyframes nw-pg-on {
+  from { background: var(--border-base); }
+  to { background: var(--fg-primary); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-run i { animation: none; background: var(--fg-primary); }
+}
 </style>
