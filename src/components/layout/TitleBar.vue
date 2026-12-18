@@ -2,7 +2,7 @@
   <div class="title-bar">
     <div class="title-bar-drag">
       <div class="app-title">
-        <el-icon class="app-icon"><Setting /></el-icon>
+        <PixelGlobe class="app-icon" :size="18" :speed="globeSpeed" />
         <span class="app-name">New World</span>
       </div>
     </div>
@@ -63,11 +63,24 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue';
-import { Minus, FullScreen, Close, Setting } from '@element-plus/icons-vue';
+import { Minus, FullScreen, Close } from '@element-plus/icons-vue';
 import { useGatewayStore } from '@/stores/gateway';
+import { useChatStore } from '@/stores/chat';
+import PixelGlobe from '@/components/common/PixelGlobe.vue';
 
 const isMaximized = ref(false);
 const gatewayStore = useGatewayStore();
+const chatStore = useChatStore();
+
+// 像素地球转速: agent 处理中(流式/发送/恢复执行)加速 —— 与聊天状态动效同一信号,
+// 让「平台在思考」在标题栏也可见; 待机 1x 慢转保持生命感。
+const globeSpeed = computed(() => {
+  const msgs = chatStore.currentConversation?.messages ?? [];
+  const last = msgs[msgs.length - 1];
+  if (last && (last.status === 'streaming' || last.status === 'sending')) return 2.4;
+  if (chatStore.currentRecoverableRun?.status === 'running') return 2.4;
+  return 1;
+});
 
 // 圆点 hover 提示: 状态语义 + 端口(开发者细节收进 tooltip)
 const stateTitle = computed(() => {
@@ -220,8 +233,9 @@ onUnmounted(() => {
 }
 
 .app-icon {
-  font-size: 16px;
-  color: var(--accent-base);
+  /* 像素地球: 墨色 currentColor 驱动(浅主题黑块/深主题白块), 旧版赤陶色 Setting 图标已移除 */
+  color: var(--fg-primary);
+  flex-shrink: 0;
 }
 
 .app-name {

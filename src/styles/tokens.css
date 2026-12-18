@@ -1,5 +1,5 @@
 /**
- * New World - Design Tokens (Apple HIG-inspired)
+ * New World - Design Tokens (Claude-style paper-and-ink over Apple HIG skeleton)
  *
  * 单一源真相:
  *   - document.documentElement.dataset.theme = 'light' | 'dark' 切换
@@ -28,15 +28,15 @@
 :root,
 :root[data-theme='light'] {
   /* ========== 背景 (Apple: 真白 + 5% 灰阶) ========== */
-  --bg-base: #ffffff;
+  --bg-base: #faf9f5;
   --bg-elevated: #ffffff;
-  --bg-secondary: #fafafa;
-  --bg-tertiary: #f5f5f7;
-  --bg-quaternary: #ececef;
-  --bg-hover: rgba(0, 0, 0, 0.04);
-  --bg-active: rgba(0, 0, 0, 0.08);
-  --bg-material: rgba(255, 255, 255, 0.72);
-  --bg-inverse: #1d1d1f;
+  --bg-secondary: #f3f1e9;
+  --bg-tertiary: #e9e6db;
+  --bg-quaternary: #ddd9cc;
+  --bg-hover: rgba(31, 30, 27, 0.05);
+  --bg-active: rgba(31, 30, 27, 0.09);
+  --bg-material: rgba(250, 249, 245, 0.72);
+  --bg-inverse: #1f1e1b;
   /* 局部组件常见的语义别名:定义后不再落到各处 #fff/#ddd fallback */
   --card-bg: var(--bg-elevated);
   --border-color: var(--border-base);
@@ -50,24 +50,24 @@
   --success-color: var(--el-color-success);
 
   /* ========== 文字 (Apple: 4 级透明度灰阶) ========== */
-  --fg-primary: rgba(0, 0, 0, 0.88);
-  --fg-secondary: rgba(0, 0, 0, 0.66);
-  --fg-tertiary: rgba(0, 0, 0, 0.52);  /* WCAG AA 4.5:1 on #fff base (12px+) */
-  --fg-quaternary: rgba(0, 0, 0, 0.22);
-  --fg-inverse: #fafafa;
+  --fg-primary: rgba(31, 30, 27, 0.9);
+  --fg-secondary: rgba(31, 30, 27, 0.66);
+  --fg-tertiary: rgba(31, 30, 27, 0.5);  /* WCAG AA 4.5:1 on paper base (12px+) */
+  --fg-quaternary: rgba(31, 30, 27, 0.22);
+  --fg-inverse: #faf9f5;
   --fg-on-accent: #ffffff;
 
   /* ========== 边框 (Apple: 极轻分隔线) ========== */
-  --border-subtle: rgba(0, 0, 0, 0.04);
-  --border-base: rgba(0, 0, 0, 0.08);
-  --border-strong: rgba(0, 0, 0, 0.16);
+  --border-subtle: rgba(31, 30, 27, 0.06);
+  --border-base: rgba(31, 30, 27, 0.12);
+  --border-strong: rgba(31, 30, 27, 0.24);
 
   /* ========== 强调色 (低饱和中性靛蓝，对齐 v4.9 克制风) ========== */
-  --accent-base: #5b6b8f;        /* 低饱和靛蓝，非高饱和系统蓝 */
-  --accent-hover: #4a587a;
+  --accent-base: #c15f3c;        /* 赤陶 terracotta: 纸墨主色, 品牌动作唯一强调 */
+  --accent-hover: #a84f2e;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(91, 107, 143, 0.09);
-  --accent-subtle: rgba(91, 107, 143, 0.14);
+  --accent-soft: rgba(193, 95, 60, 0.1);
+  --accent-subtle: rgba(193, 95, 60, 0.18);
 
   /* ========== 功能色 (Apple SF Colors) ========== */
   --success: #34c759;
@@ -81,11 +81,11 @@
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.04);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.10), 0 4px 12px rgba(0, 0, 0, 0.06);
   --shadow-xl: 0 24px 64px rgba(0, 0, 0, 0.14), 0 8px 24px rgba(0, 0, 0, 0.08);
-  --shadow-focus: 0 0 0 4px rgba(0, 122, 255, 0.16);
+  --shadow-focus: 0 0 0 4px rgba(193, 95, 60, 0.16);
 
   /* ========== 滚动条 (macOS 风格: 自动隐藏) ========== */
-  --scrollbar-thumb: rgba(0, 0, 0, 0.18);
-  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
+  --scrollbar-thumb: rgba(31, 30, 27, 0.18);
+  --scrollbar-thumb-hover: rgba(31, 30, 27, 0.32);
   --scrollbar-track: transparent;
 
   /* ========== 动效 (Apple 弹簧 + 标准缓动) ========== */
@@ -148,6 +148,9 @@
     sans-serif;
   --font-family-mono: 'SF Mono', 'JetBrains Mono', Menlo, Monaco,
     Consolas, 'Courier New', monospace;
+  /* 展示字体 (Claude-style): 标题/品牌用衬线, 正文维持系统字体 */
+  --font-family-display: 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia,
+    'Times New Roman', 'SimSun', serif;
 
   /* Apple HIG Typography Scale */
   --font-size-caption-2: 11px;
@@ -205,30 +208,30 @@
   --z-tooltip: 3000;
 
   /* ========== Element Plus 变量同步 ========== */
-  --el-bg-color: #ffffff;
-  --el-bg-color-page: #fafafa;
-  --el-bg-color-overlay: #ffffff;
-  --el-text-color-primary: rgba(0, 0, 0, 0.88);
-  --el-text-color-regular: rgba(0, 0, 0, 0.6);
-  --el-text-color-secondary: rgba(0, 0, 0, 0.38);
-  --el-text-color-placeholder: rgba(0, 0, 0, 0.32);
-  --el-text-color-disabled: rgba(0, 0, 0, 0.18);
-  --el-border-color: rgba(0, 0, 0, 0.08);
-  --el-border-color-light: rgba(0, 0, 0, 0.04);
-  --el-border-color-lighter: rgba(0, 0, 0, 0.04);
-  --el-border-color-extra-light: rgba(0, 0, 0, 0.04);
-  --el-fill-color: rgba(0, 0, 0, 0.04);
-  --el-fill-color-light: rgba(0, 0, 0, 0.02);
-  --el-fill-color-lighter: rgba(0, 0, 0, 0.02);
-  --el-fill-color-blank: #ffffff;
-  --el-mask-color: rgba(0, 0, 0, 0.32);
-  --el-color-primary: #5b6b8f;
-  --el-color-primary-light-3: #7c89a6;
-  --el-color-primary-light-5: #9da7bd;
-  --el-color-primary-light-7: #bec5d3;
-  --el-color-primary-light-8: #cfd4de;
-  --el-color-primary-light-9: rgba(91, 107, 143, 0.08);
-  --el-color-primary-dark-2: #495570;
+  --el-bg-color: #fffdf8;
+  --el-bg-color-page: #faf9f5;
+  --el-bg-color-overlay: #fffdf8;
+  --el-text-color-primary: rgba(31, 30, 27, 0.9);
+  --el-text-color-regular: rgba(31, 30, 27, 0.62);
+  --el-text-color-secondary: rgba(31, 30, 27, 0.4);
+  --el-text-color-placeholder: rgba(31, 30, 27, 0.34);
+  --el-text-color-disabled: rgba(31, 30, 27, 0.2);
+  --el-border-color: rgba(31, 30, 27, 0.12);
+  --el-border-color-light: rgba(31, 30, 27, 0.06);
+  --el-border-color-lighter: rgba(31, 30, 27, 0.06);
+  --el-border-color-extra-light: rgba(31, 30, 27, 0.05);
+  --el-fill-color: rgba(31, 30, 27, 0.05);
+  --el-fill-color-light: rgba(31, 30, 27, 0.03);
+  --el-fill-color-lighter: rgba(31, 30, 27, 0.03);
+  --el-fill-color-blank: #fffdf8;
+  --el-mask-color: rgba(31, 30, 27, 0.36);
+  --el-color-primary: #c15f3c;
+  --el-color-primary-light-3: #cc7a58;
+  --el-color-primary-light-5: #d69679;
+  --el-color-primary-light-7: #e1b29a;
+  --el-color-primary-light-8: #eac3b0;
+  --el-color-primary-light-9: rgba(193, 95, 60, 0.08);
+  --el-color-primary-dark-2: #a84f2e;
   --el-color-success: #34c759;
   --el-color-warning: #ff9500;
   --el-color-danger: #ff3b30;
@@ -236,11 +239,11 @@
   --el-color-info: #8e8e93;
   --el-box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.04);
   --el-box-shadow-light: 0 1px 3px rgba(0, 0, 0, 0.06);
-  --el-disabled-bg-color: rgba(0, 0, 0, 0.04);
-  --el-disabled-text-color: rgba(0, 0, 0, 0.18);
-  --el-disabled-border-color: rgba(0, 0, 0, 0.08);
-  --el-overlay-color: rgba(0, 0, 0, 0.32);
-  --el-mask-bg-color: rgba(0, 0, 0, 0.32);
+  --el-disabled-bg-color: rgba(31, 30, 27, 0.05);
+  --el-disabled-text-color: rgba(31, 30, 27, 0.2);
+  --el-disabled-border-color: rgba(31, 30, 27, 0.12);
+  --el-overlay-color: rgba(31, 30, 27, 0.36);
+  --el-mask-bg-color: rgba(31, 30, 27, 0.36);
   color-scheme: light;
 }
 
@@ -251,15 +254,15 @@
      对齐 Linear / Cursor / WorkBuddy 的克制质感：彩色面积收窄，
      强调色只用于关键动作与选中态，不再全域染色。
      ============================================================ */
-  --bg-base: #131313;            /* 中性石墨黑（无冷蓝色相） */
-  --bg-elevated: #1a1a1a;
-  --bg-secondary: #1f1f1f;
-  --bg-tertiary: #262626;
-  --bg-quaternary: #303030;
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --bg-active: rgba(255, 255, 255, 0.10);
-  --bg-material: rgba(26, 26, 26, 0.78);
-  --bg-inverse: #f2f2f2;
+  --bg-base: #1f1e1b;            /* 中性石墨黑（无冷蓝色相） */
+  --bg-elevated: #262521;
+  --bg-secondary: #23221e;
+  --bg-tertiary: #2c2b26;
+  --bg-quaternary: #37352e;
+  --bg-hover: rgba(255, 255, 255, 0.07);
+  --bg-active: rgba(255, 255, 255, 0.12);
+  --bg-material: rgba(38, 37, 33, 0.78);
+  --bg-inverse: #faf9f5;
   /* 局部组件常见的语义别名:定义后不再落到各处 #fff/#ddd fallback */
   --card-bg: var(--bg-elevated);
   --border-color: var(--border-base);
@@ -276,19 +279,19 @@
   --fg-secondary: rgba(255, 255, 255, 0.68);
   --fg-tertiary: rgba(255, 255, 255, 0.52);
   --fg-quaternary: rgba(255, 255, 255, 0.28);
-  --fg-inverse: #131313;
+  --fg-inverse: #1f1e1b;
   --fg-on-accent: #ffffff;
 
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --border-base: rgba(255, 255, 255, 0.10);
-  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-base: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.2);
 
-  /* 低饱和中性靛蓝：专业、克制，不再是高饱和青蓝 */
-  --accent-base: #7c8db5;
-  --accent-hover: #93a2c4;
+  /* 暖赤陶: 纸墨主色的深底对应, 暖墨底上保持可读对比 */
+  --accent-base: #d98862;
+  --accent-hover: #e2977a;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(124, 141, 181, 0.14);
-  --accent-subtle: rgba(124, 141, 181, 0.22);
+  --accent-soft: rgba(217, 136, 98, 0.16);
+  --accent-subtle: rgba(217, 136, 98, 0.24);
 
   --success: #4ade80;
   --warning: #fbbf24;
@@ -300,15 +303,15 @@
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.55);
   --shadow-lg: 0 12px 36px rgba(0, 0, 0, 0.6);
   --shadow-xl: 0 24px 72px rgba(0, 0, 0, 0.7);
-  --shadow-focus: 0 0 0 3px rgba(124, 141, 181, 0.35);
+  --shadow-focus: 0 0 0 3px rgba(217, 136, 98, 0.35);
 
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
   --scrollbar-track: transparent;
 
-  --el-bg-color: #1a1a1a;
-  --el-bg-color-page: #131313;
-  --el-bg-color-overlay: #1f1f1f;
+  --el-bg-color: #262521;
+  --el-bg-color-page: #1f1e1b;
+  --el-bg-color-overlay: #23221e;
   --el-text-color-primary: rgba(255, 255, 255, 0.92);
   --el-text-color-regular: rgba(255, 255, 255, 0.68);
   --el-text-color-secondary: rgba(255, 255, 255, 0.52);
@@ -316,20 +319,20 @@
   --el-text-color-disabled: rgba(255, 255, 255, 0.24);
   --el-border-color: rgba(255, 255, 255, 0.12);
   --el-border-color-light: rgba(255, 255, 255, 0.09);
-  --el-border-color-lighter: rgba(255, 255, 255, 0.06);
+  --el-border-color-lighter: rgba(255, 255, 255, 0.07);
   --el-border-color-extra-light: rgba(255, 255, 255, 0.04);
   --el-fill-color: rgba(255, 255, 255, 0.07);
   --el-fill-color-light: rgba(255, 255, 255, 0.04);
   --el-fill-color-lighter: rgba(255, 255, 255, 0.02);
-  --el-fill-color-blank: #1a1a1a;
+  --el-fill-color-blank: #262521;
   --el-mask-color: rgba(0, 0, 0, 0.72);
-  --el-color-primary: #7c8db5;
-  --el-color-primary-light-3: #96a4c6;
-  --el-color-primary-light-5: #adb8d2;
-  --el-color-primary-light-7: #c6cddf;
-  --el-color-primary-light-8: #d8dde9;
-  --el-color-primary-light-9: rgba(124, 141, 181, 0.18);
-  --el-color-primary-dark-2: #64739a;
+  --el-color-primary: #d98862;
+  --el-color-primary-light-3: #e3a585;
+  --el-color-primary-light-5: #e9b69c;
+  --el-color-primary-light-7: #f0c8b3;
+  --el-color-primary-light-8: #f4d5c4;
+  --el-color-primary-light-9: rgba(217, 136, 98, 0.18);
+  --el-color-primary-dark-2: #b56e4d;
   --el-color-success: #4ade80;
   --el-color-warning: #fbbf24;
   --el-color-danger: #f87171;
@@ -347,15 +350,15 @@
 /* 跟随系统(未显式设置 data-theme 时) — 与 v4.9 中性石墨深色一致 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --bg-base: #131313;
-    --bg-elevated: #1a1a1a;
-    --bg-secondary: #1f1f1f;
-    --bg-tertiary: #262626;
-    --bg-quaternary: #303030;
-    --bg-hover: rgba(255, 255, 255, 0.06);
-    --bg-active: rgba(255, 255, 255, 0.10);
-    --bg-material: rgba(26, 26, 26, 0.78);
-    --bg-inverse: #f2f2f2;
+    --bg-base: #1f1e1b;
+    --bg-elevated: #262521;
+    --bg-secondary: #23221e;
+    --bg-tertiary: #2c2b26;
+    --bg-quaternary: #37352e;
+    --bg-hover: rgba(255, 255, 255, 0.07);
+    --bg-active: rgba(255, 255, 255, 0.12);
+    --bg-material: rgba(38, 37, 33, 0.78);
+    --bg-inverse: #faf9f5;
     --card-bg: var(--bg-elevated);
     --border-color: var(--border-base);
     --text-primary: var(--fg-primary);
@@ -369,31 +372,31 @@
     --fg-secondary: rgba(255, 255, 255, 0.68);
     --fg-tertiary: rgba(255, 255, 255, 0.52);
     --fg-quaternary: rgba(255, 255, 255, 0.28);
-    --border-subtle: rgba(255, 255, 255, 0.06);
-    --border-base: rgba(255, 255, 255, 0.10);
-    --border-strong: rgba(255, 255, 255, 0.18);
-    --accent-base: #7c8db5;
-    --accent-hover: #93a2c4;
+    --border-subtle: rgba(255, 255, 255, 0.07);
+    --border-base: rgba(255, 255, 255, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.2);
+    --accent-base: #d98862;
+    --accent-hover: #e2977a;
     --accent-fg: #ffffff;
-    --accent-soft: rgba(124, 141, 181, 0.14);
-    --accent-subtle: rgba(124, 141, 181, 0.22);
+    --accent-soft: rgba(217, 136, 98, 0.16);
+    --accent-subtle: rgba(217, 136, 98, 0.24);
     --success: #4ade80;
     --warning: #fbbf24;
     --danger: #f87171;
     --info: #9ca3af;
     --scrollbar-thumb: rgba(255, 255, 255, 0.16);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
-    --el-bg-color: #1a1a1a;
-    --el-bg-color-page: #131313;
-    --el-bg-color-overlay: #1f1f1f;
+    --el-bg-color: #262521;
+    --el-bg-color-page: #1f1e1b;
+    --el-bg-color-overlay: #23221e;
     --el-text-color-primary: rgba(255, 255, 255, 0.92);
-    --el-color-primary: #7c8db5;
-    --el-color-primary-light-3: #96a4c6;
-    --el-color-primary-light-5: #adb8d2;
-    --el-color-primary-light-7: #c6cddf;
-    --el-color-primary-light-8: #d8dde9;
-    --el-color-primary-light-9: rgba(124, 141, 181, 0.18);
-    --el-color-primary-dark-2: #64739a;
+    --el-color-primary: #d98862;
+    --el-color-primary-light-3: #e3a585;
+    --el-color-primary-light-5: #e9b69c;
+    --el-color-primary-light-7: #f0c8b3;
+    --el-color-primary-light-8: #f4d5c4;
+    --el-color-primary-light-9: rgba(217, 136, 98, 0.18);
+    --el-color-primary-dark-2: #b56e4d;
     --el-color-success: #4ade80;
     --el-color-warning: #fbbf24;
     --el-color-danger: #f87171;
@@ -482,7 +485,7 @@ button:not(:disabled):active {
 :root,
 :root[data-theme='light'],
 :root[data-theme='dark'] {
-  --nova-cyan: #7c8db5;          /* 低饱和中性靛蓝（占位，非彩色强调） */
+  --nova-cyan: #d98862;          /* 赤陶（纸墨主色, 占位非彩色强调） */
   --nova-violet: #9ca3af;        /* 中性灰 */
   --nova-bg-deep: #111111;
   --nova-glow-cyan: none;        /* 去掉霓虹外发光 */

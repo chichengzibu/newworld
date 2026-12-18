@@ -205,11 +205,13 @@ describe('useSettingsNavigation - navTabs', () => {
 })
 
 describe('useSettingsNavigation - focusSiblingTab', () => {
+  // 纸墨方向 IA(变体1「分组」): 遍历顺序 = 分组视觉顺序
+  // general[basic,about] → models[models,officeTemplates] → connect[...] → extend[...] → data[...]
   it('向下相邻切换, 末项回绕首项', async () => {
     const { activeTab, focusSiblingTab } = setup()
     focusSiblingTab(1)
-    expect(activeTab.value).toBe('models')
-    activeTab.value = 'about'
+    expect(activeTab.value).toBe('about')
+    activeTab.value = 'data'
     focusSiblingTab(1)
     expect(activeTab.value).toBe('basic')
   })
@@ -217,7 +219,7 @@ describe('useSettingsNavigation - focusSiblingTab', () => {
   it('向上切换, 首项回绕末项', () => {
     const { activeTab, focusSiblingTab } = setup()
     focusSiblingTab(-1)
-    expect(activeTab.value).toBe('about')
+    expect(activeTab.value).toBe('data')
   })
 
   it('未知 tab 不动', () => {
@@ -229,7 +231,7 @@ describe('useSettingsNavigation - focusSiblingTab', () => {
 
   it('兑现后把焦点移到对应 DOM 按钮(存在时)', async () => {
     const btn = document.createElement('button')
-    btn.id = 'settings-tab-models'
+    btn.id = 'settings-tab-about'
     document.body.appendChild(btn)
     const { focusSiblingTab } = setup()
     focusSiblingTab(1)

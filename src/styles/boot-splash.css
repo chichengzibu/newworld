@@ -10,11 +10,5 @@
    保留 #0f1115 作 fallback:token 未定义时(极早期首帧)不至于透明。 */
 html, body { margin: 0; padding: 0; height: 100%; background: var(--bg-base, #0f1115); }
 #app { height: 100%; }
-
-.boot-spinner {
-  animation: boot-spin 0.8s linear infinite;
-}
-
-@keyframes boot-spin {
-  to { transform: rotate(360deg); }
-}
+/* 旧版 .boot-spinner 旋转光球已随旧 UI 移除 —— 启动页现为像素地球(静态 SVG + 内联 CSS 动画,
+   见 index.html #boot-splash), 本文件只保留 reset 与背景兜底。 */

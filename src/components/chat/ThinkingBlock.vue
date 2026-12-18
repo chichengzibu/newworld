@@ -16,7 +16,7 @@
   类似 Claude 3.7 Sonnet 的 "Extended Thinking" UI。
 -->
 <template>
-  <div v-if="reasoning" class="thinking-block" :class="{ 'is-expanded': expanded }">
+  <div v-if="reasoning" class="thinking-block" :class="{ 'is-expanded': expanded, 'is-streaming': streaming }">
     <button
       type="button"
       class="thinking-toggle"
@@ -132,6 +132,12 @@ function formatDuration(ms: number): string {
 
   .is-expanded & {
     animation: thinking-pulse 2s var(--ease-standard) infinite;
+  }
+
+  /* 流式思考中: 图标做克制的呼吸缩放(nw-soft-pulse), 语义=「正在推理」。
+     与 is-expanded 的 thinking-pulse 区分: 后者是静态展开提示, 这个是活动状态。 */
+  .is-streaming & {
+    animation: nw-soft-pulse 1.6s var(--ease-standard) infinite;
   }
 }
 

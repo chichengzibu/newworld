@@ -182,10 +182,10 @@
                   <!-- 普通消息文本 -->
                   <div class="message-text" v-if="row.message.content && !row.message.taskResult">
                     <span v-html="renderMarkdown(row.message.content)"></span>
-                    <span v-if="row.message.status === 'streaming'" class="typing-cursor">▋</span>
+                    <span v-if="row.message.status === 'streaming'" class="typing-cursor" aria-hidden="true"></span>
                   </div>
                   <div class="message-text loading" v-else-if="row.message.status === 'streaming'">
-                    <span class="typing-cursor">▋</span>
+                    <span class="typing-cursor" aria-hidden="true"></span>
                   </div>
                   <div class="message-text loading" v-else-if="row.message.status === 'sending'">
                     <span class="loading-dots">...</span>

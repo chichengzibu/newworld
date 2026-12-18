@@ -57,6 +57,36 @@
     background: transparent;
   }
 
+  /* 纸墨方向 IA(变体1「分组」): 组标签是小号灰字分节头, 与原型 .side-group 同规格。
+     首组顶距收紧, 组间用 margin 留白分簇而不是分隔线 —— 简约、无框。 */
+  &__group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  /* 组间距: 除首组外统一 margin-top(config-nav 会打断相邻兄弟选择器,
+     故直接挂在组上而非 `+` 相邻选择器)。 */
+  &__group {
+    margin-top: var(--space-2);
+  }
+
+  &__group:first-child {
+    margin-top: 0;
+  }
+
+  &__group-label {
+    margin: var(--space-3) var(--space-2) 4px;
+    font-size: 11px;
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: 0.02em;
+    color: var(--fg-tertiary);
+  }
+
+  &__group:first-child &__group-label {
+    margin-top: var(--space-1);
+  }
+
   &__btn {
     appearance: none;
     background: transparent;

@@ -431,7 +431,11 @@ function onModelPillChange(v: string | null | undefined): void {
 /* 【排版参考 WorkBuddy/DeepSeek】输入区 = 一张圆角卡片:
    无边框 textarea 在上, 工具栏(模型 pill / 执行模式 / 圆形发送键)内嵌在下 */
 .input-area {
-  margin: 0 var(--space-3) var(--space-3);
+  /* 纸墨方向: 输入卡片与消息列同宽(844px)居中 —— 窄屏保留 12px 侧距,
+     宽屏收拢成阅读栏, 与 .messages-list 对齐。 */
+  width: calc(100% - var(--space-3) * 2);
+  max-width: 844px;
+  margin: 0 auto var(--space-3);
   border: 1px solid var(--border-base);
   border-radius: 14px;
   background: var(--bg-elevated);

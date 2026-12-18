@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest'
 import {
   SETTINGS_TAB_KEYS,
   SETTINGS_TABS,
+  SETTINGS_GROUPS,
   BASIC_SECTIONS,
   BASIC_ROWS,
   buildSettingsItems,
@@ -18,6 +19,16 @@ describe('settingsCatalog 契约', () => {
   it('页签 14 项且键与 navTabs 口径一致', () => {
     expect(SETTINGS_TAB_KEYS).toHaveLength(14)
     expect(SETTINGS_TABS.map((t) => t.key)).toEqual([...SETTINGS_TAB_KEYS])
+  })
+
+  it('分组目录: 各组 keys 并集 = SETTINGS_TAB_KEYS, 不重不漏', () => {
+    const grouped = SETTINGS_GROUPS.flatMap((g) => g.keys)
+    // 不重: 每个键只属于一个组
+    expect(new Set(grouped).size).toBe(grouped.length)
+    // 不漏: 并集与页签全集一致(顺序无关, 排序后比对)
+    expect([...grouped].sort()).toEqual([...SETTINGS_TAB_KEYS].sort())
+    // 分组 id 顺序即侧栏渲染顺序(纸墨方向 IA 契约)
+    expect(SETTINGS_GROUPS.map((g) => g.id)).toEqual(['general', 'models', 'connect', 'extend', 'data'])
   })
 
   it('基础设置分区 4 项, id 与 Settings.vue 锚点对应', () => {

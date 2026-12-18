@@ -16,7 +16,7 @@
 import { computed, markRaw, nextTick, ref, watch, type Ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { SETTINGS_LINKS } from '@/components/layout/nav-config';
-import { SETTINGS_TAB_KEYS } from '@/utils/settingsCatalog';
+import { SETTINGS_GROUPS, SETTINGS_TAB_KEYS } from '@/utils/settingsCatalog';
 import { useModelsStore } from '@/stores/models';
 import ImManagement from '@/views/ImManagement.vue';
 import Permissions from '@/views/Permissions.vue';
@@ -129,8 +129,26 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
     { key: 'about', label: t('settings.aboutTab'), icon: 'InfoFilled' }
   ]);
 
+  /**
+   * 分组导航 (纸墨方向 IA · 变体1「分组」): 把 navTabs 按 SETTINGS_GROUPS 分簇。
+   * 标签/图标/计数全部复用 navTabs 的既有生成逻辑(t 文案 + 动态计数),
+   * 分组只决定「渲染顺序与归属」, 不新增任何状态 —— navTabs 仍是单一数据源。
+   * 组内某键在 navTabs 缺失时静默跳过(fail-open, 与深链非法键同口径)。
+   */
+  const navGroups = computed(() =>
+    SETTINGS_GROUPS.map(group => ({
+      id: group.id,
+      title: group.title,
+      tabs: group.keys
+        .map(key => navTabs.value.find(tab => tab.key === key))
+        .filter((tab): tab is NonNullable<typeof tab> => Boolean(tab)),
+    }))
+  );
+
   function focusSiblingTab(direction: -1 | 1): void {
-    const keys = navTabs.value.map(tab => tab.key);
+    // 纸墨方向 IA: 键盘上下键按「分组视觉顺序」遍历(与侧栏渲染一致),
+    // 而不是 navTabs 的声明顺序 —— 用户看到什么顺序, 键盘就走什么顺序。
+    const keys = navGroups.value.flatMap(group => group.tabs.map(tab => tab.key));
     const idx = keys.indexOf(activeTab.value);
     if (idx < 0) return;
     const nextIdx = (idx + direction + keys.length) % keys.length;
@@ -144,6 +162,7 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
   return {
     activeTab,
     navTabs,
+    navGroups,
     embeddedConfigPath,
     embeddedConfigComponent,
     selectConfig,

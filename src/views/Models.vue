@@ -688,7 +688,8 @@ async function handleDelete(id: string, name: string): Promise<void> {
 
 .provider-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  /* 纸墨方向: 宽屏自动多列(auto-fill 340px 起), 窄屏自然落回单列 */
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: var(--space-2);
 }
 

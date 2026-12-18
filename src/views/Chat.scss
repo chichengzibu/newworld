@@ -177,6 +177,10 @@
   /* 虚拟化透传容器: 实际滚动发生在外层 .messages-container */
   display: block;
   width: 100%;
+  /* 纸墨方向: 消息列收成居中窄栏(与输入卡片同宽 844px),
+     宽屏下不再铺满全宽 —— 阅读列宽有呼吸感, 视线不用横扫。 */
+  max-width: 844px;
+  margin: 0 auto;
 }
 
 /* 虚拟行: 用 padding-bottom 模拟原 flex gap 间距, 保证 measureElement 测到行高包含间距 */
@@ -415,24 +419,19 @@
 
 .typing-cursor {
   display: inline-block;
-  width: 2px;
-  height: 1.2em;
-  background-color: var(--el-color-primary);
-  margin-left: 2px;
-  border-radius: 1px;
-  animation: breathe 1.2s ease-in-out infinite;
-  vertical-align: -3px;
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.3);
+  /* 纸墨方向: 方形墨色光标(与原型 .caret 同规格), steps 硬闪烁 = 「正在生成」。
+     旧版 2px 靛蓝细线 + 琥珀霓虹投影已随旧 UI 移除。 */
+  width: 9px;
+  height: 15px;
+  background-color: var(--fg-primary);
+  margin-left: 4px;
+  vertical-align: -2px;
+  animation: nw-caret-blink 1s steps(2, end) infinite;
 }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
-}
-
-@keyframes breathe {
-  0%, 100% { opacity: 0.2; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1); }
 }
 
 .message-error {
@@ -534,43 +533,10 @@
     }
   }
 }
-
-.input-area {
-  padding: var(--space-md) var(--space-lg);
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-material);
-  backdrop-filter: blur(10px);
-}
-
-/* 旧版 .model-selector 死 CSS 已删除 — 输入区已抽到 ChatInput.vue(审计残留清查) */
-
-.input-row {
-  display: flex;
-  gap: var(--space-sm);
-  align-items: flex-end;
-  background: var(--el-fill-color-lighter);
-  border-radius: var(--radius-xl);
-  padding: var(--space-xs);
-  border: 1px solid var(--el-border-color-lighter);
-  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
-
-  &:focus-within {
-    border-color: var(--el-color-primary-light-5);
-    box-shadow: 0 0 0 var(--space-xs) rgba(102, 126, 234, 0.1);
-  }
-
-  .el-textarea {
-    .el-textarea__inner {
-      border: none;
-      box-shadow: none;
-      background: transparent;
-      resize: none;
-      font-size: var(--font-size-body);
-      line-height: var(--line-height-relaxed);
-      padding: var(--space-sm) var(--space-sm);
-    }
-  }
-}
+/* 旧版 .model-selector / .input-area / .input-row 死 CSS 已删除 ——
+   输入区已抽到 ChatInput.vue(审计残留清查); 旧版紫蓝霓虹聚焦光晕
+   rgba(102,126,234) 随旧 UI 一并移除, 聚焦态由 global.scss 的
+   accent 焦点环统一承接。 */
 
 .input-actions {
   display: flex;
@@ -647,6 +613,9 @@
   /* 【P0 迭代】字重梯度: 问候语抬到 display 档(34px), 与 15px 副标题拉开两级层次 */
   font-size: var(--font-size-display, 34px);
   font-weight: var(--font-weight-semibold);
+  /* 纸墨方向: 问候语用衬线展示字体, 与启动页/面板标题同一声音 */
+  font-family: var(--font-family-display);
+  letter-spacing: -0.02em;
   color: var(--text-color);
   margin: 0 0 var(--space-sm);
 }

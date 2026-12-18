@@ -213,6 +213,7 @@ img {
 // ==================== Element Plus 微调(主要靠 tokens.css 同步,这里只补漏) ====================
 
 .el-button {
+  border-radius: var(--radius-pill);
   transition: background-color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard),
@@ -337,29 +338,36 @@ img {
   }
 }
 
-/* ==================== v4.9 主按钮中性化 ====================
-   大厂生产力工具（Linear / Cursor / WorkBuddy）的主操作按钮多为
-   中性高对比（浅底深字 / 白底黑字），而不是品牌彩色实心。
-   这里把深色主题下的 primary 按钮改为「浅灰底 + 深字」，去掉彩色面积；
-   浅色主题维持深色实心（黑白对比），保证两套主题都是中性克制风。 */
+/* ==================== 纸墨方向 · 主按钮赤陶实心 ====================
+   Claude 式纸墨美学: 主操作按钮是唯一的品牌色面积 —— 赤陶实心,
+   浅主题白字 / 深主题暖墨字(保证对比度)。其余按钮维持中性,
+   彩色面积只留给「真正的下一步动作」。 */
 :root[data-theme='dark'] .el-button--primary {
-  --el-button-bg-color: #e6e6e6;
-  --el-button-border-color: #e6e6e6;
-  --el-button-text-color: #171717;
-  --el-button-hover-bg-color: #f5f5f5;
-  --el-button-hover-border-color: #f5f5f5;
-  --el-button-hover-text-color: #171717;
-  --el-button-active-bg-color: #d4d4d4;
-  --el-button-active-border-color: #d4d4d4;
+  --el-button-bg-color: #d98862;
+  --el-button-border-color: #d98862;
+  --el-button-text-color: #1f1e1b;
+  --el-button-hover-bg-color: #e2977a;
+  --el-button-hover-border-color: #e2977a;
+  --el-button-hover-text-color: #1f1e1b;
+  --el-button-active-bg-color: #c9784f;
+  --el-button-active-border-color: #c9784f;
 }
 :root[data-theme='light'] .el-button--primary {
-  --el-button-bg-color: #1d1d1f;
-  --el-button-border-color: #1d1d1f;
-  --el-button-text-color: #ffffff;
-  --el-button-hover-bg-color: #333336;
-  --el-button-hover-border-color: #333336;
-  --el-button-active-bg-color: #000000;
-  --el-button-active-border-color: #000000;
+  --el-button-bg-color: #c15f3c;
+  --el-button-border-color: #c15f3c;
+  --el-button-text-color: #fffdf8;
+  --el-button-hover-bg-color: #a84f2e;
+  --el-button-hover-border-color: #a84f2e;
+  --el-button-active-bg-color: #96452a;
+  --el-button-active-border-color: #96452a;
+}
+
+// ==================== Claude 式排印: 衬线标题 ====================
+// 纸墨方向: 页面标题/品牌字用衬线展示字体(与启动页/原型一致), 正文维持系统字体。
+// 各视图自带 .page-title 的字号/字重定义, 这里只统一字体族与字距。
+.page-title {
+  font-family: var(--font-family-display);
+  letter-spacing: -0.02em;
 }
 
 // ==================== 动效基元 (v4.10 UI 重构) ====================
@@ -384,11 +392,23 @@ img {
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: none; }
 }
+// 流式光标: 硬开硬关的 steps 闪烁(打字机停顿感, 无渐隐) —— 语义=「正在生成」。
+@keyframes nw-caret-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+// 思考脉冲: agent 处理中的呼吸感 —— 语义=「平台在思考」, 低频不抢注意力。
+@keyframes nw-soft-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
 
 // 视图入场: router-view 直接子节点在插入时动画 —— 路由切换必然产生新元素,
 // 因此无需给 router-view 包 <Transition>(历史教训: Transition 曾吞掉组件切换失败)。
+// 纸墨方向: 路由切换只做纯 opacity 短淡入(无位移) —— 页面切换应安静克制,
+// 位移入场留给列表/消息等「新内容抵达」语义(stagger-enter)。
 .main-content > * {
-  animation: nw-fade-rise var(--motion-enter) var(--ease-enter) both;
+  animation: nw-fade 160ms var(--ease-enter) both;
 }
 
 // 列表入场: .stagger-enter 子节点按 24ms 步进 cascade(最多 8 项, 超出不再加延迟, 避免尾延迟)。

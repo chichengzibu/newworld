@@ -56,6 +56,27 @@ export const SETTINGS_TABS: readonly SettingsTabEntry[] = [
   { key: 'about', title: '关于', icon: 'InfoFilled', keywords: ['关于', '版本', '许可证', '致谢', 'about', 'version'] },
 ]
 
+/**
+ * 设置导航分组 (纸墨方向 IA · 变体1「分组」): 侧栏按用户心智分簇,
+ * 组内顺序即渲染顺序, 键盘上下键遍历同样遵循此顺序(focusSiblingTab)。
+ * 契约: 各组 keys 的并集 = SETTINGS_TAB_KEYS(14 项, 不重不漏), 由导航测试锁定。
+ * SETTINGS_TAB_KEYS 本身不因 IA 重排 —— 深链/命令面板目录与视觉分组解耦。
+ */
+export interface SettingsGroupEntry {
+  id: string
+  title: string
+  /** 组内页签键(顺序即渲染顺序) */
+  keys: readonly string[]
+}
+
+export const SETTINGS_GROUPS: readonly SettingsGroupEntry[] = [
+  { id: 'general', title: '通用', keys: ['basic', 'about'] },
+  { id: 'models', title: '模型与产出', keys: ['models', 'officeTemplates'] },
+  { id: 'connect', title: '连接器', keys: ['git', 'calendar', 'email', 'webdav', 'github'] },
+  { id: 'extend', title: '扩展与安全', keys: ['mcp', 'plugins'] },
+  { id: 'data', title: '数据与观测', keys: ['memory', 'insight', 'data'] },
+]
+
 /** 基础设置页内分区锚点(与 Settings.vue settings-sec-* id 对应;契约: 4 项) */
 export const BASIC_SECTIONS: readonly SettingsSectionEntry[] = [
   { id: 'general', title: '通用设置', icon: 'Setting', keywords: ['主题', '深色', '浅色', '语言', '开机自启', '置顶', '贴边', '令牌', 'theme', 'language', 'general'] },

@@ -6,9 +6,14 @@
 
     <div class="settings-layout">
       <nav class="settings-nav" role="tablist" :aria-label="t('settings.title')">
-        <button
-          v-for="tab in navTabs"
-          :key="tab.key"
+        <!-- 纸墨方向 IA(变体1「分组」): 侧栏按语义分簇, 组内顺序即键盘遍历顺序。
+             按钮契约不变: settings-tab-${key} id / role=tab / aria / 方向键焦点切换。 -->
+        <template v-for="group in navGroups" :key="group.id">
+          <div class="settings-nav__group" role="group" :aria-label="group.title" :data-group="group.id">
+            <div class="settings-nav__group-label" aria-hidden="true">{{ group.title }}</div>
+            <button
+              v-for="tab in group.tabs"
+              :key="tab.key"
           type="button"
           role="tab"
           :id="`settings-tab-${tab.key}`"
@@ -25,12 +30,15 @@
           </el-icon>
           <span class="settings-nav__label">{{ tab.label }}</span>
           <span v-if="tab.count" class="settings-nav__count">{{ tab.count }}</span>
-        </button>
+            </button>
+          </div>
 
-        <!-- v4.7: 设置升级为「配置容器」。此前模型/IM/权限/远程/账号散落在 rail、
-             更多菜单与命令面板三处,用户不知道去哪配。现在统一从设置页进入。 -->
-        <div
-          class="settings-config-nav"
+          <!-- v4.7: 设置升级为「配置容器」。此前模型/IM/权限/远程/账号散落在 rail、
+               更多菜单与命令面板三处,用户不知道去哪配。现在统一从设置页进入。
+               纸墨方向 IA: 配置中心入口挂在「连接器」组之后(同属外部系统接入)。 -->
+          <div
+            v-if="group.id === 'connect'"
+            class="settings-config-nav"
           role="group"
           :aria-label="t('settings.configNavTitle')"
           data-testid="settings-config-nav"
@@ -57,6 +65,7 @@
             </span>
           </a>
         </div>
+        </template>
       </nav>
 
       <div class="settings-panels">
@@ -1798,6 +1807,7 @@ const {
 const {
   activeTab,
   navTabs,
+  navGroups,
   embeddedConfigPath,
   embeddedConfigComponent,
   selectConfig,
