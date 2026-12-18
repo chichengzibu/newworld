@@ -252,7 +252,7 @@ watch(() => props.defaultExpanded, (newVal) => {
   background: var(--el-fill-color);
   padding: 2px 6px;
   border-radius: 4px;
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: var(--font-family-mono);
   font-size: 11px;
   color: var(--el-text-color-primary);
   word-break: break-all;

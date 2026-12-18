@@ -293,7 +293,7 @@ function handleInspect(): void {
 .server-command {
   font-size: 13px;
   color: var(--text-secondary);
-  font-family: 'Consolas', monospace;
+  font-family: var(--font-family-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

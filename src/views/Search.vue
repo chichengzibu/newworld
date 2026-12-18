@@ -437,7 +437,7 @@ async function onCopy(): Promise<void> {
 .result-num {
   font-size: 12px;
   color: var(--nova-cyan, #7c8db5);
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-family-mono);
 }
 .result-title {
   color: inherit;
@@ -459,7 +459,7 @@ async function onCopy(): Promise<void> {
   font-size: 11px;
   opacity: 0.55;
   word-break: break-all;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-family-mono);
 }
 
 .search-footnotes {

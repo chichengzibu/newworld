@@ -79,7 +79,7 @@ onUnmounted(() => {
   right: 16px;
   bottom: 16px;
   z-index: 99990;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-family-mono);
   transition: opacity 180ms ease;
 }
 

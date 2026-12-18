@@ -170,7 +170,7 @@ onBeforeUnmount(() => {
 
   code {
     color: var(--fg-primary);
-    font-family: Consolas, Menlo, monospace;
+    font-family: var(--font-family-mono);
     word-break: break-all;
   }
 }

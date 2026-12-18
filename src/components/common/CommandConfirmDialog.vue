@@ -143,7 +143,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 8px;
   margin-bottom: 8px;
-  font-family: Consolas, Menlo, monospace;
+  font-family: var(--font-family-mono);
   font-size: 13px;
   code {
     white-space: pre-wrap;

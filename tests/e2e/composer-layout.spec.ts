@@ -47,4 +47,52 @@ test.describe('VERIFICATION · 空态 composer 溢出回归', () => {
     expect(info!.sendRight, '窄窗后发送键右缘超出输入卡').toBeLessThanOrEqual(info!.cardRight)
     expect(info!.toolbarOverflow, '窄窗后工具栏水平溢出').toBeLessThanOrEqual(1)
   })
+
+  /**
+   * 【inc-419】工具栏恒两行结构回归。
+   * 旧实现所有控件平铺在一个 flex-wrap 容器里, 行数随卡片宽度与自动路由模式
+   * 漂移(首页 720 卡三行 / 会话 844 卡一行差 1px 塞下), 用户报障「小功能栏
+   * 挤在一起甚至排第二行、缩小/全屏排布混乱」。现: 能力组 nowrap + 运行态组
+   * 恒占独立行, 任意宽度恰好两行。行数用垂直区间聚类测量(align-items:center
+   * 下同行不同高度元素 offsetTop 本就不同, 按 top 计数会假阳性)。
+   */
+  test('工具栏恒两行: 1920/1280/1000 三档 rows=2 且无水平溢出', async ({ electronApp, window }) => {
+    await gotoBySideNav(window, '/chat')
+    await window.waitForTimeout(600)
+
+    const measureRows = () =>
+      window.evaluate(() => {
+        const bar = document.querySelector('.input-toolbar') as HTMLElement | null
+        if (!bar) return null
+        const ranges = Array.from(bar.children)
+          .filter((c) => getComputedStyle(c as HTMLElement).display !== 'none')
+          .map((c) => {
+            const el = c as HTMLElement
+            return { top: el.offsetTop, bottom: el.offsetTop + el.offsetHeight }
+          })
+        ranges.sort((a, b) => a.top - b.top)
+        let rows = 0
+        let clusterBottom = -1
+        for (const r of ranges) {
+          if (r.top > clusterBottom + 2) rows++
+          clusterBottom = Math.max(clusterBottom, r.bottom)
+        }
+        return { rows, overflow: bar.scrollWidth - bar.clientWidth }
+      })
+
+    for (const [w, h] of [
+      [1920, 1080],
+      [1280, 800],
+      [1000, 700],
+    ] as const) {
+      await electronApp.evaluate(({ BrowserWindow }, { w, h }) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(w, h)
+      }, { w, h })
+      await window.waitForTimeout(800)
+      const m = await measureRows()
+      expect(m, 'composer 没渲染出来').not.toBeNull()
+      expect(m!.rows, `${w} 宽下工具栏行数漂移`).toBe(2)
+      expect(m!.overflow, `${w} 宽下工具栏水平溢出`).toBeLessThanOrEqual(1)
+    }
+  })
 })

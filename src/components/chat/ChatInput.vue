@@ -41,6 +41,10 @@
     <!-- 工具栏: 左 = 附件+ / 供应商 / 模型 · 右 = 记忆 / 执行模式 / 圆形发送键
          (排版参考 DeepSeek harness 主页: 附件+ 与状态开关都在输入卡内一层, 不用另开菜单) -->
     <div class="input-toolbar">
+      <!-- 【inc-419】能力组整体不拆行: 圆钮/路由 pill 固定尺寸, 供应商/模型下拉弹性收缩。
+           旧实现所有控件平铺在一个 wrap 容器里, 宽度不够时从组中间折断
+           (用户报障「小功能栏挤在一起甚至排第二行」), 现保证恰好两行: 能力行 + 运行态行。 -->
+      <div class="toolbar-group">
       <!-- 点击式附件入口: 与拖拽/粘贴同一管线(processFiles), 之前只能靠拖拽发现不了 -->
       <el-button class="attach-btn" circle size="small" title="添加附件" @click="fileInput?.click()">
         <el-icon><Plus /></el-icon>
@@ -122,6 +126,8 @@
         <el-icon><DataLine /></el-icon>
         证据
       </button>
+      </div>
+
       <el-select
         class="provider-pill"
         size="small"
@@ -465,6 +471,17 @@ function onModelPillChange(v: string | null | undefined): void {
   margin-top: var(--space-1, 4px);
 }
 
+/* 【inc-419】能力组: 圆钮与路由 pill 固定尺寸、整体 nowrap —— 宽度不够时由
+   供应商/模型下拉弹性收缩吸收, 组自身永远不从中折断; 运行态组整体沉第二行。
+   两者共同保证工具栏恒为「能力行 + 运行态行」两行结构, 不出现三行或半行。 */
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
 /* 运行态组(发丝线/上下文仪表/记忆/执行模式/发送): margin-left auto 贴右缘,
    换行后仍右对齐 — 视觉上是一个完整的右簇, 而不是散落的 pill */
 .toolbar-right {
@@ -472,6 +489,12 @@ function onModelPillChange(v: string | null | undefined): void {
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
+  /* 独立行占满整行后 margin-left:auto 无空白可吸收, 右对齐改由 justify 承担 */
+  justify-content: flex-end;
+  /* 【inc-419】运行态组恒占独立一行: 旧实现靠 flex-wrap 自然换行, 行数随
+     卡片宽度与自动路由模式漂移(首页 720 卡两行 / 会话 844 卡一行差 1px 塞下),
+     用户看到的就是「排布混乱」。flex-basis 100% 把两行结构钉死。 */
+  flex-basis: 100%;
 }
 
 /* 工具栏语义分组线: 左侧是能力组, 右侧是运行态组; 16px 发丝线居中显形,
@@ -487,15 +510,15 @@ function onModelPillChange(v: string | null | undefined): void {
 /* 供应商/模型 pill: 弹性宽度 — 宽裕时长到上限(150/200), 窄时收到下限靠内部省略,
    不再用固定宽把工具栏顶成水平溢出(inc-205) */
 .provider-pill {
-  flex: 1 1 120px;
+  flex: 1 1 140px;
   min-width: 96px;
-  max-width: 150px;
+  max-width: 260px;
 }
 
 .model-pill {
-  flex: 1 1 140px;
+  flex: 1 1 180px;
   min-width: 120px;
-  max-width: 200px;
+  max-width: 360px;
 }
 
 /* 【P0 迭代】pill 统一 chip 语言: 五颗 pill(供应商/模型/记忆/执行模式)同底(透明)/

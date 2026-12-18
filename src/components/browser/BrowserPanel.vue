@@ -185,8 +185,8 @@ onUnmounted(() => {
   height: 100%;
   min-width: 360px;
   max-width: 1100px;
-  background: #f7f7f7;
-  border-left: 1px solid #dcdcdc;
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border-base);
   overflow: hidden;
 }
 
@@ -203,8 +203,8 @@ onUnmounted(() => {
 .browser-toolbar {
   flex: 0 0 auto;
   padding: 8px 10px;
-  background: #ededed;
-  border-bottom: 1px solid #d5d5d5;
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-base);
 }
 
 .browser-title-row {
@@ -218,7 +218,7 @@ onUnmounted(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #7c8db5;
+  background: var(--accent-base);
   flex: 0 0 auto;
 }
 
@@ -226,7 +226,7 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   font-size: 12px;
-  color: #333;
+  color: var(--fg-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -235,13 +235,13 @@ onUnmounted(() => {
 .browser-close {
   border: none;
   background: transparent;
-  color: #888;
+  color: var(--fg-tertiary);
   font-size: 13px;
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 4px;
 }
-.browser-close:hover { background: #ddd; color: #333; }
+.browser-close:hover { background: var(--bg-hover); color: var(--fg-primary); }
 
 .browser-address-row {
   display: flex;
@@ -254,31 +254,31 @@ onUnmounted(() => {
   height: 26px;
   padding: 0 8px;
   font-size: 12px;
-  border: 1px solid #cfcfcf;
+  border: 1px solid var(--border-base);
   border-radius: 4px;
-  background: #fff;
-  color: #222;
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
   outline: none;
 }
-.browser-address:focus { border-color: #7c8db5; }
+.browser-address:focus { border-color: var(--accent-base); }
 
 .browser-go {
   height: 26px;
   padding: 0 10px;
   font-size: 12px;
-  border: 1px solid #cfcfcf;
+  border: 1px solid var(--border-base);
   border-radius: 4px;
-  background: #fff;
-  color: #333;
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
   cursor: pointer;
 }
-.browser-go:hover { background: #e8e8e8; }
+.browser-go:hover { background: var(--bg-hover); }
 
 .browser-host {
   flex: 1;
   min-height: 0;
   position: relative;
-  background: #fff;
+  background: var(--bg-elevated);
 }
 
 .browser-host-placeholder {
@@ -287,7 +287,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #999;
+  color: var(--fg-tertiary);
   font-size: 12px;
   pointer-events: none;
 }
@@ -298,17 +298,17 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  background: #ededed;
-  border-top: 1px solid #d5d5d5;
+  background: var(--bg-tertiary);
+  border-top: 1px solid var(--border-base);
   font-size: 11px;
-  color: #777;
+  color: var(--fg-tertiary);
 }
 
 .browser-status-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #6f9c72;
+  background: var(--el-color-success);
 }
 
 .browser-backend-tag {
@@ -316,12 +316,12 @@ onUnmounted(() => {
   padding: 1px 6px;
   border-radius: 3px;
   font-size: 10px;
-  color: #666;
-  background: #e3e3e3;
+  color: var(--fg-secondary);
+  background: var(--bg-quaternary);
 }
 .browser-backend-tag.is-cdp {
-  color: #fff;
-  background: #7c8db5;
+  color: var(--fg-on-accent);
+  background: var(--accent-base);
 }
 
 .browser-cdp-row {
@@ -333,19 +333,19 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   padding: 4px 7px;
-  border: 1px solid #d5d5d5;
+  border: 1px solid var(--border-base);
   border-radius: 4px;
   font-size: 11px;
-  color: #444;
-  background: #fff;
+  color: var(--fg-primary);
+  background: var(--bg-elevated);
 }
 .browser-cdp-btn {
   padding: 4px 9px;
-  border: 1px solid #7c8db5;
+  border: 1px solid var(--accent-base);
   border-radius: 4px;
   font-size: 11px;
-  color: #fff;
-  background: #7c8db5;
+  color: var(--fg-on-accent);
+  background: var(--accent-base);
   cursor: pointer;
 }
 .browser-cdp-error {
@@ -354,8 +354,8 @@ onUnmounted(() => {
   border-radius: 4px;
   font-size: 11px;
   line-height: 1.4;
-  color: #993c1d;
-  background: #faece7;
+  color: var(--el-color-danger);
+  background: color-mix(in srgb, var(--el-color-danger) 10%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -365,18 +365,18 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f7f7f7;
+  background: var(--bg-secondary);
 }
 .browser-cdp-notice {
   max-width: 380px;
   padding: 24px;
   text-align: center;
-  color: #555;
+  color: var(--fg-secondary);
 }
 .browser-cdp-notice-title {
   font-size: 14px;
   font-weight: 500;
-  color: #333;
+  color: var(--fg-primary);
   margin-bottom: 10px;
 }
 .browser-cdp-notice p {
@@ -385,23 +385,23 @@ onUnmounted(() => {
   margin: 6px 0;
 }
 .browser-cdp-notice-hint {
-  color: #888;
+  color: var(--fg-tertiary);
 }
 .browser-cdp-notice code {
   font-family: var(--font-mono, monospace);
   font-size: 11px;
   padding: 1px 4px;
   border-radius: 3px;
-  background: #e8e8e8;
+  background: var(--bg-quaternary);
 }
 .browser-cdp-disconnect {
   margin-top: 14px;
   padding: 6px 12px;
-  border: 1px solid #bbb;
+  border: 1px solid var(--border-base);
   border-radius: 4px;
   font-size: 12px;
-  color: #555;
-  background: #fff;
+  color: var(--fg-secondary);
+  background: var(--bg-elevated);
   cursor: pointer;
 }
 </style>

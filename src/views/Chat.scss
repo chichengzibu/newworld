@@ -139,12 +139,20 @@
   display: flex;
   align-items: center;
   gap: var(--space-sm);
+  /* 【inc-419】标题区宽度守卫: 会话标题自动取自首条消息, 可能很长;
+     旧实现无 min-width:0 / 省略号, 窄窗下标题折行或把 orb 状态挤出头部。 */
+  flex: 1;
+  min-width: 0;
 }
 
 .chat-title {
   font-weight: var(--font-weight-semibold);
   font-size: var(--font-size-body);
   color: var(--text-color);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .messages-container {
@@ -192,7 +200,9 @@
 .message {
   display: flex;
   gap: var(--space-sm);
-  max-width: 85%;
+  /* 【inc-419】阅读列宽收敛: 85% 在 844px 消息列上约 717px, 单行过长;
+     80% 仍给代码块/表格留余量, 比例更接近主流 chat 的 ~75% 气泡宽。 */
+  max-width: 80%;
 }
 
 .message.user {
@@ -254,6 +264,8 @@
     background: var(--accent-soft);
     border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
     color: var(--fg-primary);
+    /* 气泡内距比纯文本略满一点, 让「这是一条气泡」的体量感成立 */
+    padding: 10px 14px;
   }
 
   :deep(pre) {
@@ -529,7 +541,9 @@
 
 /* 空态输入框宿主: 与会话内输入区同宽, 发送即建会话 */
 .empty-input-host {
-  max-width: 720px;
+  /* 【inc-419】与消息列/会话输入卡同宽 844: 首页与会话页的 composer 不再是
+     两种宽度, 工具栏观感一致(inc-419 排布混乱根因之一)。 */
+  max-width: 844px;
   margin: var(--space-lg) auto 0;
   text-align: left;
 }
@@ -1153,7 +1167,8 @@
   font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.72);
+  /* 【inc-419】旧硬编码白色文字在浅色主题下纸底近乎不可见; 走语义 token 双主题生效 */
+  color: var(--fg-secondary);
   white-space: nowrap;
 }
 .nova-orb-rate {

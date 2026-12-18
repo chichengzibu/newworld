@@ -48,6 +48,14 @@
   --accent-color: var(--accent-base);
   --danger-color: var(--el-color-danger);
   --success-color: var(--el-color-success);
+  /* 【inc-419】历史孤儿变量名补齐别名: --page-bg / --primary-color / --text-color /
+     --font-mono 曾被 reset.scss、Chat.scss、Permissions.vue 等引用但从无定义 ——
+     CSS 自定义属性未定义时整条声明在计算值阶段失效(链接色/部分标题色/页面底色
+     静默落回 inherit 或 transparent)。别名集中定义一处, 老引用即刻生效, 不逐文件改。 */
+  --page-bg: var(--bg-base);
+  --primary-color: var(--accent-base);
+  --text-color: var(--fg-primary);
+  --font-mono: var(--font-family-mono);
 
   /* ========== 文字 (Apple: 4 级透明度灰阶) ========== */
   --fg-primary: rgba(31, 30, 27, 0.9);
