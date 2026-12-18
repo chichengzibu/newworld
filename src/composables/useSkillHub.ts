@@ -173,6 +173,28 @@ export function useSkillHub(options: UseSkillHubOptions) {
     [...hubSources.value.builtin.map(x => ({ ...x, builtin: true })), ...hubSources.value.custom.map(x => ({ ...x, builtin: false }))],
   );
 
+  /**
+   * 【inc-417】来源对话框行 = 源定义 × 最近一次索引的运行时状态。
+   * reputation 是附加字段: 老缓存/抓取失败/未刷新的自定义源可能缺失 → 一律显示「—」, 不编造。
+   */
+  const sourceRows = computed(() => {
+    const statusById = new Map<string, any>();
+    for (const s of (hubIndex.value?.sources ?? [])) {
+      if (s && typeof s.id === 'string') statusById.set(s.id, s);
+    }
+    return allSources.value.map((row: any) => {
+      const rep = statusById.get(row.id)?.reputation;
+      const coverage = typeof rep?.licenseCoverage === 'number' && Number.isFinite(rep.licenseCoverage)
+        ? `${Math.round(rep.licenseCoverage * 100)}%`
+        : '—';
+      return {
+        ...row,
+        licenseCoverageText: coverage,
+        latestDateText: rep?.latestDate ? String(rep.latestDate) : '—',
+      };
+    });
+  });
+
   const loadHubSources = async (): Promise<void> => {
     try {
       const res = await (window as any).electronAPI?.skills?.hubSourcesList?.();
@@ -226,7 +248,7 @@ export function useSkillHub(options: UseSkillHubOptions) {
   return {
     hubQuery, hubItems, hubIndex, hubRefreshing, hubInstalling, hubSearched, hubInstallError,
     onHubQueryInput, hubRating, isHubInstalled, searchHub, loadHubRecommend, refreshHubIndex, installHubSkill,
-    sourcesDialog, sourceSaving, hubSources, sourceForm, allSources,
+    sourcesDialog, sourceSaving, hubSources, sourceForm, allSources, sourceRows,
     loadHubSources, openSourcesDialog, addHubSource, removeHubSource,
   };
 }

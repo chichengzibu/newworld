@@ -10,7 +10,7 @@
  * 安装(M4-AC 确认门: 预览失败与 throw 均走「安装前预览失败」门、有可执行脚本展示数量与前 10 个清单与
  * 等共 N 个尾巴、无脚本直接装、取消不装; inc-415 信任门(官方+已扫描+干净不打扰, 非官方/未扫描/高危各自披露)/ 成功回写技能列表或兜底 reloadSkills; 失败/throw 记录错误 id 并清 installing)/
  * 来源管理(列表成功失败、打开对话框即加载、添加成功清 name/repo/indexUrl 保留 branch/kind、失败与 throw 文案、
- * 删除成功失败提示、allSources builtin 在前带标记)。
+ * 删除成功失败提示、allSources builtin 在前带标记、sourceRows 合并索引 reputation 信号 inc-417/缺失显示「—」)。
  * ElMessage/ElMessageBox 与 window.electronAPI.skills.* 全替身; console.error 经 spy 静默。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -415,5 +415,33 @@ describe('useSkillHub - 来源管理', () => {
       { id: 'b1', name: 'B', builtin: true },
       { id: 'c1', name: 'C', builtin: false },
     ])
+  })
+
+  it('sourceRows: 合并索引里的 reputation 信号为展示文案 (inc-417)', () => {
+    const { hub } = setup()
+    hub.hubSources.value = { builtin: [{ id: 'anthropic-skills', name: 'Anthropic 官方技能集' }], custom: [] }
+    hub.hubIndex.value = {
+      fetchedAt: Date.now(),
+      sources: [
+        { id: 'anthropic-skills', name: 'Anthropic 官方技能集', ok: true, count: 2, reputation: { entryCount: 2, licenseCoverage: 0.5, latestDate: '2026-03-01' } },
+      ],
+    }
+    expect(hub.sourceRows.value).toEqual([
+      {
+        id: 'anthropic-skills',
+        name: 'Anthropic 官方技能集',
+        builtin: true,
+        licenseCoverageText: '50%',
+        latestDateText: '2026-03-01',
+      },
+    ])
+  })
+
+  it('sourceRows: 源未刷新/老缓存缺 reputation → 一律显示「—」不编造 (inc-417)', () => {
+    const { hub } = setup()
+    hub.hubSources.value = { builtin: [{ id: 'x', name: 'X' }], custom: [{ id: 'y', name: 'Y' }] }
+    hub.hubIndex.value = { fetchedAt: Date.now(), sources: [{ id: 'x', name: 'X', ok: true, count: 0 }] }
+    expect(hub.sourceRows.value.map(r => [r.licenseCoverageText, r.latestDateText]))
+      .toEqual([['—', '—'], ['—', '—']])
   })
 })

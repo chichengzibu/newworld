@@ -144,14 +144,30 @@ export interface SkillHubEntry {
   homepage?: string
 }
 
+/**
+ * 【inc-417】来源元数据透明信号 —— 从最近一次抓取的索引条目直接算出。
+ *
+ * 【口径诚实】这是**元数据透明, 不是声誉分**: nw 不打分、不排序、不编造 ——
+ * entryCount 与 sources[].count 一致; licenseCoverage 是标注了许可证的条目占比(0-1);
+ * latestDate 是索引提供的最新日期(原样字符串; 源不提供日期则为 null)。
+ */
+export interface SourceReputationSignals {
+  /** 条目数(与 sources[].count 一致; 保留给只读 sources[] 的消费方, 免得再算一遍) */
+  entryCount: number
+  /** 标注了许可证的条目占比, 0-1; 一个都没有时为 0 */
+  licenseCoverage: number
+  /** 索引里最新的日期(原样字符串); 源完全不提供日期时为 null */
+  latestDate: string | null
+}
+
 /** 一次索引抓取的结果 */
 export interface SkillHubIndex {
   /** 抓取时间 */
   fetchedAt: number
   /** 所有条目 */
   entries: SkillHubEntry[]
-  /** 每个源的状态 —— 某个源挂了不影响其它源 */
-  sources: Array<{ id: string; name: string; ok: boolean; count: number; error?: string }>
+  /** 每个源的状态 —— 某个源挂了不影响其它源; reputation 为附加字段(inc-417), 老缓存/抓取失败时可能缺失 */
+  sources: Array<{ id: string; name: string; ok: boolean; count: number; error?: string; reputation?: SourceReputationSignals }>
 }
 
 /** 搜索/推荐的选项 */
@@ -306,6 +322,8 @@ export class SkillHub {
         ok: r.ok,
         count: r.entries.length,
         ...(r.error ? { error: r.error } : {}),
+        // 【inc-417】只有抓取成功的源才计算 —— 失败的源没有条目, 算了也是编造零值
+        ...(r.ok ? { reputation: computeSourceReputation(r.entries) } : {}),
       })),
     }
     this.cached = index
@@ -321,8 +339,10 @@ export class SkillHub {
       if (!fs.existsSync(p)) return null
       const raw = JSON.parse(fs.readFileSync(p, 'utf-8')) as SkillHubIndex
       if (!raw || !Array.isArray(raw.entries)) return null
-      this.cached = raw
-      return raw
+      // 【inc-417】老缓存(升级前写入的)没有 reputation 信号 —— 用同一份条目在内存里补齐(不落盘),
+      // 升级后第一次打开来源对话框就能看到真实数据, 不必等下一次联网刷新。
+      this.cached = backfillSourceReputation(raw)
+      return this.cached
     } catch (e) {
       this.log.warn('[SkillHub] 读索引缓存失败', { error: String(e) })
       return null
@@ -978,4 +998,54 @@ function whenToUseFrom(entry: SkillHubEntry): string {
   if (entry.category) parts.push(entry.category)
   if (entry.tags.length) parts.push(entry.tags.join('、'))
   return parts.length ? `用户提到${parts.join('、')}` : ''
+}
+
+/* ─────────────────────────── inc-417 来源元数据透明 ─────────────────────────── */
+
+/**
+ * 【inc-417】来源元数据透明信号 —— 纯函数, 从条目直接算, 不联网、不打分。
+ *
+ * 【口径诚实】licenseCoverage 只数非空 license 的条目; latestDate 按字符串比较取最新
+ * (ISO 日期下即时间序); 空条目返回全零与 null —— 缺失就是缺失, 不编造。
+ */
+export function computeSourceReputation(entries: SkillHubEntry[]): SourceReputationSignals {
+  const total = entries.length
+  if (total === 0) return { entryCount: 0, licenseCoverage: 0, latestDate: null }
+  let licensed = 0
+  let latest: string | null = null
+  for (const e of entries) {
+    const lic = typeof e.license === 'string' ? e.license.trim() : ''
+    if (lic) licensed += 1
+    const d = typeof e.date === 'string' ? e.date.trim() : ''
+    if (d && (latest === null || d.localeCompare(latest) > 0)) latest = d
+  }
+  return {
+    entryCount: total,
+    licenseCoverage: Math.round((licensed / total) * 10000) / 10000,
+    latestDate: latest,
+  }
+}
+
+/**
+ * 【inc-417】给老缓存补 reputation 信号 —— 只在内存里补, 不落盘、不改输入对象。
+ * 只补缺失的源; 该源在条目里没有对应记录时保持缺失(不编造)。
+ */
+function backfillSourceReputation(index: SkillHubIndex): SkillHubIndex {
+  const sources = Array.isArray(index.sources) ? index.sources : []
+  if (sources.length === 0 || sources.every(s => s?.reputation)) return index
+  const bySource = new Map<string, SkillHubEntry[]>()
+  for (const e of Array.isArray(index.entries) ? index.entries : []) {
+    if (!e || typeof e.sourceId !== 'string') continue
+    const list = bySource.get(e.sourceId)
+    if (list) list.push(e)
+    else bySource.set(e.sourceId, [e])
+  }
+  return {
+    ...index,
+    sources: sources.map(s => {
+      if (!s || s.reputation) return s
+      const entries = bySource.get(s.id)
+      return entries ? { ...s, reputation: computeSourceReputation(entries) } : s
+    }),
+  }
 }

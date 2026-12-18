@@ -38,6 +38,10 @@ test.describe('开源技能库 /skills hub', () => {
     expect(dialogText).toContain('Anthropic 官方技能集')
     expect(dialogText).toContain('Skill-Shelf 社区技能库')
     expect(dialogText).toContain('内置')
+    // 【inc-417】元数据透明列与诚实口径披露在真实 Electron 下可见
+    expect(dialogText).toContain('许可证覆盖')
+    expect(dialogText).toContain('最近更新')
+    expect(dialogText).toContain('这不是声誉评分')
     await window.keyboard.press('Escape')
   })
 

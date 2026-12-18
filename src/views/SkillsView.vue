@@ -266,8 +266,9 @@
       内置源只读；自定义源可增删，存进配置、重启后仍在。
       校验放在主进程（源地址会被真的去请求，写错只会让人看到"拉取失败"却不知为何）。
     -->
-    <el-dialog v-model="sourcesDialog" :title="'技能库来源'" width="640px">
-      <el-table :data="allSources" size="small" style="width: 100%;">
+    <el-dialog v-model="sourcesDialog" :title="'技能库来源'" width="760px">
+      <!-- 【inc-417】行 = 源定义 × 索引运行时状态(sourceRows 合并); 许可证覆盖/最近更新来自 reputation 信号, 缺失显示「—」 -->
+      <el-table :data="sourceRows" size="small" style="width: 100%;">
         <el-table-column prop="name" label="名称" min-width="140" />
         <el-table-column prop="repo" label="仓库" min-width="160" />
         <el-table-column label="信任级别" width="130">
@@ -279,6 +280,17 @@
             <el-tag size="small" :type="scope?.row?.builtin ? (scope?.row?.official ? 'warning' : 'info') : 'danger'">
               {{ scope?.row?.builtin ? (scope?.row?.official ? '官方' : '内置·社区') : '自定义·未审核' }}
             </el-tag>
+          </template>
+        </el-table-column>
+        <!-- 【inc-417】元数据透明: 从最近一次索引的条目直接算出, 不是声誉评分; 缺失显示「—」 -->
+        <el-table-column label="许可证覆盖" width="96">
+          <template #default="scope">
+            {{ scope?.row?.licenseCoverageText || '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="最近更新" width="104">
+          <template #default="scope">
+            {{ scope?.row?.latestDateText || '—' }}
           </template>
         </el-table-column>
         <el-table-column label="操作" width="90">
@@ -299,6 +311,11 @@
       <!-- 【inc-415】信任模型如实披露:启发式扫描拦已知攻击模式,不构成安全保证 -->
       <div class="dir-empty" style="margin-top: 8px;">
         {{ '信任模型：官方源=内置且上游维护者审核；社区源=公开仓库，内容未经本项目审核；自定义源=你自行添加的地址。安装前会对 SKILL.md 做本地启发式安全扫描（不执行脚本、不保证安全）。' }}
+      </div>
+
+      <!-- 【inc-417】元数据透明披露: 信号是事实不是评价,「不是声誉评分」写在用户看得见的地方 -->
+      <div class="dir-empty" style="margin-top: 8px;">
+        {{ '元数据透明：「许可证覆盖」= 该源索引里标注了许可证的条目占比；「最近更新」= 索引里最新的日期（源不提供日期则显示「—」）。这些是从索引算出的事实，nw 不打分、不排序，这不是声誉评分。' }}
       </div>
 
       <el-divider content-position="left">{{ '添加自定义源' }}</el-divider>
@@ -1023,7 +1040,7 @@ const runTrial = async (): Promise<void> => {
 const {
   hubQuery, hubItems, hubIndex, hubRefreshing, hubInstalling, hubSearched, hubInstallError,
   onHubQueryInput, hubRating, isHubInstalled, searchHub, loadHubRecommend, refreshHubIndex, installHubSkill,
-  sourcesDialog, sourceSaving, sourceForm, allSources,
+  sourcesDialog, sourceSaving, sourceForm, sourceRows,
   openSourcesDialog, addHubSource, removeHubSource,
 } = useSkillHub({ skills, reloadSkills: loadSkills });
 
