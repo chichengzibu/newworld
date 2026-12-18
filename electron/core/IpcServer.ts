@@ -45,6 +45,7 @@ import { registerLearningIpc } from '../ipc/learning';
 import { registerScheduleIpc } from '../ipc/schedule';
 import { registerPluginIpc } from '../ipc/plugin';
 import { registerHooksIpc } from '../ipc/hooks';
+import { registerMcpExposureIpc } from '../ipc/mcpExposure';
 import { registerOfficeTemplateIpc } from '../ipc/officeTemplate';
 import { registerHermesIpc } from '../ipc/hermes';
 import { registerModelUsageIpc } from '../ipc/model-usage';
@@ -410,6 +411,8 @@ export class IpcServer {
     registerPluginIpc(this.ipcContext());
     // ========== 用户级生命周期 hooks（已拆到 electron/ipc/hooks.ts, inc-413） ==========
     registerHooksIpc(this.ipcContext());
+    // ========== MCP 暴露开关(已拆到 electron/ipc/mcpExposure.ts, inc-416) ==========
+    registerMcpExposureIpc(this.ipcContext());
     // ========== 用户 Office 模板目录（已拆到 electron/ipc/officeTemplate.ts） ==========
     registerOfficeTemplateIpc(this.ipcContext());
 

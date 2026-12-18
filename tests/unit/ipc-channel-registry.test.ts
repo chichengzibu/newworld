@@ -1,6 +1,6 @@
 /**
  * IPC channel registry 守卫(insight 域 v1 + learning 域 inc-121 起增量多域登记,
- * 共 40 域(inc-413 增 hooks 域),inc-162,P1-10)。
+ * 共 41 域(inc-416 增 mcpExposure 域),inc-162,P1-10)。
  *
  * 盯的是三方一致性:registry 常量 ↔ handler 注册 ↔ preload 通道字面量。
  * schema 键集穷尽由 channelRegistry.ts 内的编译期断言负责(tsc 覆盖
@@ -18,7 +18,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { insightChannels, learningChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, hookChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels, taskChannels, taskLogChannels, connectorChannels, errorChannels, autoUpdaterChannels, conversationChannels, skillsChannels, mcpChannels, chatChannels, browserChannels, shortcutChannels } from '../../electron/ipc/channelRegistry'
+import { insightChannels, learningChannels, routingChannels, crashChannels, gatewayChannels, novaChannels, openclawChannels, hermesChannels, officeTemplateChannels, executionChannels, channelConfigChannels, gitChannels, pluginChannels, hookChannels, mcpExposureChannels, scheduleChannels, channelWebhookChannels, modelChannels, modelsChannels, windowChannels, fileChannels, permissionsChannels, appChannels, configChannels, dialogChannels, backupChannels, demoChannels, channelChannels, imPermissionChannels, sandboxChannels, taskChannels, taskLogChannels, connectorChannels, errorChannels, autoUpdaterChannels, conversationChannels, skillsChannels, mcpChannels, chatChannels, browserChannels, shortcutChannels } from '../../electron/ipc/channelRegistry'
 
 const root = resolve(__dirname, '../..')
 const preloadSrc = readFileSync(join(root, 'electron/preload/channels.ts'), 'utf8')
@@ -130,6 +130,13 @@ const domains = [
     channels: hookChannels,
     expectedCount: 6,
     src: readFileSync(join(root, 'electron/ipc/hooks.ts'), 'utf8'),
+  },
+  {
+    name: 'mcpExposure',
+    mapName: 'mcpExposureChannels',
+    channels: mcpExposureChannels,
+    expectedCount: 2,
+    src: readFileSync(join(root, 'electron/ipc/mcpExposure.ts'), 'utf8'),
   },
   {
     name: 'schedule',

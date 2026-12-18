@@ -870,6 +870,9 @@
                 @inspect="handleInspectServer(server)"
               />
             </div>
+
+            <!-- inc-416: NW 作为 MCP server 暴露面(默认关闭;v1 只读三工具) -->
+            <NwMcpServerPanel />
           </div>
         </div>
 
@@ -1446,6 +1449,7 @@ import { useI18n } from 'vue-i18n';
 import ShortcutRecorder from '@/components/settings/ShortcutRecorder.vue';
 import FeedbackModal from '@/components/common/FeedbackModal.vue';
 import McpServerCard from '@/components/settings/McpServerCard.vue';
+import NwMcpServerPanel from '@/components/settings/NwMcpServerPanel.vue';
 import McpServerFormDialog from '@/components/settings/McpServerFormDialog.vue';
 import McpToolsDialog from '@/components/settings/McpToolsDialog.vue';
 import GitCredentialPanel from '@/components/settings/GitCredentialPanel.vue';

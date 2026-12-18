@@ -2,7 +2,7 @@
  * P1-10 preload 拆分守卫:入口组合 + 模块边界。
  *
  * 拆分后 preload.ts 只负责组合与暴露。本测试钉死:
- * 1. 入口 electronAPI 组合字面量 = 40 个命名空间(inc-162 零消费者审计移除 agent/llmConfig/webcontainer;inc-413 新增用户级生命周期 hooks 扩展点),顺序不变(防丢失/新增/错位);
+ * 1. 入口 electronAPI 组合字面量 = 41 个命名空间(inc-416 增 mcpExposure)(inc-162 零消费者审计移除 agent/llmConfig/webcontainer;inc-413 新增用户级生命周期 hooks 扩展点),顺序不变(防丢失/新增/错位);
  * 2. 每个命名空间从约定的 preload/api/* 模块导出,入口从该模块 import(防回流巨型入口);
  * 3. 通道常量表唯一来源是 preload/channels.ts;桥类型唯一来源是 preload/types.ts。
  */
@@ -24,7 +24,7 @@ const EXPECTED_NAMESPACES = [
   'openclaw', 'hermes', 'skills', 'mcp', 'learning',
   'channel', 'sandbox',
   'insight',
-  'plugin', 'hooks', 'officeTemplate',
+  'plugin', 'hooks', 'mcpExposure', 'officeTemplate',
   'd5', 'channelConfig', 'channelWebhook', 'demo',
   'nova', 'autoUpdater', 'schedule', 'command', 'browser',
   'shortcut', // inc-142 追加: 全局快捷键事件(托盘「新建会话」+ Ctrl+Alt+N 默认加速键)
@@ -42,6 +42,7 @@ const MODULE_OF: Record<string, string> = {
   insight: 'insight',
   plugin: 'pluginsOffice', officeTemplate: 'pluginsOffice',
   hooks: 'hooks', // inc-413 用户级生命周期 hooks 管理面(设置页 Hook 面板)
+  mcpExposure: 'mcpExposure', // inc-416 MCP 暴露开关管理面(设置页 MCP 页签面板)
   channelConfig: 'imIntegration', channelWebhook: 'imIntegration', demo: 'imIntegration',
   nova: 'system', autoUpdater: 'system', schedule: 'system', browser: 'system',
 }
@@ -76,7 +77,7 @@ function compositionKeys(src: string): string[] {
 }
 
 describe('P1-10 preload 模块拆分', () => {
-  it('入口组合字面量恰为 40 个命名空间且保持原顺序', () => {
+  it('入口组合字面量恰为 41 个命名空间且保持原顺序', () => {
     expect(compositionKeys(entrySrc)).toEqual(EXPECTED_NAMESPACES)
   })
 

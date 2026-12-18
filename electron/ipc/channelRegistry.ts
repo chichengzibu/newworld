@@ -959,6 +959,34 @@ type HookSchemaKeysMatchChannelKeys = [keyof HookChannelSchemas] extends [HookCh
 const hookSchemaKeysMatchChannelKeys: HookSchemaKeysMatchChannelKeys = true
 void hookSchemaKeysMatchChannelKeys
 
+/** MCP 暴露域通道清单:inc-416,G3 生态三件套之 MCP server 暴露开关(默认关闭) */
+export const mcpExposureChannels = {
+  status: 'mcpExposure:status',
+  setEnabled: 'mcpExposure:setEnabled',
+} as const
+
+export type McpExposureChannelKey = keyof typeof mcpExposureChannels
+
+/**
+ * status 回开关快照 + 桥脚本路径 + 网关端口(面板拼接入片段用);
+ * setEnabled 请求 {enabled:boolean}(fail-closed:非 boolean 回 success:false);
+ * 开关唯一真源 = ConfigStore 'mcpExposure',桥经网关 /health 读同一值。
+ */
+export interface McpExposureSnapshot {
+  enabled: boolean
+  updatedAt: number | null
+}
+export interface McpExposureChannelSchemas {
+  status: { request: never; response: McpExposureSnapshot & { scriptPath: string | null; gatewayPort: number } }
+  setEnabled: { request: { enabled: boolean }; response: McpExposureSnapshot }
+}
+
+type McpExposureSchemaKeysMatchChannelKeys = [keyof McpExposureChannelSchemas] extends [McpExposureChannelKey]
+  ? ([McpExposureChannelKey] extends [keyof McpExposureChannelSchemas] ? true : false)
+  : false
+const mcpExposureSchemaKeysMatchChannelKeys: McpExposureSchemaKeysMatchChannelKeys = true
+void mcpExposureSchemaKeysMatchChannelKeys
+
 /** schedule 域通道清单:定时任务 CRUD + 历史(应用内 Cron,inc-91 时区支持) */
 export const scheduleChannels = {
   list: 'schedule:list',

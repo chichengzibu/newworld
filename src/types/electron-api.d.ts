@@ -1017,6 +1017,12 @@ export interface NWElectronAPI {
     test: (id: string) => Promise<IpcResponse<{ outcome: HookOutcome }>>
   }
 
+  /** MCP 暴露开关(inc-416;v1 只读三工具,默认关闭,调用仍走 OpenClaw 权限校验与审计) */
+  mcpExposure: {
+    status: () => Promise<IpcResponse<{ enabled: boolean; updatedAt: number | null; scriptPath: string | null; gatewayPort: number }>>
+    setEnabled: (enabled: boolean) => Promise<IpcResponse<{ enabled: boolean; updatedAt: number | null }>>
+  }
+
   /** 用户 Office 模板目录(惰性数据,无可执行代码;含 OOXML 母版导入) */
   officeTemplate: {
     list: () => Promise<IpcResponse<OfficeTemplateCatalogView>>

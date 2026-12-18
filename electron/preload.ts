@@ -25,6 +25,7 @@ import { skills, mcp, d5 } from './preload/api/skillsMcp';
 import { insight } from './preload/api/insight';
 import { plugin, officeTemplate } from './preload/api/pluginsOffice';
 import { hooks } from './preload/api/hooks';
+import { mcpExposure } from './preload/api/mcpExposure';
 import { channelConfig, channelWebhook, demo } from './preload/api/imIntegration';
 import { nova, autoUpdater, schedule, browser } from './preload/api/system';
 
@@ -90,6 +91,9 @@ const electronAPI = {
   // ========== 用户级生命周期 hooks (inc-413) ==========
   // 信任模型:hook 命令以用户权限在本机 shell 执行;总开关可一键停用。
   hooks,
+  // ========== MCP 暴露开关 (inc-416) ==========
+  // 信任模型:暴露面 v1 只读三工具;开关默认关闭;调用仍走 OpenClaw 权限校验与审计。
+  mcpExposure,
   // ========== 用户 Office 模板目录 IPC ==========
   officeTemplate,
   // ========== W7.0.2: D5 录屏转技能 IPC ==========

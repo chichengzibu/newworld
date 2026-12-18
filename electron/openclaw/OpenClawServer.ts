@@ -28,6 +28,7 @@ import {
   readOpenClawJsonBody,
 } from './OpenClawHttpBody';
 import { getOpenClawOperationPermission } from './OpenClawOperationPolicy';
+import { ConfigStore } from '../core/ConfigStore';
 
 // ========== 类型定义 ==========
 
@@ -120,6 +121,20 @@ function loadOrCreateToken(filePath: string, log: ReturnType<typeof LogManager.g
 }
 
 // ========== OpenClawServer 类 ==========
+
+/**
+ * 【inc-416】MCP 暴露开关读取(fail-closed)。
+ * nw-mcp-server 桥每次 tools/call 前经 /health 读此开关:任何读取异常按关闭处理 ——
+ * 宁可多拒一次调用,不谎报可用。
+ */
+function readMcpExposureEnabled(): boolean {
+  try {
+    const rec = ConfigStore.getInstance().get('mcpExposure');
+    return rec?.enabled === true;
+  } catch {
+    return false;
+  }
+}
 
 export class OpenClawServer {
   private static instance: OpenClawServer;
@@ -432,7 +447,9 @@ export class OpenClawServer {
       data: {
         status: 'ok',
         timestamp: Date.now(),
-        version: '1.0.0'
+        version: '1.0.0',
+        // inc-416: MCP 暴露开关(默认关闭;fail-closed 读取) —— 桥侧 tools/call 的执行门
+        mcpExposureEnabled: readMcpExposureEnabled(),
       },
       timestamp: Date.now()
     };

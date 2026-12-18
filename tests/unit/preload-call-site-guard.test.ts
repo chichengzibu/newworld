@@ -249,11 +249,11 @@ function scanCallSites(surface: Map<string, string[]>) {
 }
 
 describe('preload 调用点解析守卫(inc-143)', () => {
-  it('preload 面静态可收集:40 命名空间且与 preload.ts 暴露清单一致', () => {
+  it('preload 面静态可收集:41 命名空间且与 preload.ts 暴露清单一致', () => {
     const surface = collectSurface()
     const exposed = collectExposedOrder()
-    expect(surface.size).toBe(40)
-    expect(exposed.length).toBe(40)
+    expect(surface.size).toBe(41)
+    expect(exposed.length).toBe(41)
     expect([...surface.keys()].sort()).toEqual([...exposed].sort())
   })
 

@@ -424,6 +424,10 @@ export const IpcChannels = {
   HOOKS_REMOVE: 'hooks:remove',
   HOOKS_TEST: 'hooks:test',
 
+  // ========== MCP 暴露开关 IPC (inc-416, G3 生态三件套) ==========
+  MCP_EXPOSURE_STATUS: 'mcpExposure:status',
+  MCP_EXPOSURE_SET_ENABLED: 'mcpExposure:setEnabled',
+
   // ========== 用户 Office 模板目录 IPC ==========
   OFFICE_TEMPLATE_LIST: 'officeTemplate:list',
   OFFICE_TEMPLATE_REFRESH: 'officeTemplate:refresh',
