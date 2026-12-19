@@ -85,7 +85,7 @@
       </div>
 
       <div v-else class="empty-state">
-        <el-icon class="empty-icon" :size="40" color="var(--fg-tertiary)"><Box /></el-icon>
+        <PixelGlyph variant="globe" :size="44" />
         <h3 class="empty-title">暂无技能</h3>
         <p class="empty-desc">
           从 skills/ 目录导入技能，或创建新的技能模板
@@ -744,7 +744,8 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { Upload, Download, MagicStick, Box, SuccessFilled, Plus, Refresh, Search } from '@element-plus/icons-vue';
+import { Upload, Download, MagicStick, SuccessFilled, Plus, Refresh, Search } from '@element-plus/icons-vue';
+import PixelGlyph from '@/components/common/PixelGlyph.vue';
 import { ElMessage } from "element-plus/es/components/message/index"
 // #007 H1: 提案超时阈值 (30 分钟, 订单既定)
 const PROPOSAL_TIMEOUT_MS = 30 * 60 * 1000

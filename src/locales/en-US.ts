@@ -1054,6 +1054,11 @@ export default {
     }
 ,
     voice: {
+      bands: {
+        behavior: 'Read-aloud behavior',
+        voice: 'Voice',
+        preview: 'Audition',
+      },
       // NOVA #005-B · M4 (bis-3): Voice copy (append-only; boot+search blocks untouched; zh/en 1:1).
       //   Consumer = src/views/Voice.vue + tests/e2e/nova-voice.e2e.test.ts
       //   TTS 10 keys + ASR 4 keys reserved (not implemented, future cycle)

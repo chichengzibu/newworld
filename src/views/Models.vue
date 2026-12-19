@@ -83,35 +83,50 @@
             </div>
           </div>
 
+          <!-- 【inc-422】5 个等权文字按钮收敛为 4 个高频图标动作 + 更多菜单;
+               删除等破坏性操作收入菜单, 每页唯一实心主按钮在右上。 -->
           <div class="provider-actions">
-            <el-button
-              size="small"
-              :loading="modelsStore.isTesting(provider.id)"
-              @click="handleTest(provider.id)"
+            <el-tooltip :content="t('models.testConnection')" placement="top">
+              <button
+                type="button"
+                class="iconbtn"
+                :disabled="modelsStore.isTesting(provider.id)"
+                @click="handleTest(provider.id)"
+              >
+                <el-icon><Connection /></el-icon>
+              </button>
+            </el-tooltip>
+            <el-tooltip :content="t('models.manageModels')" placement="top">
+              <button type="button" class="iconbtn" @click="handleManageModels(provider)">
+                <el-icon><SetUp /></el-icon>
+              </button>
+            </el-tooltip>
+            <el-tooltip v-if="!isVolcEngineProvider(provider)" :content="t('models.fetchModels')" placement="top">
+              <button type="button" class="iconbtn" @click="handleFetchModels(provider.id)">
+                <el-icon><Download /></el-icon>
+              </button>
+            </el-tooltip>
+            <el-tooltip :content="t('common.edit')" placement="top">
+              <button type="button" class="iconbtn" @click="handleEdit(provider)">
+                <el-icon><EditPen /></el-icon>
+              </button>
+            </el-tooltip>
+            <span class="actions-spacer"></span>
+            <el-dropdown
+              trigger="click"
+              @command="(cmd: string) => { if (cmd === 'delete') handleDelete(provider.id, provider.name); }"
             >
-              {{ t('models.testConnection') }}
-            </el-button>
-            <el-button size="small" @click="handleManageModels(provider)">
-              {{ t('models.manageModels') }}
-            </el-button>
-            <el-button
-              v-if="!isVolcEngineProvider(provider)"
-              size="small"
-              @click="handleFetchModels(provider.id)"
-            >
-              {{ t('models.fetchModels') }}
-            </el-button>
-            <el-button size="small" @click="handleEdit(provider)">
-              {{ t('common.edit') }}
-            </el-button>
-            <el-button
-              size="small"
-              type="danger"
-              text
-              @click="handleDelete(provider.id, provider.name)"
-            >
-              {{ t('common.delete') }}
-            </el-button>
+              <button type="button" class="iconbtn" aria-label="provider-more-actions">
+                <el-icon><MoreFilled /></el-icon>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="delete" class="provider-delete-item">
+                    {{ t('common.delete') }}
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </div>
       </div>
@@ -285,7 +300,7 @@ import {
   type ProviderConfig,
   type ProviderFormData,
 } from '@/stores/models';
-import { Plus, Cpu, Box } from '@element-plus/icons-vue';
+import { Plus, Cpu, Box, Connection, SetUp, Download, EditPen, MoreFilled } from '@element-plus/icons-vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 
 const { t } = useI18n();
@@ -699,6 +714,8 @@ async function handleDelete(id: string, name: string): Promise<void> {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-base);
   background: var(--bg-elevated);
+  /* 【inc-422】深色层级抬升: 底色 + 阴影双抬, 不再只靠 1px 边框 */
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -835,11 +852,44 @@ async function handleDelete(id: string, name: string): Promise<void> {
 .provider-actions {
   display: flex;
   gap: var(--space-1);
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  align-items: center;
   width: 100%;
   padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--border-subtle);
+}
+
+.actions-spacer {
+  flex: 1;
+}
+
+/* 【inc-422】图标动作钮: 30px 命中区, hover 抬升, disabled 降权 */
+.iconbtn {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--fg-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.iconbtn:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+  color: var(--fg-secondary);
+}
+
+.iconbtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.provider-delete-item {
+  color: var(--el-color-danger);
 }
 
 .form-tip {

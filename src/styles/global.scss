@@ -434,4 +434,33 @@ img {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+/* 【inc-422】Toast 降权重: ElMessage 从满饱和类型色实底改为抬升面 + 语义状态色,
+   与赤陶克制体系同权重; 状态语义由图标颜色承载, 不再整块染色。 */
+.el-message.el-message {
+  --el-message-bg-color: var(--bg-elevated);
+  --el-message-border-color: var(--border-base);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-base);
+  box-shadow: var(--shadow-lg);
+}
+
+.el-message.el-message .el-message__content {
+  color: var(--fg-secondary);
+}
+
+.el-message.el-message--success .el-message__icon {
+  color: var(--el-color-success);
+}
+
+.el-message.el-message--error .el-message__icon {
+  color: var(--el-color-danger);
+}
+
+.el-message.el-message--warning .el-message__icon {
+  color: var(--el-color-warning);
+}
+
+.el-message.el-message--info .el-message__icon {
+  color: var(--el-color-info);
 }

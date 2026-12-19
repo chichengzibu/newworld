@@ -68,11 +68,7 @@
          此处文字一律不显式设 color, 继承白字, 避免浅色主题下深底深字。 -->
     <div v-else class="search-idle" role="note">
       <div class="search-idle-icon" aria-hidden="true">
-        <svg viewBox="0 0 48 48" width="48" height="48" fill="none">
-          <circle cx="21" cy="21" r="12" stroke="currentColor" stroke-width="2.5" />
-          <path d="M30 30l9 9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
-          <path d="M15 21h12M21 15v12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.45" />
-        </svg>
+        <PixelGlyph variant="search" :size="48" />
       </div>
       <h3 class="search-idle-title">{{ t('nova.search.idle.title') }}</h3>
       <p class="search-idle-desc">{{ t('nova.search.idle.desc') }}</p>
@@ -108,6 +104,7 @@
  */
 import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import PixelGlyph from '@/components/common/PixelGlyph.vue';
 
 const { t } = useI18n();
 

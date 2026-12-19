@@ -1066,6 +1066,11 @@ export default {
     }
 ,
     voice: {
+      bands: {
+        behavior: '朗读行为',
+        voice: '声音',
+        preview: '试听',
+      },
       // NOVA #005-B · M4 (第③笔): 语音文案(append-only; boot+search 块零删零改; zh/en 1:1 同步)
       //   消费面 = src/views/Voice.vue + e2e nova-voice.e2e.test.ts
       //   TTS 10 键 + ASR 4 键 reserved (未实施, 保留为未来周期)

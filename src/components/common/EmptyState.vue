@@ -16,8 +16,9 @@
 -->
 <template>
   <div class="empty-state" data-testid="empty-state">
-    <div class="empty-state__mark" aria-hidden="true">
-      <el-icon :size="22"><component :is="icon" /></el-icon>
+    <div class="empty-state__mark" :class="{ 'empty-state__mark--glyph': !!glyph }" aria-hidden="true">
+      <PixelGlyph v-if="glyph" :variant="glyph" :size="44" />
+      <el-icon v-else :size="22"><component :is="icon" /></el-icon>
     </div>
     <div class="empty-state__title">{{ title }}</div>
     <div v-if="description" class="empty-state__desc">{{ description }}</div>
@@ -29,10 +30,13 @@
 
 <script setup lang="ts">
 import type { Component } from 'vue'
+import PixelGlyph from './PixelGlyph.vue'
 
 defineProps<{
-  /** 图标组件(@element-plus/icons-vue), 渲染于强调色圆角基座内 */
-  icon: Component
+  /** 图标组件(@element-plus/icons-vue), 渲染于强调色圆角基座内; 提供 glyph 时可不传 */
+  icon?: Component
+  /** 像素块品牌族空态标记(inc-422): globe / calendar / search */
+  glyph?: 'globe' | 'calendar' | 'search'
   /** 空态标题: 一句话说清现状, 不复读页面标题 */
   title: string
   /** 引导文案: 告诉用户下一步做什么, 限宽保证可读行长 */
@@ -63,6 +67,11 @@ defineProps<{
   border-radius: var(--radius-lg);
   background: var(--accent-soft);
   color: var(--accent-base);
+}
+
+/* 【inc-422】像素块标记不套强调色基座, 与首页球体同族同质感 */
+.empty-state__mark--glyph {
+  background: transparent;
 }
 
 .empty-state__title {

@@ -18,7 +18,8 @@
       </p>
     </header>
 
-    <div class="voice-settings">
+    <div class="voice-band">
+      <div class="voice-band-head">{{ t('nova.voice.bands.behavior') }}</div>
       <label class="setting-row">
         <span>{{ t('nova.voice.tts.enabled') }}</span>
         <el-switch
@@ -35,6 +36,10 @@
           @change="onToggleAutoRead($event as boolean)"
         />
       </label>
+    </div>
+
+    <div class="voice-band">
+      <div class="voice-band-head">{{ t('nova.voice.bands.voice') }}</div>
       <label class="setting-row setting-row--slider">
         <span>{{ t('nova.voice.tts.rate') }}: {{ voice.settings.rate.toFixed(1) }}</span>
         <el-slider
@@ -75,7 +80,9 @@
       </label>
     </div>
 
-    <form class="voice-form" @submit.prevent="onSpeak">
+    <div class="voice-band voice-band--form">
+      <div class="voice-band-head">{{ t('nova.voice.bands.preview') }}</div>
+      <form class="voice-form" @submit.prevent="onSpeak">
       <textarea
         v-model="text"
         class="voice-input"
@@ -100,7 +107,8 @@
       >
         {{ t('nova.voice.tts.button.stop') }}
       </button>
-    </form>
+      </form>
+    </div>
 
     <div v-if="voice.state === 'error'" class="voice-state voice-state--error" role="alert">
       <span>{{ voice.errorText }}</span>
@@ -245,19 +253,27 @@ onMounted(() => {
   color: var(--fg-muted);
 }
 
-.voice-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  background: var(--bg-base);
-  border-radius: 6px;
+/* 【inc-422】悬浮卡改整页 band: 行与行发丝线分隔, 分组用小号大写字标;
+   底部空白消失, 浅色下同样纸感。 */
+.voice-band {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.voice-band-head {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+  padding: 20px 0 8px;
 }
 
 .setting-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: var(--space-2);
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
   font-size: 14px;
   color: var(--fg-default);
 }
