@@ -89,5 +89,8 @@ export function renderMarkdown(content: string): string {
     return content.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
   }
   // inc-65: marked 默认透传原始 HTML,解析结果必须消毒后才能交给 v-html
-  return sanitizeHtml(purifyInstance!, markedInstance.parse(content) as string, SANITIZE_CONFIG);
+  /* 【inc-421】marked 对块级输出追加尾随换行; .message-text 外层 white-space:
+     pre-wrap 会把这枚 \n 渲染成额外空行 —— 用户气泡「纵向不贴合」的空白
+     正来自这里。只裁尾部, 段落间换行语义不动。 */
+  return sanitizeHtml(purifyInstance!, markedInstance.parse(content) as string, SANITIZE_CONFIG).trimEnd();
 }

@@ -267,6 +267,13 @@
     color: var(--fg-primary);
     /* 气泡内距比纯文本略满一点, 让「这是一条气泡」的体量感成立 */
     padding: 10px 14px;
+    /* 【inc-421】气泡贴合文字: 旧实现块级元素被 .message-content(flex:1)
+       撑到阅读列全宽, 用户气泡右侧留大片空白 —— 与原型 .bubble 的
+       shrink-wrap 契约断裂。fit-content 收缩到文字宽, margin-left auto
+       在右对齐行里保持靠右; max-width 100% 保证长文仍受阅读列约束。 */
+    width: fit-content;
+    max-width: 100%;
+    margin-left: auto;
   }
 
   :deep(pre) {
