@@ -18,6 +18,7 @@ import { fuzzyMatch, type PaletteSourceItem } from '@/components/common/palette-
 export interface SettingsTabEntry {
   /** useSettingsNavigation.navTabs 的 key */
   key: string
+  titleKey: string
   title: string
   icon: string
   keywords: string[]
@@ -26,6 +27,7 @@ export interface SettingsTabEntry {
 export interface SettingsSectionEntry {
   /** Settings.vue 内锚点 id 后缀: settings-sec-<id> */
   id: string
+  titleKey: string
   title: string
   icon: string
   keywords: string[]
@@ -40,20 +42,20 @@ export const SETTINGS_TAB_KEYS: readonly string[] = [
 
 /** 设置页签目录(标题与 zh-CN.ts 的 *Tab 文案一致) */
 export const SETTINGS_TABS: readonly SettingsTabEntry[] = [
-  { key: 'basic', title: '基础设置', icon: 'Setting', keywords: ['设置', '通用', 'general', 'settings', 'preferences'] },
-  { key: 'models', title: '模型管理', icon: 'MagicStick', keywords: ['模型', 'llm', 'provider', 'api', '密钥', 'model'] },
-  { key: 'mcp', title: 'MCP 配置', icon: 'Connection', keywords: ['mcp', 'server', '工具', '协议'] },
-  { key: 'git', title: 'Git 凭据', icon: 'Key', keywords: ['git', '凭据', 'token', '仓库', 'credentials'] },
-  { key: 'calendar', title: '日历订阅', icon: 'Calendar', keywords: ['日历', '订阅', 'ics', 'calendar'] },
-  { key: 'email', title: '邮箱账号', icon: 'Message', keywords: ['邮箱', '邮件', 'imap', 'smtp', 'email'] },
-  { key: 'webdav', title: '云盘', icon: 'Cloudy', keywords: ['云盘', 'webdav', 'nextcloud', '存储'] },
-  { key: 'github', title: 'GitHub', icon: 'Files', keywords: ['github', '仓库', 'pr', 'repository'] },
-  { key: 'memory', title: '记忆管理', icon: 'Memo', keywords: ['记忆', 'hermes', 'recall', 'memory'] },
-  { key: 'insight', title: '观测看板', icon: 'TrendCharts', keywords: ['观测', '看板', '指标', '监控', 'insight', 'metrics'] },
-  { key: 'plugins', title: '插件', icon: 'Tools', keywords: ['插件', '扩展', 'plugins', 'extensions'] },
-  { key: 'officeTemplates', title: 'Office 模板', icon: 'Document', keywords: ['office', '模板', 'word', 'excel', 'ppt', 'template'] },
-  { key: 'data', title: '数据备份', icon: 'Box', keywords: ['备份', '恢复', '导出', '导入', 'backup', 'restore'] },
-  { key: 'about', title: '关于', icon: 'InfoFilled', keywords: ['关于', '版本', '许可证', '致谢', 'about', 'version'] },
+  { key: 'basic', titleKey: 'catalog.tab.basic', title: '基础设置', icon: 'Setting', keywords: ['设置', '通用', 'general', 'settings', 'preferences'] },
+  { key: 'models', titleKey: 'catalog.tab.models', title: '模型管理', icon: 'MagicStick', keywords: ['模型', 'llm', 'provider', 'api', '密钥', 'model'] },
+  { key: 'mcp', titleKey: 'catalog.tab.mcp', title: 'MCP 配置', icon: 'Connection', keywords: ['mcp', 'server', '工具', '协议'] },
+  { key: 'git', titleKey: 'catalog.tab.git', title: 'Git 凭据', icon: 'Key', keywords: ['git', '凭据', 'token', '仓库', 'credentials'] },
+  { key: 'calendar', titleKey: 'catalog.tab.calendar', title: '日历订阅', icon: 'Calendar', keywords: ['日历', '订阅', 'ics', 'calendar'] },
+  { key: 'email', titleKey: 'catalog.tab.email', title: '邮箱账号', icon: 'Message', keywords: ['邮箱', '邮件', 'imap', 'smtp', 'email'] },
+  { key: 'webdav', titleKey: 'catalog.tab.webdav', title: '云盘', icon: 'Cloudy', keywords: ['云盘', 'webdav', 'nextcloud', '存储'] },
+  { key: 'github', titleKey: 'catalog.tab.github', title: 'GitHub', icon: 'Files', keywords: ['github', '仓库', 'pr', 'repository'] },
+  { key: 'memory', titleKey: 'catalog.tab.memory', title: '记忆管理', icon: 'Memo', keywords: ['记忆', 'hermes', 'recall', 'memory'] },
+  { key: 'insight', titleKey: 'catalog.tab.insight', title: '观测看板', icon: 'TrendCharts', keywords: ['观测', '看板', '指标', '监控', 'insight', 'metrics'] },
+  { key: 'plugins', titleKey: 'catalog.tab.plugins', title: '插件', icon: 'Tools', keywords: ['插件', '扩展', 'plugins', 'extensions'] },
+  { key: 'officeTemplates', titleKey: 'catalog.tab.officeTemplates', title: 'Office 模板', icon: 'Document', keywords: ['office', '模板', 'word', 'excel', 'ppt', 'template'] },
+  { key: 'data', titleKey: 'catalog.tab.data', title: '数据备份', icon: 'Box', keywords: ['备份', '恢复', '导出', '导入', 'backup', 'restore'] },
+  { key: 'about', titleKey: 'catalog.tab.about', title: '关于', icon: 'InfoFilled', keywords: ['关于', '版本', '许可证', '致谢', 'about', 'version'] },
 ]
 
 /**
@@ -64,25 +66,26 @@ export const SETTINGS_TABS: readonly SettingsTabEntry[] = [
  */
 export interface SettingsGroupEntry {
   id: string
+  titleKey: string
   title: string
   /** 组内页签键(顺序即渲染顺序) */
   keys: readonly string[]
 }
 
 export const SETTINGS_GROUPS: readonly SettingsGroupEntry[] = [
-  { id: 'general', title: '通用', keys: ['basic', 'about'] },
-  { id: 'models', title: '模型与产出', keys: ['models', 'officeTemplates'] },
-  { id: 'connect', title: '连接器', keys: ['git', 'calendar', 'email', 'webdav', 'github'] },
-  { id: 'extend', title: '扩展与安全', keys: ['mcp', 'plugins'] },
-  { id: 'data', title: '数据与观测', keys: ['memory', 'insight', 'data'] },
+  { id: 'general', titleKey: 'catalog.group.general', title: '通用', keys: ['basic', 'about'] },
+  { id: 'models', titleKey: 'catalog.group.models', title: '模型与产出', keys: ['models', 'officeTemplates'] },
+  { id: 'connect', titleKey: 'catalog.group.connect', title: '连接器', keys: ['git', 'calendar', 'email', 'webdav', 'github'] },
+  { id: 'extend', titleKey: 'catalog.group.extend', title: '扩展与安全', keys: ['mcp', 'plugins'] },
+  { id: 'data', titleKey: 'catalog.group.data', title: '数据与观测', keys: ['memory', 'insight', 'data'] },
 ]
 
 /** 基础设置页内分区锚点(与 Settings.vue settings-sec-* id 对应;契约: 4 项) */
 export const BASIC_SECTIONS: readonly SettingsSectionEntry[] = [
-  { id: 'general', title: '通用设置', icon: 'Setting', keywords: ['主题', '深色', '浅色', '语言', '开机自启', '置顶', '贴边', '令牌', 'theme', 'language', 'general'] },
-  { id: 'security', title: '执行安全', icon: 'Lock', keywords: ['沙箱', '审批', '安全', '工作目录', '网络', 'sandbox', 'security', 'approval'] },
-  { id: 'budget', title: '成本预算', icon: 'TrendCharts', keywords: ['成本', '预算', '花费', '限额', 'budget', 'cost'] },
-  { id: 'shortcuts', title: '快捷键设置', icon: 'Operation', keywords: ['快捷键', '热键', '快捷', 'shortcut', 'hotkey', 'ctrl'] },
+  { id: 'general', titleKey: 'catalog.section.general', title: '通用设置', icon: 'Setting', keywords: ['主题', '深色', '浅色', '语言', '开机自启', '置顶', '贴边', '令牌', 'theme', 'language', 'general'] },
+  { id: 'security', titleKey: 'catalog.section.security', title: '执行安全', icon: 'Lock', keywords: ['沙箱', '审批', '安全', '工作目录', '网络', 'sandbox', 'security', 'approval'] },
+  { id: 'budget', titleKey: 'catalog.section.budget', title: '成本预算', icon: 'TrendCharts', keywords: ['成本', '预算', '花费', '限额', 'budget', 'cost'] },
+  { id: 'shortcuts', titleKey: 'catalog.section.shortcuts', title: '快捷键设置', icon: 'Operation', keywords: ['快捷键', '热键', '快捷', 'shortcut', 'hotkey', 'ctrl'] },
 ]
 
 /** 基础设置行级条目(inc-411): 与 Settings.vue 的 settings-row-* 锚点一一对应(契约测试钉住) */
@@ -91,7 +94,8 @@ export interface SettingsRowEntry {
   key: string
   /** 所属分区 id(BASIC_SECTIONS 之一) —— 深链回退锚点与副标题展示 */
   section: string
-  /** 展示标题(与页面 setting-label 文案一致; i18n 迁移随面板目录一并处理) */
+  /** 展示标题(zh 回退: 调用方未传 tr 时直接使用) */
+  titleKey: string
   title: string
   icon: string
   keywords: string[]
@@ -104,24 +108,24 @@ export interface SettingsRowEntry {
  * 其余页签多为动态数据管理(模型/凭据/记忆),行级索引记入 Backlog。
  */
 export const BASIC_ROWS: readonly SettingsRowEntry[] = [
-  { key: 'autostart', section: 'general', title: '开机自启', icon: 'Lightning', keywords: ['自启', '启动', '登录时', 'autostart', 'launch', '开机'] },
-  { key: 'safe-mode', section: 'general', title: '安全模式', icon: 'Refresh', keywords: ['重启', '恢复模式', '故障排查', 'safe mode', 'relaunch'] },
-  { key: 'show-thinking', section: 'general', title: '显示思维链', icon: 'Memo', keywords: ['思考', '思维链', '推理过程', 'thinking', 'cot'] },
-  { key: 'theme', section: 'general', title: '主题', icon: 'Moon', keywords: ['深色', '浅色', '跟随系统', '外观', 'theme', 'dark', 'light'] },
-  { key: 'default-model', section: 'general', title: '默认模型', icon: 'MagicStick', keywords: ['模型', 'llm', 'provider', '默认对话模型'] },
-  { key: 'language', section: 'general', title: '界面语言', icon: 'Setting', keywords: ['语言', '中文', 'english', 'locale', 'i18n'] },
-  { key: 'always-on-top', section: 'general', title: '窗口置顶', icon: 'Monitor', keywords: ['置顶', '悬浮', '总在最前', 'ontop', 'pin'] },
-  { key: 'edge-hide', section: 'general', title: '贴边隐藏', icon: 'Monitor', keywords: ['贴边', '边缘隐藏', '自动隐藏', 'edge', 'dock'] },
-  { key: 'gateway-token', section: 'general', title: '网关访问令牌', icon: 'Key', keywords: ['令牌', 'token', 'gateway', 'openclaw', '外部接入', '鉴权'] },
-  { key: 'sandbox-tier', section: 'security', title: '沙箱档位', icon: 'Lock', keywords: ['沙箱', 'sandbox', '隔离', '档位', '执行安全'] },
-  { key: 'auto-review', section: 'security', title: '自动审查低风险操作', icon: 'Filter', keywords: ['审查', '自动放行', '低风险', '审批', 'review'] },
-  { key: 'network-attribution', section: 'security', title: '网络请求记录', icon: 'Connection', keywords: ['网络', '审计', '域名', '记录', 'attribution', '日志'] },
-  { key: 'web-fetch-private', section: 'security', title: '允许 web_fetch 访问内网地址', icon: 'Unlock', keywords: ['内网', 'web_fetch', '回环', 'localhost', '私有地址', 'ssrf'] },
-  { key: 'workspace-dirs', section: 'security', title: '工作目录', icon: 'Folder', keywords: ['目录', '文件夹', '读写范围', 'workspace', '越界'] },
-  { key: 'budget-limit', section: 'budget', title: '日预算上限（美元）', icon: 'TrendCharts', keywords: ['预算', '上限', '花费', '限额', '成本', 'budget', 'usd', '美元'] },
-  { key: 'budget-status', section: 'budget', title: '今日状态', icon: 'TrendCharts', keywords: ['今日', '花费', '用量', '状态', 'budget', '今天花了'] },
-  { key: 'global-shortcut', section: 'shortcuts', title: '全局唤起快捷键', icon: 'Operation', keywords: ['快捷键', '热键', '唤起', 'shortcut', 'hotkey', 'ctrl'] },
-  { key: 'feedback', section: 'shortcuts', title: '反馈与帮助', icon: 'EditPen', keywords: ['反馈', '帮助', 'feedback', '建议', '问题上报'] },
+  { key: 'autostart', section: 'general', titleKey: 'catalog.row.autostart', title: '开机自启', icon: 'Lightning', keywords: ['自启', '启动', '登录时', 'autostart', 'launch', '开机'] },
+  { key: 'safe-mode', section: 'general', titleKey: 'catalog.row.safe-mode', title: '安全模式', icon: 'Refresh', keywords: ['重启', '恢复模式', '故障排查', 'safe mode', 'relaunch'] },
+  { key: 'show-thinking', section: 'general', titleKey: 'catalog.row.show-thinking', title: '显示思维链', icon: 'Memo', keywords: ['思考', '思维链', '推理过程', 'thinking', 'cot'] },
+  { key: 'theme', section: 'general', titleKey: 'catalog.row.theme', title: '主题', icon: 'Moon', keywords: ['深色', '浅色', '跟随系统', '外观', 'theme', 'dark', 'light'] },
+  { key: 'default-model', section: 'general', titleKey: 'catalog.row.default-model', title: '默认模型', icon: 'MagicStick', keywords: ['模型', 'llm', 'provider', '默认对话模型'] },
+  { key: 'language', section: 'general', titleKey: 'catalog.row.language', title: '界面语言', icon: 'Setting', keywords: ['语言', '中文', 'english', 'locale', 'i18n'] },
+  { key: 'always-on-top', section: 'general', titleKey: 'catalog.row.always-on-top', title: '窗口置顶', icon: 'Monitor', keywords: ['置顶', '悬浮', '总在最前', 'ontop', 'pin'] },
+  { key: 'edge-hide', section: 'general', titleKey: 'catalog.row.edge-hide', title: '贴边隐藏', icon: 'Monitor', keywords: ['贴边', '边缘隐藏', '自动隐藏', 'edge', 'dock'] },
+  { key: 'gateway-token', section: 'general', titleKey: 'catalog.row.gateway-token', title: '网关访问令牌', icon: 'Key', keywords: ['令牌', 'token', 'gateway', 'openclaw', '外部接入', '鉴权'] },
+  { key: 'sandbox-tier', section: 'security', titleKey: 'catalog.row.sandbox-tier', title: '沙箱档位', icon: 'Lock', keywords: ['沙箱', 'sandbox', '隔离', '档位', '执行安全'] },
+  { key: 'auto-review', section: 'security', titleKey: 'catalog.row.auto-review', title: '自动审查低风险操作', icon: 'Filter', keywords: ['审查', '自动放行', '低风险', '审批', 'review'] },
+  { key: 'network-attribution', section: 'security', titleKey: 'catalog.row.network-attribution', title: '网络请求记录', icon: 'Connection', keywords: ['网络', '审计', '域名', '记录', 'attribution', '日志'] },
+  { key: 'web-fetch-private', section: 'security', titleKey: 'catalog.row.web-fetch-private', title: '允许 web_fetch 访问内网地址', icon: 'Unlock', keywords: ['内网', 'web_fetch', '回环', 'localhost', '私有地址', 'ssrf'] },
+  { key: 'workspace-dirs', section: 'security', titleKey: 'catalog.row.workspace-dirs', title: '工作目录', icon: 'Folder', keywords: ['目录', '文件夹', '读写范围', 'workspace', '越界'] },
+  { key: 'budget-limit', section: 'budget', titleKey: 'catalog.row.budget-limit', title: '日预算上限（美元）', icon: 'TrendCharts', keywords: ['预算', '上限', '花费', '限额', '成本', 'budget', 'usd', '美元'] },
+  { key: 'budget-status', section: 'budget', titleKey: 'catalog.row.budget-status', title: '今日状态', icon: 'TrendCharts', keywords: ['今日', '花费', '用量', '状态', 'budget', '今天花了'] },
+  { key: 'global-shortcut', section: 'shortcuts', titleKey: 'catalog.row.global-shortcut', title: '全局唤起快捷键', icon: 'Operation', keywords: ['快捷键', '热键', '唤起', 'shortcut', 'hotkey', 'ctrl'] },
+  { key: 'feedback', section: 'shortcuts', titleKey: 'catalog.row.feedback', title: '反馈与帮助', icon: 'EditPen', keywords: ['反馈', '帮助', 'feedback', '建议', '问题上报'] },
 ]
 
 export interface SettingsSourceItem extends Omit<PaletteSourceItem, 'kind' | 'refId'> {
@@ -134,15 +138,17 @@ export interface SettingsSourceItem extends Omit<PaletteSourceItem, 'kind' | 're
  * 设置域检索项: 页签 + 基础设置分区,按相关性排序,数量帽默认 8。
  * 无 query 时返回空(面板空查询态不预载设置域,与 inc-408 会话/技能组同口径)。
  */
-export function buildSettingsItems(opts?: { query?: string; limit?: number }): SettingsSourceItem[] {
+export function buildSettingsItems(opts?: { query?: string; limit?: number; tr?: (key: string, named?: Record<string, unknown>) => string }): SettingsSourceItem[] {
   const query = typeof opts?.query === 'string' ? opts.query.trim() : ''
   if (!query) return []
   const limit = opts?.limit && opts.limit > 0 ? opts.limit : 8
+  const tr = opts?.tr;
 
   const scored: Array<{ item: SettingsSourceItem; score: number }> = []
 
   for (const tab of SETTINGS_TABS) {
-    const score = fuzzyMatch(query, tab.title)
+    const tabTitle = tr ? tr(tab.titleKey) : tab.title;
+    const score = fuzzyMatch(query, tabTitle)
     let best = score
     for (const kw of tab.keywords) best = Math.max(best, fuzzyMatch(query, kw))
     if (best === 0) continue
@@ -151,8 +157,8 @@ export function buildSettingsItems(opts?: { query?: string; limit?: number }): S
       item: {
         id: `settings-tab-${tab.key}`,
         kind: 'settings-tab',
-        title: tab.title,
-        subtitle: '设置页签',
+        title: tabTitle,
+        subtitle: tr ? tr('catalog.subtitle.tab') : '设置页签',
         icon: tab.icon,
         keywords: ['settings', '设置', tab.key, ...tab.keywords],
         query: { tab: tab.key },
@@ -161,7 +167,8 @@ export function buildSettingsItems(opts?: { query?: string; limit?: number }): S
   }
 
   for (const sec of BASIC_SECTIONS) {
-    const score = fuzzyMatch(query, sec.title)
+    const secTitle = tr ? tr(sec.titleKey) : sec.title;
+    const score = fuzzyMatch(query, secTitle)
     let best = score
     for (const kw of sec.keywords) best = Math.max(best, fuzzyMatch(query, kw))
     if (best === 0) continue
@@ -170,8 +177,8 @@ export function buildSettingsItems(opts?: { query?: string; limit?: number }): S
       item: {
         id: `settings-sec-${sec.id}`,
         kind: 'settings-section',
-        title: sec.title,
-        subtitle: '基础设置 · 分区直达',
+        title: secTitle,
+        subtitle: tr ? tr('catalog.subtitle.section') : '基础设置 · 分区直达',
         icon: sec.icon,
         keywords: ['settings', '设置', '基础设置', sec.id, ...sec.keywords],
         query: { tab: 'basic', sec: sec.id },
@@ -195,16 +202,18 @@ export interface SettingsRowItem extends Omit<PaletteSourceItem, 'kind' | 'refId
  * 相关性降序稳定排序),默认帽 6 —— 行级是精确目标,露出宜少而准。
  * 空查询返回空,与 inc-408/410 同口径。
  */
-export function buildSettingsRowItems(opts?: { query?: string; limit?: number }): SettingsRowItem[] {
+export function buildSettingsRowItems(opts?: { query?: string; limit?: number; tr?: (key: string, named?: Record<string, unknown>) => string }): SettingsRowItem[] {
   const query = typeof opts?.query === 'string' ? opts.query.trim() : ''
   if (!query) return []
   const limit = opts?.limit && opts.limit > 0 ? opts.limit : 6
+  const tr = opts?.tr;
 
-  const sectionTitle = new Map(BASIC_SECTIONS.map((sec) => [sec.id, sec.title]))
+  const sectionTitle = new Map(BASIC_SECTIONS.map((sec) => [sec.id, tr ? tr(sec.titleKey) : sec.title]))
   const scored: Array<{ item: SettingsRowItem; score: number }> = []
 
   for (const row of BASIC_ROWS) {
-    const score = fuzzyMatch(query, row.title)
+    const rowTitle = tr ? tr(row.titleKey) : row.title;
+    const score = fuzzyMatch(query, rowTitle)
     let best = score
     for (const kw of row.keywords) best = Math.max(best, fuzzyMatch(query, kw))
     if (best === 0) continue
@@ -213,8 +222,8 @@ export function buildSettingsRowItems(opts?: { query?: string; limit?: number })
       item: {
         id: `settings-row-${row.key}`,
         kind: 'settings-row',
-        title: row.title,
-        subtitle: `基础设置 · ${sectionTitle.get(row.section) ?? row.section}`,
+        title: rowTitle,
+        subtitle: tr ? tr('catalog.subtitle.row', { section: sectionTitle.get(row.section) ?? row.section }) : `基础设置 · ${sectionTitle.get(row.section) ?? row.section}`,
         icon: row.icon,
         keywords: ['settings', '设置', '设置项', row.key, row.section, ...row.keywords],
         query: { tab: 'basic', sec: row.section, row: row.key },

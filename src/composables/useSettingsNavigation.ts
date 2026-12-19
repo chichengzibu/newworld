@@ -138,7 +138,7 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
   const navGroups = computed(() =>
     SETTINGS_GROUPS.map(group => ({
       id: group.id,
-      title: group.title,
+      title: t(group.titleKey),
       tabs: group.keys
         .map(key => navTabs.value.find(tab => tab.key === key))
         .filter((tab): tab is NonNullable<typeof tab> => Boolean(tab)),

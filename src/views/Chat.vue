@@ -121,7 +121,7 @@
             <!-- 【inc-420】会话顶栏状态条(原型 .chat-top 契约): 自 composer 工具栏上移 ——
                  模型 chip / 上下文仪表 / 网关在线; 工具栏只留工具与发送, 空间还给输入 -->
             <div class="chat-top" role="status">
-              <span class="chat-top-chip" :title="`当前模型: ${chatTopModelLabel}`">
+              <span class="chat-top-chip" :title="t('chatTop.currentModelTitle', { model: chatTopModelLabel })">
                 <el-icon :size="13"><Cpu /></el-icon>
                 <span class="chat-top-chip-text">{{ chatTopModelLabel }}</span>
               </span>
@@ -673,13 +673,13 @@ const chatTopModelLabel = computed(() => {
   const p = enabledProviders.value.find((x) => x.id === currentProviderId.value);
   const m = currentModelId.value ? getModelName(currentProviderId.value ?? undefined, currentModelId.value) : '';
   const parts = [p?.name, m].filter(Boolean);
-  return parts.length > 0 ? parts.join(' · ') : '未选模型';
+  return parts.length > 0 ? parts.join(' · ') : t('chatTop.modelFallback');
 });
 const gatewayOnlineLabel = computed(() => {
   const s = gatewayStore.status.state;
-  if (s === 'running') return '在线';
-  if (s === 'starting') return '启动中';
-  return '离线';
+  if (s === 'running') return t('chatTop.gwOnline');
+  if (s === 'starting') return t('chatTop.gwStarting');
+  return t('chatTop.gwOffline');
 });
 
 // (P1-3b: displayedConversations / searchKeyword / handleSearch / recentConversations 已抽到 ChatSidebar.vue)

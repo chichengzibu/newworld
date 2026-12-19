@@ -51,12 +51,18 @@ G12 成本硬闸门（现状只提醒不阻断，grep 复核）；G14 Computer U
 
 | 批次 | 范围 | 验证 | 备注 |
 | --- | --- | --- | --- |
-| inc-423 | G10 i18n 收口：设置目录 / 命令面板 / 其余 10 视图与挂账组件；顺带 UI 微残余（语音页外层页面面、模型 chip 能力后缀、toast 分类型图标色钉扎） | typecheck/eslint/build + 单测 + walkthrough 深浅两态；i18n 键覆盖率脚本 | 纯清债，无视觉风险 |
-| inc-424 | G3① Plugin hooks v2：PreToolUse/PostToolUse 风格拦截，复用 ToolGate 审计链，每 hook 权限边界 + 失败路径 | 单测 + e2e（hook 拒绝路径 / 超时路径 / 审计落盘） | 生态三件套最小先行项 |
-| inc-425 | G8 余：调度失败系统通知 + 任务有效期 + 运行历史下钻（复用 TaskHistoryPanel） | e2e 调度 spec 扩展；通知用 e2e 断言而非真弹窗 | 小 UI 批，先效果图 |
-| inc-426 | G13 会话回退 UX：checkpoint → 用户可见「回退到此步 / 从此分叉重试」 | e2e 矩形/状态探针 + 截图；副作用安全沿用 RunRecoveryCoordinator | 中批，先效果图 |
-| inc-427 | G3③ 自身 MCP server 暴露：默认关 + 令牌鉴权 + operation 白名单（filesystem-server.mjs 同模式） | e2e 握手 + 鉴权拒绝路径；攻击面目录同步更新 | 暴露面扩张需守卫测试 |
-| inc-428 | G7 子代理深度：独立上下文 + token 预算 + 结构化回报；聊天流父子轨迹折叠 | 单测 + e2e 并发/预算断言 | 并发上限可配置 |
+| inc-423 ✅已交付 | G10 i18n 收口一期：设置目录 + 命令面板 + chat-top 状态条 + 路由标题全量接 vue-i18n；UI 微残余（语音页外层页面面移除、toast 契约静态钉扎）；新增 i18n 覆盖门禁 | i18n:coverage 门禁 + typecheck/eslint/build + 全量单测 + walkthrough 深浅两态 | 可见 CJK 实测（目录 47 / 面板 71 / Skills 250 / ClawHub 43 / ImManagement 523 行）决定分批；面板测试空 messages 挂载一并接真语言包 |
+| inc-424 | G10 i18n 收口二期：SkillsView + ClawHub 迁移（门禁 SCOPE 追加） | 同 inc-423 + 门禁扩范围 | 纯清债 |
+| inc-425 | G10 i18n 收口三期：ImManagement + 设置子面板迁移（门禁 SCOPE 追加） | 同 inc-423 + 门禁扩范围 | 最大单文件债务（523 行可见中文） |
+| inc-426 | G3① Plugin hooks v2：PreToolUse/PostToolUse 风格拦截，复用 ToolGate 审计链，每 hook 权限边界 + 失败路径 | 单测 + e2e（hook 拒绝路径 / 超时路径 / 审计落盘） | 生态三件套最小先行项 |
+| inc-427 | G8 余：调度失败系统通知 + 任务有效期 + 运行历史下钻（复用 TaskHistoryPanel） | e2e 调度 spec 扩展；通知用 e2e 断言而非真弹窗 | 小 UI 批，先效果图 |
+| inc-428 | G13 会话回退 UX：checkpoint → 用户可见「回退到此步 / 从此分叉重试」 | e2e 矩形/状态探针 + 截图；副作用安全沿用 RunRecoveryCoordinator | 中批，先效果图 |
+| inc-429 | G3③ 自身 MCP server 暴露：默认关 + 令牌鉴权 + operation 白名单（filesystem-server.mjs 同模式） | e2e 握手 + 鉴权拒绝路径；攻击面目录同步更新 | 暴露面扩张需守卫测试 |
+| inc-430 | G7 子代理深度：独立上下文 + token 预算 + 结构化回报；聊天流父子轨迹折叠 | 单测 + e2e 并发/预算断言 | 并发上限可配置 |
+
+> 批次重排说明：12-19 复核实测可见中文体量后，i18n 二期/三期插入为 inc-424/425，
+> 原排程（hooks/调度/回退/MCP server/子代理）顺延为 inc-426~430；模型 chip「能力后缀」
+> 经代码核实当前标签构造仅「供应商 · 模型」无后缀，残余所指为 chat-top 硬编码中文，已随 inc-423 收口。
 
 ## 3. 外部并行轨道（需用户决策，不排队）
 

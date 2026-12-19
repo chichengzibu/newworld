@@ -18,6 +18,72 @@
  */
 
 export default {
+
+  // 【inc-423】i18n 收口批次: 命令面板 / 设置目录 / chat-top 状态条 / 路由标题
+  palette: {
+    aria: '命令面板',
+    emptyTitle: '没有匹配的命令',
+    emptyHint: '试试搜索「对话」「模型」「技能」「主题」',
+    footerSelect: '选择',
+    footerOpen: '打开',
+    footerClose: '关闭',
+    footerTip: '由 New World 命令面板驱动',
+    greetingNight: '夜深了 — 你想做什么?',
+    greetingMorning: '早上好 — 试试搜索「翻译」',
+    greetingAfternoon: '下午好 — 试试「总结」',
+    greetingEvening: '晚上好 — 试试「写代码」',
+    recentSubtitle: '继续对话',
+    group: { recent: '最近对话', conversation: '会话', skill: '技能', settingsTab: '设置', settingsSection: '基础设置 · 分区', settingsRow: '设置项', prompt: '提示词模板', action: '动作', nav: '页面' },
+    nav: {
+      chat: { title: 'AI 对话', subtitle: '开启新对话或继续历史' },
+      chatNew: { title: '新建对话', subtitle: '开一个新会话' },
+      skills: { title: '技能管理', subtitle: '已安装的技能' },
+      clawhub: { title: '私有技能仓库', subtitle: '自建仓库 · 签名包' },
+      models: { title: '模型管理', subtitle: '配置 LLM 提供商' },
+      im: { title: 'IM 管理', subtitle: '11 个 IM 平台配置' },
+      schedule: { title: '定时任务', subtitle: '计划任务与执行记录' },
+      permissions: { title: '权限管理', subtitle: '用户 / 群组权限' },
+      settings: { title: '系统设置', subtitle: '主题 / 快捷键 / 自动更新' },
+      search: { title: '联网搜索', subtitle: '检索外部网页' },
+      voice: { title: '语音', subtitle: '语音输入与朗读' },
+      imAccounts: { title: 'IM 账号', subtitle: 'IM 平台账号绑定' },
+    },
+    action: {
+      themeToLight: '切换到浅色主题',
+      themeToDark: '切换到深色主题',
+      themeSub: '主题切换',
+      reload: '重新加载窗口',
+      reloadSub: 'Ctrl+Shift+R',
+      devtools: '打开开发者工具',
+      devtoolsSub: '调试用',
+      clearCache: '清空本地缓存',
+      clearCacheSub: '不影响云端',
+      cacheCleared: '本地缓存已清空',
+    },
+    prompt: {
+      translate: { title: '翻译一段文字', subtitle: '中英日韩法德西俄 8 语种', body: '请帮我把下面这段文字翻译成英文:\n\n' },
+      codeReview: { title: '代码审查', subtitle: '粘贴 PR diff,自动 review', body: '请审查以下代码改动,给出风格 / 性能 / 安全建议:\n\n```diff\n\n```' },
+      daily: { title: '生成今日工作日报', subtitle: '从 IM / 任务自动汇总', body: '帮我生成今天的工作日报,要包含: 完成任务、进行中、风险/阻塞' },
+      bug: { title: '分析一个 bug', subtitle: '贴日志 / 报错信息', body: '我遇到一个 bug,错误信息如下,请帮我分析:\n\n' },
+      idea: { title: '头脑风暴', subtitle: '给一个主题,列 10 个角度', body: '我想头脑风暴一个想法。主题是:\n\n请从 10 个不同角度帮我展开。' },
+    },
+  },
+  catalog: {
+    tab: { basic: '基础设置', models: '模型管理', mcp: 'MCP 配置', git: 'Git 凭据', calendar: '日历订阅', email: '邮箱账号', webdav: '云盘', github: 'GitHub', memory: '记忆管理', insight: '观测看板', plugins: '插件', officeTemplates: 'Office 模板', data: '数据备份', about: '关于' },
+    group: { general: '通用', models: '模型与产出', connect: '连接器', extend: '扩展与安全', data: '数据与观测' },
+    section: { general: '通用设置', security: '执行安全', budget: '成本预算', shortcuts: '快捷键设置' },
+    row: { autostart: '开机自启', 'safe-mode': '安全模式', 'show-thinking': '显示思维链', theme: '主题', 'default-model': '默认模型', language: '界面语言', 'always-on-top': '窗口置顶', 'edge-hide': '贴边隐藏', 'gateway-token': '网关访问令牌', 'sandbox-tier': '沙箱档位', 'auto-review': '自动审查低风险操作', 'network-attribution': '网络请求记录', 'web-fetch-private': '允许 web_fetch 访问内网地址', 'workspace-dirs': '工作目录', 'budget-limit': '日预算上限（美元）', 'budget-status': '今日状态', 'global-shortcut': '全局唤起快捷键', feedback: '反馈与帮助' },
+    subtitle: { tab: '设置页签', section: '基础设置 · 分区直达', row: '基础设置 · {section}' },
+    meta: { models: '模型', permissions: '权限', search: '搜索', voice: '语音', schedule: '计划任务', im: 'IM 管理', clawhub: '私有技能仓库' },
+  },
+  chatTop: {
+    modelFallback: '未选模型',
+    currentModelTitle: '当前模型: {model}',
+    gwOnline: '在线',
+    gwStarting: '启动中',
+    gwOffline: '离线',
+  },
+
   common: {
     confirm: '确认',
     cancel: '取消',

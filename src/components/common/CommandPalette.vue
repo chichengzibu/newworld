@@ -18,7 +18,7 @@
         @click.self="close"
         role="dialog"
         aria-modal="true"
-        aria-label="命令面板"
+        :aria-label="t('palette.aria')"
       >
         <div class="palette" @keydown.stop>
           <div class="palette-input-wrap">
@@ -70,17 +70,17 @@
             </div>
 
             <div v-if="groupedResults.length === 0" class="palette-empty">
-              <span>没有匹配的命令</span>
-              <p>试试搜索「对话」「模型」「技能」「主题」</p>
+              <span>{{ t('palette.emptyTitle') }}</span>
+              <p>{{ t('palette.emptyHint') }}</p>
             </div>
           </div>
 
           <div class="palette-footer">
-            <span><kbd>↑↓</kbd> 选择</span>
-            <span><kbd>↵</kbd> 打开</span>
-            <span><kbd>esc</kbd> 关闭</span>
+            <span><kbd>↑↓</kbd> {{ t('palette.footerSelect') }}</span>
+            <span><kbd>↵</kbd> {{ t('palette.footerOpen') }}</span>
+            <span><kbd>esc</kbd> {{ t('palette.footerClose') }}</span>
             <span class="palette-footer-spacer" />
-            <span class="palette-footer-tip">由 New World 命令面板驱动</span>
+            <span class="palette-footer-tip">{{ t('palette.footerTip') }}</span>
           </div>
         </div>
       </div>
@@ -96,6 +96,7 @@ import { useAppStore } from '@/stores/app'
 import { useChatStore } from '@/stores/chat'
 import { fuzzyMatch, buildConversationItems, buildSkillItems, type PaletteSkillLike } from '@/components/common/palette-sources'
 import { buildSettingsItems, buildSettingsRowItems } from '@/utils/settingsCatalog'
+import { useI18n } from 'vue-i18n'
 
 interface CommandItem {
   id: string
@@ -110,6 +111,7 @@ interface CommandItem {
 }
 
 const router = useRouter()
+const { t } = useI18n()
 const appStore = useAppStore()
 const chatStore = useChatStore()
 
@@ -123,10 +125,10 @@ let fillInputTimer: ReturnType<typeof setTimeout> | null = null
 
 const placeholder = computed(() => {
   const hour = new Date().getHours()
-  if (hour < 6) return '夜深了 — 你想做什么?'
-  if (hour < 12) return '早上好 — 试试搜索「翻译」'
-  if (hour < 18) return '下午好 — 试试「总结」'
-  return '晚上好 — 试试「写代码」'
+  if (hour < 6) return t('palette.greetingNight')
+  if (hour < 12) return t('palette.greetingMorning')
+  if (hour < 18) return t('palette.greetingAfternoon')
+  return t('palette.greetingEvening')
 })
 
 // ====== 命令源 ======
@@ -145,7 +147,7 @@ const recentConversations = computed<CommandItem[]>(() => {
         id: `recent-${r.id}`,
         kind: 'recent',
         title: r.title,
-        subtitle: '继续对话',
+        subtitle: t('palette.recentSubtitle'),
         icon: 'ChatDotRound',
         action: () => router.push({ path: '/chat', query: { c: r.id } }),
       }))
@@ -217,7 +219,7 @@ const skillCommands = computed<CommandItem[]>(() => {
 const settingsCommands = computed<CommandItem[]>(() => {
   const q = query.value.trim()
   if (!q) return []
-  const sources = [...buildSettingsItems({ query: q, limit: 8 }), ...buildSettingsRowItems({ query: q, limit: 6 })]
+  const sources = [...buildSettingsItems({ query: q, limit: 8, tr: t }), ...buildSettingsRowItems({ query: q, limit: 6, tr: t })]
   return sources.map((it) => ({
     id: it.id,
     kind: it.kind,
@@ -232,63 +234,63 @@ const settingsCommands = computed<CommandItem[]>(() => {
 const navigationCommands = computed<CommandItem[]>(() => {
   const items: CommandItem[] = [
     {
-      id: 'nav-chat', kind: 'nav', title: 'AI 对话', subtitle: '开启新对话或继续历史', icon: 'ChatDotRound',
+      id: 'nav-chat', kind: 'nav', title: t('palette.nav.chat.title'), subtitle: t('palette.nav.chat.subtitle'), icon: 'ChatDotRound',
       keywords: ['chat', '对话', '聊天', 'ai', 'home', '首页'],
       action: () => router.push('/chat'),
     },
     {
-      id: 'nav-chat-new', kind: 'nav', title: '新建对话', subtitle: '开一个新会话', icon: 'EditPen',
+      id: 'nav-chat-new', kind: 'nav', title: t('palette.nav.chatNew.title'), subtitle: t('palette.nav.chatNew.subtitle'), icon: 'EditPen',
       keywords: ['new', '新', '创建'],
       action: () => router.push('/chat').then(() => window.dispatchEvent(new CustomEvent('cmd:new-chat'))),
     },
     {
-      id: 'nav-skills', kind: 'nav', title: '技能管理', subtitle: '已安装的技能', icon: 'Tools',
+      id: 'nav-skills', kind: 'nav', title: t('palette.nav.skills.title'), subtitle: t('palette.nav.skills.subtitle'), icon: 'Tools',
       keywords: ['skills', '技能'],
       action: () => router.push('/skills'),
     },
     {
-      id: 'nav-clawhub', kind: 'nav', title: '私有技能仓库', subtitle: '自建仓库 · 签名包', icon: 'Box',
+      id: 'nav-clawhub', kind: 'nav', title: t('palette.nav.clawhub.title'), subtitle: t('palette.nav.clawhub.subtitle'), icon: 'Box',
       keywords: ['clawhub', 'registry', '仓库', '私有'],
       action: () => router.push('/clawhub'),
     },
     {
-      id: 'nav-models', kind: 'nav', title: '模型管理', subtitle: '配置 LLM 提供商', icon: 'MagicStick',
+      id: 'nav-models', kind: 'nav', title: t('palette.nav.models.title'), subtitle: t('palette.nav.models.subtitle'), icon: 'MagicStick',
       keywords: ['models', '模型', 'llm'],
       action: () => router.push('/models'),
     },
     {
-      id: 'nav-im', kind: 'nav', title: 'IM 管理', subtitle: '11 个 IM 平台配置', icon: 'Message',
+      id: 'nav-im', kind: 'nav', title: t('palette.nav.im.title'), subtitle: t('palette.nav.im.subtitle'), icon: 'Message',
       keywords: ['im', 'feishu', 'telegram', 'discord', '钉钉', '飞书'],
       action: () => router.push('/im-management'),
     },
     {
-      id: 'nav-schedule', kind: 'nav', title: '定时任务', subtitle: '计划任务与执行记录', icon: 'Clock',
+      id: 'nav-schedule', kind: 'nav', title: t('palette.nav.schedule.title'), subtitle: t('palette.nav.schedule.subtitle'), icon: 'Clock',
       keywords: ['schedule', 'tasks', 'cron', '定时', '计划', '任务'],
       action: () => router.push('/schedule'),
     },
     {
-      id: 'nav-permissions', kind: 'nav', title: '权限管理', subtitle: '用户 / 群组权限', icon: 'Lock',
+      id: 'nav-permissions', kind: 'nav', title: t('palette.nav.permissions.title'), subtitle: t('palette.nav.permissions.subtitle'), icon: 'Lock',
       keywords: ['permission', '权限', 'rbac'],
       action: () => router.push('/permissions'),
     },
     {
-      id: 'nav-settings', kind: 'nav', title: '系统设置', subtitle: '主题 / 快捷键 / 自动更新', icon: 'Setting',
+      id: 'nav-settings', kind: 'nav', title: t('palette.nav.settings.title'), subtitle: t('palette.nav.settings.subtitle'), icon: 'Setting',
       keywords: ['settings', '设置', 'preferences', '偏好'],
       action: () => router.push('/settings'),
     },
     // v4.6 侧栏精简后，以下低频页面不再常驻 rail，命令面板必须能搜到它们
     {
-      id: 'nav-search', kind: 'nav', title: '联网搜索', subtitle: '检索外部网页', icon: 'Search',
+      id: 'nav-search', kind: 'nav', title: t('palette.nav.search.title'), subtitle: t('palette.nav.search.subtitle'), icon: 'Search',
       keywords: ['search', '搜索', '联网', 'web'],
       action: () => router.push('/search'),
     },
     {
-      id: 'nav-voice', kind: 'nav', title: '语音', subtitle: '语音输入与朗读', icon: 'Microphone',
+      id: 'nav-voice', kind: 'nav', title: t('palette.nav.voice.title'), subtitle: t('palette.nav.voice.subtitle'), icon: 'Microphone',
       keywords: ['voice', '语音', 'tts', '朗读'],
       action: () => router.push('/voice'),
     },
     {
-      id: 'nav-im-accounts', kind: 'nav', title: 'IM 账号', subtitle: 'IM 平台账号绑定', icon: 'User',
+      id: 'nav-im-accounts', kind: 'nav', title: t('palette.nav.imAccounts.title'), subtitle: t('palette.nav.imAccounts.subtitle'), icon: 'User',
       keywords: ['im accounts', '账号', '绑定'],
       action: () => router.push('/settings/im-accounts'),
     },
@@ -300,25 +302,25 @@ const actionCommands = computed<CommandItem[]>(() => {
   const isDark = appStore.currentTheme === 'dark'
   return [
     {
-      id: 'action-toggle-theme', kind: 'action', title: isDark ? '切换到浅色主题' : '切换到深色主题',
-      subtitle: '主题切换', icon: isDark ? 'Sunny' : 'Moon',
+      id: 'action-toggle-theme', kind: 'action', title: isDark ? t('palette.action.themeToLight') : t('palette.action.themeToDark'),
+      subtitle: t('palette.action.themeSub'), icon: isDark ? 'Sunny' : 'Moon',
       action: () => appStore.toggleTheme(),
     },
     {
-      id: 'action-reload', kind: 'action', title: '重新加载窗口', subtitle: 'Ctrl+Shift+R', icon: 'Refresh',
+      id: 'action-reload', kind: 'action', title: t('palette.action.reload'), subtitle: t('palette.action.reloadSub'), icon: 'Refresh',
       action: () => window.location.reload(),
     },
     {
-      id: 'action-devtools', kind: 'action', title: '打开开发者工具', subtitle: '调试用', icon: 'Tools',
+      id: 'action-devtools', kind: 'action', title: t('palette.action.devtools'), subtitle: t('palette.action.devtoolsSub'), icon: 'Tools',
       action: () => (window as any).electronAPI?.window?.openDevTools?.(),
     },
     {
-      id: 'action-clear-cache', kind: 'action', title: '清空本地缓存', subtitle: '不影响云端', icon: 'Delete',
+      id: 'action-clear-cache', kind: 'action', title: t('palette.action.clearCache'), subtitle: t('palette.action.clearCacheSub'), icon: 'Delete',
       action: async () => {
         localStorage.clear()
         sessionStorage.clear()
         // 通知用户
-        window.dispatchEvent(new CustomEvent('cmd:toast', { detail: { type: 'success', text: '本地缓存已清空' } }))
+        window.dispatchEvent(new CustomEvent('cmd:toast', { detail: { type: 'success', text: t('palette.action.cacheCleared') } }))
       },
     },
   ]
@@ -326,24 +328,24 @@ const actionCommands = computed<CommandItem[]>(() => {
 
 const promptTemplates = computed<CommandItem[]>(() => [
   {
-    id: 'prompt-translate', kind: 'prompt', title: '翻译一段文字', subtitle: '中英日韩法德西俄 8 语种', icon: 'Connection',
-    action: () => router.push('/chat').then(() => fillInput('请帮我把下面这段文字翻译成英文:\n\n')),
+    id: 'prompt-translate', kind: 'prompt', title: t('palette.prompt.translate.title'), subtitle: t('palette.prompt.translate.subtitle'), icon: 'Connection',
+    action: () => router.push('/chat').then(() => fillInput(t('palette.prompt.translate.body'))),
   },
   {
-    id: 'prompt-code-review', kind: 'prompt', title: '代码审查', subtitle: '粘贴 PR diff,自动 review', icon: 'Search',
-    action: () => router.push('/chat').then(() => fillInput('请审查以下代码改动,给出风格 / 性能 / 安全建议:\n\n```diff\n\n```')),
+    id: 'prompt-code-review', kind: 'prompt', title: t('palette.prompt.codeReview.title'), subtitle: t('palette.prompt.codeReview.subtitle'), icon: 'Search',
+    action: () => router.push('/chat').then(() => fillInput(t('palette.prompt.codeReview.body'))),
   },
   {
-    id: 'prompt-daily', kind: 'prompt', title: '生成今日工作日报', subtitle: '从 IM / 任务自动汇总', icon: 'Document',
-    action: () => router.push('/chat').then(() => fillInput('帮我生成今天的工作日报,要包含: 完成任务、进行中、风险/阻塞')),
+    id: 'prompt-daily', kind: 'prompt', title: t('palette.prompt.daily.title'), subtitle: t('palette.prompt.daily.subtitle'), icon: 'Document',
+    action: () => router.push('/chat').then(() => fillInput(t('palette.prompt.daily.body'))),
   },
   {
-    id: 'prompt-bug', kind: 'prompt', title: '分析一个 bug', subtitle: '贴日志 / 报错信息', icon: 'Warning',
-    action: () => router.push('/chat').then(() => fillInput('我遇到一个 bug,错误信息如下,请帮我分析:\n\n')),
+    id: 'prompt-bug', kind: 'prompt', title: t('palette.prompt.bug.title'), subtitle: t('palette.prompt.bug.subtitle'), icon: 'Warning',
+    action: () => router.push('/chat').then(() => fillInput(t('palette.prompt.bug.body'))),
   },
   {
-    id: 'prompt-idea', kind: 'prompt', title: '头脑风暴', subtitle: '给一个主题,列 10 个角度', icon: 'MagicStick',
-    action: () => router.push('/chat').then(() => fillInput('我想头脑风暴一个想法。主题是:\n\n请从 10 个不同角度帮我展开。')),
+    id: 'prompt-idea', kind: 'prompt', title: t('palette.prompt.idea.title'), subtitle: t('palette.prompt.idea.subtitle'), icon: 'MagicStick',
+    action: () => router.push('/chat').then(() => fillInput(t('palette.prompt.idea.body'))),
   },
 ])
 
@@ -403,15 +405,15 @@ const filteredCommands = computed<CommandItem[]>(() => {
 
 const groupedResults = computed(() => {
   const groups: Record<string, { key: string; label: string; items: CommandItem[] }> = {
-    recent: { key: 'recent', label: '最近对话', items: [] },
-    conversation: { key: 'conversation', label: '会话', items: [] },
-    skill: { key: 'skill', label: '技能', items: [] },
-    'settings-tab': { key: 'settings-tab', label: '设置', items: [] },
-    'settings-section': { key: 'settings-section', label: '基础设置 · 分区', items: [] },
-    'settings-row': { key: 'settings-row', label: '设置项', items: [] },
-    prompt: { key: 'prompt', label: '提示词模板', items: [] },
-    action: { key: 'action', label: '动作', items: [] },
-    nav: { key: 'nav', label: '页面', items: [] },
+    recent: { key: 'recent', label: t('palette.group.recent'), items: [] },
+    conversation: { key: 'conversation', label: t('palette.group.conversation'), items: [] },
+    skill: { key: 'skill', label: t('palette.group.skill'), items: [] },
+    'settings-tab': { key: 'settings-tab', label: t('palette.group.settingsTab'), items: [] },
+    'settings-section': { key: 'settings-section', label: t('palette.group.settingsSection'), items: [] },
+    'settings-row': { key: 'settings-row', label: t('palette.group.settingsRow'), items: [] },
+    prompt: { key: 'prompt', label: t('palette.group.prompt'), items: [] },
+    action: { key: 'action', label: t('palette.group.action'), items: [] },
+    nav: { key: 'nav', label: t('palette.group.nav'), items: [] },
   }
   for (const it of filteredCommands.value) {
     groups[it.kind].items.push(it)

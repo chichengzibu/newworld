@@ -10,7 +10,7 @@
     - \u671f\u520a\u4e2d\u518d\u70b9 = cancel (speak \u6309\u94ae\u5207\u6362\u4e3a \u505c\u6b62)
 -->
 <template>
-  <div class="voice-page nova-tech-surface">
+  <div class="voice-page">
     <header class="voice-head">
       <h2 class="voice-title">{{ t('nova.voice.tts.title') }}</h2>
       <p v-if="voice.state === 'speaking'" class="voice-speaking" aria-live="polite">

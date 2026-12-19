@@ -10,6 +10,9 @@ const srcDir = path.join(repoRoot, 'src');
 const iconNames = new Set(Object.keys(ElementPlusIcons));
 
 function walk(directory: string): string[] {
+  // 【inc-423】locales 目录承载用户文案: 英文 message 值可能与 EP 图标名同词
+  // (如 Open/Select), 文案非代码引用, 排除出图标扫描范围。
+  if (directory === path.join(srcDir, 'locales')) return [];
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const filePath = path.join(directory, entry.name);
     if (entry.isDirectory()) return walk(filePath);

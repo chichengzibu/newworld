@@ -20,6 +20,7 @@
     "typecheck": "vue-tsc --noEmit",
     "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx --fix",
     "test": "vitest run",
+    "i18n:coverage": "node scripts/check-i18n-coverage.mjs",
     "test:e2e": "node scripts/test-e2e.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

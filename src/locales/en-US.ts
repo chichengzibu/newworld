@@ -5,6 +5,72 @@
  */
 
 export default {
+
+  // [inc-423] i18n closure batch: command palette / settings catalog / chat-top status bar / route titles
+  palette: {
+    aria: 'Command Palette',
+    emptyTitle: 'No matching commands',
+    emptyHint: 'Try "chat", "models", "skills" or "theme"',
+    footerSelect: 'Select',
+    footerOpen: 'Open',
+    footerClose: 'Close',
+    footerTip: 'Powered by the New World Command Palette',
+    greetingNight: 'Late night — what shall we do?',
+    greetingMorning: 'Good morning — try searching "translate"',
+    greetingAfternoon: 'Good afternoon — try "summarize"',
+    greetingEvening: 'Good evening — try "write code"',
+    recentSubtitle: 'Continue conversation',
+    group: { recent: 'Recent', conversation: 'Conversations', skill: 'Skills', settingsTab: 'Settings', settingsSection: 'General · Sections', settingsRow: 'Settings Rows', prompt: 'Prompt Templates', action: 'Actions', nav: 'Pages' },
+    nav: {
+      chat: { title: 'AI Chat', subtitle: 'Start a new chat or continue history' },
+      chatNew: { title: 'New Chat', subtitle: 'Start a fresh session' },
+      skills: { title: 'Skills', subtitle: 'Installed skills' },
+      clawhub: { title: 'Private Skill Registry', subtitle: 'Self-hosted · signed packages' },
+      models: { title: 'Models', subtitle: 'Configure LLM providers' },
+      im: { title: 'IM Management', subtitle: '11 IM platforms configured' },
+      schedule: { title: 'Schedule', subtitle: 'Scheduled tasks & run history' },
+      permissions: { title: 'Permissions', subtitle: 'User / group permissions' },
+      settings: { title: 'Settings', subtitle: 'Appearance · shortcuts · updates' },
+      search: { title: 'Web Search', subtitle: 'Search the external web' },
+      voice: { title: 'Voice', subtitle: 'Voice input & read-aloud' },
+      imAccounts: { title: 'IM Accounts', subtitle: 'IM platform account linking' },
+    },
+    action: {
+      themeToLight: 'Switch to light theme',
+      themeToDark: 'Switch to dark theme',
+      themeSub: 'Appearance',
+      reload: 'Reload Window',
+      reloadSub: 'Ctrl+Shift+R',
+      devtools: 'Developer Tools',
+      devtoolsSub: 'For debugging',
+      clearCache: 'Clear Local Cache',
+      clearCacheSub: 'Cloud data unaffected',
+      cacheCleared: 'Local cache cleared',
+    },
+    prompt: {
+      translate: { title: 'Translate text', subtitle: 'zh·en·ja·ko·fr·de·es·ru', body: 'Please translate the following text into English:\n\n' },
+      codeReview: { title: 'Code Review', subtitle: 'Paste a PR diff for automatic review', body: 'Review the following changes and comment on style, performance, and security:\n\n```diff\n\n```' },
+      daily: { title: "Write today's work report", subtitle: 'Auto-summary from IM & tasks', body: "Write today's work report covering completed, in-progress, and blocked items" },
+      bug: { title: 'Analyze a bug', subtitle: 'Paste logs or error messages', body: 'I hit a bug. The error is below, please analyze:\n\n' },
+      idea: { title: 'Brainstorm', subtitle: 'Give a topic, list 10 angles', body: 'I want to brainstorm an idea. The topic is:\n\nPlease expand it from 10 different angles.' },
+    },
+  },
+  catalog: {
+    tab: { basic: 'Basic', models: 'Models', mcp: 'MCP', git: 'Git Credentials', calendar: 'Calendar', email: 'Email', webdav: 'WebDAV Storage', github: 'GitHub', memory: 'Memory', insight: 'Insights', plugins: 'Plugins', officeTemplates: 'Office Templates', data: 'Backup & Restore', about: 'About' },
+    group: { general: 'General', models: 'Models & Outputs', connect: 'Connectors', extend: 'Extensions & Security', data: 'Data & Insights' },
+    section: { general: 'General', security: 'Execution Security', budget: 'Budget', shortcuts: 'Shortcuts' },
+    row: { autostart: 'Launch at login', 'safe-mode': 'Safe Mode', 'show-thinking': 'Show Thinking', theme: 'Appearance', 'default-model': 'Default Model', language: 'Language', 'always-on-top': 'Always on Top', 'edge-hide': 'Edge Hide', 'gateway-token': 'Gateway Access Token', 'sandbox-tier': 'Sandbox Tier', 'auto-review': 'Auto-review Low-risk Actions', 'network-attribution': 'Network Request Log', 'web-fetch-private': 'Allow web_fetch to Private Addresses', 'workspace-dirs': 'Workspace Dirs', 'budget-limit': 'Daily Budget Limit (USD)', 'budget-status': "Today's Status", 'global-shortcut': 'Global Hotkey', feedback: 'Feedback & Help' },
+    subtitle: { tab: 'Settings Tab', section: 'General · Section Jump', row: 'General · {section}' },
+    meta: { models: 'Models', permissions: 'Permissions', search: 'Search', voice: 'Voice', schedule: 'Schedule', im: 'IM Management', clawhub: 'Private Skill Registry' },
+  },
+  chatTop: {
+    modelFallback: 'No model selected',
+    currentModelTitle: 'Current model: {model}',
+    gwOnline: 'Online',
+    gwStarting: 'Starting',
+    gwOffline: 'Offline',
+  },
+
   common: {
     confirm: 'Confirm',
     cancel: 'Cancel',
