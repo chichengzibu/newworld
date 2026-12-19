@@ -1,0 +1,70 @@
+# NW 竞品差距定位与批次计划（2026-12-19）
+
+> 基线：`competitive-gap-audit-2026-12-17.md`（inc-411 口径）+ 当前仓库复核（inc-422，HEAD=ddf2434，origin/master 已同步）。
+> 本报告只更新「差距现状与行动顺序」，不改变任何交付判断（内部 alpha / dogfood 可交付；公开 beta 与 GA 不通过，沿用 12-09 §7/§9 与 12-17 §0）。
+> 复核方法：12-17 审计清单逐条 grep/读码核实现状，标注「已闭合 / 收窄 / 维持」；仓内证据可查，竞品断言沿用 12-17 §6 诚实分级（知识库可能过时）。
+
+## 0. 与 12-17 审计的差异（inc-412~422 闭合了什么）
+
+| 12-17 判定 | 现状 | 证据 |
+| --- | --- | --- |
+| 维度 13 UI/UX「产品化打磨落后」 | **基本闭合**（渲染端） | inc-412~422：流式三态 / 单行 composer / 气泡贴合 / 模型合并选择 / 信息条上移 / 像素地球 / 空态像素品牌族（PixelGlyph）/ 语音页 band 化 / 模型操作图标化 / toast 中性浮面 / 多分辨率排布治理 / 语义 token 收敛 |
+| G8「无运行历史 UI」 | **收窄** | `src/views/Schedule.vue:71` 已挂 `TaskHistoryPanel`（统计 + 过滤 + 清理）；剩余缺口改为失败通知产品化、任务有效期、OS 级交接 |
+| G2「GitHub 暂不推送」 | **节奏恢复** | inc-415 起每批推送 origin/master（当前 ddf2434）；仓库公开性仍未决策 |
+| G10 i18n | **部分迁移** | 主视图 8/18 已接 vue-i18n（Voice/Settings/Permissions/Search/Schedule/ImAccounts/Chat/Models）；设置目录 / 命令面板 / 其余视图与组件硬编码挂账未清 |
+
+其余缺口维持 12-17 判定（hooks、MCP server 暴露、/rewind、onboarding、成本硬闸门均经 grep 复核确认仍空白）。
+
+## 1. 剩余差距清单（现状排序）
+
+### P0-A 仓内可做（不依赖外部）
+
+| 编号 | 差距 | 竞品参照 | 仓内证据 | 判定 |
+| --- | --- | --- | --- | --- |
+| G3 | 生态三件套：用户级 hooks / 公开技能层 / 自身 MCP server 暴露 | Claude（hooks、`claude mcp serve`、插件市场）/ WorkBuddy 市场 | `electron/plugin/PluginSdk.ts` 无 hook；`electron/mcp/` 仅 client；ClawHub 私有 registry | 缺失 |
+| G13 | 会话级回退 UX（回退到某一步 / 分叉重试） | Claude Code /rewind、Codex 任务分支 | run checkpoint 只覆盖副作用恢复；grep 无用户级 rewind | 缺失 |
+| G10 | i18n 收口 | Codex/Claude 多语言界面 | 8/18 视图已迁移；目录/面板挂账 | 部分 |
+
+### P0-B 外部依赖或用户决策
+
+| 编号 | 差距 | 竞品参照 | 状态 |
+| --- | --- | --- | --- |
+| G1 | 学习闭环证据断档 | Hermes 自学习背书 | 管线就绪（`benchmarks/learning-benefit/`、`LongCycleAcceptance.ts`）；重跑需钉版模型引擎（本地 Ollama 可用性待确认） |
+| G2 | 分发信任：签名 / 多平台 / 公开渠道 | WorkBuddy 签名分发 / Codex 多端 | 推送节奏已恢复；签名证书与公开性待决策 |
+| G4 | 独立安全审查 | Codex 沙箱外部检验 | 自测 + 对抗矩阵齐备，缺第三方 |
+| G6 | 真实用户样本为零 | 四竞品均有使用数据背书 | 账本/看板字段齐备，缺人；周报脚本可仓内先行 |
+
+### P1（差异化与产品化）
+
+| 编号 | 差距 | 竞品参照 | 仓内证据 | 判定 |
+| --- | --- | --- | --- | --- |
+| G7 | 子代理独立上下文/预算/回报 + 父子轨迹合并 | Hermes 多子代理 / Claude Code Task | `SubtaskPanel.vue` 为扁平列表（状态/耗时/tokens），无合并轨迹与预算隔离 | 落后 |
+| G8 余 | 失败系统通知 / 任务有效期 / OS 级执行交接 | WorkBuddy 自动化产品化 | 运行历史 UI 已有；通知与有效期空白 | 部分 |
+| G5 | 远程触达产品化（托管中继 + Web/PWA 审批伴侣） | WorkBuddy 远程助理 / Codex 云任务 | 签名中继 + TLS + 4 免公网入站已落地，缺产品包装 | 显著落后 |
+| G9 | Office 模板生态 / MS 真机矩阵 | WorkBuddy/DSH 模板体系 | OOXML 保真 + WPS 真机已有；模板 2 套 vs 对手 16 套 | 落后 |
+
+### P2（远期）
+
+G12 成本硬闸门（现状只提醒不阻断，grep 复核）；G14 Computer Use 广度（多显示器/无人值守）；G15 企业能力（SSO/租户/管理后台）。
+
+## 2. 仓内批次计划（沿用 inc-NNN 纪律：取证→实现→测试→推送；UI 批先出效果图呈审）
+
+| 批次 | 范围 | 验证 | 备注 |
+| --- | --- | --- | --- |
+| inc-423 | G10 i18n 收口：设置目录 / 命令面板 / 其余 10 视图与挂账组件；顺带 UI 微残余（语音页外层页面面、模型 chip 能力后缀、toast 分类型图标色钉扎） | typecheck/eslint/build + 单测 + walkthrough 深浅两态；i18n 键覆盖率脚本 | 纯清债，无视觉风险 |
+| inc-424 | G3① Plugin hooks v2：PreToolUse/PostToolUse 风格拦截，复用 ToolGate 审计链，每 hook 权限边界 + 失败路径 | 单测 + e2e（hook 拒绝路径 / 超时路径 / 审计落盘） | 生态三件套最小先行项 |
+| inc-425 | G8 余：调度失败系统通知 + 任务有效期 + 运行历史下钻（复用 TaskHistoryPanel） | e2e 调度 spec 扩展；通知用 e2e 断言而非真弹窗 | 小 UI 批，先效果图 |
+| inc-426 | G13 会话回退 UX：checkpoint → 用户可见「回退到此步 / 从此分叉重试」 | e2e 矩形/状态探针 + 截图；副作用安全沿用 RunRecoveryCoordinator | 中批，先效果图 |
+| inc-427 | G3③ 自身 MCP server 暴露：默认关 + 令牌鉴权 + operation 白名单（filesystem-server.mjs 同模式） | e2e 握手 + 鉴权拒绝路径；攻击面目录同步更新 | 暴露面扩张需守卫测试 |
+| inc-428 | G7 子代理深度：独立上下文 + token 预算 + 结构化回报；聊天流父子轨迹折叠 | 单测 + e2e 并发/预算断言 | 并发上限可配置 |
+
+## 3. 外部并行轨道（需用户决策，不排队）
+
+1. **G1 重跑**：确认本地 Ollama 引擎可用性（或指定 agreed 云端模型）→ 钉版重跑 learning-benefit + long-cycle；不显著则对外口径降级，禁止引用 8/12。
+2. **G2 决策**：签名证书（SignPath/商业）与仓库公开性排期；多平台（macOS 最小支持）评估。
+3. **G4 红队**：公测前独立审查排期；web_fetch 内网放行默认值语义落锤。
+4. **G6 dogfood**：招募 10-20 人；仓内先行观测看板周报脚本，人到位即出数。
+
+## 4. 不做（沿用 12-17 §4）
+
+不正面竞争 coding agent 维度；不做多租户 Gateway；不引入 Docker 执行后端（用户决策）；不为模板数量牺牲成品检查；不继续渲染端功能堆叠（边际收益递减教训）。
