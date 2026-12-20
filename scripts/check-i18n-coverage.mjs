@@ -50,7 +50,7 @@ routerLines.forEach((ln, i) => {
   fails.push(`router L${i + 1} meta 缺 titleKey: ${ln.trim().slice(0, 60)}`)
 })
 
-// 4) inc-424/425: 已收口视图可见中文清零(console 开发者日志有意保留中文)
+// 4) inc-424/425/426: 已收口视图 + 全局壳(TitleBar/App)可见中文清零(console 开发者日志有意保留中文)
 for (const rel of [
   'src/views/SkillsView.vue',
   'src/views/ClawHub.vue',
@@ -64,6 +64,11 @@ for (const rel of [
   'src/components/settings/OfficeTemplatePanel.vue',
   'src/components/settings/HookPanel.vue',
   'src/components/settings/InsightsDashboard.vue',
+  'src/views/ImManagement.vue',
+  'src/views/ImAccounts.vue',
+  'src/components/channel/IMWebhookPanel.vue',
+  'src/components/layout/TitleBar.vue',
+  'src/App.vue',
 ]) {
   const viewSrc = fs.readFileSync(path.join(root, rel), 'utf-8')
   stripComments(viewSrc).split('\n').forEach((ln, i) => {

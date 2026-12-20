@@ -37,3 +37,4 @@ ADR-0001 收紧 CSP 后, vue-i18n full bundle 对**字符串消息**的运行时
 - build-report 隐患4(见 ADR-0001)拦 new Function 回归。
 - `scripts/csp-verify.mjs` 无头冒烟 + final-acceptance A0(Electron 真实态)双验证。
 - 已知实现细节: 共享模块用 `process.cwd()` 定位项目根(**勿用 __dirname**, vitest ESM 打包下未定义); `transformWithEsbuild` 在本版 vite 是 async。
+- AST 写出前剥离节点位置元数据 `loc`/`start`/`end`(运行时 JIT 与 isMessageAST 检测均不读取, 仅编译错误代码帧使用; 实测体积约 -78%)。仅剥离数字 `type` 节点内部, 消息键名同名(如 `mcpCard.start`)不受影响; 4628 叶子消息平价验证零差异(inc-426)。

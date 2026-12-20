@@ -30,7 +30,7 @@ const appStore = useAppStore();
 const gatewayStore = useGatewayStore();
 const screenshotStore = useScreenshotStore();
 const router = useRouter();
-const { locale } = useI18n();
+const { t, locale } = useI18n();
 // 替代被移除的全局 app.use(ElementPlus,{locale}),由各 Element Plus 组件子树继承
 const epLocale = computed(() => (locale.value === 'en-US' ? enUs : zhCn));
 let unsubscribeScreenshot: (() => void) | void;
@@ -42,7 +42,7 @@ onMounted(() => {
   prefetchRoutes();
   unsubscribeScreenshot = window.electronAPI?.chat?.onScreenshotCaptured?.((payload) => {
     if (!payload.success || !payload.dataUrl) {
-      ElMessage.error(payload.error || '截屏失败，未捕获到可用画面')
+      ElMessage.error(payload.error || t('common.screenshotCaptureFailed'))
       return
     }
     screenshotStore.queue(payload)

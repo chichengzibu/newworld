@@ -9,6 +9,7 @@
  */
 import { computed } from 'vue';
 import { useCostBudgetStore, formatUsd } from '@/stores/costBudget';
+import i18n from '@/locales';
 
 export function useCostBudgetPanel() {
   const costBudget = useCostBudgetStore();
@@ -16,13 +17,13 @@ export function useCostBudgetPanel() {
   // ===== 成本预算 v1：日上限即时生效；状态行如实标注「只提醒不阻断」 =====
   const budgetStatusText = computed(() => {
     const s = costBudget.status;
-    if (s.level === 'disabled') return '日预算未启用。设置上限后，当日记账成本接近或到达上限时，聊天工具条会出现提醒 pill。';
+    if (s.level === 'disabled') return i18n.global.t('costBudget.statusDisabled');
     const used = formatUsd(s.todayCostUsd);
     const limit = formatUsd(s.dailyLimitUsd ?? 0);
     const remaining = formatUsd(s.remainingUsd ?? 0);
-    if (s.level === 'exceeded') return `今日已用 ${used}，已到达日预算 ${limit}。预算守卫只提醒，不会自动停止发送。`;
-    if (s.level === 'warning') return `今日已用 ${used}，接近日预算 ${limit}（剩余 ${remaining}）。预算守卫只提醒，不会自动停止发送。`;
-    return `今日已用 ${used}，日预算 ${limit}（剩余 ${remaining}）。`;
+    if (s.level === 'exceeded') return i18n.global.t('costBudget.statusExceeded', { used, limit });
+    if (s.level === 'warning') return i18n.global.t('costBudget.statusWarning', { used, limit, remaining });
+    return i18n.global.t('costBudget.statusOk', { used, limit, remaining });
   });
   function handleBudgetLimitChange(value: unknown) {
     if (value === null || value === undefined) {

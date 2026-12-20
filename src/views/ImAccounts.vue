@@ -13,10 +13,10 @@
             <el-input v-model="feishu.appSecret" type="password" placeholder="xxx" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.feishuVerificationToken')">
-            <el-input v-model="feishu.callbackToken" type="password" placeholder="与飞书开放平台「事件与回调」的 Verification Token 一致" />
+            <el-input v-model="feishu.callbackToken" type="password" :placeholder="t('imAccounts.feishuCallbackTokenPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.feishuEncryptKey')">
-            <el-input v-model="feishu.callbackEncryptKey" type="password" placeholder="明文模式可留空;加密模式与飞书后台 Encrypt Key 一致" />
+            <el-input v-model="feishu.callbackEncryptKey" type="password" :placeholder="t('imAccounts.feishuEncryptKeyPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.callbackPort')">
             <el-input-number
@@ -25,7 +25,7 @@
               :max="65535"
               :step="1"
               :controls="false"
-              placeholder="0 或空 = 每次启动自动分配"
+              :placeholder="t('imAccounts.callbackPortPlaceholder')"
             />
           </el-form-item>
           <el-form-item>
@@ -58,7 +58,7 @@
               :max="65535"
               :step="1"
               :controls="false"
-              placeholder="0 或空 = 每次启动自动分配"
+              :placeholder="t('imAccounts.callbackPortPlaceholder')"
             />
           </el-form-item>
           <el-form-item>
@@ -85,10 +85,10 @@
             <el-input v-model="wechatwork.agentId" placeholder="1000002" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.callbackToken')">
-            <el-input v-model="wechatwork.callbackToken" type="password" placeholder="与厂商后台「接收消息服务器」配置一致" />
+            <el-input v-model="wechatwork.callbackToken" type="password" :placeholder="t('imAccounts.vendorCallbackTokenPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.callbackEncodingAesKey')">
-            <el-input v-model="wechatwork.callbackEncodingAesKey" type="password" placeholder="43 位 EncodingAESKey" />
+            <el-input v-model="wechatwork.callbackEncodingAesKey" type="password" :placeholder="t('imAccounts.encodingAesKeyPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.callbackPort')">
             <el-input-number
@@ -97,7 +97,7 @@
               :max="65535"
               :step="1"
               :controls="false"
-              placeholder="0 或空 = 每次启动自动分配"
+              :placeholder="t('imAccounts.callbackPortPlaceholder')"
             />
           </el-form-item>
           <el-form-item>
@@ -121,10 +121,10 @@
             <el-input v-model="wechat.appSecret" type="password" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.callbackToken')">
-            <el-input v-model="wechat.callbackToken" type="password" placeholder="与厂商后台「接收消息服务器」配置一致" />
+            <el-input v-model="wechat.callbackToken" type="password" :placeholder="t('imAccounts.vendorCallbackTokenPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.callbackEncodingAesKey')">
-            <el-input v-model="wechat.callbackEncodingAesKey" type="password" placeholder="43 位 EncodingAESKey" />
+            <el-input v-model="wechat.callbackEncodingAesKey" type="password" :placeholder="t('imAccounts.encodingAesKeyPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.callbackPort')">
             <el-input-number
@@ -133,7 +133,7 @@
               :max="65535"
               :step="1"
               :controls="false"
-              placeholder="0 或空 = 每次启动自动分配"
+              :placeholder="t('imAccounts.callbackPortPlaceholder')"
             />
           </el-form-item>
           <el-form-item>
@@ -157,10 +157,10 @@
             <el-input v-model="whatsapp.botToken" type="password" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.whatsappVerifyToken')">
-            <el-input v-model="whatsapp.callbackToken" type="password" placeholder="与 Meta 后台 Webhook 的 Verify Token 一致" />
+            <el-input v-model="whatsapp.callbackToken" type="password" :placeholder="t('imAccounts.whatsappCallbackTokenPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.appSecret')">
-            <el-input v-model="whatsapp.appSecret" type="password" placeholder="Meta App Secret(X-Hub-Signature-256 验签)" />
+            <el-input v-model="whatsapp.appSecret" type="password" :placeholder="t('imAccounts.whatsappAppSecretPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('imAccounts.callbackPort')">
             <el-input-number
@@ -169,7 +169,7 @@
               :max="65535"
               :step="1"
               :controls="false"
-              placeholder="0 或空 = 每次启动自动分配"
+              :placeholder="t('imAccounts.callbackPortPlaceholder')"
             />
           </el-form-item>
           <el-form-item>

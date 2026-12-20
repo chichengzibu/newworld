@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
+import zhMessages from '../../../src/locales/zh-CN'
 
 // 视图从子路径取 ElMessage/ElMessageBox
 // (src/views/ImManagement.vue:343-344),vi.hoisted 共享同一对象保证 spy 生效
@@ -26,7 +27,7 @@ vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: E
 const i18n = createI18n({
   legacy: false,
   locale: 'zh-CN',
-  messages: { 'zh-CN': {} },
+  messages: { 'zh-CN': zhMessages },
 })
 
 const mockChannelConfigs = [

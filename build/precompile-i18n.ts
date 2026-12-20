@@ -39,9 +39,35 @@ export function precompileI18nPlugin() {
     return mod.default as Record<string, unknown>;
   }
 
+  /**
+   * 【CSP 加固配套】剥离 AST 节点的构建期位置元数据(loc/start/end)。
+   *
+   * 依据: 这些字段仅 core-base 的 getSourceForCodeFrame 在编译错误时生成代码帧
+   * (开发诊断路径)使用; 运行时 JIT 解释与 isMessageAST 检测(type===0 + body/b)
+   * 均不读取。实测剥离后语言包 AST 体积约 -78%(zh 1115→247KB / en 1137→254KB),
+   * 直接消解 index / en-US.ast chunk 的性能预算告警。
+   * 注意: 仅剥离 AST 节点(特征: 数字 type 字段)内部 —— 消息树分组里键名恰为
+   * start/end/loc 的条目(如 settingsPanels.mcpCard.start / skillsView.trial.start)
+   * 是真实消息, 必须保留。平价已验证: 完整 AST vs 剥离 AST 在相同 vue-i18n 运行时
+   * 下 4628 条叶子消息逐条渲染零差异(inc426-ast-parity-proof.mjs)。
+   */
+  function stripAstMeta(node: unknown): unknown {
+    if (Array.isArray(node)) return node.map((v) => stripAstMeta(v));
+    if (node && typeof node === 'object') {
+      const isAstNode = typeof (node as Record<string, unknown>).type === 'number';
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        if (isAstNode && (k === 'loc' || k === 'start' || k === 'end')) continue;
+        out[k] = stripAstMeta(v);
+      }
+      return out;
+    }
+    return node;
+  }
+
   function toAst(obj: unknown, locale: string): unknown {
     if (typeof obj === 'string') {
-      return baseCompile(obj, { locale }).ast;
+      return stripAstMeta(baseCompile(obj, { locale }).ast);
     }
     if (Array.isArray(obj)) return obj.map((v) => toAst(v, locale));
     if (obj && typeof obj === 'object') {

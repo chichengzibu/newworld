@@ -2,31 +2,30 @@
   <section class="webhook-panel">
     <div class="webhook-head">
       <div>
-        <h3>签名回调入口</h3>
+        <h3>{{ t('imWebhook.title') }}</h3>
         <p>
-          面向原生 TLS、反向代理或企业网关的中继回调。默认只监听本机；启用 TLS 后不会退回明文。
-          每个请求必须携带 New World 密钥 ID、时间戳、随机数和 HMAC-SHA256 签名。
+          {{ t('imWebhook.desc') }}
         </p>
       </div>
       <el-tag :type="webhookStatus.running ? 'success' : 'info'" size="small">
-        {{ webhookStatus.running ? '监听中' : '未运行' }}
+        {{ webhookStatus.running ? t('imWebhook.running') : t('imWebhook.notRunning') }}
       </el-tag>
     </div>
 
     <el-form :model="webhookConfig" label-width="132px" class="webhook-form">
-      <el-form-item label="启用回调入口">
+      <el-form-item :label="t('imWebhook.enabledLabel')">
         <el-switch v-model="webhookConfig.enabled" />
       </el-form-item>
-      <el-form-item label="监听地址">
+      <el-form-item :label="t('imWebhook.hostLabel')">
         <el-input v-model="webhookConfig.host" placeholder="127.0.0.1" />
       </el-form-item>
-      <el-form-item label="监听端口">
+      <el-form-item :label="t('imWebhook.portLabel')">
         <el-input-number v-model="webhookConfig.port" :min="1" :max="65535" />
       </el-form-item>
-      <el-form-item label="路径前缀">
+      <el-form-item :label="t('imWebhook.basePathLabel')">
         <el-input v-model="webhookConfig.basePath" placeholder="/hooks/im" />
       </el-form-item>
-      <el-form-item label="原生 TLS">
+      <el-form-item :label="t('imWebhook.tlsLabel')">
         <div class="webhook-tls-control">
           <el-switch v-model="webhookConfig.tlsEnabled" />
           <el-tag
@@ -34,46 +33,46 @@
             type="success"
             size="small"
           >
-            证书与私钥已配置
+            {{ t('imWebhook.tlsConfigured') }}
           </el-tag>
-          <span v-else class="webhook-tls-hint">需要绝对路径；已保存的路径不会回显</span>
+          <span v-else class="webhook-tls-hint">{{ t('imWebhook.tlsHint') }}</span>
         </div>
       </el-form-item>
       <template v-if="webhookConfig.tlsEnabled">
-        <el-form-item label="证书文件">
+        <el-form-item :label="t('imWebhook.certLabel')">
           <el-input
             v-model="webhookConfig.tlsCertificatePath"
-            placeholder="C:\certs\fullchain.pem（留空保持现有配置）"
+            :placeholder="t('imWebhook.certPlaceholder')"
             show-password
           />
         </el-form-item>
-        <el-form-item label="私钥文件">
+        <el-form-item :label="t('imWebhook.keyLabel')">
           <el-input
             v-model="webhookConfig.tlsPrivateKeyPath"
-            placeholder="C:\certs\private-key.pem（留空保持现有配置）"
+            :placeholder="t('imWebhook.keyPlaceholder')"
             show-password
           />
         </el-form-item>
       </template>
       <el-form-item>
         <el-button type="primary" :loading="webhookSaving" @click="saveWebhookSettings">
-          保存并重载
+          {{ t('imWebhook.saveReload') }}
         </el-button>
-        <el-button :loading="webhookLoading" @click="loadWebhook">刷新状态</el-button>
+        <el-button :loading="webhookLoading" @click="loadWebhook">{{ t('imWebhook.refreshStatus') }}</el-button>
       </el-form-item>
     </el-form>
 
     <div class="webhook-status-line">
-      <span>接收 {{ webhookStatus.accepted }}</span>
-      <span>拒绝 {{ webhookStatus.rejected }}</span>
-      <span v-if="webhookStatus.lastErrorCode">最近错误 {{ webhookStatus.lastErrorCode }}</span>
+      <span>{{ t('imWebhook.accepted', { n: webhookStatus.accepted }) }}</span>
+      <span>{{ t('imWebhook.rejected', { n: webhookStatus.rejected }) }}</span>
+      <span v-if="webhookStatus.lastErrorCode">{{ t('imWebhook.lastError', { code: webhookStatus.lastErrorCode }) }}</span>
     </div>
     <div v-if="webhookPersistenceWarning" class="webhook-persistence-warning">
       {{ webhookPersistenceWarning }}
     </div>
 
     <div class="webhook-channel-bar">
-      <el-select v-model="webhookSelectedKind" placeholder="选择通道">
+      <el-select v-model="webhookSelectedKind" :placeholder="t('imWebhook.selectChannel')">
         <el-option
           v-for="channel in props.channels"
           :key="channel.kind"
@@ -85,25 +84,25 @@
         :disabled="!webhookSelectedKind"
         @click="toggleWebhookChannel(!selectedWebhookChannel?.enabled)"
       >
-        {{ selectedWebhookChannel?.enabled ? '停用回调通道' : '启用回调通道' }}
+        {{ selectedWebhookChannel?.enabled ? t('imWebhook.disableChannel') : t('imWebhook.enableChannel') }}
       </el-button>
       <el-button
         type="primary"
         :disabled="!webhookSelectedKind"
         @click="rotateWebhookKey"
       >
-        生成新密钥
+        {{ t('imWebhook.rotateKey') }}
       </el-button>
     </div>
 
     <div v-if="webhookSelectedKind" class="webhook-endpoint">
-      <span>中继投递地址</span>
+      <span>{{ t('imWebhook.endpointLabel') }}</span>
       <code>{{ webhookEndpoint }}</code>
     </div>
 
-    <el-table :data="webhookKeys" stripe empty-text="尚未生成签名密钥">
-      <el-table-column label="密钥 ID" prop="id" min-width="220" />
-      <el-table-column label="状态" width="110">
+    <el-table :data="webhookKeys" stripe :empty-text="t('imWebhook.keysEmpty')">
+      <el-table-column :label="t('imWebhook.keyIdLabel')" prop="id" min-width="220" />
+      <el-table-column :label="t('imWebhook.stateLabel')" width="110">
         <template #default="scope">
           <el-tag
             :type="scope.row.state === 'active' ? 'success' : scope.row.state === 'grace' ? 'warning' : 'info'"
@@ -113,13 +112,13 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="创建时间" width="180">
+      <el-table-column :label="t('imWebhook.createdAtLabel')" width="180">
         <template #default="scope">{{ formatTime(scope.row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="失效时间" width="180">
+      <el-table-column :label="t('imWebhook.expireAtLabel')" width="180">
         <template #default="scope">{{ formatTime(scope.row.notAfter || scope.row.revokedAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="120">
+      <el-table-column :label="t('imWebhook.actionsLabel')" width="120">
         <template #default="scope">
           <el-button
             size="small"
@@ -127,26 +126,26 @@
             :disabled="scope.row.state === 'revoked' || scope.row.state === 'expired'"
             @click="revokeWebhookKey(scope.row.id)"
           >
-            撤销
+            {{ t('imWebhook.revoke') }}
           </el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="webhookSecretVisible" title="新密钥仅显示一次" width="620px">
+    <el-dialog v-model="webhookSecretVisible" :title="t('imWebhook.secretDialogTitle')" width="620px">
       <p class="webhook-secret-warning">
-        关闭此窗口后无法再次读取密钥。请立即写入企业网关或密钥管理系统。
+        {{ t('imWebhook.secretDialogWarning') }}
       </p>
       <el-form label-width="100px">
-        <el-form-item label="密钥 ID">
+        <el-form-item :label="t('imWebhook.keyIdLabel')">
           <el-input :model-value="rotatedWebhookKey?.keyId" readonly />
         </el-form-item>
-        <el-form-item label="签名密钥">
+        <el-form-item :label="t('imWebhook.secretLabel')">
           <el-input :model-value="rotatedWebhookKey?.secret" readonly show-password />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button type="primary" @click="webhookSecretVisible = false">已保存</el-button>
+        <el-button type="primary" @click="webhookSecretVisible = false">{{ t('imWebhook.savedBtn') }}</el-button>
       </template>
     </el-dialog>
   </section>
@@ -156,6 +155,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+import { useI18n } from 'vue-i18n'
 
 interface ChannelOption {
   kind: string
@@ -205,6 +205,8 @@ interface WebhookStatusView {
   lastErrorCode?: string
 }
 
+const { t } = useI18n()
+
 const props = defineProps<{ channels: ChannelOption[] }>()
 const emit = defineEmits<{ changed: [] }>()
 
@@ -242,7 +244,7 @@ const webhookKeys = computed(() => selectedWebhookChannel.value?.keys ?? [])
 const webhookEndpoint = computed(() => {
   if (!webhookSelectedKind.value) return ''
   const rawHost = webhookStatus.running ? webhookStatus.host : webhookConfig.host
-  const host = rawHost === '0.0.0.0' || rawHost === '::' ? '<本机IP>' : rawHost
+  const host = rawHost === '0.0.0.0' || rawHost === '::' ? t('imWebhook.localIpPlaceholder') : rawHost
   const port = webhookStatus.running ? webhookStatus.port : webhookConfig.port
   const basePath = (webhookStatus.running ? webhookStatus.basePath : webhookConfig.basePath)
     .replace(/\/+$/, '')
@@ -255,9 +257,9 @@ const webhookPersistenceWarning = computed(() => {
   const persistence = webhookPersistence.value
   if (!persistence || persistence.status === 'healthy') return ''
   if (persistence.status === 'missing') {
-    return '尚未保存回调配置。启用入口并生成密钥后，配置会使用系统安全存储加密落盘。'
+    return t('imWebhook.persistenceMissing')
   }
-  return `回调配置当前处于保护状态，运行时会安全停用：${persistence.error || persistence.status}`
+  return t('imWebhook.persistenceUnhealthy', { reason: persistence.error || persistence.status })
 })
 
 function applyWebhookSnapshot(payload: {
@@ -303,14 +305,14 @@ async function loadWebhook(): Promise<void> {
   try {
     const result = await window.electronAPI.channelWebhook.status()
     if (!result?.success || !result.data) {
-      throw new Error(result?.error || '读取回调配置失败')
+      throw new Error(result?.error || t('imWebhook.loadFailed'))
     }
     applyWebhookSnapshot(result.data)
     if (!webhookSelectedKind.value && webhookChannels.value.length > 0) {
       webhookSelectedKind.value = webhookChannels.value[0].kind
     }
   } catch (error) {
-    ElMessage.error('读取回调配置失败：' + String(error))
+    ElMessage.error(t('imWebhook.loadFailedDetail', { error: String(error) }))
   } finally {
     webhookLoading.value = false
   }
@@ -320,11 +322,11 @@ async function saveWebhookSettings(): Promise<void> {
   const host = webhookConfig.host.trim()
   const basePath = webhookConfig.basePath.trim()
   if (!host) {
-    ElMessage.warning('监听地址不能为空')
+    ElMessage.warning(t('imWebhook.hostRequired'))
     return
   }
   if (!basePath.startsWith('/') || basePath.endsWith('/')) {
-    ElMessage.warning('路径前缀必须以 / 开头且不能以 / 结尾')
+    ElMessage.warning(t('imWebhook.basePathInvalid'))
     return
   }
   const tlsCertificatePath = webhookConfig.tlsCertificatePath.trim()
@@ -334,11 +336,11 @@ async function saveWebhookSettings(): Promise<void> {
     !webhookConfig.tlsConfigured &&
     (!tlsCertificatePath || !tlsPrivateKeyPath)
   ) {
-    ElMessage.warning('启用原生 TLS 前必须同时填写证书和私钥绝对路径')
+    ElMessage.warning(t('imWebhook.tlsPathsRequired'))
     return
   }
   if (Boolean(tlsCertificatePath) !== Boolean(tlsPrivateKeyPath)) {
-    ElMessage.warning('证书和私钥路径必须同时填写')
+    ElMessage.warning(t('imWebhook.tlsPairRequired'))
     return
   }
 
@@ -354,12 +356,12 @@ async function saveWebhookSettings(): Promise<void> {
         ? { tlsCertificatePath, tlsPrivateKeyPath }
         : {}),
     })
-    if (!result?.success) throw new Error(result?.error || '保存失败')
+    if (!result?.success) throw new Error(result?.error || t('imWebhook.saveFailed'))
     await loadWebhook()
     emit('changed')
-    ElMessage.success(webhookStatus.running ? '回调入口已保存并启动' : '回调配置已保存')
+    ElMessage.success(webhookStatus.running ? t('imWebhook.savedStarted') : t('imWebhook.savedOnly'))
   } catch (error) {
-    ElMessage.error('保存回调配置失败：' + String(error))
+    ElMessage.error(t('imWebhook.saveFailedDetail', { error: String(error) }))
   } finally {
     webhookSaving.value = false
   }
@@ -370,7 +372,7 @@ async function toggleWebhookChannel(enabled: boolean): Promise<void> {
   if (!kind) return
   const channel = props.channels.find((entry) => entry.kind === kind)
   if (enabled && !channel?.enabled) {
-    ElMessage.warning('请先在“通道配置”中启用该 IM 通道，否则回调通过签名校验后仍无法投递给 Agent。')
+    ElMessage.warning(t('imWebhook.channelNotEnabledFirst'))
     return
   }
   webhookSaving.value = true
@@ -379,12 +381,12 @@ async function toggleWebhookChannel(enabled: boolean): Promise<void> {
       channelKind: kind,
       enabled,
     })
-    if (!result?.success) throw new Error(result?.error || '切换失败')
+    if (!result?.success) throw new Error(result?.error || t('imWebhook.toggleFailed'))
     await loadWebhook()
     emit('changed')
-    ElMessage.success(enabled ? '回调通道已启用' : '回调通道已停用')
+    ElMessage.success(enabled ? t('imWebhook.channelEnabled') : t('imWebhook.channelDisabled'))
   } catch (error) {
-    ElMessage.error('切换回调通道失败：' + String(error))
+    ElMessage.error(t('imWebhook.toggleFailedDetail', { error: String(error) }))
   } finally {
     webhookSaving.value = false
   }
@@ -397,7 +399,7 @@ async function rotateWebhookKey(): Promise<void> {
   try {
     const result = await window.electronAPI.channelWebhook.rotateKey({ channelKind: kind })
     if (!result?.success || !result.data?.secret) {
-      throw new Error(result?.error || '生成密钥失败')
+      throw new Error(result?.error || t('imWebhook.rotateFailed'))
     }
     rotatedWebhookKey.value = {
       keyId: result.data.keyId,
@@ -406,9 +408,9 @@ async function rotateWebhookKey(): Promise<void> {
     webhookSecretVisible.value = true
     await loadWebhook()
     emit('changed')
-    ElMessage.success('新密钥已生成，旧密钥按轮换宽限期继续有效')
+    ElMessage.success(t('imWebhook.rotatedOk'))
   } catch (error) {
-    ElMessage.error('生成回调密钥失败：' + String(error))
+    ElMessage.error(t('imWebhook.rotateFailedDetail', { error: String(error) }))
   } finally {
     webhookSaving.value = false
   }
@@ -419,8 +421,8 @@ async function revokeWebhookKey(keyId: string): Promise<void> {
   if (!kind || !keyId) return
   try {
     await ElMessageBox.confirm(
-      '撤销后该密钥立即失效。使用它的上游回调会收到 401，确定继续？',
-      '撤销回调密钥',
+      t('imWebhook.revokeConfirmText'),
+      t('imWebhook.revokeConfirmTitle'),
       { type: 'warning' },
     )
   } catch {
@@ -433,13 +435,13 @@ async function revokeWebhookKey(keyId: string): Promise<void> {
       keyId,
     })
     if (!result?.success || result.data?.revoked !== true) {
-      throw new Error(result?.error || '密钥不存在或已被撤销')
+      throw new Error(result?.error || t('imWebhook.keyGone'))
     }
     await loadWebhook()
     emit('changed')
-    ElMessage.success('回调密钥已撤销')
+    ElMessage.success(t('imWebhook.revokedOk'))
   } catch (error) {
-    ElMessage.error('撤销回调密钥失败：' + String(error))
+    ElMessage.error(t('imWebhook.revokeFailedDetail', { error: String(error) }))
   } finally {
     webhookSaving.value = false
   }
@@ -450,14 +452,10 @@ function formatTime(value: number | undefined): string {
   return new Date(value).toLocaleString()
 }
 
+const WEBHOOK_KEY_STATES: WebhookKeyView['state'][] = ['active', 'grace', 'revoked', 'expired']
+
 function webhookKeyStateLabel(state: WebhookKeyView['state']): string {
-  const labels: Record<WebhookKeyView['state'], string> = {
-    active: '有效',
-    grace: '宽限期',
-    revoked: '已撤销',
-    expired: '已过期',
-  }
-  return labels[state] || state
+  return WEBHOOK_KEY_STATES.includes(state) ? t(`imWebhook.states.${state}`) : state
 }
 
 onMounted(() => {

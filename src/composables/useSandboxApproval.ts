@@ -6,6 +6,7 @@
  * 网络请求归因开关。所有写路径失败即回滚,UI 不显示未生效状态。
  */
 import { computed, ref } from 'vue';
+import i18n from '@/locales';
 
 export type SandboxTier = 'read-only' | 'workspace' | 'full';
 
@@ -53,20 +54,22 @@ export function useSandboxApproval() {
   // 【v4.6 对齐 Codex】命名与 Codex 的 sandbox_mode 一一对应：
   //   read-only ↔ read-only、workspace ↔ workspace-write、full ↔ danger-full-access
   // 存储值不变（read-only/workspace/full），零迁移。
-  const sandboxTierOptions: Array<{ value: SandboxTier; label: string }> = [
-    { value: 'read-only', label: '只读' },
-    { value: 'workspace', label: '工作区可写' },
-    { value: 'full', label: '完全访问' },
-  ];
+  // 标签走 i18n.global.t(composable 可被单测直接调用, 无组件上下文, useI18n 不可用);
+  // computed 形态保证切换语言时随全局 locale 重渲染(与 sandboxTierDesc 同理)。
+  const sandboxTierOptions = computed<Array<{ value: SandboxTier; label: string }>>(() => [
+    { value: 'read-only', label: i18n.global.t('sandbox.tierReadOnly') },
+    { value: 'workspace', label: i18n.global.t('sandbox.tierWorkspace') },
+    { value: 'full', label: i18n.global.t('sandbox.tierFull') },
+  ]);
 
   const sandboxTierDesc = computed(() => {
     switch (sandboxTier.value) {
       case 'read-only':
-        return '只允许查询类命令，任何写操作与命令执行都会被拒绝。';
+        return i18n.global.t('sandbox.descReadOnly');
       case 'full':
-        return '不受限制，可访问工作区外的任意路径。仅建议在受控环境中使用 —— 助手可以执行任意命令。';
+        return i18n.global.t('sandbox.descFull');
       default:
-        return '工作区内可读写可执行；访问区外路径或外部网络时需要你确认。';
+        return i18n.global.t('sandbox.descWorkspace');
     }
   });
 
@@ -109,7 +112,7 @@ export function useSandboxApproval() {
   async function handlePickWorkspaceDir(): Promise<void> {
     workspaceDirsError.value = '';
     try {
-      const res = await window.electronAPI?.dialog?.selectDirectory?.({ title: '选择工作目录' });
+      const res = await window.electronAPI?.dialog?.selectDirectory?.({ title: i18n.global.t('sandbox.selectWorkspaceDir') });
       if (!res?.success || !res.data || res.data.canceled || !res.data.path) return;
       const picked = res.data.path;
       // 去重 + 不允许选到内置目录（内置目录本来就可用，重复加只是噪音）
@@ -117,7 +120,7 @@ export function useSandboxApproval() {
       workspaceDirs.value = [...workspaceDirs.value, picked];
       await persistWorkspaceDirs();
     } catch {
-      workspaceDirsError.value = '打开文件夹选择器失败，请重试。';
+      workspaceDirsError.value = i18n.global.t('sandbox.dirPickerFailed');
     }
   }
 
@@ -136,10 +139,10 @@ export function useSandboxApproval() {
         workspaceDirsSaved.value = true;
         window.setTimeout(() => { workspaceDirsSaved.value = false; }, 2000);
       } else {
-        workspaceDirsError.value = '保存失败，请重试。';
+        workspaceDirsError.value = i18n.global.t('sandbox.saveFailed');
       }
     } catch {
-      workspaceDirsError.value = '保存失败，请重试。';
+      workspaceDirsError.value = i18n.global.t('sandbox.saveFailed');
     }
   }
 

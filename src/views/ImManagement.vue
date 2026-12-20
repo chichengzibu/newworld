@@ -1,18 +1,18 @@
 <template>
   <div class="im-management" :class="{ 'is-embedded': embedded }">
     <header v-if="!embedded" class="page-header">
-      <h1>IM 管理</h1>
-      <p class="subtitle">配置 / 监控 / 消息 / 规则 — 一站式管理所有 IM 通道</p>
+      <h1>{{ t('imManagement.title') }}</h1>
+      <p class="subtitle">{{ t('imManagement.subtitle') }}</p>
     </header>
 
     <el-tabs v-model="activeTab" class="im-tabs">
       <!-- Tab 1: 配置面板(P0-01) -->
-      <el-tab-pane label="通道配置" name="config">
+      <el-tab-pane :label="t('imManagement.tabs.config')" name="config">
         <div class="config-header">
           <el-button type="primary" @click="openAddDialog">
-            <el-icon><Plus /></el-icon>添加通道
+            <el-icon><Plus /></el-icon>{{ t('imManagement.channels.add') }}
           </el-button>
-          <span class="config-meta">共 {{ channels.length }} 个通道 · 已启用 {{ enabledCount }}</span>
+          <span class="config-meta">{{ t('imManagement.channels.meta', { total: channels.length, enabled: enabledCount }) }}</span>
         </div>
 
         <div v-if="initialLoading" class="channel-grid">
@@ -23,12 +23,12 @@
         <EmptyState
           v-else-if="channels.length === 0"
           :icon="ChatDotRound"
-          title="还没有配置任何 IM 通道"
-          description="接入后即可在应用内收发消息"
+          :title="t('imManagement.channels.emptyTitle')"
+          :description="t('imManagement.channels.emptyDesc')"
         >
           <template #action>
             <el-button type="primary" @click="openAddDialog">
-              <el-icon><Plus /></el-icon>添加通道
+              <el-icon><Plus /></el-icon>{{ t('imManagement.channels.add') }}
             </el-button>
           </template>
         </EmptyState>
@@ -41,7 +41,7 @@
             :class="{ 'is-disabled': !ch.enabled, 'is-error': ch.testError }"
           >
             <div class="card-status" :class="ch.enabled ? 'on' : 'off'">
-              {{ ch.enabled ? '● 在线' : '○ 离线' }}
+              {{ ch.enabled ? t('imManagement.channels.online') : t('imManagement.channels.offline') }}
             </div>
             <div class="card-icon">
               <el-icon :size="22"><component :is="channelIcon(ch.kind)" /></el-icon>
@@ -49,37 +49,36 @@
             <div class="card-name">{{ ch.displayName }}</div>
             <div class="card-kind">{{ ch.kind }}</div>
             <div class="card-summary">
-              <span :class="{ muted: !configSummary(ch) }">{{ configSummary(ch) || '未配置' }}</span>
+              <span :class="{ muted: !configSummary(ch) }">{{ configSummary(ch) || t('imManagement.channels.unset') }}</span>
             </div>
             <div v-if="ch.testError" class="card-error">
               <el-icon :size="14"><Warning /></el-icon> {{ ch.testError }}
             </div>
             <div class="card-actions">
-              <el-button size="small" @click="openEditDialog(ch)">编辑</el-button>
+              <el-button size="small" @click="openEditDialog(ch)">{{ t('imManagement.common.edit') }}</el-button>
               <el-button size="small" type="success" @click="handleTestChannel(ch)" :loading="testing === ch.kind">
-                测试
+                {{ t('imManagement.common.test') }}
               </el-button>
-              <el-button size="small" type="danger" @click="handleDelete(ch)">删除</el-button>
+              <el-button size="small" type="danger" @click="handleDelete(ch)">{{ t('imManagement.common.delete') }}</el-button>
             </div>
           </div>
         </div>
       </el-tab-pane>
 
       <!-- Tab 2: 状态仪表板(P0-02) -->
-      <el-tab-pane label="状态仪表板" name="status">
+      <el-tab-pane :label="t('imManagement.tabs.status')" name="status">
         <!-- 【v4.13】入站连通性 —— 这一块回答的是「消息真的能收进来吗」，
              而不是「配置填完了吗」。两者是不同的问题，之前的页面只回答了后者。 -->
         <div class="inbound-panel">
           <div class="inbound-head">
             <div>
-              <h3>入站连通性</h3>
+              <h3>{{ t('imManagement.status.inboundTitle') }}</h3>
               <p class="inbound-hint">
-                只有这 4 个通道能在<strong>本机、无公网 IP、无域名、无证书</strong>的条件下真正收到消息。
-                其余通道仅支持出站发送（官方要求公网 HTTP 回调，桌面环境物理上无法满足）。
+                {{ t('imManagement.status.inboundHintPre') }}<strong>{{ t('imManagement.status.inboundHintStrong') }}</strong>{{ t('imManagement.status.inboundHintPost') }}
               </p>
             </div>
             <el-button size="small" :loading="inboundLoading" @click="refreshInbound">
-              刷新入站状态
+              {{ t('imManagement.status.refreshInbound') }}
             </el-button>
           </div>
           <div class="inbound-grid">
@@ -98,18 +97,17 @@
               </div>
               <div class="inbound-card-meta">
                 <el-tag :type="row.tagType" size="small" disable-transitions>{{ row.stateText }}</el-tag>
-                <span v-if="row.messages > 0" class="inbound-msgs">已收 {{ row.messages }} 条</span>
+                <span v-if="row.messages > 0" class="inbound-msgs">{{ t('imManagement.status.receivedCount', { n: row.messages }) }}</span>
               </div>
               <p class="inbound-detail">{{ row.detail }}</p>
             </div>
           </div>
           <div class="inbound-outbound">
-            <span class="inbound-outbound-label">仅出站：</span>
+            <span class="inbound-outbound-label">{{ t('imManagement.status.outboundOnly') }}</span>
             <span>{{ outboundOnlyLabels }}</span>
           </div>
           <p v-if="!hasAnyInboundConfigured" class="inbound-empty-tip">
-            还没有配置任何可入站通道。到「通道配置」页添加上述任一个即可在本机直接收消息，
-            无需公网 IP、域名或证书。
+            {{ t('imManagement.status.inboundEmptyTip') }}
           </p>
         </div>
 
@@ -118,18 +116,17 @@
         <div class="cooldown-panel">
           <div class="inbound-head">
             <div>
-              <h3>失败冷却</h3>
+              <h3>{{ t('imManagement.status.cooldownTitle') }}</h3>
               <p class="inbound-hint">
-                同一通道连续 3 次发送失败即臂冷却 60 秒（窗内 fail-fast 0 请求，防自动回复风暴猛敲坏通道）；
-                期满放行一次探测发送 —— 成功清零，失败重臂冷却。未送达的失败回执会入追踪并跨重启可见。
+                {{ t('imManagement.status.cooldownHint') }}
               </p>
             </div>
             <el-button size="small" :loading="cooldownLoading" @click="refreshCooldown(true)">
-              刷新冷却状态
+              {{ t('imManagement.status.refreshCooldown') }}
             </el-button>
           </div>
           <div v-if="cooldownRows.length === 0" class="cooldown-empty">
-            当前没有通道处于失败冷却，出站通道健康。
+            {{ t('imManagement.status.cooldownEmpty') }}
           </div>
           <div
             v-for="row in cooldownRows"
@@ -148,13 +145,13 @@
               disable-transitions
               :title="receiptTraceTitle(row)"
             >
-              回执未送达 · {{ row.noticeTraces.length }}
+              {{ t('imManagement.status.noticeTraces', { n: row.noticeTraces.length }) }}
             </el-tag>
             <el-tag v-if="row.inCooldown" type="danger" size="small" disable-transitions>
-              冷却中 · {{ cooldownRemainingSec(row) }}s 后探测
+              {{ t('imManagement.status.cooldownCountdown', { n: cooldownRemainingSec(row) }) }}
             </el-tag>
             <el-tag v-else type="warning" size="small" disable-transitions>
-              连续失败 {{ row.consecutiveFailures }} 次
+              {{ t('imManagement.status.consecutiveFailures', { n: row.consecutiveFailures }) }}
             </el-tag>
           </div>
         </div>
@@ -164,63 +161,57 @@
         <div class="deadletter-panel">
           <div class="inbound-head">
             <div>
-              <h3>发送失败台账</h3>
+              <h3>{{ t('imManagement.status.ledgerTitle') }}</h3>
               <p class="inbound-hint">
-                最终发送失败与冷却拒绝的记录，保留 24 小时（openclaw 死信保留纪律等价）。
-                带载荷的条目可按原目标原文本重投；无载荷（如冷却拒绝）不可重投。
-                投递确定性为传输层判定：4xx 拒绝/连接未建立 = 确定未投递（可安全重投）；
-                5xx/部分块已投递 = 可能已投递；平台业务错误 = 不确定（重投前会先请你确认，防重复）。
-                调度终端标注消息停在调度链路的哪一段（inc-270 核算）：本端抑制/通道缺位/未派发 = 请求未到达平台；
-                派发失败 = 平台侧确定失败；投递不明 = 可能已被平台处理（重投有重复风险）。旧记录无核算显示 —。
-                确定未投递的条目会在 3 次以内自动重投（每分钟一轮，有界）；其余条目需手动重投。
+                {{ t('imManagement.status.ledgerHint') }}
               </p>
             </div>
             <el-button size="small" :loading="deadletterLoading" @click="refreshDeadLetters">
-              刷新台账
+              {{ t('imManagement.status.refreshLedger') }}
             </el-button>
           </div>
           <el-table
             :data="deadLetters"
             stripe
             size="small"
-            empty-text="暂无失败记录 —— 出站链路健康"
+            :empty-text="t('imManagement.status.ledgerEmpty')"
           >
-            <el-table-column label="时间" width="170">
+            <el-table-column :label="t('imManagement.common.time')" width="170">
               <template #default="{ row }">{{ formatLedgerTs(row.ts) }}</template>
             </el-table-column>
-            <el-table-column label="通道" prop="channelId" width="130" />
-            <el-table-column label="错误" min-width="220" show-overflow-tooltip>
+            <el-table-column :label="t('imManagement.common.channel')" prop="channelId" width="130" />
+            <el-table-column :label="t('imManagement.common.error')" min-width="220" show-overflow-tooltip>
               <template #default="{ row }">
                 <!-- 【inc-293】永久错误标记: 平台明确拒绝(会话不存在/bot 被拉黑等), 自动重投已弃, 转人工裁决 -->
-                <el-tag v-if="row.permanentError" type="danger" size="small" disable-transitions>永久</el-tag>
+                <el-tag v-if="row.permanentError" type="danger" size="small" disable-transitions>{{ t('imManagement.status.permanentTag') }}</el-tag>
                 {{ row.error }}
               </template>
             </el-table-column>
-            <el-table-column label="部分投递" width="90">
+            <el-table-column :label="t('imManagement.status.partialDelivery')" width="90">
               <template #default="{ row }">
                 <!-- 【inc-291】部分失败证据: 携带已投递块 id 的条目悬停可见(id 全集为重投/对账依据, 不新增列避免噪声) -->
                 <span
                   v-if="row.partial"
-                  :title="Array.isArray(row.sentChunkIds) && row.sentChunkIds.length ? '已投递块平台 id: ' + row.sentChunkIds.join(', ') : undefined"
-                >{{ row.sentChunks }}/{{ row.totalChunks }} 块</span>
+                  :title="Array.isArray(row.sentChunkIds) && row.sentChunkIds.length ? t('imManagement.status.deliveredChunkIds', { ids: row.sentChunkIds.join(', ') }) : undefined"
+                >{{ t('imManagement.status.chunkRatio', { sent: row.sentChunks, total: row.totalChunks }) }}</span>
                 <span v-else>—</span>
               </template>
             </el-table-column>
-            <el-table-column label="尝试" prop="attempts" width="60" />
-        <el-table-column label="投递确定性" width="110">
+            <el-table-column :label="t('imManagement.common.attempts')" prop="attempts" width="60" />
+        <el-table-column :label="t('imManagement.status.deliveryCertainty')" width="110">
           <template #default="{ row }">
-            <el-tag v-if="row.certainty === 'definitely-not-delivered'" type="success" size="small" disable-transitions>确定未投递</el-tag>
-            <el-tag v-else-if="row.certainty === 'possibly-delivered'" type="warning" size="small" disable-transitions>可能已投递</el-tag>
-            <el-tag v-else type="info" size="small" disable-transitions>不确定</el-tag>
+            <el-tag v-if="row.certainty === 'definitely-not-delivered'" type="success" size="small" disable-transitions>{{ t('imManagement.status.certaintyNotDelivered') }}</el-tag>
+            <el-tag v-else-if="row.certainty === 'possibly-delivered'" type="warning" size="small" disable-transitions>{{ t('imManagement.status.certaintyPossibly') }}</el-tag>
+            <el-tag v-else type="info" size="small" disable-transitions>{{ t('imManagement.status.certaintyUnknown') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="调度终端" width="100">
+        <el-table-column :label="t('imManagement.status.dispatchTerminal')" width="100">
           <template #default="{ row }">
             <el-tag v-if="describeDispatchTerminal(row.dispatch)" :type="describeDispatchTerminal(row.dispatch)!.type" size="small" disable-transitions>{{ describeDispatchTerminal(row.dispatch)!.label }}</el-tag>
             <span v-else>—</span>
           </template>
         </el-table-column>
-            <el-table-column label="操作" width="90">
+            <el-table-column :label="t('imManagement.common.actions')" width="90">
               <template #default="{ row }">
                 <el-button
                   v-if="row.payload"
@@ -230,9 +221,9 @@
                   :loading="resendingId === row.id"
                   @click="handleResend(row.id, row.certainty, row)"
                 >
-                  重投
+                  {{ t('imManagement.common.resend') }}
                 </el-button>
-                <span v-else class="deadletter-no-payload">无载荷</span>
+                <span v-else class="deadletter-no-payload">{{ t('imManagement.status.noPayload') }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -244,20 +235,18 @@
         <div class="deadletter-panel">
           <div class="inbound-head">
             <div>
-              <h3>附件投递台账</h3>
+              <h3>{{ t('imManagement.status.attachLedgerTitle') }}</h3>
               <p class="inbound-hint">
-                回复附件指令([[attach:]] 标签)的投递结果记录, 有界保留最近 100 条(持久化, 跨重启可恢复)。
-                根守卫丢弃 / 无上传面平台 / 上传失败均如实入账 —— 失败可见可解释, 不静默吞。
-                失败附件可手动重投或窗内自动重试(默认 5 分钟, 可调); 重投需文件仍存在, 缺位诚实失败回报。
+                {{ t('imManagement.status.attachLedgerHint') }}
               </p>
             </div>
             <div class="attach-retry-controls">
               <span v-if="attachRetryStatus.length > 0" class="muted">
-                自动重试中 {{ attachRetryStatus.length }} 项{{ attachRetryNextHint }}
+                {{ t('imManagement.status.attachRetrying', { n: attachRetryStatus.length }) }}{{ attachRetryNextHint }}
               </span>
-              <span class="muted">自动重试</span>
+              <span class="muted">{{ t('imManagement.status.autoRetry') }}</span>
               <el-switch :model-value="attachAutoRetryEnabled" @change="handleAttachAutoRetryToggle" />
-              <span class="muted">窗(分)</span>
+              <span class="muted">{{ t('imManagement.status.retryWindowMinutes') }}</span>
               <el-input-number
                 :model-value="attachRetryWindowMinutes"
                 :min="1"
@@ -267,12 +256,12 @@
                 style="width: 110px"
                 @change="handleAttachRetryWindowChange"
               />
-              <span class="muted">初始(秒)</span>
+              <span class="muted">{{ t('imManagement.status.retryInitialSeconds') }}</span>
               <el-input-number :model-value="attachRetryInitialSeconds" :min="1" :max="300" size="small" controls-position="right" style="width: 100px" @change="handleAttachRetryInitialChange" />
-              <span class="muted">次数</span>
+              <span class="muted">{{ t('imManagement.status.retryMaxAttempts') }}</span>
               <el-input-number :model-value="attachRetryMaxAttempts" :min="1" :max="50" size="small" controls-position="right" style="width: 100px" @change="handleAttachRetryAttemptsChange" />
               <el-button size="small" :loading="attachLedgerLoading" @click="refreshAttachLedger">
-                刷新台账
+                {{ t('imManagement.status.refreshLedger') }}
               </el-button>
             </div>
           </div>
@@ -280,38 +269,38 @@
             :data="attachLedger"
             stripe
             size="small"
-            empty-text="暂无附件投递记录 —— 模型回复尚未携带附件指令"
+            :empty-text="t('imManagement.status.attachLedgerEmpty')"
           >
-            <el-table-column label="时间" width="170">
+            <el-table-column :label="t('imManagement.common.time')" width="170">
               <template #default="{ row }">{{ formatLedgerTs(row.atMs) }}</template>
             </el-table-column>
-            <el-table-column label="通道" width="150">
+            <el-table-column :label="t('imManagement.common.channel')" width="150">
               <template #default="{ row }">
                 {{ row.channelId }}
                 <!-- 【inc-328】重投尝试条目标记(sourceId 血缘可见) -->
-                <el-tag v-if="row.sourceId" size="small" type="info" disable-transitions>重投</el-tag>
+                <el-tag v-if="row.sourceId" size="small" type="info" disable-transitions>{{ t('imManagement.status.resubmittedTag') }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="结果" width="100">
+            <el-table-column :label="t('imManagement.common.result')" width="100">
               <template #default="{ row }">
-                <el-tag v-if="row.outcomes.length > 0 && attachDeliveredCount(row) === row.outcomes.length" type="success" size="small" disable-transitions>全部投递</el-tag>
-                <el-tag v-else-if="attachDeliveredCount(row) > 0" type="warning" size="small" disable-transitions>部分投递</el-tag>
-                <el-tag v-else type="danger" size="small" disable-transitions>投递失败</el-tag>
+                <el-tag v-if="row.outcomes.length > 0 && attachDeliveredCount(row) === row.outcomes.length" type="success" size="small" disable-transitions>{{ t('imManagement.status.allDelivered') }}</el-tag>
+                <el-tag v-else-if="attachDeliveredCount(row) > 0" type="warning" size="small" disable-transitions>{{ t('imManagement.status.partialDeliveredTag') }}</el-tag>
+                <el-tag v-else type="danger" size="small" disable-transitions>{{ t('imManagement.status.deliveryFailedTag') }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="附件路径与结果" min-width="300" show-overflow-tooltip>
+            <el-table-column :label="t('imManagement.status.attachPathResult')" min-width="300" show-overflow-tooltip>
               <template #default="{ row }">
                 <div v-for="(o, i) in row.outcomes" :key="i">
-                  <el-tag :type="o.ok ? 'success' : 'danger'" size="small" disable-transitions>{{ o.ok ? '已投递' : '失败' }}</el-tag>
+                  <el-tag :type="o.ok ? 'success' : 'danger'" size="small" disable-transitions>{{ o.ok ? t('imManagement.status.deliveredTag') : t('imManagement.common.failed') }}</el-tag>
                   {{ o.path }}<span v-if="!o.ok && o.error"> —— {{ o.error }}</span>
                 </div>
                 <div v-if="row.requestedCount > row.outcomes.length" class="muted">
-                  另有 {{ row.requestedCount - row.outcomes.length }} 张超出单消息封顶未尝试
+                  {{ t('imManagement.status.attachOverflow', { n: row.requestedCount - row.outcomes.length }) }}
                 </div>
               </template>
             </el-table-column>
             <!-- 【inc-328】重投操作列 —— 有失败附件才显示(openclaw dead-letter resubmit 等价) -->
-            <el-table-column label="操作" width="90">
+            <el-table-column :label="t('imManagement.common.actions')" width="90">
               <template #default="{ row }">
                 <el-button
                   v-if="attachHasFailed(row)"
@@ -321,7 +310,7 @@
                   :loading="attachResubmittingId === row.id"
                   @click="handleResubmitAttach(row)"
                 >
-                  重投
+                  {{ t('imManagement.common.resend') }}
                 </el-button>
                 <span v-else class="deadletter-no-payload">—</span>
               </template>
@@ -335,21 +324,20 @@
         <div class="deadletter-panel">
           <div class="inbound-head">
             <div>
-              <h3>事件总线历史</h3>
+              <h3>{{ t('imManagement.status.eventBusTitle') }}</h3>
               <p class="inbound-hint">
-                进程内事件总线的近期事件(有界保留 100 条, 仅内存, 不跨重启持久)。附件投递入账、自动重试调度等事件均在此直接可见。
-                载荷超限诚实截断并标记 —— 可见可解释, 不静默吞。
+                {{ t('imManagement.status.eventBusHint') }}
               </p>
             </div>
             <div class="attach-retry-controls">
-              <span class="muted">主题</span>
+              <span class="muted">{{ t('imManagement.common.topic') }}</span>
               <el-select v-model="eventHistoryTopic" size="small" style="width: 260px">
-                <el-option label="全部主题" value="" />
-                <el-option v-for="t in eventHistoryTopics" :key="t" :label="t" :value="t">{{ t }}</el-option>
+                <el-option :label="t('imManagement.status.allTopics')" value="" />
+                <el-option v-for="topic in eventHistoryTopics" :key="topic" :label="topic" :value="topic">{{ topic }}</el-option>
               </el-select>
-              <span class="muted">{{ eventHistoryVisible.length }} 条</span>
+              <span class="muted">{{ t('imManagement.status.eventCount', { n: eventHistoryVisible.length }) }}</span>
               <el-button size="small" :loading="eventHistoryLoading" @click="refreshEventHistory">
-                刷新事件
+                {{ t('imManagement.status.refreshEvents') }}
               </el-button>
             </div>
           </div>
@@ -357,12 +345,12 @@
             :data="eventHistoryVisible"
             stripe
             size="small"
-            empty-text="暂无事件历史 —— 本次会话事件总线尚无发布"
+            :empty-text="t('imManagement.status.eventBusEmpty')"
           >
-            <el-table-column label="时间" width="170">
+            <el-table-column :label="t('imManagement.common.time')" width="170">
               <template #default="{ row }">{{ formatLedgerTs(row.timestamp) }}</template>
             </el-table-column>
-            <el-table-column label="主题" width="250">
+            <el-table-column :label="t('imManagement.common.topic')" width="250">
               <template #default="{ row }">
                 <el-tag
                   size="small"
@@ -373,16 +361,16 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="来源" width="160">
+            <el-table-column :label="t('imManagement.common.source')" width="160">
               <template #default="{ row }">
                 <span v-if="row.source">{{ row.source }}</span>
                 <span v-else class="deadletter-no-payload">—</span>
               </template>
             </el-table-column>
-            <el-table-column label="载荷" min-width="300" show-overflow-tooltip>
+            <el-table-column :label="t('imManagement.common.payload')" min-width="300" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ formatEventPayload(row) }}
-                <el-tag v-if="row.truncated" size="small" type="warning" disable-transitions>已截断</el-tag>
+                <el-tag v-if="row.truncated" size="small" type="warning" disable-transitions>{{ t('imManagement.status.truncatedTag') }}</el-tag>
               </template>
             </el-table-column>
           </el-table>
@@ -393,79 +381,77 @@
         <div class="ownership-panel">
           <div class="inbound-head">
             <div>
-              <h3>bot 线程所有权</h3>
+              <h3>{{ t('imManagement.status.ownershipTitle') }}</h3>
               <p class="inbound-hint">
-                bot 发送过消息的线程被记录为已拥有（跨重启持久, LRU 有界）。
-                所有权态是 bot 线程提及策略的事实依据：通道开启 requireMentionInBotThreads 时，
-                已拥有线程仅原生 @ 提及才响应。本面只读 —— 记录仅产生于真实出站发送。
+                {{ t('imManagement.status.ownershipHint') }}
               </p>
             </div>
             <el-button size="small" :loading="ownershipLoading" @click="refreshThreadOwnership(true)">
-              刷新所有权记录
+              {{ t('imManagement.status.refreshOwnership') }}
             </el-button>
           </div>
           <p v-if="ownershipTotal > 0" class="ownership-count">
-            共 {{ ownershipTotal }} 条记录<span v-if="ownershipEntries.length < ownershipTotal">，显示最近 {{ ownershipEntries.length }} 条</span>
+            {{ t('imManagement.status.ownershipTotal', { n: ownershipTotal }) }}<span v-if="ownershipEntries.length < ownershipTotal">{{ t('imManagement.status.ownershipRecent', { n: ownershipEntries.length }) }}</span>
           </p>
           <el-table
             :data="ownershipEntries"
             stripe
             size="small"
-            empty-text="暂无所有权记录 —— bot 尚未回复过线程消息"
+            :empty-text="t('imManagement.status.ownershipEmpty')"
           >
-            <el-table-column label="记录时间" width="170">
+            <el-table-column :label="t('imManagement.status.recordedAt')" width="170">
               <template #default="{ row }">{{ formatLedgerTs(row.ownedAt) }}</template>
             </el-table-column>
-            <el-table-column label="通道" prop="channelId" width="130" />
-            <el-table-column label="会话" prop="conversationId" min-width="180" show-overflow-tooltip />
-            <el-table-column label="线程" prop="threadId" min-width="180" show-overflow-tooltip />
+            <el-table-column :label="t('imManagement.common.channel')" prop="channelId" width="130" />
+            <el-table-column :label="t('imManagement.common.conversation')" prop="conversationId" min-width="180" show-overflow-tooltip />
+            <el-table-column :label="t('imManagement.common.thread')" prop="threadId" min-width="180" show-overflow-tooltip />
           </el-table>
         </div>
 
         <div class="status-summary">
-          <el-statistic title="在线" :value="statusSummary.online" />
-          <el-statistic title="离线" :value="statusSummary.offline" />
-          <el-statistic title="未启用" :value="statusSummary.disabled" />
-          <el-statistic title="今日消息" :value="statusSummary.todayMessages" />
+          <el-statistic :title="t('imManagement.status.statOnline')" :value="statusSummary.online" />
+          <el-statistic :title="t('imManagement.status.statOffline')" :value="statusSummary.offline" />
+          <el-statistic :title="t('imManagement.status.statDisabled')" :value="statusSummary.disabled" />
+          <el-statistic :title="t('imManagement.status.statTodayMessages')" :value="statusSummary.todayMessages" />
         </div>
         <div class="status-list">
           <div class="status-list-head">
-            <h3>通道状态</h3>
-            <el-button size="small" :loading="healthLoading" @click="refreshHealth">刷新健康检查</el-button>
+            <h3>{{ t('imManagement.status.channelStatusTitle') }}</h3>
+            <el-button size="small" :loading="healthLoading" @click="refreshHealth">{{ t('imManagement.status.refreshHealth') }}</el-button>
           </div>
-          <el-table :data="channels" stripe empty-text="暂无数据">
-            <el-table-column label="通道" prop="displayName" />
-            <el-table-column label="状态" width="100">
+          <el-table :data="channels" stripe :empty-text="t('imManagement.common.noData')">
+            <el-table-column :label="t('imManagement.common.channel')" prop="displayName" />
+            <el-table-column :label="t('imManagement.common.status')" width="100">
               <template #default="scope">
                 <el-tag :type="scope.row.enabled ? 'success' : 'info'" size="small">
-                  {{ scope.row.enabled ? '已启用' : '未启用' }}
+                  {{ scope.row.enabled ? t('imManagement.status.enabledTag') : t('imManagement.status.disabledTag') }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="健康" width="140">
+            <el-table-column :label="t('imManagement.common.health')" width="140">
               <template #default="scope">
-                <el-tag v-if="scope.row.healthy === true" type="success" size="small">健康</el-tag>
+                <el-tag v-if="scope.row.healthy === true" type="success" size="small">{{ t('imManagement.status.healthyTag') }}</el-tag>
                 <el-tag v-else-if="scope.row.healthy === false" type="danger" size="small">
-                  {{ scope.row.healthError || '异常' }}
+                  {{ scope.row.healthError || t('imManagement.status.abnormal') }}
                 </el-tag>
                 <span v-else>—</span>
               </template>
             </el-table-column>
-            <el-table-column label="最后测试" prop="lastTested" />
-            <el-table-column label="更新于" prop="updatedAt" />
+            <el-table-column :label="t('imManagement.common.lastTested')" prop="lastTested" />
+            <el-table-column :label="t('imManagement.common.updatedAt')" prop="updatedAt" />
           </el-table>
         </div>
       </el-tab-pane>
 
       <!-- Tab 3: 消息查看器(P0-03) -->
-      <el-tab-pane label="消息查看器" name="messages">
+      <el-tab-pane :label="t('imManagement.tabs.messages')" name="messages">
         <div class="message-filters">
-          <el-select v-model="messageFilter.channel" placeholder="通道" clearable>
+          <el-select v-model="messageFilter.channel" :placeholder="t('imManagement.common.channel')" clearable>
             <el-option v-for="ch in channels" :key="ch.kind" :label="ch.displayName" :value="ch.kind" />
           </el-select>
-          <el-input v-model="messageFilter.keyword" placeholder="搜索关键词" clearable />
-          <el-button @click="reloadMessages">刷新</el-button>
-          <el-button @click="clearMessageSelection" :disabled="!selectedMessage">取消选择</el-button>
+          <el-input v-model="messageFilter.keyword" :placeholder="t('imManagement.messages.searchKeyword')" clearable />
+          <el-button @click="reloadMessages">{{ t('imManagement.common.refresh') }}</el-button>
+          <el-button @click="clearMessageSelection" :disabled="!selectedMessage">{{ t('imManagement.messages.clearSelection') }}</el-button>
         </div>
         <el-table
           :data="filteredMessages"
@@ -474,26 +460,26 @@
           @row-click="selectMessageForReply"
           :row-class-name="messageRowClass"
         >
-          <el-table-column label="时间" prop="timestamp" width="180" />
-          <el-table-column label="通道" prop="channel" width="120" />
-          <el-table-column label="发送方" prop="sender" width="120" />
+          <el-table-column :label="t('imManagement.common.time')" prop="timestamp" width="180" />
+          <el-table-column :label="t('imManagement.common.channel')" prop="channel" width="120" />
+          <el-table-column :label="t('imManagement.common.sender')" prop="sender" width="120" />
           <!-- inc-323: 内容列 —— 文本优先; 纯媒体消息显媒体摘要(事实驱动, 无文本无媒体 → 破折号诚实) -->
-          <el-table-column label="内容" show-overflow-tooltip>
+          <el-table-column :label="t('imManagement.common.content')" show-overflow-tooltip>
             <template #default="scope">
               <span v-if="scope.row.content">{{ scope.row.content }}</span>
               <span v-else-if="scope.row.mediaSummary" class="media-summary-cell">{{ scope.row.mediaSummary }}</span>
               <span v-else class="receipt-none">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="方向" width="80">
+          <el-table-column :label="t('imManagement.common.direction')" width="80">
             <template #default="scope">
               <el-tag :type="scope.row.direction === 'in' ? 'success' : 'primary'" size="small">
-                {{ scope.row.direction === 'in' ? '入站' : '出站' }}
+                {{ scope.row.direction === 'in' ? t('imManagement.messages.inbound') : t('imManagement.messages.outbound') }}
               </el-tag>
             </template>
           </el-table-column>
           <!-- inc-290: 出站回执列 —— 平台 id 即投递确认信号(消息状态 UX), 全集见选中后的回执详情 -->
-          <el-table-column label="回执" width="150">
+          <el-table-column :label="t('imManagement.common.receipt')" width="150">
             <template #default="scope">
               <span v-if="scope.row.receipt" class="receipt-cell">
                 <el-tag size="small" type="primary" class="receipt-tag" :title="scope.row.receipt.primaryId">{{ shortReceiptId(scope.row.receipt.primaryId) }}</el-tag>
@@ -514,32 +500,32 @@
 
         <!-- inc-290: 出站回执详情 —— 逐块平台 id 全集 + 复制(出站锚定可见面, 为引用/反应/编辑铺垫) -->
         <div class="receipt-detail-panel" v-if="selectedMessage && selectedMessage.receipt">
-          <h3>出站回执</h3>
+          <h3>{{ t('imManagement.messages.receiptTitle') }}</h3>
           <div class="receipt-detail-meta">
             <el-tag size="small" type="success">{{ selectedMessage.channel }}</el-tag>
-            <span class="receipt-detail-summary">共 {{ selectedMessage.receipt.chunkCount }} 块<template v-if="selectedMessage.receipt.multiPart">(多块投递)</template></span>
+            <span class="receipt-detail-summary">{{ t('imManagement.messages.receiptChunkCount', { n: selectedMessage.receipt.chunkCount }) }}<template v-if="selectedMessage.receipt.multiPart">{{ t('imManagement.messages.multiPartTag') }}</template></span>
           </div>
           <ul class="receipt-id-list">
             <li v-for="(cid, idx) in selectedMessage.receipt.chunkIds" :key="cid" class="receipt-id-item">
               <span class="receipt-id-index">#{{ Number(idx) + 1 }}</span>
               <code class="receipt-id-value">{{ cid }}</code>
-              <el-button size="small" text @click="copyReceiptId(cid)">复制</el-button>
+              <el-button size="small" text @click="copyReceiptId(cid)">{{ t('imManagement.common.copy') }}</el-button>
             </li>
           </ul>
           <div class="receipt-detail-actions">
-            <el-button size="small" @click="copyReceiptId(selectedMessage.receipt.primaryId)">复制主 id</el-button>
+            <el-button size="small" @click="copyReceiptId(selectedMessage.receipt.primaryId)">{{ t('imManagement.messages.copyPrimaryId') }}</el-button>
           </div>
         </div>
 
         <!-- inc-323: 入站媒体面板 —— 媒体事实可见(种类/标签/下载态); 图片有本地文件可内联预览 -->
         <div class="inbound-media-panel" v-if="selectedMessage && selectedMessage.mediaFacts && selectedMessage.mediaFacts.length > 0">
-          <h3>入站媒体</h3>
+          <h3>{{ t('imManagement.messages.inboundMediaTitle') }}</h3>
           <div class="inbound-media-chips">
             <span v-for="(fact, idx) in selectedMessage.mediaFacts" :key="idx" class="inbound-media-chip">
               <el-tag size="small" :type="fact.canPreview ? 'primary' : 'info'">{{ mediaKindLabel(fact.kind) }}</el-tag>
               <span class="inbound-media-label" :title="fact.label">{{ fact.label }}</span>
               <span class="inbound-media-state">{{ fact.state }}</span>
-              <el-button v-if="fact.canPreview" size="small" text :loading="mediaPreviewLoading" @click="openMediaPreview(fact.path || '')">预览</el-button>
+              <el-button v-if="fact.canPreview" size="small" text :loading="mediaPreviewLoading" @click="openMediaPreview(fact.path || '')">{{ t('imManagement.messages.preview') }}</el-button>
             </span>
           </div>
         </div>
@@ -547,9 +533,9 @@
         <!-- 【inc-294】消息反应操作面(openclaw message action react 等价消费面) ——
              平台消息 id + 通道反应原语能力双备才显示(诚实显隐); 锚定选中消息的 providerMessageId -->
         <div class="reaction-panel" v-if="selectedMessage && canReactMessage(selectedMessage)">
-          <h3>消息反应</h3>
+          <h3>{{ t('imManagement.messages.reactionsTitle') }}</h3>
           <div class="reaction-target">
-            目标平台消息 <code class="receipt-id-value" :title="String(selectedMessage.message?.providerMessageId ?? '')">{{ shortReceiptId(String(selectedMessage.message?.providerMessageId ?? '')) }}</code>
+            {{ t('imManagement.messages.targetPlatformMessage') }} <code class="receipt-id-value" :title="String(selectedMessage.message?.providerMessageId ?? '')">{{ shortReceiptId(String(selectedMessage.message?.providerMessageId ?? '')) }}</code>
           </div>
           <div class="reaction-presets">
             <el-button
@@ -558,7 +544,7 @@
               size="small"
               :loading="reactingKey === 'add:' + e"
               :disabled="isReactionDisallowed(e)"
-              :title="isReactionDisallowed(e) ? '该会话不允许此反应' : undefined"
+              :title="isReactionDisallowed(e) ? t('imManagement.messages.reactionDisallowed') : undefined"
               @click="applyReaction(e, 'add')"
             >
 {{ e }}
@@ -567,7 +553,7 @@
           <!-- 【inc-296】会话允许的自定义表情(custom:<id> 标记, 契约 Channel.allowedReactions 注释同源) ——
                点击按原始 id 提交(Telegram reaction 纯数字判别为 custom_emoji_id) -->
           <div class="reaction-custom-allowed" v-if="allowedCustomReactions.length">
-            <span class="reaction-custom-label">本会话自定义表情</span>
+            <span class="reaction-custom-label">{{ t('imManagement.messages.customReactionsLabel') }}</span>
             <el-button
               v-for="item in allowedCustomReactions"
               :key="item"
@@ -582,26 +568,25 @@
           <div class="reaction-custom">
             <el-input
               v-model="customReactionEmoji"
-              placeholder="自定义 emoji 或 custom_emoji_id"
+              :placeholder="t('imManagement.messages.customEmojiPlaceholder')"
               size="small"
               style="width: 180px"
             />
-            <el-button size="small" :loading="reactingKey === 'add:__custom'" @click="applyReaction(customReactionEmoji, 'add')">附加</el-button>
-            <el-select v-model="removeReactionEmoji" placeholder="移除哪个" size="small" style="width: 110px">
+            <el-button size="small" :loading="reactingKey === 'add:__custom'" @click="applyReaction(customReactionEmoji, 'add')">{{ t('imManagement.messages.addReaction') }}</el-button>
+            <el-select v-model="removeReactionEmoji" :placeholder="t('imManagement.messages.removeWhich')" size="small" style="width: 110px">
               <el-option v-for="e in removeReactionOptions" :key="e" :label="e" :value="e" />
             </el-select>
-            <el-button size="small" :loading="reactingKey === 'remove:' + removeReactionEmoji" @click="applyReaction(removeReactionEmoji, 'remove')">移除</el-button>
+            <el-button size="small" :loading="reactingKey === 'remove:' + removeReactionEmoji" @click="applyReaction(removeReactionEmoji, 'remove')">{{ t('imManagement.messages.removeReaction') }}</el-button>
           </div>
           <p class="reaction-note">
-            移除语义随平台原语: Discord 移除该 emoji 本 bot 的反应; Telegram 原语为整体清除本 bot 反应(平台差异如实)。
-            纯数字输入按自定义表情 id 提交(Telegram 判别为 custom_emoji_id, inc-296)。
+            {{ t('imManagement.messages.reactionNote') }}
           </p>
           <!-- 【inc-299】反应审计留痕面(openclaw fetchReactionsDiscord/listReactionsFeishu 读取原语消费面) ——
                显式按钮触发(审计读取低频, 不自动打平台); 无读取原语通道诚实 supported=false -->
           <div class="reaction-audit">
-            <el-button size="small" :loading="reactionAuditLoading" @click="loadMessageReactions">读取反应</el-button>
-            <el-checkbox v-model="reactionAuditIncludeOperators" size="small">含操作者明细</el-checkbox>
-            <el-button size="small" :loading="reactionRemoveOwnLoading" @click="removeOwnReactions">清除我的反应</el-button>
+            <el-button size="small" :loading="reactionAuditLoading" @click="loadMessageReactions">{{ t('imManagement.messages.loadReactions') }}</el-button>
+            <el-checkbox v-model="reactionAuditIncludeOperators" size="small">{{ t('imManagement.messages.includeOperators') }}</el-checkbox>
+            <el-button size="small" :loading="reactionRemoveOwnLoading" @click="removeOwnReactions">{{ t('imManagement.messages.clearMyReactions') }}</el-button>
             <span v-if="reactionAuditNote" class="reaction-audit-note">{{ reactionAuditNote }}</span>
             <span v-for="(row, idx) in reactionAuditRows" :key="idx" class="reaction-audit-item" :title="reactionAuditTitle(row)">
               {{ row.emoji }} ×{{ row.count }}
@@ -612,17 +597,17 @@
         <!-- 【inc-302】消息动作面(PROVIDER_WRITE 治理, openclaw edit/delete/pin 原语融合消费面) ——
              编辑 prompt 门禁 / 删除确认门禁(不可逆) / 置顶可逆直发 -->
         <div class="reaction-panel" v-if="selectedMessage && canMessageAction(selectedMessage)">
-          <h3>消息动作</h3>
+          <h3>{{ t('imManagement.messages.actionsTitle') }}</h3>
           <div class="reaction-presets">
-            <el-button size="small" :loading="messageActionLoading === 'edit'" @click="editSelectedMessage">编辑内容</el-button>
-            <el-button size="small" :loading="messageActionLoading === 'pin'" @click="togglePinnedMessage(true)">置顶</el-button>
-            <el-button size="small" :loading="messageActionLoading === 'unpin'" @click="togglePinnedMessage(false)">取消置顶</el-button>
-            <el-button size="small" type="danger" :loading="messageActionLoading === 'delete'" @click="deleteSelectedMessage">删除消息</el-button>
+            <el-button size="small" :loading="messageActionLoading === 'edit'" @click="editSelectedMessage">{{ t('imManagement.messages.editContent') }}</el-button>
+            <el-button size="small" :loading="messageActionLoading === 'pin'" @click="togglePinnedMessage(true)">{{ t('imManagement.messages.pin') }}</el-button>
+            <el-button size="small" :loading="messageActionLoading === 'unpin'" @click="togglePinnedMessage(false)">{{ t('imManagement.messages.unpin') }}</el-button>
+            <el-button size="small" type="danger" :loading="messageActionLoading === 'delete'" @click="deleteSelectedMessage">{{ t('imManagement.messages.deleteMessage') }}</el-button>
           </div>
-          <p class="reaction-note">动作作用于平台侧已发消息; 删除不可逆需确认, 编辑经输入确认, 置顶可逆。</p>
+          <p class="reaction-note">{{ t('imManagement.messages.actionNote') }}</p>
           <!-- 【inc-306】置顶存量盘点面(openclaw listPins* 融合消费面) —— 显式按钮触发(盘点低频, 不自动打平台) -->
           <div class="reaction-audit">
-            <el-button size="small" :loading="pinnedListLoading" @click="loadPinnedMessages">读取置顶清单</el-button>
+            <el-button size="small" :loading="pinnedListLoading" @click="loadPinnedMessages">{{ t('imManagement.messages.loadPinnedList') }}</el-button>
             <span v-if="pinnedListNote" class="reaction-audit-note">{{ pinnedListNote }}</span>
             <span v-for="(row, idx) in pinnedListRows" :key="idx" class="reaction-audit-item" :title="pinnedListTitle(row)">
               {{ shortReceiptId(row.messageRef) }}
@@ -630,7 +615,7 @@
           </div>
           <!-- 【inc-307】入站反应事件留痕(openclaw message_reaction 融合消费面) —— 显式触发; 进程内存台账 -->
           <div class="reaction-audit">
-            <el-button size="small" :loading="reactionEventLoading" @click="loadReactionEvents">读取反应事件</el-button>
+            <el-button size="small" :loading="reactionEventLoading" @click="loadReactionEvents">{{ t('imManagement.messages.loadReactionEvents') }}</el-button>
             <span v-if="reactionEventNote" class="reaction-audit-note">{{ reactionEventNote }}</span>
             <span v-for="(row, idx) in reactionEventRows" :key="idx" class="reaction-audit-item" :title="reactionEventTitle(row)">
               {{ reactionEventLabel(row) }}
@@ -638,7 +623,7 @@
           </div>
           <!-- 【inc-316 → inc-317】入站置顶事件留痕(openclaw pin_added/pin_removed 融合消费面) —— 显式触发; 持久化快照台账 -->
           <div class="reaction-audit">
-            <el-button size="small" :loading="pinEventLoading" @click="loadPinEvents">读取置顶事件</el-button>
+            <el-button size="small" :loading="pinEventLoading" @click="loadPinEvents">{{ t('imManagement.messages.loadPinEvents') }}</el-button>
             <span v-if="pinEventNote" class="reaction-audit-note">{{ pinEventNote }}</span>
             <span v-for="(row, idx) in pinEventRows" :key="idx" class="reaction-audit-item" :title="pinEventTitle(row)">
               {{ pinEventLabel(row) }}
@@ -648,14 +633,14 @@
 
         <!-- 快速回复面板 (P2-01) -->
         <div class="quick-reply-panel" v-if="selectedMessage">
-          <h3>快速回复</h3>
+          <h3>{{ t('imManagement.messages.quickReplyTitle') }}</h3>
           <div class="reply-target">
             <el-tag size="small" type="info">{{ selectedMessage.channel }}</el-tag>
-            <span class="reply-from">来自: <strong>{{ selectedMessage.sender }}</strong></span>
-            <span class="reply-content">内容: {{ selectedMessage.content }}</span>
+            <span class="reply-from">{{ t('imManagement.messages.replyFrom') }} <strong>{{ selectedMessage.sender }}</strong></span>
+            <span class="reply-content">{{ t('imManagement.messages.replyContent', { text: selectedMessage.content }) }}</span>
           </div>
           <div class="reply-templates">
-            <span class="reply-templates-label">模板:</span>
+            <span class="reply-templates-label">{{ t('imManagement.messages.templatesLabel') }}</span>
             <el-tag
               v-for="tpl in QUICK_REPLY_TEMPLATES"
               :key="tpl"
@@ -671,12 +656,12 @@
               v-model="replyText"
               type="textarea"
               :rows="3"
-              placeholder="输入回复内容,或点击上方模板"
+              :placeholder="t('imManagement.messages.replyPlaceholder')"
             />
             <div class="reply-actions">
-              <el-button @click="clearMessageSelection">取消</el-button>
+              <el-button @click="clearMessageSelection">{{ t('imManagement.common.cancel') }}</el-button>
               <el-button type="primary" :loading="replySending" :disabled="!replyText.trim()" @click="sendQuickReply">
-                发送回复
+                {{ t('imManagement.messages.sendReply') }}
               </el-button>
             </div>
           </div>
@@ -684,66 +669,66 @@
       </el-tab-pane>
 
       <!-- Tab 4: 路由规则(P0-04) -->
-      <el-tab-pane label="路由规则" name="rules">
+      <el-tab-pane :label="t('imManagement.tabs.rules')" name="rules">
         <div class="rules-header">
-          <el-button type="primary" @click="openRuleDialog()">+ 新建规则</el-button>
-          <span class="rules-meta">共 {{ routingRules.length }} 条规则</span>
+          <el-button type="primary" @click="openRuleDialog()">{{ t('imManagement.rules.newRule') }}</el-button>
+          <span class="rules-meta">{{ t('imManagement.rules.ruleCount', { n: routingRules.length }) }}</span>
         </div>
-        <el-table :data="routingRules" stripe empty-text="暂无数据">
-          <el-table-column label="优先级" prop="priority" width="80" sortable />
-          <el-table-column label="触发词" prop="trigger" />
-          <el-table-column label="目标通道" prop="targetChannel" width="120" />
-          <el-table-column label="启用" width="80">
+        <el-table :data="routingRules" stripe :empty-text="t('imManagement.common.noData')">
+          <el-table-column :label="t('imManagement.rules.priority')" prop="priority" width="80" sortable />
+          <el-table-column :label="t('imManagement.rules.trigger')" prop="trigger" />
+          <el-table-column :label="t('imManagement.rules.targetChannel')" prop="targetChannel" width="120" />
+          <el-table-column :label="t('imManagement.rules.enabled')" width="80">
             <template #default="scope">
               <el-switch v-model="scope.row.enabled" @change="syncRule(scope.row)" />
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="180">
+          <el-table-column :label="t('imManagement.common.actions')" width="180">
             <template #default="scope">
-              <el-button size="small" @click="openRuleDialog(scope.row)">编辑</el-button>
-              <el-button size="small" type="danger" @click="deleteRule(scope.row)">删除</el-button>
+              <el-button size="small" @click="openRuleDialog(scope.row)">{{ t('imManagement.common.edit') }}</el-button>
+              <el-button size="small" type="danger" @click="deleteRule(scope.row)">{{ t('imManagement.common.delete') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
 
       <!-- Tab 5: 入站授权(P0-05) -->
-      <el-tab-pane label="入站授权" name="permissions">
+      <el-tab-pane :label="t('imManagement.tabs.permissions')" name="permissions">
         <div class="permissions-header">
-          <el-button type="primary" @click="openPermissionDialog()">+ 授权发送者</el-button>
-          <el-button @click="openExportDialog">导出权限</el-button>
-          <el-button @click="openImportDialog">导入权限</el-button>
+          <el-button type="primary" @click="openPermissionDialog()">{{ t('imManagement.permissions.authorizeSender') }}</el-button>
+          <el-button @click="openExportDialog">{{ t('imManagement.permissions.export') }}</el-button>
+          <el-button @click="openImportDialog">{{ t('imManagement.permissions.import') }}</el-button>
         </div>
         <div class="permissions-policy-tip">
-          未授权的发送者会被拒绝。群聊按成员的真实用户 ID 判定，不按群 ID 放行。
+          {{ t('imManagement.permissions.policyTip') }}
         </div>
-        <el-table :data="permissions" stripe empty-text="尚未授权任何发送者；未授权消息会被拒绝">
-          <el-table-column label="发送者 ID" prop="subject" />
-          <el-table-column label="通道" prop="scope" />
-          <el-table-column label="操作" width="120">
+        <el-table :data="permissions" stripe :empty-text="t('imManagement.permissions.empty')">
+          <el-table-column :label="t('imManagement.permissions.senderId')" prop="subject" />
+          <el-table-column :label="t('imManagement.common.channel')" prop="scope" />
+          <el-table-column :label="t('imManagement.common.actions')" width="120">
             <template #default="scope">
-              <el-button size="small" type="danger" @click="deletePermission(scope.row)">删除</el-button>
+              <el-button size="small" type="danger" @click="deletePermission(scope.row)">{{ t('imManagement.common.delete') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
 
       <!-- Tab 6: 公网回调中继 -->
-      <el-tab-pane label="公网回调" name="webhook">
+      <el-tab-pane :label="t('imManagement.tabs.webhook')" name="webhook">
         <IMWebhookPanel :channels="channels" @changed="refreshInbound" />
       </el-tab-pane>
     </el-tabs>
 
     <!-- 添加 / 编辑通道 弹窗 -->
-    <el-dialog v-model="dialogVisible" :title="editingChannel ? '编辑通道' : '添加通道'" width="780px">
+    <el-dialog v-model="dialogVisible" :title="editingChannel ? t('imManagement.dialog.editChannel') : t('imManagement.dialog.addChannel')" width="780px">
       <el-form :model="formData" label-width="120px">
-        <el-form-item label="平台类型" required>
-          <el-select v-model="formData.kind" :disabled="!!editingChannel" placeholder="选择 IM 平台">
+        <el-form-item :label="t('imManagement.dialog.platformType')" required>
+          <el-select v-model="formData.kind" :disabled="!!editingChannel" :placeholder="t('imManagement.dialog.selectPlatform')">
             <el-option v-for="opt in availableKinds" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="显示名称" required>
-          <el-input v-model="formData.displayName" placeholder="例:产品群飞书 Bot" />
+        <el-form-item :label="t('imManagement.dialog.displayNameLabel')" required>
+          <el-input v-model="formData.displayName" :placeholder="t('imManagement.dialog.displayNamePlaceholder')" />
         </el-form-item>
 
         <!-- 飞书 / Lark 字段 -->
@@ -751,13 +736,13 @@
           <el-form-item label="App ID"><el-input v-model="formData.appId" placeholder="cli_xxx" /></el-form-item>
           <el-form-item label="App Secret"><el-input v-model="formData.appSecret" type="password" show-password /></el-form-item>
           <el-form-item v-if="formData.kind === 'im-lark'" label="API Base URL">
-            <el-input v-model="formData.apiBaseUrl" placeholder="https://open.larksuite.com（可选）" />
+            <el-input v-model="formData.apiBaseUrl" :placeholder="t('imManagement.dialog.larkApiBaseUrlPlaceholder')" />
           </el-form-item>
           <!-- inc-251：飞书/Lark 回调字段 —— 回调端点按 channelKind 读各自配置（inc-29 时 Lark 入站未接线故不展示；本轮 Lark 入站接线后两族各自展示） -->
           <template v-if="formData.kind === 'im-feishu' || formData.kind === 'im-lark'">
-            <el-form-item label="Verification Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与飞书/Lark 开放平台「事件与回调」的 Verification Token 一致" /></el-form-item>
-            <el-form-item label="Encrypt Key"><el-input v-model="formData.callbackEncryptKey" type="password" show-password placeholder="明文模式可留空;加密模式与飞书/Lark 后台 Encrypt Key 一致" /></el-form-item>
-            <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
+            <el-form-item label="Verification Token"><el-input v-model="formData.callbackToken" type="password" show-password :placeholder="t('imManagement.dialog.feishuTokenPlaceholder')" /></el-form-item>
+            <el-form-item label="Encrypt Key"><el-input v-model="formData.callbackEncryptKey" type="password" show-password :placeholder="t('imManagement.dialog.feishuEncryptPlaceholder')" /></el-form-item>
+            <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" :placeholder="t('imManagement.dialog.callbackPortPlaceholder')" /></el-form-item>
           </template>
         </template>
 
@@ -766,10 +751,10 @@
           <el-form-item label="App Key"><el-input v-model="formData.appKey" /></el-form-item>
           <el-form-item label="App Secret"><el-input v-model="formData.appSecret" type="password" show-password /></el-form-item>
           <el-form-item label="Webhook URL">
-            <el-input v-model="formData.webhookUrl" placeholder="https://oapi.dingtalk.com/robot/send?access_token=xxx（可选）" />
+            <el-input v-model="formData.webhookUrl" :placeholder="t('imManagement.dialog.webhookUrlPlaceholder')" />
           </el-form-item>
           <!-- inc-31：回调端点固定监听端口（0 或空 = 每次启动自动分配）；验签复用上方 App Secret -->
-          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
+          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" :placeholder="t('imManagement.dialog.callbackPortPlaceholder')" /></el-form-item>
         </template>
 
         <!-- 企微字段：corpId / corpSecret / agentId / callbackToken / callbackEncodingAesKey 分别落盘、分别被读取 -->
@@ -777,18 +762,18 @@
           <el-form-item label="Corp ID"><el-input v-model="formData.corpId" placeholder="wwxxx" /></el-form-item>
           <el-form-item label="Corp Secret"><el-input v-model="formData.corpSecret" type="password" show-password /></el-form-item>
           <el-form-item label="Agent ID"><el-input v-model="formData.agentId" placeholder="1000002" /></el-form-item>
-          <el-form-item label="Callback Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与厂商后台「接收消息服务器」配置一致" /></el-form-item>
-          <el-form-item label="EncodingAESKey"><el-input v-model="formData.callbackEncodingAesKey" type="password" show-password placeholder="43 位" /></el-form-item>
-          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
+          <el-form-item label="Callback Token"><el-input v-model="formData.callbackToken" type="password" show-password :placeholder="t('imManagement.dialog.vendorTokenPlaceholder')" /></el-form-item>
+          <el-form-item label="EncodingAESKey"><el-input v-model="formData.callbackEncodingAesKey" type="password" show-password :placeholder="t('imManagement.dialog.aesKeyPlaceholder')" /></el-form-item>
+          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" :placeholder="t('imManagement.dialog.callbackPortPlaceholder')" /></el-form-item>
         </template>
 
         <!-- inc-33：微信公众号字段 —— 安全模式回调复用 callbackToken + callbackEncodingAesKey（inc-32 端点，与企微同一 WXBizMsgCrypt 机制） -->
         <template v-if="formData.kind === 'im-wechat'">
           <el-form-item label="App ID"><el-input v-model="formData.appId" placeholder="wx..." /></el-form-item>
           <el-form-item label="App Secret"><el-input v-model="formData.appSecret" type="password" show-password /></el-form-item>
-          <el-form-item label="Callback Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与厂商后台「接收消息服务器」配置一致" /></el-form-item>
-          <el-form-item label="EncodingAESKey"><el-input v-model="formData.callbackEncodingAesKey" type="password" show-password placeholder="43 位" /></el-form-item>
-          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
+          <el-form-item label="Callback Token"><el-input v-model="formData.callbackToken" type="password" show-password :placeholder="t('imManagement.dialog.vendorTokenPlaceholder')" /></el-form-item>
+          <el-form-item label="EncodingAESKey"><el-input v-model="formData.callbackEncodingAesKey" type="password" show-password :placeholder="t('imManagement.dialog.aesKeyPlaceholder')" /></el-form-item>
+          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" :placeholder="t('imManagement.dialog.callbackPortPlaceholder')" /></el-form-item>
         </template>
 
         <!-- QQ 字段（通道读 appId + appSecret，不再是 botToken） -->
@@ -803,7 +788,7 @@
             <el-input v-model="formData.botToken" type="password" show-password placeholder="123456:ABC-DEF..." />
           </el-form-item>
           <el-form-item label="API Base URL">
-            <el-input v-model="formData.apiBaseUrl" placeholder="https://api.telegram.org（自托管 / 本机 mock 可填）" />
+            <el-input v-model="formData.apiBaseUrl" :placeholder="t('imManagement.dialog.telegramApiBaseUrlPlaceholder')" />
           </el-form-item>
         </template>
 
@@ -837,9 +822,9 @@
           <el-form-item label="Access Token">
             <el-input v-model="formData.botToken" type="password" show-password />
           </el-form-item>
-          <el-form-item label="Verify Token"><el-input v-model="formData.callbackToken" type="password" show-password placeholder="与 Meta 后台 Webhook 的 Verify Token 一致" /></el-form-item>
-          <el-form-item label="App Secret"><el-input v-model="formData.appSecret" type="password" show-password placeholder="Meta App Secret(X-Hub-Signature-256 验签)" /></el-form-item>
-          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" placeholder="0 或空 = 每次启动自动分配" /></el-form-item>
+          <el-form-item label="Verify Token"><el-input v-model="formData.callbackToken" type="password" show-password :placeholder="t('imManagement.dialog.whatsappVerifyPlaceholder')" /></el-form-item>
+          <el-form-item label="App Secret"><el-input v-model="formData.appSecret" type="password" show-password :placeholder="t('imManagement.dialog.whatsappAppSecretPlaceholder')" /></el-form-item>
+          <el-form-item label="Callback Port"><el-input-number v-model="formData.callbackPort" :min="0" :max="65535" :controls="false" :placeholder="t('imManagement.dialog.callbackPortPlaceholder')" /></el-form-item>
         </template>
 
         <!-- 【inc-248】群聊隐式提及(openclaw implicitMentions 等价) —— 仅在产出隐式提及证据的平台
@@ -847,20 +832,20 @@
              故暴露两开关(quotedBot 无证据平台不展示, 偏离如实声明)。开 = 允许(缺位亦允许, !== false
              语义), 关 = 禁用; 拨动才写显式布尔, 缺位不写 —— 与 openclaw「unset flags preserve defaults」一致。 -->
         <template v-if="formData.kind === 'im-telegram' || formData.kind === 'im-discord' || formData.kind === 'im-slack'">
-          <el-form-item label="回复 bot 即确认">
+          <el-form-item :label="t('imManagement.dialog.replyToBotLabel')">
             <el-switch
               :model-value="formData.implicitMentions?.replyToBot !== false"
               @update:model-value="setImplicitMention('replyToBot', $event)"
             />
-            <span class="muted">群聊中用户回复 bot 发送的消息时, 视为隐式提及并 ack 消息(openclaw replyToBot 等价)</span>
+            <span class="muted">{{ t('imManagement.dialog.replyToBotHint') }}</span>
           </el-form-item>
           <template v-if="formData.kind === 'im-slack'">
-            <el-form-item label="线程参与即确认">
+            <el-form-item :label="t('imManagement.dialog.threadParticipationLabel')">
               <el-switch
                 :model-value="formData.implicitMentions?.threadParticipation !== false"
                 @update:model-value="setImplicitMention('threadParticipation', $event)"
               />
-              <span class="muted">bot 参与过的 Slack 线程, 后续消息免 @提及即自动响应(openclaw bot_thread_participant 等价)</span>
+              <span class="muted">{{ t('imManagement.dialog.threadParticipationHint') }}</span>
             </el-form-item>
           </template>
         </template>
@@ -868,57 +853,57 @@
         <!-- 【inc-259】群聊提及门控(openclaw channels.<channel>.requireMention 等价) —— 全平台展示:
              群消息提及本 bot 才分派回复(GroupReplyPolicy 等价); 直聊永不门控; 平台无法检测提及
              时不静默(事实缺位 → 保持可响应)。缺位 = false(逐条回复既有行为)。 -->
-        <el-form-item label="群聊提及门控">
+        <el-form-item :label="t('imManagement.dialog.requireMentionLabel')">
           <el-switch
             :model-value="formData.requireMention === true"
             @update:model-value="setRequireMention($event)"
           />
-          <span class="muted">开启后群消息仅在本 bot 被提及时才回复(直聊不受影响); 平台无法检测提及时保持逐条回复(inc-254 GroupReplyPolicy 等价)</span>
+          <span class="muted">{{ t('imManagement.dialog.requireMentionHint') }}</span>
         </el-form-item>
 
         <!-- 【inc-274】bot 线程提及覆盖(openclaw requireMentionInBotThreads 三态等价) ——
              所有权事实 = 本地出站跟踪(本机在该线程发送过消息); 要求提及 = 仅显式提及有效
              (隐式提及失效); 免提及 = 无需提及即回复; 跟随 = 通道级提及门控。 -->
-        <el-form-item label="bot 线程提及">
+        <el-form-item :label="t('imManagement.dialog.botThreadMentionLabel')">
           <el-select
             :model-value="formData.requireMentionInBotThreads === true ? 'require' : formData.requireMentionInBotThreads === false ? 'off' : ''"
             @update:model-value="setRequireMentionInBotThreads($event)"
           >
-            <el-option label="跟随通道门控" value="" />
-            <el-option label="要求提及(隐式失效)" value="require" />
-            <el-option label="免提及" value="off" />
+            <el-option :label="t('imManagement.dialog.followChannelGate')" value="" />
+            <el-option :label="t('imManagement.dialog.requireMentionImplicitOff')" value="require" />
+            <el-option :label="t('imManagement.dialog.noMentionNeeded')" value="off" />
           </el-select>
-          <span class="muted">本机发送过消息的线程: 要求提及 = 仅显式提及时回复; 免提及 = 无需提及即回复; 跟随 = 通道级提及门控(openclaw requireMentionInBotThreads 等价)</span>
+          <span class="muted">{{ t('imManagement.dialog.botThreadMentionHint') }}</span>
         </el-form-item>
         <!-- 【inc-275】每群提及策略覆盖(openclaw groups.<chatId>.requireMention 等价) ——
              级联 = 每群覆盖 > 通道级门控; '*' = 通配作用于未单配的群。
              【inc-276】双维度行: 提及门控 + bot 线程三态(字段级不串扰)。 -->
-        <el-form-item label="每群提及策略">
+        <el-form-item :label="t('imManagement.dialog.groupMentionPolicyLabel')">
           <div class="override-list">
             <div v-for="(row, idx) in groupMentionRows" :key="row.id" class="override-row">
               <el-input
                 v-model="row.to"
                 class="override-to"
-                placeholder="会话 ID, * = 全部群"
+                :placeholder="t('imManagement.dialog.groupIdPlaceholder')"
                 maxlength="200"
                 @update:model-value="syncGroupMentionRows"
               />
               <el-select v-model="row.policy" class="override-policy" @update:model-value="syncGroupMentionRows">
-                <el-option label="跟随通道门控" value="" />
-                <el-option label="要求提及" value="require" />
-                <el-option label="免提及" value="off" />
+                <el-option :label="t('imManagement.dialog.followChannelGate')" value="" />
+                <el-option :label="t('imManagement.dialog.requireMention')" value="require" />
+                <el-option :label="t('imManagement.dialog.noMentionNeeded')" value="off" />
               </el-select>
               <!-- 【inc-276】bot 线程维度三态(openclaw requireMentionInBotThreads 群条目继承等价) -->
               <el-select v-model="row.botThread" class="override-policy" @update:model-value="syncGroupMentionRows">
-                <el-option label="bot 线程: 跟随" value="" />
-                <el-option label="bot 线程: 要求提及" value="require" />
-                <el-option label="bot 线程: 免提及" value="off" />
+                <el-option :label="t('imManagement.dialog.botThreadFollow')" value="" />
+                <el-option :label="t('imManagement.dialog.botThreadRequire')" value="require" />
+                <el-option :label="t('imManagement.dialog.botThreadOff')" value="off" />
               </el-select>
-              <el-button class="override-del" :icon="Delete" circle size="small" title="删除此覆盖" @click="removeGroupMentionRow(idx)" />
+              <el-button class="override-del" :icon="Delete" circle size="small" :title="t('imManagement.dialog.deleteOverride')" @click="removeGroupMentionRow(idx)" />
             </div>
             <div class="override-actions">
-              <el-button size="small" :icon="Plus" @click="addGroupMentionRow">添加覆盖</el-button>
-              <span class="muted">每群覆盖优先于通道级门控; '*' = 通配; 群键匹配大小写不敏感(精确 > 大小写不敏感 > 通配); 要求提及 = 通道门控关闭时该群仍启用门控; bot 线程维度 = 每群三态覆盖(openclaw groups 每群覆盖等价)</span>
+              <el-button size="small" :icon="Plus" @click="addGroupMentionRow">{{ t('imManagement.dialog.addOverride') }}</el-button>
+              <span class="muted">{{ t('imManagement.dialog.groupMentionHint') }}</span>
             </div>
           </div>
         </el-form-item>
@@ -930,133 +915,133 @@
              first/batched = 单次使用模式(openclaw 全集; 本项目每事件单回复, 等价正常携带);
              每会话类型覆盖优先于通道级(openclaw replyToModeByChatType 等价)。 -->
         <template v-if="REPLY_METADATA_KINDS.includes(formData.kind)">
-          <el-form-item label="回复引用">
+          <el-form-item :label="t('imManagement.dialog.replyToLabel')">
             <el-select
               :model-value="formData.replyToMode ?? 'all'"
               @update:model-value="setReplyToMode($event)"
             >
-              <el-option label="正常携带(回复参照/线程)" value="all" />
-              <el-option label="仅首个回复线程化(first)" value="first" />
-              <el-option label="批量线程化(batched)" value="batched" />
-              <el-option label="顶层发送(剥离回复参照)" value="off" />
+              <el-option :label="t('imManagement.dialog.replyAll')" value="all" />
+              <el-option :label="t('imManagement.dialog.replyFirst')" value="first" />
+              <el-option :label="t('imManagement.dialog.replyBatched')" value="batched" />
+              <el-option :label="t('imManagement.dialog.replyOff')" value="off" />
             </el-select>
-            <span class="muted">回复是否携带平台原生参照/线程(openclaw replyToMode 等价; off 不影响 ack/typing; first/batched = 单次语义, 每事件单回复等价正常携带)</span>
+            <span class="muted">{{ t('imManagement.dialog.replyToHint') }}</span>
           </el-form-item>
-          <el-form-item label="私聊引用覆盖">
+          <el-form-item :label="t('imManagement.dialog.replyDirectOverrideLabel')">
             <el-select
               :model-value="formData.replyToModeByChatType?.direct ?? ''"
               @update:model-value="setReplyToModeByChatType('direct', $event)"
             >
-              <el-option label="跟随通道级(缺位)" value="" />
-              <el-option label="正常携带" value="all" />
-              <el-option label="仅首个回复线程化(first)" value="first" />
-              <el-option label="批量线程化(batched)" value="batched" />
-              <el-option label="顶层发送" value="off" />
+              <el-option :label="t('imManagement.dialog.followChannelLevel')" value="" />
+              <el-option :label="t('imManagement.dialog.replyCarryNormal')" value="all" />
+              <el-option :label="t('imManagement.dialog.replyFirst')" value="first" />
+              <el-option :label="t('imManagement.dialog.replyBatched')" value="batched" />
+              <el-option :label="t('imManagement.dialog.replySendTopLevel')" value="off" />
             </el-select>
-            <span class="muted">覆盖优先于通道级(openclaw replyToModeByChatType 等价; 跟随 = 缺位不写)</span>
+            <span class="muted">{{ t('imManagement.dialog.replyDirectOverrideHint') }}</span>
           </el-form-item>
-          <el-form-item label="群聊引用覆盖">
+          <el-form-item :label="t('imManagement.dialog.replyGroupOverrideLabel')">
             <el-select
               :model-value="formData.replyToModeByChatType?.group ?? ''"
               @update:model-value="setReplyToModeByChatType('group', $event)"
             >
-              <el-option label="跟随通道级(缺位)" value="" />
-              <el-option label="正常携带" value="all" />
-              <el-option label="仅首个回复线程化(first)" value="first" />
-              <el-option label="批量线程化(batched)" value="batched" />
-              <el-option label="顶层发送" value="off" />
+              <el-option :label="t('imManagement.dialog.followChannelLevel')" value="" />
+              <el-option :label="t('imManagement.dialog.replyCarryNormal')" value="all" />
+              <el-option :label="t('imManagement.dialog.replyFirst')" value="first" />
+              <el-option :label="t('imManagement.dialog.replyBatched')" value="batched" />
+              <el-option :label="t('imManagement.dialog.replySendTopLevel')" value="off" />
             </el-select>
-            <span class="muted">群聊回复引用策略独立覆盖(如: 群聊顶层发送, 私聊正常携带)</span>
+            <span class="muted">{{ t('imManagement.dialog.replyGroupOverrideHint') }}</span>
           </el-form-item>
         </template>
 
         <!-- 【inc-261】发送失败治理(每通道可配) —— 全平台展示: 连续失败阈值与冷却时长入配置面,
              缺省 3 次 / 60 秒(ChannelSendGuard 缺省等价); 空 = 不写(跟随缺省, openclaw
              circuitBreakerCooldownMs 有界配置纪律等价)。冷却窗内发送 fail-fast 防风暴猛敲坏通道。 -->
-        <el-form-item label="失败冷却阈值">
+        <el-form-item :label="t('imManagement.dialog.failureThresholdLabel')">
           <el-input-number
             :model-value="formData.sendGovernance?.failureThreshold"
             :min="1"
             :max="100"
             :controls="false"
-            placeholder="默认 3"
+            :placeholder="t('imManagement.dialog.defaultThree')"
             @update:model-value="setSendGovernance('failureThreshold', $event)"
           />
-          <span class="muted">连续发送失败达此次数后进入冷却(fail-fast 防风暴; 缺省 3 次)</span>
+          <span class="muted">{{ t('imManagement.dialog.failureThresholdHint') }}</span>
         </el-form-item>
-        <el-form-item label="冷却时长(秒)">
+        <el-form-item :label="t('imManagement.dialog.cooldownSecondsLabel')">
           <el-input-number
             :model-value="formData.sendGovernance?.cooldownMs !== undefined ? formData.sendGovernance.cooldownMs / 1000 : undefined"
             :min="0"
             :max="3600"
             :controls="false"
-            placeholder="默认 60"
+            :placeholder="t('imManagement.dialog.defaultSixty')"
             @update:model-value="setSendGovernance('cooldownSeconds', $event)"
           />
-          <span class="muted">冷却窗内直接拒绝发送(0 = 不冷却; 缺省 60 秒)</span>
+          <span class="muted">{{ t('imManagement.dialog.cooldownSecondsHint') }}</span>
         </el-form-item>
         <!-- 【inc-263】失败通知治理(每通道可配) —— 生成/发送失败回执的去重 + 冷却 + 阈值
              (openclaw sent-thread-cache failure-notice 族 + telegram-error-policy 冷却族 +
              failure-alerts after 阈值族三族融合)。缺省 always / 3600 秒 / 1 次; 空 = 不写(跟随缺省)。
              silent 仅不发用户可见回执, reply:failed 事件照常发布(可观测性不丢)。 -->
-        <el-form-item label="失败通知策略">
+        <el-form-item :label="t('imManagement.dialog.failureNoticePolicyLabel')">
           <el-select
             :model-value="formData.failureNoticeGovernance?.policy ?? ''"
             @update:model-value="setFailureNoticeGovernance('policy', $event)"
           >
-            <el-option label="跟随缺省(照常通知)" value="" />
-            <el-option label="去重通知(always)" value="always" />
-            <el-option label="窗内一次(once)" value="once" />
-            <el-option label="静默(silent)" value="silent" />
+            <el-option :label="t('imManagement.dialog.policyFollowDefault')" value="" />
+            <el-option :label="t('imManagement.dialog.policyAlways')" value="always" />
+            <el-option :label="t('imManagement.dialog.policyOnce')" value="once" />
+            <el-option :label="t('imManagement.dialog.policySilent')" value="silent" />
           </el-select>
-          <span class="muted">同一失败窗内只通知一次; silent 仍发布事件仅不发回执</span>
+          <span class="muted">{{ t('imManagement.dialog.failureNoticePolicyHint') }}</span>
         </el-form-item>
-        <el-form-item label="通知冷却(秒)">
+        <el-form-item :label="t('imManagement.dialog.noticeCooldownLabel')">
           <el-input-number
             :model-value="formData.failureNoticeGovernance?.cooldownMs !== undefined ? formData.failureNoticeGovernance.cooldownMs / 1000 : undefined"
             :min="0"
             :max="604800"
             :controls="false"
-            placeholder="默认 3600"
+            :placeholder="t('imManagement.dialog.default3600')"
             @update:model-value="setFailureNoticeGovernance('cooldownSeconds', $event)"
           />
-          <span class="muted">同一失败静默窗 = max(24 小时, 本值) —— 至多每 24 小时提醒一次(openclaw 等价, 0 = 仅地板); 缺省 3600 秒, 上限 604800</span>
+          <span class="muted">{{ t('imManagement.dialog.noticeCooldownHint') }}</span>
         </el-form-item>
-        <el-form-item label="失败阈值">
+        <el-form-item :label="t('imManagement.dialog.noticeAfterLabel')">
           <el-input-number
             :model-value="formData.failureNoticeGovernance?.afterFailures"
             :min="1"
             :max="100"
             :controls="false"
-            placeholder="默认 1"
+            :placeholder="t('imManagement.dialog.defaultOne')"
             @update:model-value="setFailureNoticeGovernance('afterFailures', $event)"
           />
-          <span class="muted">连续失败达此次数才通知(openclaw after 等价; 缺省 1 = 即通知)</span>
+          <span class="muted">{{ t('imManagement.dialog.noticeAfterHint') }}</span>
         </el-form-item>
 
         <!-- 【inc-268】每会话失败通知覆盖(openclaw telegram groups 精确/"*" 层级纪律等价) ——
              级联 = 精确会话键 > "*" 通配 > 通道级 > 缺省; 空会话 ID = 不写(跟随上级级联)。
              【inc-273】话题行编辑: 话题 ID 非空的行写入该会话条目的 topics 子表
              (openclaw telegram topics 字段合并纪律等价, threadId 命中时话题字段优先)。 -->
-        <el-form-item label="每会话覆盖">
+        <el-form-item :label="t('imManagement.dialog.sessionOverrideLabel')">
           <div class="override-list">
             <div v-for="(row, idx) in overrideRows" :key="row.id" class="override-row">
               <el-input
                 v-model="row.to"
                 class="override-to"
-                placeholder="会话 ID,* = 全部"
+                :placeholder="t('imManagement.dialog.sessionIdPlaceholder')"
                 maxlength="200"
                 @update:model-value="syncOverrideRows"
               />
               <el-input
                 v-model="row.topic"
                 class="override-topic"
-                placeholder="话题 ID, 空 = 会话级"
+                :placeholder="t('imManagement.dialog.topicIdPlaceholder')"
                 maxlength="200"
                 @update:model-value="syncOverrideRows"
               />
               <el-select v-model="row.policy" class="override-policy" @update:model-value="syncOverrideRows">
-                <el-option label="跟随" value="" />
+                <el-option :label="t('imManagement.dialog.policyFollow')" value="" />
                 <el-option label="always" value="always" />
                 <el-option label="once" value="once" />
                 <el-option label="silent" value="silent" />
@@ -1067,7 +1052,7 @@
                 :min="0"
                 :max="604800"
                 :controls="false"
-                placeholder="冷却 3600"
+                :placeholder="t('imManagement.dialog.cooldown3600Placeholder')"
                 @update:model-value="syncOverrideRows"
               />
               <el-input-number
@@ -1076,130 +1061,130 @@
                 :min="1"
                 :max="100"
                 :controls="false"
-                placeholder="阈值 1"
+                :placeholder="t('imManagement.dialog.threshold1Placeholder')"
                 @update:model-value="syncOverrideRows"
               />
-              <el-button class="override-del" :icon="Delete" circle size="small" title="删除此覆盖" @click="removeOverrideRow(idx)" />
+              <el-button class="override-del" :icon="Delete" circle size="small" :title="t('imManagement.dialog.deleteOverride')" @click="removeOverrideRow(idx)" />
             </div>
             <div class="override-actions">
-              <el-button size="small" :icon="Plus" @click="addOverrideRow">添加覆盖</el-button>
-              <span class="muted">会话/话题覆盖优先于通道级策略; '*' = 通配回落; 话题 ID 非空 = 话题级行(openclaw topics 字段合并等价, 线程消息优先命中话题字段)</span>
+              <el-button size="small" :icon="Plus" @click="addOverrideRow">{{ t('imManagement.dialog.addOverride') }}</el-button>
+              <span class="muted">{{ t('imManagement.dialog.sessionOverrideHint') }}</span>
             </div>
           </div>
         </el-form-item>
 
         <!-- 【inc-327】附件投递允许根 —— 回复附件指令仅可投递允许根内文件(根守卫防注入外发);
              入站媒体根恒在列; 仅有上传面平台消费, 其余平台诚实跳过(UI 诚实显隐)。 -->
-        <el-form-item v-if="ATTACH_UPLOAD_KINDS.includes(formData.kind)" label="附件允许根">
+        <el-form-item v-if="ATTACH_UPLOAD_KINDS.includes(formData.kind)" :label="t('imManagement.dialog.attachRootsLabel')">
           <el-input
             :model-value="attachRootsText"
             type="textarea"
             :rows="3"
-            placeholder="每行一个绝对路径(可选; 入站媒体根恒在列, 无需重复填写)"
+            :placeholder="t('imManagement.dialog.attachRootsPlaceholder')"
             @update:model-value="syncAttachRoots"
           />
-          <span class="muted">仅飞书/Lark/Telegram/Discord/钉钉/企业微信/Slack 有附件上传面; 空 = 仅入站媒体根</span>
+          <span class="muted">{{ t('imManagement.dialog.attachRootsHint') }}</span>
         </el-form-item>
 
         <!-- 【inc-335】通道级附件自动重试三态 —— 缺位 = 跟随全局开关; 强制启用/强制停用显式覆盖。 -->
-        <el-form-item v-if="ATTACH_UPLOAD_KINDS.includes(formData.kind)" label="附件自动重试">
+        <el-form-item v-if="ATTACH_UPLOAD_KINDS.includes(formData.kind)" :label="t('imManagement.dialog.attachAutoRetryLabel')">
           <el-select :model-value="attachAutoRetryMode" style="width: 220px" @update:model-value="syncAttachAutoRetryMode">
-            <el-option label="跟随全局开关" value="" />
-            <el-option label="强制启用" value="on" />
-            <el-option label="强制停用" value="off" />
+            <el-option :label="t('imManagement.dialog.attachFollowGlobal')" value="" />
+            <el-option :label="t('imManagement.dialog.attachForceOn')" value="on" />
+            <el-option :label="t('imManagement.dialog.attachForceOff')" value="off" />
           </el-select>
-          <span class="muted">本通道覆盖台账面板的全局开关; 跟随全局 = 不写显式值</span>
+          <span class="muted">{{ t('imManagement.dialog.attachAutoRetryHint') }}</span>
         </el-form-item>
 
         <!-- 【inc-339】语音气泡(audioAsVoice, openclaw 等价): 非原生 Opus 音频经本地 ffmpeg 转语音气泡;
              失败/ffmpeg 缺位诚实降级文件发送。原生 ogg/opus 恒走语音气泡, 无需门控。 -->
         <el-form-item
           v-if="formData.kind === 'im-feishu' || formData.kind === 'im-lark'"
-          label="语音气泡"
+          :label="t('imManagement.dialog.audioAsVoiceLabel')"
         >
           <el-switch v-model="formData.audioAsVoice" />
-          <span class="muted">开启后非 Opus 音频(mp3/wav/m4a 等)经本地 ffmpeg 转语音气泡; 失败降级文件发送; 原生 ogg/opus 恒走语音气泡</span>
+          <span class="muted">{{ t('imManagement.dialog.audioAsVoiceHint') }}</span>
         </el-form-item>
 
-        <el-form-item label="启用">
+        <el-form-item :label="t('imManagement.dialog.enabledLabel')">
           <el-switch v-model="formData.enabled" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button @click="handleTestInDialog" :loading="testing === formData.kind">测试连接</el-button>
-        <el-button type="primary" @click="handleSave" :loading="saving">保存</el-button>
+        <el-button @click="dialogVisible = false">{{ t('imManagement.common.cancel') }}</el-button>
+        <el-button @click="handleTestInDialog" :loading="testing === formData.kind">{{ t('imManagement.dialog.testConnection') }}</el-button>
+        <el-button type="primary" @click="handleSave" :loading="saving">{{ t('imManagement.common.save') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 路由规则 弹窗 -->
-    <el-dialog v-model="ruleDialogVisible" :title="editingRule ? '编辑规则' : '新建规则'" width="500px">
+    <el-dialog v-model="ruleDialogVisible" :title="editingRule ? t('imManagement.dialog.editRule') : t('imManagement.dialog.newRuleTitle')" width="500px">
       <el-form :model="ruleForm" label-width="100px">
-        <el-form-item label="优先级"><el-input-number v-model="ruleForm.priority" :min="1" :max="100" /></el-form-item>
-        <el-form-item label="触发词"><el-input v-model="ruleForm.trigger" placeholder="如:日程|schedule" /></el-form-item>
-        <el-form-item label="目标通道">
+        <el-form-item :label="t('imManagement.rules.priority')"><el-input-number v-model="ruleForm.priority" :min="1" :max="100" /></el-form-item>
+        <el-form-item :label="t('imManagement.rules.trigger')"><el-input v-model="ruleForm.trigger" :placeholder="t('imManagement.rules.triggerPlaceholder')" /></el-form-item>
+        <el-form-item :label="t('imManagement.rules.targetChannel')">
           <el-select v-model="ruleForm.targetChannel">
             <el-option v-for="ch in channels" :key="ch.kind" :label="ch.displayName" :value="ch.kind" />
           </el-select>
         </el-form-item>
-        <el-form-item label="目标接收者"><el-input v-model="ruleForm.targetUserId" placeholder="userId / chatId" /></el-form-item>
-        <el-form-item label="启用"><el-switch v-model="ruleForm.enabled" /></el-form-item>
+        <el-form-item :label="t('imManagement.rules.targetReceiver')"><el-input v-model="ruleForm.targetUserId" placeholder="userId / chatId" /></el-form-item>
+        <el-form-item :label="t('imManagement.dialog.enabledLabel')"><el-switch v-model="ruleForm.enabled" /></el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="ruleDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleSaveRule">保存</el-button>
+        <el-button @click="ruleDialogVisible = false">{{ t('imManagement.common.cancel') }}</el-button>
+        <el-button type="primary" @click="handleSaveRule">{{ t('imManagement.common.save') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 入站授权 弹窗 -->
-    <el-dialog v-model="permissionDialogVisible" title="添加入站授权" width="500px">
+    <el-dialog v-model="permissionDialogVisible" :title="t('imManagement.permissions.addTitle')" width="500px">
       <el-form :model="permissionForm" label-width="100px">
-        <el-form-item label="发送者 ID">
-          <el-input v-model="permissionForm.subject" placeholder="平台真实用户 ID，不是昵称" />
+        <el-form-item :label="t('imManagement.permissions.senderId')">
+          <el-input v-model="permissionForm.subject" :placeholder="t('imManagement.permissions.subjectPlaceholder')" />
         </el-form-item>
-        <el-form-item label="适用通道">
+        <el-form-item :label="t('imManagement.permissions.scopeLabel')">
           <el-select v-model="permissionForm.scope" multiple>
             <el-option v-for="ch in channels" :key="ch.kind" :label="ch.displayName" :value="ch.kind" />
           </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="permissionDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleSavePermission">保存</el-button>
+        <el-button @click="permissionDialogVisible = false">{{ t('imManagement.common.cancel') }}</el-button>
+        <el-button type="primary" @click="handleSavePermission">{{ t('imManagement.common.save') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 入站授权导出 弹窗(inc-176 激活 permission:export):应用内预览 + 剪贴板复制。
          无文件写入 IPC,任意路径落盘属安全敏感面,不做落盘(与任务执行历史导出同口径)。 -->
-    <el-dialog v-model="exportDialogVisible" title="导出入站授权" width="560px">
+    <el-dialog v-model="exportDialogVisible" :title="t('imManagement.permissions.exportTitle')" width="560px">
       <el-input v-model="exportJson" type="textarea" :rows="12" readonly />
-      <div v-if="exportJson === '{}'" class="perm-dialog-tip">当前没有任何授权记录，导出内容为空对象 {}。</div>
+      <div v-if="exportJson === '{}'" class="perm-dialog-tip">{{ t('imManagement.permissions.exportEmptyTip') }}</div>
       <template #footer>
-        <el-button @click="exportDialogVisible = false">关闭</el-button>
-        <el-button type="primary" @click="copyExportJson">复制到剪贴板</el-button>
+        <el-button @click="exportDialogVisible = false">{{ t('imManagement.common.close') }}</el-button>
+        <el-button type="primary" @click="copyExportJson">{{ t('imManagement.permissions.copyToClipboard') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 入站授权导入 弹窗(inc-176 激活 permission:import):粘贴 JSON + 模式选择 + 确认门。
          导入即授权(白名单发送者获得入站许可),确认门先行;覆盖模式明示破坏性。 -->
-    <el-dialog v-model="importDialogVisible" title="导入入站授权" width="560px">
-      <el-input v-model="importJson" type="textarea" :rows="10" placeholder="粘贴权限 JSON 内容" />
-      <div class="perm-dialog-tip">格式示例：{ "im-feishu": ["user1", "user2"] } —— 键为通道类型，值为发送者真实用户 ID 数组。</div>
+    <el-dialog v-model="importDialogVisible" :title="t('imManagement.permissions.importTitle')" width="560px">
+      <el-input v-model="importJson" type="textarea" :rows="10" :placeholder="t('imManagement.permissions.importPlaceholder')" />
+      <div class="perm-dialog-tip">{{ t('imManagement.permissions.importFormatTip') }}</div>
       <el-select v-model="importMode" class="perm-import-mode">
-        <el-option label="合并导入(追加到现有白名单)" value="merge" />
-        <el-option label="覆盖导入(清空现有白名单后导入)" value="replace" />
+        <el-option :label="t('imManagement.permissions.mergeMode')" value="merge" />
+        <el-option :label="t('imManagement.permissions.replaceMode')" value="replace" />
       </el-select>
-      <div class="perm-dialog-tip">导入即授权:白名单中的发送者将获得向智能体发消息的权限，请确认 JSON 来源可信。</div>
+      <div class="perm-dialog-tip">{{ t('imManagement.permissions.importWarning') }}</div>
       <template #footer>
-        <el-button @click="importDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="importing" @click="handleImportPermissions">导入</el-button>
+        <el-button @click="importDialogVisible = false">{{ t('imManagement.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="importing" @click="handleImportPermissions">{{ t('imManagement.permissions.importButton') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 【inc-323】入站媒体内联预览 —— dataUrl img(主进程根守卫读取; 5MB 内联上限) -->
-    <el-dialog v-model="mediaPreviewVisible" title="入站媒体预览" width="560px">
+    <el-dialog v-model="mediaPreviewVisible" :title="t('imManagement.messages.mediaPreviewTitle')" width="560px">
       <div class="media-preview-body">
-        <img v-if="mediaPreviewUrl" :src="mediaPreviewUrl" alt="入站媒体预览" class="media-preview-image" />
+        <img v-if="mediaPreviewUrl" :src="mediaPreviewUrl" :alt="t('imManagement.messages.mediaPreviewTitle')" class="media-preview-image" />
       </div>
     </el-dialog>
   </div>
@@ -1216,6 +1201,9 @@ import IMWebhookPanel from '@/components/channel/IMWebhookPanel.vue'
 import { describeDispatchTerminal } from '@/utils/dispatchTerminalDisplay'
 import { describeOutboundReceipt } from '@/utils/outboundReceiptDisplay'
 import { describeInboundMediaFacts, summarizeInboundMedia, mediaKindLabel } from '@/utils/inboundMediaDisplay'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 /**
  * v4.9：内嵌进「设置 → 配置中心」右侧面板时传 embedded=true，
@@ -1242,24 +1230,25 @@ interface ChannelInfo {
 const activeTab = ref('config')
 const initialLoading = ref(true) // P5-UX: 初次加载时显示 Skeleton
 
-// 11 个支持的平台 + 元信息
-const ALL_KINDS: Array<{ value: string; label: string; icon: string }> = [
-  { value: 'im-feishu', label: '飞书 / Lark', icon: 'ChatDotRound' },
-  { value: 'im-dingtalk', label: '钉钉', icon: 'Promotion' },
-  { value: 'im-wechat-work', label: '企业微信', icon: 'OfficeBuilding' },
-  { value: 'im-wechat', label: '微信公众号', icon: 'ChatDotRound' },
-  { value: 'im-qq', label: 'QQ 机器人', icon: 'ChatDotRound' },
-  { value: 'im-telegram', label: 'Telegram', icon: 'Promotion' },
-  { value: 'im-slack', label: 'Slack', icon: 'ChatDotRound' },
-  { value: 'im-discord', label: 'Discord', icon: 'ChatDotRound' },
-  { value: 'im-whatsapp', label: 'WhatsApp', icon: 'ChatDotRound' },
-  { value: 'im-lark', label: 'Lark(海外飞书)', icon: 'Connection' },
-  { value: 'im-rocket', label: 'Rocket.Chat', icon: 'Promotion' },
+// 11 个支持的平台 + 元信息(label 走 i18n 键; ALL_KINDS computed 解析, 语言切换即刷新)
+const ALL_KINDS_META: Array<{ value: string; labelKey: string; icon: string }> = [
+  { value: 'im-feishu', labelKey: 'imManagement.kinds.feishu', icon: 'ChatDotRound' },
+  { value: 'im-dingtalk', labelKey: 'imManagement.kinds.dingtalk', icon: 'Promotion' },
+  { value: 'im-wechat-work', labelKey: 'imManagement.kinds.wechatWork', icon: 'OfficeBuilding' },
+  { value: 'im-wechat', labelKey: 'imManagement.kinds.wechat', icon: 'ChatDotRound' },
+  { value: 'im-qq', labelKey: 'imManagement.kinds.qq', icon: 'ChatDotRound' },
+  { value: 'im-telegram', labelKey: 'imManagement.kinds.telegram', icon: 'Promotion' },
+  { value: 'im-slack', labelKey: 'imManagement.kinds.slack', icon: 'ChatDotRound' },
+  { value: 'im-discord', labelKey: 'imManagement.kinds.discord', icon: 'ChatDotRound' },
+  { value: 'im-whatsapp', labelKey: 'imManagement.kinds.whatsapp', icon: 'ChatDotRound' },
+  { value: 'im-lark', labelKey: 'imManagement.kinds.lark', icon: 'Connection' },
+  { value: 'im-rocket', labelKey: 'imManagement.kinds.rocket', icon: 'Promotion' },
 ]
+const ALL_KINDS = computed(() => ALL_KINDS_META.map((k) => ({ ...k, label: t(k.labelKey) })))
 
 const availableKinds = computed(() => {
   const used = new Set(channels.value.map((c) => c.kind))
-  return ALL_KINDS.filter((k) => !used.has(k.value) || (editingChannel.value && k.value === editingChannel.value.kind))
+  return ALL_KINDS.value.filter((k) => !used.has(k.value) || (editingChannel.value && k.value === editingChannel.value.kind))
 })
 
 const channels = ref<ChannelInfo[]>([])
@@ -1293,14 +1282,15 @@ const permissionDialogVisible = ref(false)
 const permissionForm = reactive({ subject: '', scope: [] as string[] })
 
 // P2-01 快速回复
-const QUICK_REPLY_TEMPLATES = [
-  '好的,稍等',
-  '已完成',
-  '需要更多信息,请补充',
-  '已收到,谢谢',
-  '已转交相关同事处理',
-  '抱歉,这个问题我帮不了',
+const QUICK_REPLY_TEMPLATE_KEYS = [
+  'imManagement.quickReply.okWait',
+  'imManagement.quickReply.done',
+  'imManagement.quickReply.needMoreInfo',
+  'imManagement.quickReply.receivedThanks',
+  'imManagement.quickReply.transferred',
+  'imManagement.quickReply.cannotHelp',
 ]
+const QUICK_REPLY_TEMPLATES = computed(() => QUICK_REPLY_TEMPLATE_KEYS.map((k) => t(k)))
 const selectedMessage = ref<any | null>(null)
 const replyText = ref('')
 const replySending = ref(false)
@@ -1330,9 +1320,9 @@ function shortReceiptId(id: string): string {
 async function copyReceiptId(id: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(id)
-    ElMessage.success('已复制平台消息 id')
+    ElMessage.success(t('imManagement.toast.copyReceiptOk'))
   } catch {
-    ElMessage.error('复制失败')
+    ElMessage.error(t('imManagement.toast.copyReceiptFailed'))
   }
 }
 
@@ -1409,7 +1399,7 @@ const pinnedListRows = ref<PinnedListRow[]>([])
 
 function pinnedListTitle(row: PinnedListRow): string {
   const parts = [row.messageRef]
-  if (row.pinnedBy) parts.push('置顶者 ' + row.pinnedBy)
+  if (row.pinnedBy) parts.push(t('imManagement.notes.pinnedBy') + ' ' + row.pinnedBy)
   if (row.pinnedAtMs !== undefined) parts.push(new Date(row.pinnedAtMs).toLocaleString())
   return parts.join(' | ')
 }
@@ -1428,10 +1418,10 @@ const reactionEventRows = ref<ReactionEventRow[]>([])
 
 function reactionEventTitle(row: ReactionEventRow): string {
   const parts = [row.messageRef]
-  if (row.operatorId) parts.push('操作者 ' + row.operatorId)
+  if (row.operatorId) parts.push(t('imManagement.notes.operator') + ' ' + row.operatorId)
   if (row.atMs !== undefined) parts.push(new Date(row.atMs).toLocaleString())
-  if (row.added.length) parts.push('新增 ' + row.added.join(' '))
-  if (row.removed.length) parts.push('移除 ' + row.removed.join(' '))
+  if (row.added.length) parts.push(t('imManagement.notes.added') + ' ' + row.added.join(' '))
+  if (row.removed.length) parts.push(t('imManagement.notes.removed') + ' ' + row.removed.join(' '))
   return parts.join(' | ')
 }
 
@@ -1459,14 +1449,14 @@ async function loadReactionEvents(): Promise<void> {
       const chatRef = String(row.message?.to || row.to || row.sender || '')
       const all = res.data.events ?? []
       reactionEventRows.value = chatRef ? all.filter((x) => x.chatRef === chatRef) : all
-      reactionEventNote.value = reactionEventRows.value.length ? '' : '该会话暂无反应事件(诚实空集)'
+      reactionEventNote.value = reactionEventRows.value.length ? '' : t('imManagement.notes.reactionEventEmpty')
     } else if (res?.success) {
-      reactionEventNote.value = '该通道无入站反应事件流'
+      reactionEventNote.value = t('imManagement.notes.reactionEventUnsupported')
     } else {
-      reactionEventNote.value = '读取失败: ' + (res?.error ?? '未知错误')
+      reactionEventNote.value = t('imManagement.toast.readFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError'))
     }
   } catch (err) {
-    reactionEventNote.value = '读取失败: ' + String(err)
+    reactionEventNote.value = t('imManagement.toast.readFailed') + ' ' + String(err)
   } finally {
     reactionEventLoading.value = false
   }
@@ -1479,15 +1469,15 @@ const pinEventNote = ref('')
 const pinEventRows = ref<PinEventRow[]>([])
 
 function pinEventTitle(row: PinEventRow): string {
-  const parts = [row.messageRef, row.action === 'pinned' ? '置顶' : '取消置顶']
-  if (row.operatorId) parts.push('操作者 ' + row.operatorId)
-  if (row.itemType) parts.push('类型 ' + row.itemType)
+  const parts = [row.messageRef, row.action === 'pinned' ? t('imManagement.notes.actionPin') : t('imManagement.notes.actionUnpin')]
+  if (row.operatorId) parts.push(t('imManagement.notes.operator') + ' ' + row.operatorId)
+  if (row.itemType) parts.push(t('imManagement.notes.itemType') + ' ' + row.itemType)
   if (row.atMs !== undefined) parts.push(new Date(row.atMs).toLocaleString())
   return parts.join(' | ')
 }
 
 function pinEventLabel(row: PinEventRow): string {
-  const mark = row.action === 'pinned' ? '+置顶' : '-取消置顶'
+  const mark = row.action === 'pinned' ? t('imManagement.notes.pinMarkOn') : t('imManagement.notes.pinMarkOff')
   return shortReceiptId(row.messageRef) + ' ' + mark
 }
 
@@ -1510,14 +1500,14 @@ async function loadPinEvents(): Promise<void> {
       const chatRef = String(row.message?.to || row.to || row.sender || '')
       const all = res.data.events ?? []
       pinEventRows.value = chatRef ? all.filter((x) => x.chatRef === chatRef) : all
-      pinEventNote.value = pinEventRows.value.length ? '' : '该会话暂无置顶事件(诚实空集)'
+      pinEventNote.value = pinEventRows.value.length ? '' : t('imManagement.notes.pinEventEmpty')
     } else if (res?.success) {
-      pinEventNote.value = '该通道无入站置顶事件流'
+      pinEventNote.value = t('imManagement.notes.pinEventUnsupported')
     } else {
-      pinEventNote.value = '读取失败: ' + (res?.error ?? '未知错误')
+      pinEventNote.value = t('imManagement.toast.readFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError'))
     }
   } catch (err) {
-    pinEventNote.value = '读取失败: ' + String(err)
+    pinEventNote.value = t('imManagement.toast.readFailed') + ' ' + String(err)
   } finally {
     pinEventLoading.value = false
   }
@@ -1537,14 +1527,14 @@ async function loadPinnedMessages(): Promise<void> {
     })
     if (res?.success && res.data?.supported) {
       pinnedListRows.value = res.data.pinned ?? []
-      pinnedListNote.value = pinnedListRows.value.length ? '' : '平台侧无置顶(诚实空集)'
+      pinnedListNote.value = pinnedListRows.value.length ? '' : t('imManagement.notes.pinnedListEmpty')
     } else if (res?.success) {
-      pinnedListNote.value = '该通道无置顶枚举原语'
+      pinnedListNote.value = t('imManagement.notes.pinnedListUnsupported')
     } else {
-      pinnedListNote.value = '读取失败: ' + (res?.error ?? '未知错误')
+      pinnedListNote.value = t('imManagement.toast.readFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError'))
     }
   } catch (err) {
-    pinnedListNote.value = '读取失败: ' + String(err)
+    pinnedListNote.value = t('imManagement.toast.readFailed') + ' ' + String(err)
   } finally {
     pinnedListLoading.value = false
   }
@@ -1555,7 +1545,7 @@ const reactionAuditRows = ref<ReactionAuditRow[]>([])
 /** 审计项 title: 操作者可回报时展示明细(飞书 operator), 否则反馈存量概述 */
 function reactionAuditTitle(row: ReactionAuditRow): string {
   if (!row.operators || row.operators.length === 0) return row.emoji + ' ×' + String(row.count)
-  return row.operators.map((o) => o.kind + ':' + (o.name || o.id || '未知')).join(', ')
+  return row.operators.map((o) => o.kind + ':' + (o.name || o.id || t('imManagement.notes.unknown'))).join(', ')
 }
 
 function clearReactionAudit(): void {
@@ -1572,7 +1562,7 @@ async function loadMessageReactions(): Promise<void> {
   if (!row) return
   const platformId = row.message?.providerMessageId
   if (typeof platformId !== 'string' || !platformId) {
-    ElMessage.warning('该消息无平台 id, 无法读取反应')
+    ElMessage.warning(t('imManagement.toast.noPlatformIdReactions'))
     return
   }
   reactionAuditLoading.value = true
@@ -1588,14 +1578,14 @@ async function loadMessageReactions(): Promise<void> {
     })
     if (res?.success && res.data?.supported) {
       reactionAuditRows.value = res.data.reactions ?? []
-      reactionAuditNote.value = reactionAuditRows.value.length ? '' : '平台侧无反应(诚实空集)'
+      reactionAuditNote.value = reactionAuditRows.value.length ? '' : t('imManagement.notes.reactionAuditEmpty')
     } else if (res?.success) {
-      reactionAuditNote.value = '该通道无反应读取原语'
+      reactionAuditNote.value = t('imManagement.notes.reactionAuditUnsupported')
     } else {
-      reactionAuditNote.value = '读取失败: ' + (res?.error ?? '未知错误')
+      reactionAuditNote.value = t('imManagement.toast.readFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError'))
     }
   } catch (err) {
-    reactionAuditNote.value = '读取失败: ' + String(err)
+    reactionAuditNote.value = t('imManagement.toast.readFailed') + ' ' + String(err)
   } finally {
     reactionAuditLoading.value = false
   }
@@ -1612,7 +1602,7 @@ async function runMessageAction(action: 'edit' | 'delete' | 'pin' | 'unpin', tex
   if (!row) return
   const platformId = row.message?.providerMessageId
   if (typeof platformId !== 'string' || !platformId) {
-    ElMessage.warning('该消息无平台 id, 无法执行动作')
+    ElMessage.warning(t('imManagement.toast.noPlatformIdAction'))
     return
   }
   messageActionLoading.value = action
@@ -1626,15 +1616,15 @@ async function runMessageAction(action: 'edit' | 'delete' | 'pin' | 'unpin', tex
       ...(text !== undefined ? { text } : {}),
     })
     if (res?.success && res.data?.supported) {
-      ElMessage.success(action === 'delete' ? '消息已删除' : action === 'edit' ? '内容已编辑' : action === 'pin' ? '已置顶' : '已取消置顶')
+      ElMessage.success(action === 'delete' ? t('imManagement.toast.actionDeleted') : action === 'edit' ? t('imManagement.toast.actionEdited') : action === 'pin' ? t('imManagement.toast.actionPinned') : t('imManagement.toast.actionUnpinned'))
       if (action === 'delete') clearMessageSelection()
     } else if (res?.success) {
-      ElMessage.info('该通道无此消息动作原语')
+      ElMessage.info(t('imManagement.toast.actionUnsupported'))
     } else {
-      ElMessage.error('动作失败: ' + (res?.error ?? '未知错误'))
+      ElMessage.error(t('imManagement.toast.actionFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError')))
     }
   } catch (err) {
-    ElMessage.error('动作失败: ' + String(err))
+    ElMessage.error(t('imManagement.toast.actionFailed') + ' ' + String(err))
   } finally {
     messageActionLoading.value = ''
   }
@@ -1645,10 +1635,10 @@ async function editSelectedMessage(): Promise<void> {
   if (!row) return
   let text = ''
   try {
-    const r = await ElMessageBox.prompt('输入替换内容(平台侧编辑消息文本)', '编辑消息', {
+    const r = await ElMessageBox.prompt(t('imManagement.toast.editPromptMessage'), t('imManagement.toast.editPromptTitle'), {
       inputType: 'textarea',
       inputValue: String(row.message?.text ?? row.content ?? ''),
-      inputValidator: (v: string) => (v && v.trim() ? true : '内容不能为空'),
+      inputValidator: (v: string) => (v && v.trim() ? true : t('imManagement.toast.editEmptyContent')),
     })
     text = r.value
   } catch {
@@ -1659,7 +1649,7 @@ async function editSelectedMessage(): Promise<void> {
 
 async function deleteSelectedMessage(): Promise<void> {
   try {
-    await ElMessageBox.confirm('删除该平台侧消息? 此操作不可撤销。', '确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('imManagement.toast.deleteConfirmMessage'), t('imManagement.common.confirm'), { type: 'warning' })
   } catch {
     return
   }
@@ -1676,11 +1666,11 @@ async function removeOwnReactions(): Promise<void> {
   if (!row) return
   const platformId = row.message?.providerMessageId
   if (typeof platformId !== 'string' || !platformId) {
-    ElMessage.warning('该消息无平台 id, 无法清除反应')
+    ElMessage.warning(t('imManagement.toast.noPlatformIdClearReactions'))
     return
   }
   try {
-    await ElMessageBox.confirm('清除本 bot 在该消息上的全部反应? 此操作不可撤销。', '确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('imManagement.toast.clearOwnConfirmMessage'), t('imManagement.common.confirm'), { type: 'warning' })
   } catch {
     return
   }
@@ -1693,15 +1683,15 @@ async function removeOwnReactions(): Promise<void> {
     })
     if (res?.success && res.data?.supported) {
       const removed = res.data.removed ?? []
-      ElMessage.success(removed.length ? '已清除 ' + String(removed.length) + ' 个反应' : '本 bot 无反应(诚实空集)')
+      ElMessage.success(removed.length ? t('imManagement.toast.clearOwnDone', { n: String(removed.length) }) : t('imManagement.toast.clearOwnEmpty'))
       clearReactionAudit()
     } else if (res?.success) {
-      ElMessage.info('该通道无移除全部反应原语(Telegram 平台原语为整体清除, 请用移除按钮)')
+      ElMessage.info(t('imManagement.toast.clearOwnUnsupported'))
     } else {
-      ElMessage.error('清除失败: ' + (res?.error ?? '未知错误'))
+      ElMessage.error(t('imManagement.toast.clearFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError')))
     }
   } catch (err) {
-    ElMessage.error('清除失败: ' + String(err))
+    ElMessage.error(t('imManagement.toast.clearFailed') + ' ' + String(err))
   } finally {
     reactionRemoveOwnLoading.value = false
   }
@@ -1712,12 +1702,12 @@ async function applyReaction(emoji: string, action: 'add' | 'remove'): Promise<v
   if (!row) return
   const platformId = row.message?.providerMessageId
   if (typeof platformId !== 'string' || !platformId) {
-    ElMessage.warning('该消息无平台 id, 无法反应')
+    ElMessage.warning(t('imManagement.toast.noPlatformIdReact'))
     return
   }
   const e = (emoji || '').trim()
   if (!e || Array.from(e).length > 64) {
-    ElMessage.warning('emoji 无效(1-64 码点)')
+    ElMessage.warning(t('imManagement.toast.emojiInvalid'))
     return
   }
   const key = (action === 'remove' ? 'remove:' : 'add:') + (e === customReactionEmoji.value.trim() && customReactionEmoji.value.trim() !== '' && action === 'add' ? '__custom' : e)
@@ -1732,12 +1722,12 @@ async function applyReaction(emoji: string, action: 'add' | 'remove'): Promise<v
       action,
     })
     if (res?.success) {
-      ElMessage.success(action === 'remove' ? '已移除反应 ' + e : '已附加反应 ' + e)
+      ElMessage.success(action === 'remove' ? t('imManagement.toast.reactionRemoved', { e }) : t('imManagement.toast.reactionAdded', { e }))
     } else {
-      ElMessage.error('反应失败: ' + (res?.error ?? '未知错误'))
+      ElMessage.error(t('imManagement.toast.reactionFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError')))
     }
   } catch (err) {
-    ElMessage.error('反应失败: ' + String(err))
+    ElMessage.error(t('imManagement.toast.reactionFailed') + ' ' + String(err))
   } finally {
     reactingKey.value = ''
   }
@@ -1770,13 +1760,13 @@ async function sendQuickReply(): Promise<void> {
       replyToId: m.message?.providerMessageId || undefined,
     })
     if (r?.success) {
-      ElMessage.success('已发送回复')
+      ElMessage.success(t('imManagement.toast.replySent'))
       clearMessageSelection()
     } else {
-      ElMessage.error('发送失败: ' + (r?.error || '未知错误'))
+      ElMessage.error(t('imManagement.toast.sendFailed') + ' ' + (r?.error || t('imManagement.common.unknownError')))
     }
   } catch (e) {
-    ElMessage.error('发送失败: ' + String(e))
+    ElMessage.error(t('imManagement.toast.sendFailed') + ' ' + String(e))
   } finally {
     replySending.value = false
   }
@@ -1814,12 +1804,12 @@ const healthLoading = ref(false)
  * 其余 6 个官方只支持「平台反向回调你的服务器」，需要公网 IP + 域名 + 证书，
  * 桌面应用物理上做不到 —— 这里如实标为「仅出站」，不假装已连通。
  */
-const INBOUND_CAPABLE: Array<{ kind: string; label: string; mechanism: string }> = [
-  { kind: 'im-telegram', label: 'Telegram', mechanism: 'getUpdates 长轮询' },
-  { kind: 'im-discord', label: 'Discord', mechanism: 'Gateway WebSocket' },
-  { kind: 'im-slack', label: 'Slack', mechanism: 'Socket Mode' },
-  { kind: 'im-rocket', label: 'Rocket.Chat', mechanism: 'REST 轮询' },
-  { kind: 'im-qq', label: 'QQ 机器人', mechanism: 'Gateway WebSocket' },
+const INBOUND_CAPABLE: Array<{ kind: string; labelKey: string; mechanismKey: string }> = [
+  { kind: 'im-telegram', labelKey: 'imManagement.kinds.telegram', mechanismKey: 'imManagement.mechanisms.getUpdatesLongPolling' },
+  { kind: 'im-discord', labelKey: 'imManagement.kinds.discord', mechanismKey: 'imManagement.mechanisms.gatewayWebSocket' },
+  { kind: 'im-slack', labelKey: 'imManagement.kinds.slack', mechanismKey: 'imManagement.mechanisms.socketMode' },
+  { kind: 'im-rocket', labelKey: 'imManagement.kinds.rocket', mechanismKey: 'imManagement.mechanisms.restPolling' },
+  { kind: 'im-qq', labelKey: 'imManagement.kinds.qq', mechanismKey: 'imManagement.mechanisms.gatewayWebSocket' },
 ]
 
 const OUTBOUND_ONLY_KINDS = [
@@ -1887,9 +1877,11 @@ const outboundOnlyLabels = computed(() => {
       !(k === 'im-wechat' && wechatMpCallbackActive.value) &&
       !(k === 'im-whatsapp' && whatsappCallbackActive.value),
   ).map(
-    (k) => ALL_KINDS.find((x) => x.value === k)?.label || k,
+    (k) => ALL_KINDS.value.find((x) => x.value === k)?.label || k,
   )
-  return labels.length > 0 ? labels.join('、') : '（未配置其它通道）'
+  return labels.length > 0
+    ? labels.join(t('imManagement.status.listSeparator'))
+    : t('imManagement.status.noOtherChannels')
 })
 
 /** 4 个可入站通道里是否已配置任意一个（企业微信 / 飞书 / Lark / 钉钉 / 微信公众号 / WhatsApp 回调配置齐备也算）—— 都没配时给引导提示 */
@@ -1906,7 +1898,7 @@ const hasAnyInboundConfigured = computed(
 
 /** 构造单个通道的入站卡片行：运行中 / 未启用 / 已启用但未运行 三态 */
 function buildInboundRow(
-  cap: { kind: string; label: string; mechanism: string },
+  cap: { kind: string; labelKey: string; mechanismKey: string },
   st: InboundStatusEntry | undefined,
   enabled: boolean,
 ) {
@@ -1916,37 +1908,55 @@ function buildInboundRow(
   const cb = st?.callback
   const urlHint =
     cb?.running === true
-      ? ` 回调地址：http://${cb.host}:${cb.port}${cb.path}（${cb.portSource === 'configured' ? '固定端口' : '端口每次启动分配'}；已收 ${cb.accepted} / 拒 ${cb.rejected}）。`
+      ? ' ' +
+        t('imManagement.status.inbound.callbackHint', {
+          host: cb.host,
+          port: cb.port,
+          path: cb.path,
+          portSource:
+            cb.portSource === 'configured'
+              ? t('imManagement.status.inbound.fixedPort')
+              : t('imManagement.status.inbound.ephemeralPort'),
+          accepted: cb.accepted,
+          rejected: cb.rejected,
+        })
       : ''
   if (running) {
     return {
-      ...cap,
+      kind: cap.kind,
+      label: t(cap.labelKey),
+      mechanism: t(cap.mechanismKey),
       stateClass: 'is-running',
       tagType: 'success' as const,
-      stateText: '入站运行中',
+      stateText: t('imManagement.status.inbound.stateRunning'),
       messages,
       detail:
-        (messages > 0 ? `已收到 ${messages} 条消息，链路可用。` : '循环正在运行，尚未收到消息。') + urlHint,
+        (messages > 0
+          ? t('imManagement.status.inbound.detailReceived', { n: messages })
+          : t('imManagement.status.inbound.detailLoopRunning')) + urlHint,
     }
   }
   if (!enabled) {
     return {
-      ...cap,
+      kind: cap.kind,
+      label: t(cap.labelKey),
+      mechanism: t(cap.mechanismKey),
       stateClass: 'is-off',
       tagType: 'info' as const,
-      stateText: '未启用',
+      stateText: t('imManagement.status.inbound.stateOff'),
       messages: 0,
-      detail: '通道已关闭，入站循环未启动。',
+      detail: t('imManagement.status.inbound.detailChannelClosed'),
     }
   }
   return {
-    ...cap,
+    kind: cap.kind,
+    label: t(cap.labelKey),
+    mechanism: t(cap.mechanismKey),
     stateClass: 'is-warn',
     tagType: 'warning' as const,
-    stateText: '已启用但未运行',
+    stateText: t('imManagement.status.inbound.stateEnabledNotRunning'),
     messages: 0,
-    detail:
-      '配置为启用但入站循环没有在跑 —— 通常意味着缺少凭据、凭据无效，或启动时连接失败。请查看日志。',
+    detail: t('imManagement.status.inbound.detailEnabledNotRunning'),
   }
 }
 
@@ -1965,7 +1975,7 @@ const inboundRows = computed(() => {
   if (wecomSt) {
     rows.push(
       buildInboundRow(
-        { kind: 'im-wechat-work', label: '企业微信', mechanism: '厂商回调（需公网暴露）' },
+        { kind: 'im-wechat-work', labelKey: 'imManagement.kinds.wechatWork', mechanismKey: 'imManagement.mechanisms.vendorCallback' },
         wecomSt,
         true,
       ),
@@ -1977,7 +1987,7 @@ const inboundRows = computed(() => {
   if (feishuSt) {
     rows.push(
       buildInboundRow(
-        { kind: 'im-feishu', label: '飞书', mechanism: '厂商回调（需公网暴露）' },
+        { kind: 'im-feishu', labelKey: 'imManagement.kinds.feishuShort', mechanismKey: 'imManagement.mechanisms.vendorCallback' },
         feishuSt,
         true,
       ),
@@ -1989,7 +1999,7 @@ const inboundRows = computed(() => {
   if (larkSt) {
     rows.push(
       buildInboundRow(
-        { kind: 'im-lark', label: 'Lark', mechanism: '厂商回调（需公网暴露）' },
+        { kind: 'im-lark', labelKey: 'imManagement.kinds.larkShort', mechanismKey: 'imManagement.mechanisms.vendorCallback' },
         larkSt,
         true,
       ),
@@ -2001,7 +2011,7 @@ const inboundRows = computed(() => {
   if (dingtalkSt) {
     rows.push(
       buildInboundRow(
-        { kind: 'im-dingtalk', label: '钉钉', mechanism: '厂商回调（需公网暴露）' },
+        { kind: 'im-dingtalk', labelKey: 'imManagement.kinds.dingtalk', mechanismKey: 'imManagement.mechanisms.vendorCallback' },
         dingtalkSt,
         true,
       ),
@@ -2013,7 +2023,7 @@ const inboundRows = computed(() => {
   if (wechatMpSt) {
     rows.push(
       buildInboundRow(
-        { kind: 'im-wechat', label: '微信公众号', mechanism: '厂商回调（需公网暴露）' },
+        { kind: 'im-wechat', labelKey: 'imManagement.kinds.wechat', mechanismKey: 'imManagement.mechanisms.vendorCallback' },
         wechatMpSt,
         true,
       ),
@@ -2025,7 +2035,7 @@ const inboundRows = computed(() => {
   if (whatsappSt) {
     rows.push(
       buildInboundRow(
-        { kind: 'im-whatsapp', label: 'WhatsApp', mechanism: '厂商回调（需公网暴露）' },
+        { kind: 'im-whatsapp', labelKey: 'imManagement.kinds.whatsapp', mechanismKey: 'imManagement.mechanisms.vendorCallback' },
         whatsappSt,
         true,
       ),
@@ -2040,7 +2050,7 @@ async function refreshInbound(): Promise<void> {
     const res = await window.electronAPI.channel.inboundStatus()
     inboundRaw.value = res?.success && res.data ? res.data : {}
   } catch (e) {
-    ElMessage.error('读取入站状态失败：' + String(e))
+    ElMessage.error(t('imManagement.toast.loadInboundFailed') + String(e))
     inboundRaw.value = {}
   } finally {
     inboundLoading.value = false
@@ -2094,7 +2104,7 @@ async function refreshAttachLedger(): Promise<void> {
     const res = await window.electronAPI.channel.attachDeliveryLedger()
     attachLedger.value = res?.success && res.data ? res.data : []
   } catch (e) {
-    ElMessage.error('读取附件投递台账失败：' + String(e))
+    ElMessage.error(t('imManagement.toast.loadAttachLedgerFailed') + String(e))
     attachLedger.value = []
   } finally {
     attachLedgerLoading.value = false
@@ -2118,7 +2128,7 @@ async function refreshEventHistory(): Promise<void> {
     const res = await window.electronAPI.channel.eventHistory({ limit: 100 })
     eventHistoryAll.value = res?.success && Array.isArray(res.data) ? res.data : []
   } catch (e) {
-    ElMessage.error('读取事件历史失败: ' + String(e))
+    ElMessage.error(t('imManagement.toast.loadEventHistoryFailed') + ' ' + String(e))
     eventHistoryAll.value = []
   } finally {
     eventHistoryLoading.value = false
@@ -2149,9 +2159,9 @@ function formatEventPayload(row: any): string {
     const preview = (p as { preview?: unknown }).preview
     if (typeof preview === 'string') {
       const cut = (p as { truncatedChars?: unknown }).truncatedChars
-      return preview + ' …(截断 ' + String(typeof cut === 'number' ? cut : 0) + ' 字符)'
+      return preview + ' ' + t('imManagement.toast.payloadTruncated', { n: String(typeof cut === 'number' ? cut : 0) })
     }
-    if ((p as { note?: unknown }).note === 'unserializable') return '[不可序列化载荷]'
+    if ((p as { note?: unknown }).note === 'unserializable') return t('imManagement.toast.payloadUnserializable')
   }
   try {
     return JSON.stringify(p) ?? '—'
@@ -2176,9 +2186,9 @@ function attachHasFailed(row: any): boolean {
 async function handleResubmitAttach(row: any): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      '重投将重新上传失败附件的本地文件(根守卫重新校验; 文件已删除将如实失败回报)。重投尝试会入台账(血缘可查)。确定继续?',
-      '重投确认',
-      { confirmButtonText: '继续重投', cancelButtonText: '取消', type: 'warning' },
+      t('imManagement.toast.resubmitConfirmMessage'),
+      t('imManagement.toast.resubmitConfirmTitle'),
+      { confirmButtonText: t('imManagement.toast.resubmitConfirmOk'), cancelButtonText: t('imManagement.common.cancel'), type: 'warning' },
     )
   } catch {
     return
@@ -2189,19 +2199,19 @@ async function handleResubmitAttach(row: any): Promise<void> {
     const data = res?.data as { kind?: string; outcomes?: Array<{ ok: boolean; error?: string }> } | undefined
     if (res?.success && data) {
       const okCount = Array.isArray(data.outcomes) ? data.outcomes.filter((o) => o.ok).length : 0
-      if (data.kind === 'resubmitted') ElMessage.success('附件已重投(' + okCount + ' 张已投递)')
-      else if (data.kind === 'upload-partial') ElMessage.warning('重投部分成功(' + okCount + '/' + (data.outcomes?.length ?? 0) + ' 张已投递)')
-      else if (data.kind === 'upload-failed') ElMessage.error('重投失败: ' + (data.outcomes?.[0]?.error ?? '未知错误'))
-      else if (data.kind === 'not-found') ElMessage.warning('条目已不存在(可能已被有界台账裁剪), 已刷新台账')
-      else if (data.kind === 'nothing-to-resubmit') ElMessage.info('该条目无失败附件, 无需重投')
-      else if (data.kind === 'no-upload-surface') ElMessage.warning('该通道无附件上传面, 无法重投')
-      else ElMessage.error('重投失败: ' + (res?.error ?? '未知错误'))
+      if (data.kind === 'resubmitted') ElMessage.success(t('imManagement.toast.resubmittedAll', { n: okCount }))
+      else if (data.kind === 'upload-partial') ElMessage.warning(t('imManagement.toast.resubmitPartial', { ok: okCount, total: data.outcomes?.length ?? 0 }))
+      else if (data.kind === 'upload-failed') ElMessage.error(t('imManagement.toast.resubmitFailed') + ' ' + (data.outcomes?.[0]?.error ?? t('imManagement.common.unknownError')))
+      else if (data.kind === 'not-found') ElMessage.warning(t('imManagement.toast.resubmitNotFound'))
+      else if (data.kind === 'nothing-to-resubmit') ElMessage.info(t('imManagement.toast.resubmitNothing'))
+      else if (data.kind === 'no-upload-surface') ElMessage.warning(t('imManagement.toast.resubmitNoSurface'))
+      else ElMessage.error(t('imManagement.toast.resubmitFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError')))
     } else {
-      ElMessage.error('重投失败: ' + (res?.error ?? '未知错误'))
+      ElMessage.error(t('imManagement.toast.resubmitFailed') + ' ' + (res?.error ?? t('imManagement.common.unknownError')))
     }
     await refreshAttachLedger()
   } catch (e) {
-    ElMessage.error('重投失败: ' + String(e))
+    ElMessage.error(t('imManagement.toast.resubmitFailed') + ' ' + String(e))
   } finally {
     attachResubmittingId.value = ''
   }
@@ -2220,9 +2230,9 @@ const attachRetryMaxAttempts = ref(5)
 const attachRetryNextHint = computed(() => {
   const times = attachRetryStatus.value
     .map((s: any) => s?.nextRetryAt)
-    .filter((t: unknown): t is number => typeof t === 'number')
+    .filter((v: unknown): v is number => typeof v === 'number')
   if (times.length === 0) return ''
-  return '，下次 ' + new Date(Math.min(...times)).toLocaleTimeString()
+  return t('imManagement.toast.nextRetryHint', { time: new Date(Math.min(...times)).toLocaleTimeString() })
 })
 
 /** 【inc-332】读取开关与调度快照(随台账刷新同 fetch; 配置面缺位保持默认启用同主进程语义) */
@@ -2260,9 +2270,9 @@ async function loadAttachRetryState(): Promise<void> {
 async function persistAttachRetryConfig(key: string, next: number, label: string): Promise<void> {
   try {
     await window.electronAPI.config.set(key, next)
-    ElMessage.success('附件自动重试' + label + '已保存(' + next + ')')
+    ElMessage.success(t('imManagement.toast.attachRetrySaved', { label, n: next }))
   } catch (e) {
-    ElMessage.error('保存' + label + '失败：' + String(e))
+    ElMessage.error(t('imManagement.toast.attachRetrySaveFailed', { label }) + String(e))
   }
 }
 
@@ -2270,14 +2280,14 @@ async function persistAttachRetryConfig(key: string, next: number, label: string
 async function handleAttachRetryInitialChange(value: unknown): Promise<void> {
   const next = typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 300 ? value : 2
   attachRetryInitialSeconds.value = next
-  await persistAttachRetryConfig('attachRetryInitialSeconds', next, '初始延迟')
+  await persistAttachRetryConfig('attachRetryInitialSeconds', next, t('imManagement.toast.attachRetryInitialLabel'))
 }
 
 /** 【inc-334】尝试上限变更(1..50 整数次, 越界归一 5) */
 async function handleAttachRetryAttemptsChange(value: unknown): Promise<void> {
   const next = typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 50 ? value : 5
   attachRetryMaxAttempts.value = next
-  await persistAttachRetryConfig('attachRetryMaxAttempts', next, '尝试上限')
+  await persistAttachRetryConfig('attachRetryMaxAttempts', next, t('imManagement.toast.attachRetryMaxLabel'))
 }
 
 /** 【inc-333】窗长变更 —— 持久化到 ConfigStore(越界归一 5, 与主进程同语义; 下次排期即生效) */
@@ -2286,9 +2296,9 @@ async function handleAttachRetryWindowChange(value: unknown): Promise<void> {
   attachRetryWindowMinutes.value = next
   try {
     await window.electronAPI.config.set('attachRetryWindowMinutes', next)
-    ElMessage.success('附件自动重试窗已保存(' + next + ' 分钟)')
+    ElMessage.success(t('imManagement.toast.attachRetryWindowSaved', { n: next }))
   } catch (e) {
-    ElMessage.error('保存重试窗失败：' + String(e))
+    ElMessage.error(t('imManagement.toast.attachRetryWindowSaveFailed') + String(e))
   }
 }
 
@@ -2298,9 +2308,9 @@ async function handleAttachAutoRetryToggle(value: unknown): Promise<void> {
   attachAutoRetryEnabled.value = next
   try {
     await window.electronAPI.config.set('attachAutoRetryEnabled', next)
-    ElMessage.success(next ? '已启用附件自动重试(失败附件 5 分钟窗内自动重投)' : '已停用附件自动重试(失败附件仅可手动重投)')
+    ElMessage.success(next ? t('imManagement.toast.attachRetryEnabledMsg') : t('imManagement.toast.attachRetryDisabledMsg'))
   } catch (e) {
-    ElMessage.error('保存自动重试开关失败：' + String(e))
+    ElMessage.error(t('imManagement.toast.attachRetryToggleSaveFailed') + String(e))
   }
 }
 
@@ -2325,7 +2335,7 @@ async function refreshDeadLetters(): Promise<void> {
     const res = await window.electronAPI.channel.sendFailureLedger()
     deadLetters.value = res?.success && res.data ? res.data : []
   } catch (e) {
-    ElMessage.error('读取发送失败台账失败：' + String(e))
+    ElMessage.error(t('imManagement.toast.loadDeadLettersFailed') + String(e))
     deadLetters.value = []
   } finally {
     deadletterLoading.value = false
@@ -2335,11 +2345,11 @@ async function refreshDeadLetters(): Promise<void> {
 async function handleResend(id: string, certainty?: string, ledgerRow?: { partial?: boolean; sentChunks?: number; permanentError?: boolean }): Promise<void> {
   // 【inc-292】逐块断点续投提示 —— 部分投递证据条目: 重投跳过已投递前缀块(不重复投递), 确认框如实说明。
   const resumeNote = ledgerRow?.partial && typeof ledgerRow.sentChunks === 'number' && ledgerRow.sentChunks > 0
-    ? `上次已投递前 ${ledgerRow.sentChunks} 块, 重投将跳过它们只发送剩余块。`
+    ? t('imManagement.toast.resumeNote', { n: ledgerRow.sentChunks })
     : ''
   // 【inc-293】永久失败警示 —— 平台明确拒绝的条目即使确定未投递也先确认(重投大概率再次失败, 人工裁决)。
   const permanentNote = ledgerRow?.permanentError === true
-    ? '平台已明确拒绝本次发送（永久失败：会话不存在/bot 被拉黑等），重投大概率再次失败。'
+    ? t('imManagement.toast.permanentNote')
     : ''
   // inc-241: 重投重复风险分级确认 —— 确定未投递直接重投; 可能已投递/不确定先确认(防重复消息)。
   // 旧版快照记录无确定性判定(缺位)按不确定对待 —— 风险未知时保守。
@@ -2347,11 +2357,14 @@ async function handleResend(id: string, certainty?: string, ledgerRow?: { partia
   if (certainty !== 'definitely-not-delivered' || ledgerRow?.permanentError === true) {
     try {
       await ElMessageBox.confirm(
-        certainty === 'possibly-delivered'
-          ? '上次失败可能已部分或全部投递，重投可能造成重复消息。' + permanentNote + resumeNote + '确定继续重投？'
-          : '上次失败无法确定是否已投递（平台业务错误暂无码级证据），重投可能造成重复消息。' + permanentNote + resumeNote + '确定继续重投？',
-        '重投确认',
-        { confirmButtonText: '继续重投', cancelButtonText: '取消', type: 'warning' },
+        (certainty === 'possibly-delivered'
+          ? t('imManagement.toast.resendConfirmPossibly')
+          : t('imManagement.toast.resendConfirmUnknown')) +
+          permanentNote +
+          resumeNote +
+          t('imManagement.toast.resendConfirmTail'),
+        t('imManagement.toast.resubmitConfirmTitle'),
+        { confirmButtonText: t('imManagement.toast.resubmitConfirmOk'), cancelButtonText: t('imManagement.common.cancel'), type: 'warning' },
       )
     } catch {
       return
@@ -2366,24 +2379,24 @@ async function handleResend(id: string, certainty?: string, ledgerRow?: { partia
       if (data?.kind === 'reconciled') {
         // inc-283: 同身份重复投递如实声明(多次尝试各自发帖, 请人工核对)
         ElMessage.success(data?.duplicated
-          ? '对账证明原消息已投递（平台存在同身份重复投递，请人工核对），已从台账移除，无需重投'
-          : '对账证明原消息已投递，已从台账移除，无需重投')
+          ? t('imManagement.toast.reconciledDuplicated')
+          : t('imManagement.toast.reconciled'))
       } else if (typeof data?.resumedChunks === 'number' && data.resumedChunks > 0) {
         // 【inc-292】断点续投成功: 如实回报跳过块数(前 N 块已投递未重复)
-        ElMessage.success(`已从第 ${data.resumedChunks} 块断点续投（前 ${data.resumedChunks} 块已投递未重复），条目已移出台账`)
+        ElMessage.success(t('imManagement.toast.resumedFromChunk', { n: data.resumedChunks }))
       } else {
-        ElMessage.success('已按原目标原文本重投')
+        ElMessage.success(t('imManagement.toast.resendPlain'))
       }
     } else if (data?.kind === 'not-found') {
-      ElMessage.warning('条目已不存在（可能已被保留龄裁剪），已刷新台账')
+      ElMessage.warning(t('imManagement.toast.resendNotFound'))
     } else if (data?.kind === 'unrecoverable') {
-      ElMessage.warning('该条目无保留载荷，无法重投')
+      ElMessage.warning(t('imManagement.toast.resendUnrecoverable'))
     } else {
-      ElMessage.error('重投失败：' + (res?.error ?? '未知错误'))
+      ElMessage.error(t('imManagement.toast.resendFailed') + (res?.error ?? t('imManagement.common.unknownError')))
     }
     await refreshDeadLetters()
   } catch (e) {
-    ElMessage.error('重投失败：' + String(e))
+    ElMessage.error(t('imManagement.toast.resendFailed') + String(e))
   } finally {
     resendingId.value = ''
   }
@@ -2404,12 +2417,12 @@ async function refreshThreadOwnership(manual = false): Promise<void> {
     } else {
       ownershipEntries.value = []
       ownershipTotal.value = 0
-      if (manual) ElMessage.error('读取线程所有权记录失败：' + (res?.error ?? '未知错误'))
+      if (manual) ElMessage.error(t('imManagement.toast.loadOwnershipFailed') + (res?.error ?? t('imManagement.common.unknownError')))
     }
   } catch (e) {
     ownershipEntries.value = []
     ownershipTotal.value = 0
-    if (manual) ElMessage.error('读取线程所有权记录失败：' + String(e))
+    if (manual) ElMessage.error(t('imManagement.toast.loadOwnershipFailed') + String(e))
   } finally {
     ownershipLoading.value = false
   }
@@ -2434,7 +2447,14 @@ function receiptTraceTitle(row: any): string {
   const traces = Array.isArray(row?.noticeTraces) ? row.noticeTraces : []
   return traces
     .slice(0, 3)
-    .map((t: any) => t.error + '(' + Math.max(1, Math.round((Date.now() - t.atMs) / 60000)) + '分钟前)')
+    .map((trace: any) =>
+      trace.error +
+        '(' +
+          t('imManagement.toast.receiptTraceMinutes', {
+            n: Math.max(1, Math.round((Date.now() - trace.atMs) / 60000)),
+          }) +
+        ')',
+    )
     .join('; ')
 }
 
@@ -2444,7 +2464,7 @@ async function refreshCooldown(manual = false): Promise<void> {
     const res = await window.electronAPI.channel.sendGuardState()
     guardStates.value = res?.success && Array.isArray(res.data) ? res.data : []
   } catch (e) {
-    if (manual) ElMessage.error('读取失败冷却状态失败：' + String(e))
+    if (manual) ElMessage.error(t('imManagement.toast.loadCooldownFailed') + String(e))
     guardStates.value = []
   } finally {
     cooldownLoading.value = false
@@ -2501,7 +2521,7 @@ async function refreshHealth(): Promise<void> {
       }
     })
   } catch (e) {
-    ElMessage.error('健康检查失败:' + String(e))
+    ElMessage.error(t('imManagement.toast.healthCheckFailed') + String(e))
   } finally {
     healthLoading.value = false
   }
@@ -2535,7 +2555,7 @@ const filteredMessages = computed(() => {
 })
 
 function channelIcon(kind: string): string {
-  return ALL_KINDS.find((k) => k.value === kind)?.icon ?? 'Connection'
+  return ALL_KINDS.value.find((k) => k.value === kind)?.icon ?? 'Connection'
 }
 
 /** 各平台字段名不同，按优先级挑一个可展示的凭据摘要（只显示前缀，不暴露密钥） */
@@ -2554,7 +2574,7 @@ async function loadChannels(): Promise<void> {
     const configs: any[] = result && result.success && Array.isArray(result.data) ? result.data : []
     channels.value = configs.map((c) => ({
       kind: c.channelKind || c.kind,
-      displayName: ALL_KINDS.find((k) => k.value === (c.channelKind || c.kind))?.label || c.channelKind,
+      displayName: ALL_KINDS.value.find((k) => k.value === (c.channelKind || c.kind))?.label || c.channelKind,
       enabled: c.enabled ?? false,
       config: c,
       updatedAt: c.updatedAt ? new Date(c.updatedAt).toLocaleString() : '—',
@@ -2815,7 +2835,7 @@ function removeGroupMentionRow(idx: number): void {
 
 async function handleSave(): Promise<void> {
   if (!formData.kind || !formData.displayName) {
-    ElMessage.warning('请填写平台类型和显示名称')
+    ElMessage.warning(t('imManagement.toast.fillKindAndName'))
     return
   }
   saving.value = true
@@ -2828,14 +2848,14 @@ async function handleSave(): Promise<void> {
       config: cfg,
     })
     if (result?.success) {
-      ElMessage.success('保存成功')
+      ElMessage.success(t('imManagement.toast.saveSuccess'))
       dialogVisible.value = false
       await loadChannels()
     } else {
-      ElMessage.error(result?.error || '保存失败')
+      ElMessage.error(result?.error || t('imManagement.toast.saveFailedPlain'))
     }
   } catch (e) {
-    ElMessage.error('保存失败:' + String(e))
+    ElMessage.error(t('imManagement.toast.saveFailed') + String(e))
   } finally {
     saving.value = false
   }
@@ -2843,7 +2863,7 @@ async function handleSave(): Promise<void> {
 
 async function handleTestInDialog(): Promise<void> {
   if (!formData.kind) {
-    ElMessage.warning('请先选择平台')
+    ElMessage.warning(t('imManagement.toast.selectPlatformFirst'))
     return
   }
   testing.value = formData.kind
@@ -2854,12 +2874,12 @@ async function handleTestInDialog(): Promise<void> {
     const result = await (window as any).electronAPI.channelConfig.test({ platform: formData.kind, config: cfg })
     // handler 返回顶层 { success, message }，此前只读 result.data?.message → 永远空
     if (result?.success) {
-      ElMessage.success('连接成功:' + (result.message || result.data?.message || ''))
+      ElMessage.success(t('imManagement.toast.connectSuccess') + (result.message || result.data?.message || ''))
     } else {
-      ElMessage.error('连接失败:' + (result.message || result.error || result.data?.message || ''))
+      ElMessage.error(t('imManagement.toast.connectFailed') + (result.message || result.error || result.data?.message || ''))
     }
   } catch (e) {
-    ElMessage.error('连接失败:' + String(e))
+    ElMessage.error(t('imManagement.toast.connectFailed') + String(e))
   } finally {
     testing.value = null
   }
@@ -2880,16 +2900,16 @@ async function handleTestChannel(ch: ChannelInfo): Promise<void> {
 
 async function handleDelete(ch: ChannelInfo): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定删除通道"${ch.displayName}"?`, '确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('imManagement.toast.deleteChannelConfirm', { name: ch.displayName }), t('imManagement.common.confirm'), { type: 'warning' })
   } catch {
     return
   }
   // 真删除：IMConfigStore.remove + 热重载，不再是把 enabled 置 false 的假操作
   const result = await (window as any).electronAPI.channelConfig.delete({ platform: ch.kind })
   if (result?.success) {
-    ElMessage.success('已删除')
+    ElMessage.success(t('imManagement.toast.deleteSuccess'))
   } else {
-    ElMessage.error('删除失败:' + (result?.error || '未知错误'))
+    ElMessage.error(t('imManagement.toast.deleteFailed') + (result?.error || t('imManagement.common.unknownError')))
   }
   await loadChannels()
 }
@@ -2904,7 +2924,7 @@ function openRuleDialog(rule?: any): void {
 
 function handleSaveRule(): void {
   if (!ruleForm.trigger || !ruleForm.targetChannel) {
-    ElMessage.warning('触发词和目标通道必填')
+    ElMessage.warning(t('imManagement.toast.ruleRequired'))
     return
   }
   const rule = {
@@ -2921,7 +2941,7 @@ function handleSaveRule(): void {
     console.warn('routingAdd failed', e)
   })
   ruleDialogVisible.value = false
-  ElMessage.success('规则已保存')
+  ElMessage.success(t('imManagement.toast.ruleSaved'))
 }
 
 async function deleteRule(rule: any): Promise<void> {
@@ -2942,12 +2962,12 @@ function openPermissionDialog(): void {
 async function handleSavePermission(): Promise<void> {
   const subject = permissionForm.subject.trim()
   if (!subject) {
-    ElMessage.warning('发送者 ID 必填')
+    ElMessage.warning(t('imManagement.toast.subjectRequired'))
     return
   }
   const scopes: string[] = permissionForm.scope || []
   if (scopes.length === 0) {
-    ElMessage.warning('请至少选择一个适用通道')
+    ElMessage.warning(t('imManagement.toast.pickOneChannel'))
     return
   }
   try {
@@ -2958,14 +2978,14 @@ async function handleSavePermission(): Promise<void> {
         userId: subject,
       })
       if (result && result.success === false) {
-        throw new Error(result.error || '授权失败')
+        throw new Error(result.error || t('imManagement.toast.grantFailed'))
       }
     }
     await loadPermissions()
     permissionDialogVisible.value = false
-    ElMessage.success('入站授权已添加')
+    ElMessage.success(t('imManagement.toast.permissionAdded'))
   } catch (e) {
-    ElMessage.error('权限添加失败:' + String(e))
+    ElMessage.error(t('imManagement.toast.permissionAddFailed') + String(e))
   }
 }
 
@@ -2979,7 +2999,7 @@ async function deletePermission(p: any): Promise<void> {
     await (window as any).electronAPI.channel.permissionRevoke({ channelKind, userId: p.subject })
     await loadPermissions()
   } catch (e) {
-    ElMessage.error('权限删除失败:' + String(e))
+    ElMessage.error(t('imManagement.toast.permissionDeleteFailed') + String(e))
   }
 }
 
@@ -2995,7 +3015,7 @@ const importing = ref(false)
 
 async function openExportDialog(): Promise<void> {
   if (typeof (window as any).electronAPI?.channel?.permissionExport !== 'function') {
-    ElMessage.warning('当前环境不支持权限导出')
+    ElMessage.warning(t('imManagement.toast.exportUnsupported'))
     return
   }
   try {
@@ -3004,29 +3024,29 @@ async function openExportDialog(): Promise<void> {
       exportJson.value = result.data || '{}'
       exportDialogVisible.value = true
     } else {
-      ElMessage.error('导出失败: ' + (result?.error || '未知错误'))
+      ElMessage.error(t('imManagement.toast.exportFailed') + ' ' + (result?.error || t('imManagement.common.unknownError')))
     }
   } catch (e) {
-    ElMessage.error('导出失败:' + String(e))
+    ElMessage.error(t('imManagement.toast.exportFailed') + String(e))
   }
 }
 
 async function copyExportJson(): Promise<void> {
   if (!navigator.clipboard?.writeText) {
-    ElMessage.error('复制失败:当前环境不支持剪贴板,请手动全选复制')
+    ElMessage.error(t('imManagement.toast.copyUnsupported'))
     return
   }
   try {
     await navigator.clipboard.writeText(exportJson.value)
-    ElMessage.success('已复制到剪贴板')
+    ElMessage.success(t('imManagement.toast.copiedToClipboard'))
   } catch (e) {
-    ElMessage.error('复制失败:' + String(e))
+    ElMessage.error(t('imManagement.toast.copyFailedColon') + String(e))
   }
 }
 
 function openImportDialog(): void {
   if (typeof (window as any).electronAPI?.channel?.permissionImport !== 'function') {
-    ElMessage.warning('当前环境不支持权限导入')
+    ElMessage.warning(t('imManagement.toast.importUnsupported'))
     return
   }
   importJson.value = ''
@@ -3037,17 +3057,17 @@ function openImportDialog(): void {
 async function handleImportPermissions(): Promise<void> {
   const json = importJson.value.trim()
   if (!json) {
-    ElMessage.warning('请粘贴权限 JSON 内容')
+    ElMessage.warning(t('imManagement.toast.pasteJsonFirst'))
     return
   }
   const mode = importMode.value
   const modeLabel = mode === 'replace'
-    ? '覆盖导入会先清空现有全部授权，再写入导入内容'
-    : '合并导入会把导入内容追加到现有白名单'
+    ? t('imManagement.toast.importModeReplace')
+    : t('imManagement.toast.importModeMerge')
   try {
-    await ElMessageBox.confirm(`${modeLabel}。导入即授权，请确认 JSON 来源可信。`, '确认导入入站授权', {
-      confirmButtonText: '确认导入',
-      cancelButtonText: '取消',
+    await ElMessageBox.confirm(t('imManagement.toast.importConfirmMessage', { mode: modeLabel }), t('imManagement.toast.importConfirmTitle'), {
+      confirmButtonText: t('imManagement.toast.importConfirmOk'),
+      cancelButtonText: t('imManagement.common.cancel'),
       type: 'warning',
     })
   } catch {
@@ -3059,14 +3079,14 @@ async function handleImportPermissions(): Promise<void> {
     if (result?.success) {
       const imported = result.data?.imported ?? 0
       const skipped = result.data?.skipped ?? 0
-      ElMessage.success(`导入完成:新增 ${imported} 条,跳过 ${skipped} 条`)
+      ElMessage.success(t('imManagement.toast.importDone', { n: imported, m: skipped }))
       importDialogVisible.value = false
       await loadPermissions()
     } else {
-      ElMessage.error('导入失败: ' + (result?.error || '未知错误'))
+      ElMessage.error(t('imManagement.toast.importFailed') + ' ' + (result?.error || t('imManagement.common.unknownError')))
     }
   } catch (e) {
-    ElMessage.error('导入失败:' + String(e))
+    ElMessage.error(t('imManagement.toast.importFailed') + String(e))
   } finally {
     importing.value = false
   }
@@ -3143,10 +3163,10 @@ async function openMediaPreview(path: string): Promise<void> {
       mediaPreviewUrl.value = String(result.data.dataUrl)
       mediaPreviewVisible.value = true
     } else {
-      ElMessage.warning('无法预览: ' + String(result?.error || '媒体不可用'))
+      ElMessage.warning(t('imManagement.toast.previewFailed') + ' ' + String(result?.error || t('imManagement.toast.mediaUnavailable')))
     }
   } catch (e) {
-    ElMessage.warning('无法预览: ' + String(e))
+    ElMessage.warning(t('imManagement.toast.previewFailed') + ' ' + String(e))
   } finally {
     mediaPreviewLoading.value = false
   }

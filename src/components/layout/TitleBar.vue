@@ -21,8 +21,8 @@
       <button
         class="control-btn minimize"
         @click="handleMinimize"
-        title="最小化"
-        aria-label="最小化"
+        :title="t('titleBar.minimize')"
+        :aria-label="t('titleBar.minimize')"
       >
         <el-icon><Minus /></el-icon>
       </button>
@@ -30,8 +30,8 @@
       <button
         class="control-btn maximize"
         @click="handleMaximize"
-        :title="isMaximized ? '还原' : '最大化'"
-        :aria-label="isMaximized ? '还原' : '最大化'"
+        :title="isMaximized ? t('titleBar.restore') : t('titleBar.maximize')"
+        :aria-label="isMaximized ? t('titleBar.restore') : t('titleBar.maximize')"
       >
         <!-- 还原:两个嵌套方块 (Windows 标准 restore-down 图标) -->
         <svg
@@ -51,8 +51,8 @@
       <button
         class="control-btn close"
         @click="handleClose"
-        title="关闭"
-        aria-label="关闭"
+        :title="t('titleBar.close')"
+        :aria-label="t('titleBar.close')"
       >
         <el-icon><Close /></el-icon>
       </button>
@@ -65,11 +65,13 @@ import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { Minus, FullScreen, Close } from '@element-plus/icons-vue';
 import { useGatewayStore } from '@/stores/gateway';
 import { useChatStore } from '@/stores/chat';
+import { useI18n } from 'vue-i18n';
 import PixelGlobe from '@/components/common/PixelGlobe.vue';
 
 const isMaximized = ref(false);
 const gatewayStore = useGatewayStore();
 const chatStore = useChatStore();
+const { t } = useI18n();
 
 // 像素地球转速: agent 处理中(流式/发送/恢复执行)加速 —— 与聊天状态动效同一信号,
 // 让「平台在思考」在标题栏也可见; 待机 1x 慢转保持生命感。
@@ -83,14 +85,15 @@ const globeSpeed = computed(() => {
 
 // 圆点 hover 提示: 状态语义 + 端口(开发者细节收进 tooltip)
 const stateTitle = computed(() => {
+  const port = gatewayStore.status.port;
   const map: Record<string, string> = {
-    running: `网关运行中 · 端口 ${gatewayStore.status.port}`,
-    starting: `网关启动中 · 端口 ${gatewayStore.status.port}`,
-    stopping: '网关停止中',
-    stopped: '网关已停止',
-    failed: '网关启动失败'
+    running: t('titleBar.gateway.running', { port }),
+    starting: t('titleBar.gateway.starting', { port }),
+    stopping: t('titleBar.gateway.stopping'),
+    stopped: t('titleBar.gateway.stopped'),
+    failed: t('titleBar.gateway.failed')
   };
-  return map[gatewayStore.status.state] ?? '网关';
+  return map[gatewayStore.status.state] ?? t('titleBar.gateway.label');
 });
 
 const handleMinimize = async (): Promise<void> => {

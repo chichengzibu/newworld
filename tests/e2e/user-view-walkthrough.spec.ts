@@ -419,4 +419,121 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     await window.waitForTimeout(500)
     await window.screenshot({ path: `${DIR}/39-sidenav-rail-light.png` })
   })
+
+  /**
+   * U7 —— 英文态走查截图(inc-426 清 inc-423 起挂账的「英文态截图未做」残余)
+   *
+   * 门禁(check-i18n-coverage)与 i18n-key-audit 只保证「源码无可见 CJK」与「双包键平价」;
+   * 本测试补运行时证据: 真实英文态下代表页渲染正常、文案为英文、无硬运行时错误;
+   * 已全量收口的页面(/settings /skills /im-management /im-accounts)另做 CJK 零残留严格断言。
+   * /chat 例外: 聊天面组件(Chat.vue/ChatSidebar/ChatInput 等)尚未收口 —— U7 首跑实测
+   * 聊天面 .vue 余 415 行/30 文件(devOnly 演示 88 + DevPanel 4 有意保留, 生产余 323/24;
+   * .ts 层另 323 行/37 文件, 均挂账 inc-427),
+   * 排期 inc-427; 本页只断言英文岛屿(侧栏 aria-label)与无硬错误, 截图如实记录现状。
+   * 页面覆盖 inc-423/424/425/426 四期迁移命名空间: chatTop/palette(chat)、
+   * settingsPanels(settings)、skillsView(skills)、imManagement(IM 管理 —— inc-426 迁移的大头)。
+   * 英文态切回中文收尾 —— per-test userData 已隔离(见 createUserDataDir 注释),
+   * 但防 fixture 未来改回共享模式(「切到 English 没切回」的泄漏教训在案)。
+   */
+  test('U7: 英文态走查 —— 代表页截图 + CJK 残留检查', async ({ window }) => {
+    test.setTimeout(180_000)
+    const errors = attachErrorCollector(window)
+
+    // 真实 UI 切英文(设置 → 基本设置 → 语言 radio), 与 i18n-switch IL3 同路径
+    await gotoRoute(window, '/settings')
+    await window.waitForTimeout(600)
+    await window.locator('.radio-group .radio:has-text("English")').first().click()
+    await window.waitForTimeout(1000)
+
+    // 英文态真生效: 侧栏 aria-label 走 i18n(IL3 的观察点)
+    await expect(
+      window.locator('nav.sidenav a.nav-icon[aria-label="AI Chat"]').first(),
+    ).toHaveCount(1)
+
+    const EN_PAGES = [
+      { path: '/chat', slug: 'chat', probe: 'AI Chat', probeKind: 'aria', cjkStrict: false },
+      { path: '/settings', slug: 'settings', probe: 'English', probeKind: 'radio', cjkStrict: true },
+      { path: '/skills', slug: 'skills', probe: 'Skills', probeKind: 'text', cjkStrict: true },
+      { path: '/im-management', slug: 'im-management', probe: 'Channel Config', probeKind: 'text', cjkStrict: true },
+      { path: '/settings/im-accounts', slug: 'im-accounts', probe: 'Feishu', probeKind: 'text', cjkStrict: true },
+    ] as const
+
+    for (let i = 0; i < EN_PAGES.length; i++) {
+      const { path, slug, probe, probeKind, cjkStrict } = EN_PAGES[i]
+      errors.length = 0
+      await gotoRoute(window, path)
+      await window.waitForTimeout(500)
+
+      if (probeKind === 'aria') {
+        await expect(
+          window.locator(`nav.sidenav a.nav-icon[aria-label="${probe}"]`).first(),
+        ).toHaveCount(1)
+      } else if (probeKind === 'radio') {
+        await expect(
+          window.locator(`.radio-group .radio:has-text("${probe}")`).first(),
+          `${path} 英文态应显示语言切换控件`,
+        ).toBeVisible({ timeout: 8_000 })
+      } else {
+        await expect(
+          window.locator(`#app :text("${probe}")`).first(),
+          `${path} 英文态应渲染探测文案 "${probe}"`,
+        ).toBeVisible({ timeout: 8_000 })
+      }
+
+      const metrics = await window.evaluate((routePath: string) => {
+        const app = document.querySelector('#app') as HTMLElement | null
+        const raw = app?.innerText ?? ''
+        // 语言切换器的「中文」选项标签是专有名词(不随语言翻译, 同 English),
+        // /settings 页属合法 CJK, 扫描前剔除; 其余页面零容忍。
+        const text = routePath === '/settings' ? raw.replaceAll('中文', '') : raw
+        const cjk = text.match(/[\u4e00-\u9fa5]/g) ?? []
+        return {
+          textLen: raw.length,
+          overflowXPx: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          cjkCount: cjk.length,
+          cjkSample: text.match(/.{0,10}[\u4e00-\u9fa5]+.{0,10}/)?.[0] ?? '',
+        }
+      }, path)
+      expect(metrics.textLen, `${path} 英文态不得白屏`).toBeGreaterThan(20)
+      expect(metrics.overflowXPx, `${path} 英文态不得横向溢出`).toBeLessThanOrEqual(2)
+      // /chat 例外(cjkStrict=false): 聊天面组件尚未收口(见 U7 头注释, 排期 inc-427),
+      // 英文岛屿断言与截图照常, CJK 零残留断言待收口后启用。
+      if (cjkStrict) {
+        expect(
+          metrics.cjkCount,
+          `${path} 英文态不得有 CJK 残留(样本: "${metrics.cjkSample}")`,
+        ).toBe(0)
+      }
+
+      await window.screenshot({ path: `${DIR}/en-${String(i + 1).padStart(2, '0')}-${slug}.png` })
+    }
+
+    // 命令面板英文态(palette 命名空间, Ctrl+K 全局入口)。
+    // 注意: 默认空查询态只列前 6 个导航项(CommandPalette filteredCommands),
+    // nav-settings 排第 9 位不出现 —— 这里真实键入搜索词, 顺带验证英文搜索链路。
+    await gotoRoute(window, '/chat')
+    await window.keyboard.press('Control+k')
+    await expect(window.locator('.palette')).toBeVisible({ timeout: 8_000 })
+    await window.locator('.palette-input').fill('Settings')
+    await window.waitForTimeout(500) // palette-fade 320ms 进入动画, 等落定再截图(同 U1)
+    await expect(
+      window.locator('.palette-item-title', { hasText: /^Settings$/ }).first(),
+      '面板英文态应有可执行项(英文搜索链路)',
+    ).toBeVisible({ timeout: 8_000 })
+    await window.screenshot({ path: `${DIR}/en-06-command-palette.png` })
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.palette')).toHaveCount(0)
+
+    const hard = errors.filter((e) => HARD_ERROR_RE.test(e) && !IGNORE_RE.test(e))
+    expect(hard, '英文态走查不得有硬运行时错误').toEqual([])
+
+    // 切回中文收尾(保险, 见 U7 注释)
+    await gotoRoute(window, '/settings')
+    await window.waitForTimeout(400)
+    await window.locator('.radio-group .radio:has-text("中文")').first().click()
+    await window.waitForTimeout(800)
+    await expect(
+      window.locator('nav.sidenav a.nav-icon[aria-label="AI对话"]').first(),
+    ).toHaveCount(1)
+  })
 })

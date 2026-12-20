@@ -135,7 +135,7 @@ describe('i18n locale parity', () => {
 
   it('contains the required namespaces', () => {
     // 注: tasks 命名空间已随 Tasks.vue 下线删除(/tasks 现重定向到 /schedule)
-    const required = ['common', 'nav', 'settings', 'chat', 'skills', 'schedule', 'permissions', 'models', 'about', 'skillsView', 'clawhub'];
+    const required = ['common', 'nav', 'settings', 'chat', 'skills', 'schedule', 'permissions', 'models', 'about', 'skillsView', 'clawhub', 'titleBar'];
     for (const ns of required) {
       expect((zhCN as any)[ns], `zh-CN missing namespace "${ns}"`).toBeDefined();
       expect((enUS as any)[ns], `en-US missing namespace "${ns}"`).toBeDefined();

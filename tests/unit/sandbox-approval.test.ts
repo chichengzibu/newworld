@@ -54,7 +54,7 @@ describe('useSandboxApproval: 初始状态与档位说明', () => {
 
   it('sandboxTierOptions 三档按 read-only/workspace/full 排列', () => {
     const m = setup()
-    expect(m.sandboxTierOptions.map(o => o.value)).toEqual(['read-only', 'workspace', 'full'])
+    expect(m.sandboxTierOptions.value.map(o => o.value)).toEqual(['read-only', 'workspace', 'full'])
   })
 
   it('sandboxTierDesc 三档各给对应说明', () => {
