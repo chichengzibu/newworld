@@ -3,7 +3,7 @@
     <el-input
       v-model="displayAccelerator"
       readonly
-      placeholder="点击录制快捷键"
+      :placeholder="t('settingsPanels.shortcut.record')"
       @focus="startRecording"
       @blur="stopRecording"
     >
@@ -22,7 +22,10 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Operation, VideoPlay, RefreshLeft } from '@element-plus/icons-vue';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   modelValue: string;

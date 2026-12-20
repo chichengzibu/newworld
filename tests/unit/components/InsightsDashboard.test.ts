@@ -11,7 +11,11 @@ const { message } = vi.hoisted(() => ({
 }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
 
+import { createI18n } from 'vue-i18n'
 import InsightsDashboard from '../../../src/components/settings/InsightsDashboard.vue'
+import zhMessages from '../../../src/locales/zh-CN'
+
+const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 
 const stubs = {
   'el-icon': { template: '<i><slot /></i>' },
@@ -306,7 +310,7 @@ function installApi(insightOverrides: Record<string, unknown> = {}) {
 }
 
 async function mountDashboard() {
-  const wrapper = mount(InsightsDashboard, { global: { stubs } })
+  const wrapper = mount(InsightsDashboard, { global: { stubs, plugins: [i18n] } })
   await flushPromises()
   await flushPromises()
   return wrapper

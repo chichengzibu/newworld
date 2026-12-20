@@ -17,18 +17,21 @@ import type {
   OfficeTemplateCatalogView,
   OfficeTemplateTheme,
 } from '@/types/electron-api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 /** 预览用的颜色令牌顺序与中文名(与渲染器消费的 9 个令牌一一对应) */
-const COLOR_TOKENS: Array<{ key: keyof OfficeTemplateTheme; label: string }> = [
-  { key: 'primary', label: '主色' },
-  { key: 'primaryDark', label: '主色·深' },
-  { key: 'accent', label: '强调' },
-  { key: 'highlight', label: '高亮' },
-  { key: 'surface', label: '表面' },
-  { key: 'surfaceAlt', label: '表面·次' },
-  { key: 'text', label: '正文' },
-  { key: 'muted', label: '弱化' },
-  { key: 'border', label: '边框' },
+const COLOR_TOKENS: Array<{ key: keyof OfficeTemplateTheme }> = [
+  { key: 'primary' },
+  { key: 'primaryDark' },
+  { key: 'accent' },
+  { key: 'highlight' },
+  { key: 'surface' },
+  { key: 'surfaceAlt' },
+  { key: 'text' },
+  { key: 'muted' },
+  { key: 'border' },
 ]
 
 /** 母版格式徽章(与主进程 officeMasterImport 的口径一致) */
@@ -96,7 +99,7 @@ async function select(id: string): Promise<void> {
       theme.value = result.data
     } else {
       themeFailed.value = true
-      themeError.value = result?.error ?? '预览加载失败'
+      themeError.value = result?.error ?? t('settingsPanels.office.previewFailed')
     }
   } catch (error) {
     themeFailed.value = true
@@ -114,9 +117,9 @@ async function refresh(): Promise<void> {
     if (result?.success) {
       view.value = result.data ?? null
       loadFailed.value = false
-      ElMessage.success('已重新扫描模板目录')
+      ElMessage.success(t('settingsPanels.office.rescanDone'))
     } else {
-      ElMessage.error(result?.error ?? '重新扫描失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.office.rescanFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -129,21 +132,21 @@ async function importMaster(): Promise<void> {
   if (importing.value) return
   const importFn = window.electronAPI?.officeTemplate?.importMaster
   if (typeof importFn !== 'function') {
-    ElMessage.error('模板 API 不可用(当前为降级环境)')
+    ElMessage.error(t('settingsPanels.office.apiUnavailableToast'))
     return
   }
   const openFile = (window as any).electronAPI?.dialog?.openFile
   if (typeof openFile !== 'function') {
-    ElMessage.error('当前环境不支持文件选择,无法导入母版')
+    ElMessage.error(t('settingsPanels.office.noFilePicker'))
     return
   }
   importing.value = true
   try {
     const picked = await openFile({
       properties: ['openFile'],
-      title: '导入 Office 母版',
+      title: t('settingsPanels.office.pickTitle'),
       filters: [{
-        name: 'Office 模板与文档',
+        name: t('settingsPanels.office.filterName'),
         extensions: ['dotx', 'dotm', 'docx', 'docm', 'potx', 'potm', 'ppsx', 'pptx', 'xltx', 'xltm', 'xlsm', 'xlsx'],
       }],
     }) as { canceled?: boolean; filePaths?: string[]; path?: string } | undefined
@@ -155,13 +158,13 @@ async function importMaster(): Promise<void> {
       view.value = result.data?.view ?? null
       loadFailed.value = false
       const entry = result.data?.entry
-      ElMessage.success(`已导入母版模板 ${entry?.label ?? ''}`.trim())
+      ElMessage.success(t('settingsPanels.office.importedToast', { label: entry?.label ?? '' }))
       if (entry?.id) {
         selectedId.value = ''
         await select(entry.id)
       }
     } else {
-      ElMessage.error(result?.error ?? '导入母版失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.office.importFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -173,11 +176,11 @@ async function importMaster(): Promise<void> {
 async function removeTemplate(entry: OfficeTemplateCatalogEntry): Promise<void> {
   if (busyId.value) return
   const detail = entry.importedFormat
-    ? `将删除用户模板「${entry.label}」(${entry.id})的文件与存档的母版原件,此操作不可撤销。`
-    : `将删除用户模板「${entry.label}」(${entry.id})的文件,此操作不可撤销。`
+    ? t('settingsPanels.office.deleteDetailWithMaster', { label: entry.label, id: entry.id })
+    : t('settingsPanels.office.deleteDetailPlain', { label: entry.label, id: entry.id })
   try {
-    await ElMessageBox.confirm(detail, '删除用户模板', {
-      confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning',
+    await ElMessageBox.confirm(detail, t('settingsPanels.office.deleteTitle'), {
+      confirmButtonText: t('settingsPanels.office.confirmDelete'), cancelButtonText: t('settingsPanels.office.confirmCancel'), type: 'warning',
     })
   } catch {
     return // 用户取消
@@ -188,7 +191,7 @@ async function removeTemplate(entry: OfficeTemplateCatalogEntry): Promise<void> 
     if (result?.success) {
       view.value = result.data ?? null
       loadFailed.value = false
-      ElMessage.success(`已删除模板 ${entry.label}`)
+      ElMessage.success(t('settingsPanels.office.deletedToast', { label: entry.label }))
       if (selectedId.value === entry.id) {
         selectedId.value = ''
         theme.value = null
@@ -196,7 +199,7 @@ async function removeTemplate(entry: OfficeTemplateCatalogEntry): Promise<void> 
         if (first) void select(first)
       }
     } else {
-      ElMessage.error(result?.error ?? '删除失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.office.deleteFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -212,37 +215,34 @@ onMounted(load)
   <div class="office-template-panel">
     <div class="office-template-panel__toolbar">
       <div class="office-template-panel__heading">
-        <span class="office-template-panel__title">Office 模板</span>
+        <span class="office-template-panel__title">{{ t('settingsPanels.office.title') }}</span>
         <span v-if="!loading && !loadFailed && apiAvailable && view" class="office-template-panel__count">
-          内置 {{ view.builtin.length }} 个<template v-if="view.user.length"> · 用户 {{ view.user.length }} 个</template><template v-if="view.errors.length"> · 无效 {{ view.errors.length }} 个</template>
+          {{ t('settingsPanels.office.countBuiltin', { n: view.builtin.length }) }}<template v-if="view.user.length">{{ t('settingsPanels.office.countUser', { n: view.user.length }) }}</template><template v-if="view.errors.length">{{ t('settingsPanels.office.countErrors', { n: view.errors.length }) }}</template>
         </span>
       </div>
       <div class="office-template-panel__actions">
         <el-button size="small" :loading="importing" @click="importMaster">
           <el-icon><Upload /></el-icon>
-          导入母版
+          {{ t('settingsPanels.office.importMaster') }}
         </el-button>
         <el-button size="small" :loading="refreshing" @click="refresh">
           <el-icon><Refresh /></el-icon>
-          重新扫描目录
+          {{ t('settingsPanels.office.rescan') }}
         </el-button>
       </div>
     </div>
 
     <p class="office-template-panel__note">
-      用户模板是放到 <code>userData/office-templates/&lt;id&gt;.json</code> 的单个 JSON 文件
-      (字体 + 颜色令牌,<strong>不含可执行代码</strong>),生成文档 / 表格 / 演示时可按 id 指定。
-      也可以用「导入母版」直接选择真实的 .docx / .xlsx / .pptx 模板文件,自动提取其中的
-      主题配色与字体;母版原件存档在 <code>masters/</code> 子目录供溯源。点击卡片预览主题令牌。
+      {{ t('settingsPanels.office.noteIntro') }}<code>userData/office-templates/&lt;id&gt;.json</code>{{ t('settingsPanels.office.noteMid') }}<strong>{{ t('settingsPanels.office.noteNoCode') }}</strong>{{ t('settingsPanels.office.noteAfterStrong') }}<code>masters/</code>{{ t('settingsPanels.office.noteMasters') }}
     </p>
 
-    <div v-if="loading" class="office-template-panel__empty">加载中…</div>
-    <div v-else-if="!apiAvailable" class="office-template-panel__empty">模板 API 不可用(当前为降级环境)</div>
-    <div v-else-if="loadFailed" class="office-template-panel__empty">加载失败,请点击「重新扫描目录」重试</div>
+    <div v-if="loading" class="office-template-panel__empty">{{ t('settingsPanels.office.loading') }}</div>
+    <div v-else-if="!apiAvailable" class="office-template-panel__empty">{{ t('settingsPanels.office.apiUnavailable') }}</div>
+    <div v-else-if="loadFailed" class="office-template-panel__empty">{{ t('settingsPanels.office.loadFailed') }}</div>
     <template v-else-if="view">
       <div class="office-template-panel__sections">
         <section class="office-template-section">
-          <div class="office-template-section__title">内置</div>
+          <div class="office-template-section__title">{{ t('settingsPanels.office.sectionBuiltin') }}</div>
           <div
             v-for="entry in view.builtin"
             :key="entry.id"
@@ -261,9 +261,9 @@ onMounted(load)
         </section>
 
         <section class="office-template-section">
-          <div class="office-template-section__title">用户</div>
+          <div class="office-template-section__title">{{ t('settingsPanels.office.sectionUser') }}</div>
           <div v-if="view.user.length === 0" class="office-template-section__empty">
-            还没有用户模板。可以把 JSON 文件放到 userData/office-templates,也可以用「导入母版」直接选择真实的 Office 模板文件。
+            {{ t('settingsPanels.office.emptyUser') }}
           </div>
           <div
             v-for="entry in view.user"
@@ -279,7 +279,7 @@ onMounted(load)
                 <span class="office-template-card__name-text">{{ entry.label }}</span>
                 <span class="office-template-card__id">{{ entry.id }}</span>
                 <span v-if="entry.importedFormat" class="office-template-card__master">
-                  {{ MASTER_FORMAT_LABELS[entry.importedFormat] }} 母版
+                  {{ t('settingsPanels.office.masterBadge', { format: MASTER_FORMAT_LABELS[entry.importedFormat] }) }}
                 </span>
                 <span v-if="entry.author" class="office-template-card__author">{{ entry.author }}</span>
               </div>
@@ -294,7 +294,7 @@ onMounted(load)
                 @click.stop="removeTemplate(entry)"
               >
                 <el-icon><Delete /></el-icon>
-                删除
+                {{ t('settingsPanels.office.delete') }}
               </el-button>
             </div>
           </div>
@@ -302,26 +302,26 @@ onMounted(load)
       </div>
 
       <div v-if="view.errors.length" class="office-template-panel__errors">
-        <div class="office-template-panel__errors-title">无效模板文件(如实列出,不影响内置模板)</div>
+        <div class="office-template-panel__errors-title">{{ t('settingsPanels.office.errorsTitle') }}</div>
         <div v-for="item in view.errors" :key="item.fileName" class="office-template-panel__error-item">
           <code>{{ item.fileName }}</code>:{{ item.error }}
         </div>
       </div>
 
       <div v-if="selectedId" class="office-template-preview">
-        <div class="office-template-preview__title">主题预览 · {{ selectedId }}</div>
-        <div v-if="themeLoading" class="office-template-preview__hint">加载主题…</div>
+        <div class="office-template-preview__title">{{ t('settingsPanels.office.previewTitle', { id: selectedId }) }}</div>
+        <div v-if="themeLoading" class="office-template-preview__hint">{{ t('settingsPanels.office.themeLoading') }}</div>
         <div v-else-if="themeFailed" class="office-template-preview__error">{{ themeError }}</div>
         <div v-else-if="theme" class="office-template-preview__body">
           <div class="office-template-preview__fonts">
-            <span>正文:{{ theme.fontFamily }}</span>
-            <span>标题:{{ theme.titleFontFamily }}</span>
+            <span>{{ t('settingsPanels.office.fontBody') }}{{ theme.fontFamily }}</span>
+            <span>{{ t('settingsPanels.office.fontTitle') }}{{ theme.titleFontFamily }}</span>
             <span v-if="theme.description" class="office-template-preview__desc">{{ theme.description }}</span>
           </div>
           <div class="office-template-preview__swatches">
             <div v-for="token in COLOR_TOKENS" :key="token.key" class="office-swatch">
               <span class="office-swatch__chip" :style="{ background: `#${theme[token.key]}` }"></span>
-              <span class="office-swatch__label">{{ token.label }}</span>
+              <span class="office-swatch__label">{{ t(`settingsPanels.office.tokens.${token.key}`) }}</span>
               <span class="office-swatch__hex">#{{ theme[token.key] }}</span>
             </div>
           </div>

@@ -20,26 +20,26 @@
           {{ runtimeStateLabel }}
         </el-tag>
         <el-tag :type="server.enabled ? 'success' : 'info'" size="small" effect="plain">
-          {{ server.enabled ? '已启用' : '已禁用' }}
+          {{ server.enabled ? t('settingsPanels.mcpCard.enabled') : t('settingsPanels.mcpCard.disabled') }}
         </el-tag>
       </div>
     </div>
 
     <div class="card-body">
       <div class="meta-row">
-        <span class="meta-label">传输:</span>
+        <span class="meta-label">{{ t('settingsPanels.mcpCard.transport') }}</span>
         <span class="meta-value">{{ server.transport || 'stdio' }}</span>
       </div>
       <div class="meta-row">
-        <span class="meta-label">参数:</span>
+        <span class="meta-label">{{ t('settingsPanels.mcpCard.args') }}</span>
         <span class="meta-value">{{ argsDisplay }}</span>
       </div>
       <div class="meta-row" v-if="server.env && Object.keys(server.env).length > 0">
-        <span class="meta-label">环境变量:</span>
+        <span class="meta-label">{{ t('settingsPanels.mcpCard.env') }}</span>
         <span class="meta-value">{{ Object.keys(server.env).join(', ') }}</span>
       </div>
       <div class="meta-row" v-if="clientCapabilityLabels.length > 0">
-        <span class="meta-label">客户端能力:</span>
+        <span class="meta-label">{{ t('settingsPanels.mcpCard.capabilities') }}</span>
         <span class="meta-value capability-tags">
           <el-tag
             v-for="label in clientCapabilityLabels"
@@ -52,11 +52,11 @@
         </span>
       </div>
       <div class="meta-row" v-if="status">
-        <span class="meta-label">工具:</span>
+        <span class="meta-label">{{ t('settingsPanels.mcpCard.tools') }}</span>
         <span class="meta-value">{{ status.toolCount }}</span>
       </div>
       <div class="meta-row" v-if="status && status.lastError">
-        <span class="meta-label">最近错误:</span>
+        <span class="meta-label">{{ t('settingsPanels.mcpCard.lastError') }}</span>
         <span class="meta-value meta-error" :title="status.lastError">{{ truncatedLastError }}</span>
       </div>
     </div>
@@ -64,10 +64,10 @@
     <template #footer>
       <div class="card-actions">
         <el-button size="small" @click="handleTest">
-          测试连接
+          {{ t('settingsPanels.mcpCard.test') }}
         </el-button>
         <el-button v-if="status" size="small" @click="handleInspect">
-          查看能力
+          {{ t('settingsPanels.mcpCard.inspect') }}
         </el-button>
         <el-button
           v-if="controlState === 'start'"
@@ -75,7 +75,7 @@
           :disabled="controlBusy"
           @click="handleStart"
         >
-          启动
+          {{ t('settingsPanels.mcpCard.start') }}
         </el-button>
         <el-button
           v-else-if="controlState === 'stop'"
@@ -85,16 +85,16 @@
           :disabled="controlBusy"
           @click="handleStop"
         >
-          停止
+          {{ t('settingsPanels.mcpCard.stop') }}
         </el-button>
         <el-button v-else-if="controlState === 'busy'" size="small" text disabled>
           {{ controlLabel }}
         </el-button>
         <el-button size="small" @click="handleEdit">
-          编辑
+          {{ t('settingsPanels.mcpCard.edit') }}
         </el-button>
         <el-button size="small" type="danger" text @click="handleDelete">
-          删除
+          {{ t('settingsPanels.mcpCard.delete') }}
         </el-button>
       </div>
     </template>
@@ -105,6 +105,9 @@
 import { computed } from 'vue';
 import { Connection } from '@element-plus/icons-vue';
 import type { McpServerRuntimeStatus } from '@/composables/useMcpServers';
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
 
 interface McpServer {
   name: string;
@@ -150,12 +153,12 @@ const clientCapabilityLabels = computed<string[]>(() => {
 });
 
 /** 运行态标签/类型映射(inc-172);未知状态值原样呈现(防御,后端枚举为闭合联合) */
-const RUNTIME_STATE_LABELS: Record<string, string> = {
-  ready: '运行中',
-  starting: '启动中',
-  stopped: '已停止',
-  crashed: '崩溃',
-  stopping: '停止中',
+const RUNTIME_STATE_KEYS: Record<string, string> = {
+  ready: 'ready',
+  starting: 'starting',
+  stopped: 'stopped',
+  crashed: 'crashed',
+  stopping: 'stopping',
 };
 
 const RUNTIME_TAG_TYPES: Record<string, 'success' | 'info' | 'warning' | 'danger'> = {
@@ -169,7 +172,8 @@ const RUNTIME_TAG_TYPES: Record<string, 'success' | 'info' | 'warning' | 'danger
 const runtimeStateLabel = computed<string>(() => {
   const state = props.status?.state;
   if (!state) return '';
-  return RUNTIME_STATE_LABELS[state] ?? state;
+  const key = RUNTIME_STATE_KEYS[state];
+  return key ? t(`settingsPanels.mcpCard.${key}`) : state;
 });
 
 const runtimeTagType = computed<'success' | 'info' | 'warning' | 'danger'>(() => {
@@ -196,11 +200,11 @@ const controlState = computed<'start' | 'stop' | 'busy' | 'none'>(() => {
 });
 
 const controlLabel = computed<string>(() => {
-  if (controlState.value === 'start') return '启动';
-  if (controlState.value === 'stop') return '停止';
+  if (controlState.value === 'start') return t('settingsPanels.mcpCard.start');
+  if (controlState.value === 'stop') return t('settingsPanels.mcpCard.stop');
   const state = props.status?.state;
-  if (state === 'starting') return '启动中';
-  if (state === 'stopping') return '停止中';
+  if (state === 'starting') return t('settingsPanels.mcpCard.starting');
+  if (state === 'stopping') return t('settingsPanels.mcpCard.stopping');
   return '';
 });
 

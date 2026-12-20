@@ -20,19 +20,19 @@
         </div>
       </div>
       <p v-if="formError" class="mcp-tools__state mcp-tools__state--error">{{ formError }}</p>
-      <el-button size="small" type="primary" @click="handleGenerate">生成</el-button>
-      <div v-if="promptDetail.loading" class="mcp-tools__state">渲染中…</div>
+      <el-button size="small" type="primary" @click="handleGenerate">{{ t('settingsPanels.mcpTools.generate') }}</el-button>
+      <div v-if="promptDetail.loading" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.rendering') }}</div>
       <div v-else-if="promptDetail.error" class="mcp-tools__state mcp-tools__state--error">{{ promptDetail.error }}</div>
-      <div v-else-if="!promptDetail.generated" class="mcp-tools__state">点击「生成」渲染提示词消息</div>
+      <div v-else-if="!promptDetail.generated" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.clickGenerate') }}</div>
       <div v-else class="mcp-tools__messages">
         <section v-for="(message, index) in promptDetail.messages" :key="index" class="mcp-tools__message">
-          <span class="mcp-tools__message-role">{{ message.role === 'assistant' ? '助手' : '用户' }}</span>
+          <span class="mcp-tools__message-role">{{ message.role === 'assistant' ? t('settingsPanels.mcpTools.roleAssistant') : t('settingsPanels.mcpTools.roleUser') }}</span>
           <pre v-if="message.text" class="mcp-tools__content-text">{{ message.text }}</pre>
-          <p v-if="message.truncated" class="mcp-tools__state">内容过长,已截断呈现</p>
-          <div v-if="message.image" class="mcp-tools__state">图像内容({{ message.image.mimeType || '未知类型' }},未内联预览)</div>
+          <p v-if="message.truncated" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.truncated') }}</p>
+          <div v-if="message.image" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.imageContent', { mime: message.image.mimeType || t('settingsPanels.mcpTools.unknownMime') }) }}</div>
           <div v-if="message.resource">
             <pre v-if="message.resource.text" class="mcp-tools__content-text">{{ message.resource.text }}</pre>
-            <div class="mcp-tools__state">资源内容({{ message.resource.uri || '未知 uri' }})</div>
+            <div class="mcp-tools__state">{{ t('settingsPanels.mcpTools.resourceContent', { uri: message.resource.uri || t('settingsPanels.mcpTools.unknownUri') }) }}</div>
           </div>
         </section>
       </div>
@@ -42,48 +42,48 @@
       <div class="mcp-tools__detail-head">
         <span class="mcp-tools__detail-title" :title="detail.uri">{{ detail.title }}</span>
       </div>
-      <div v-if="detail.loading" class="mcp-tools__state">读取内容…</div>
+      <div v-if="detail.loading" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.readContent') }}</div>
       <div v-else-if="detail.error" class="mcp-tools__state mcp-tools__state--error">{{ detail.error }}</div>
-      <div v-else-if="detail.contents.length === 0" class="mcp-tools__state">该资源未返回可呈现内容</div>
+      <div v-else-if="detail.contents.length === 0" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.noResourceContent') }}</div>
       <div v-else class="mcp-tools__content-list">
         <section v-for="(content, index) in detail.contents" :key="index" class="mcp-tools__content">
           <div v-if="content.mimeType" class="mcp-tools__content-mime">{{ content.mimeType }}</div>
           <pre v-if="content.text" class="mcp-tools__content-text">{{ content.text }}</pre>
-          <div v-else-if="content.blob" class="mcp-tools__state">二进制内容({{ content.mimeType || '未知类型' }},未内联预览)</div>
+          <div v-else-if="content.blob" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.binaryContent', { mime: content.mimeType || t('settingsPanels.mcpTools.unknownMime') }) }}</div>
         </section>
-        <p v-if="detail.truncated" class="mcp-tools__state">内容过长,已截断呈现</p>
+        <p v-if="detail.truncated" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.truncated') }}</p>
       </div>
     </template>
     <!-- 列表模式:三页签能力目录 -->
     <template v-else>
-      <div v-if="loading" class="mcp-tools__state">加载能力目录…</div>
+      <div v-if="loading" class="mcp-tools__state">{{ t('settingsPanels.mcpTools.loadingCatalog') }}</div>
       <el-tabs v-else v-model="activeTab" class="mcp-tools__tabs">
-        <el-tab-pane label="工具" name="tools">
+        <el-tab-pane :label="t('settingsPanels.mcpTools.tabTools')" name="tools">
           <div v-if="tools.length === 0" class="mcp-tools__state">
-            该服务器当前未运行或未提供工具
+            {{ t('settingsPanels.mcpTools.noTools') }}
           </div>
           <div v-else class="mcp-tools__list">
             <article v-for="tool in tools" :key="tool.name" class="mcp-tools__item">
               <div class="mcp-tools__item-head">
                 <code class="mcp-tools__name">{{ tool.name }}</code>
                 <span v-if="requiredOf(tool).length > 0" class="mcp-tools__required">
-                  必填:{{ requiredOf(tool).join('、') }}
+                  {{ t('settingsPanels.mcpTools.required', { names: requiredOf(tool).join('、') }) }}
                 </span>
               </div>
               <p v-if="tool.description" class="mcp-tools__desc">{{ tool.description }}</p>
             </article>
           </div>
         </el-tab-pane>
-        <el-tab-pane label="提示词" name="prompts">
+        <el-tab-pane :label="t('settingsPanels.mcpTools.tabPrompts')" name="prompts">
           <div v-if="prompts.length === 0" class="mcp-tools__state">
-            该服务器当前未运行或未提供提示词
+            {{ t('settingsPanels.mcpTools.noPrompts') }}
           </div>
           <div v-else class="mcp-tools__list">
             <article v-for="prompt in prompts" :key="prompt.name" class="mcp-tools__item">
               <div class="mcp-tools__item-head">
                 <code class="mcp-tools__name">{{ prompt.name }}</code>
                 <span v-if="promptArgsOf(prompt).length > 0" class="mcp-tools__required">
-                  参数:{{ promptArgsOf(prompt).join('、') }}
+                  {{ t('settingsPanels.mcpTools.args', { names: promptArgsOf(prompt).join('、') }) }}
                 </span>
               </div>
               <p v-if="prompt.description" class="mcp-tools__desc">{{ prompt.description }}</p>
@@ -94,14 +94,14 @@
                 class="mcp-tools__view"
                 @click="emit('render-prompt', prompt)"
               >
-                渲染
+                {{ t('settingsPanels.mcpTools.render') }}
               </el-button>
             </article>
           </div>
         </el-tab-pane>
-        <el-tab-pane label="资源" name="resources">
+        <el-tab-pane :label="t('settingsPanels.mcpTools.tabResources')" name="resources">
           <div v-if="resources.length === 0" class="mcp-tools__state">
-            该服务器当前未运行或未提供资源
+            {{ t('settingsPanels.mcpTools.noResources') }}
           </div>
           <div v-else class="mcp-tools__list">
             <article v-for="resource in resources" :key="resource.uri || resource.name" class="mcp-tools__item">
@@ -118,7 +118,7 @@
                 class="mcp-tools__view"
                 @click="emit('view-resource', resource)"
               >
-                查看内容
+                {{ t('settingsPanels.mcpTools.viewContent') }}
               </el-button>
             </article>
           </div>
@@ -126,8 +126,8 @@
       </el-tabs>
     </template>
     <template #footer>
-      <el-button v-if="promptDetail || detail" @click="handleBack">返回</el-button>
-      <el-button v-else @click="handleVisibleChange(false)">关闭</el-button>
+      <el-button v-if="promptDetail || detail" @click="handleBack">{{ t('settingsPanels.mcpTools.back') }}</el-button>
+      <el-button v-else @click="handleVisibleChange(false)">{{ t('settingsPanels.mcpTools.close') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -141,6 +141,9 @@ import type {
   McpResourceDetail,
   McpPromptDetail,
 } from '@/composables/useMcpServers';
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
 
 /**
  * MCP 能力检视图(inc-180 工具 + inc-182 提示词/资源 + inc-183 资源内容检阅 + inc-184 提示词渲染)。
@@ -196,7 +199,7 @@ function handleGenerate(): void {
   if (!spec) return;
   const missing = spec.arguments.filter((a) => a.required && !(formValues.value[a.name] ?? '').trim());
   if (missing.length > 0) {
-    formError.value = '请填写必填参数:' + missing.map((m) => m.name).join('、');
+    formError.value = t('settingsPanels.mcpTools.formError', { names: missing.map((m) => m.name).join('、') });
     return;
   }
   formError.value = '';
@@ -204,7 +207,7 @@ function handleGenerate(): void {
 }
 
 const dialogTitle = computed<string>(() =>
-  props.serverName ? `MCP 能力 — ${props.serverName}` : 'MCP 能力',
+  props.serverName ? t('settingsPanels.mcpTools.titleWith', { name: props.serverName }) : t('settingsPanels.mcpTools.titlePlain'),
 );
 
 function requiredOf(tool: McpToolItem): string[] {

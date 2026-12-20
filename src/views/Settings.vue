@@ -279,16 +279,16 @@
 
             <!-- M4.9 Codex 式双闸门：沙箱档位 + 自动审查 -->
             <div class="settings-h" style="margin-top: var(--space-4)">
-              <h2>执行安全</h2>
+              <h2>{{ t('settingsPanels.view.secSecurity') }}</h2>
               <div class="settings-h__desc">
-                决定助手能在你电脑上"碰什么"，以及"什么时候需要先问你"。
+                {{ t('settingsPanels.view.secSecurityDesc') }}
               </div>
             </div>
 
             <section class="settings-section" id="settings-sec-security">
               <div class="setting-row" id="settings-row-sandbox-tier">
                 <div>
-                  <div class="setting-label">沙箱档位</div>
+                  <div class="setting-label">{{ t('settingsPanels.view.sandboxTier') }}</div>
                   <div class="setting-desc">{{ sandboxTierDesc }}</div>
                 </div>
                 <div class="radio-group">
@@ -306,10 +306,9 @@
 
               <div class="setting-row" id="settings-row-auto-review">
                 <div>
-                  <div class="setting-label">自动审查低风险操作</div>
+                  <div class="setting-label">{{ t('settingsPanels.view.autoReview') }}</div>
                   <div class="setting-desc">
-                    开启后，低风险的「需确认」命令由模型先判一次、自动放行；
-                    删库/格式化/提权/外传数据等硬禁区永不放行。
+                    {{ t('settingsPanels.view.autoReviewDesc') }}
                   </div>
                 </div>
                 <el-switch
@@ -321,10 +320,9 @@
               <div class="setting-row setting-row--column">
                 <div class="setting-row-head" id="settings-row-network-attribution">
                   <div>
-                    <div class="setting-label">网络请求记录</div>
+                    <div class="setting-label">{{ t('settingsPanels.view.networkAttr') }}</div>
                     <div class="setting-desc">
-                      开启后，会把「哪个命令访问了哪个域名」记入审计日志，方便事后排查。
-                      <strong>它只记录，不阻止</strong> —— 需要拦截请用别的办法。
+                      {{ t('settingsPanels.view.networkAttrDesc1') }} <strong>{{ t('settingsPanels.view.networkAttrStrong') }}</strong>{{ t('settingsPanels.view.networkAttrDesc2') }}
                     </div>
                   </div>
                   <el-switch
@@ -335,17 +333,17 @@
 
                 <!-- 能力边界必须明示：不能让用户以为开了就等于"网络被管住了" -->
                 <div class="network-attr-note">
-                  <div class="network-attr-note__title">这块能力的实际边界</div>
+                  <div class="network-attr-note__title">{{ t('settingsPanels.view.networkAttrTitle') }}</div>
                   <ul class="network-attr-note__list">
-                    <li>能记录：走代理的请求 + 发起的命令，写入审计日志</li>
-                    <li>不能阻止：用 <code>--noproxy</code>、raw socket 或自带 HTTP 栈的程序可绕过</li>
-                    <li>HTTPS 只记录域名与端口，<strong>不解密内容</strong></li>
+                    <li>{{ t('settingsPanels.view.networkAttrLi1') }}</li>
+                    <li>{{ t('settingsPanels.view.networkAttrLi2a') }}<code>--noproxy</code>{{ t('settingsPanels.view.networkAttrLi2b') }}</li>
+                    <li>{{ t('settingsPanels.view.networkAttrLi3a') }}<strong>{{ t('settingsPanels.view.networkAttrLi3Strong') }}</strong></li>
                   </ul>
                   <div v-if="networkAttributionRunning" class="network-attr-note__status">
-                    正在记录（本地端口 {{ networkAttributionPort }}）
+                    {{ t('settingsPanels.view.networkAttrRunning', { port: networkAttributionPort }) }}
                   </div>
                   <div v-else-if="networkAttributionEnabled" class="network-attr-note__pending">
-                    已保存，重启应用后开始记录
+                    {{ t('settingsPanels.view.networkAttrPending') }}
                   </div>
                 </div>
               </div>
@@ -353,10 +351,9 @@
               <div class="setting-row setting-row--column">
                 <div class="setting-row-head" id="settings-row-web-fetch-private">
                   <div>
-                    <div class="setting-label">允许 web_fetch 访问内网地址</div>
+                    <div class="setting-label">{{ t('settingsPanels.view.webFetch') }}</div>
                     <div class="setting-desc">
-                      开启后,web_fetch 工具可抓取回环/内网/链路本地地址(本地开发调试等合法场景)。
-                      切换后立即生效,无需重启。
+                      {{ t('settingsPanels.view.webFetchDesc') }}
                     </div>
                   </div>
                   <el-switch
@@ -367,11 +364,11 @@
 
                 <!-- 安全放松开关的边界必须明示(同网络请求记录的能力边界纪律) -->
                 <div class="network-attr-note">
-                  <div class="network-attr-note__title">这个开关的实际边界</div>
+                  <div class="network-attr-note__title">{{ t('settingsPanels.view.webFetchTitle') }}</div>
                   <ul class="network-attr-note__list">
-                    <li>开启后:web_fetch 可抓取回环/内网/链路本地地址(含云元数据端点)</li>
-                    <li>不变的:协议白名单仍只允许 http/https;确认门与不可信内容包装不受影响</li>
-                    <li>风险:开启时被提示注入的网页可诱导模型抓取内网管理端点——请确认了解风险再开启</li>
+                    <li>{{ t('settingsPanels.view.webFetchLi1') }}</li>
+                    <li>{{ t('settingsPanels.view.webFetchLi2') }}</li>
+                    <li>{{ t('settingsPanels.view.webFetchLi3') }}</li>
                   </ul>
                 </div>
               </div>
@@ -379,18 +376,17 @@
               <div class="setting-row setting-row--column">
                 <div class="setting-row-head" id="settings-row-workspace-dirs">
                   <div>
-                    <div class="setting-label">工作目录</div>
+                    <div class="setting-label">{{ t('settingsPanels.view.workdir') }}</div>
                     <div class="setting-desc">
-                      助手只能在这些文件夹内读写文件，越界会先问你。
-                      不选也可以 —— 默认使用下面显示的内置项目目录。
+                      {{ t('settingsPanels.view.workdirDesc') }}
                     </div>
                   </div>
-                  <button class="workspace-dirs-pick" @click="handlePickWorkspaceDir">选择文件夹…</button>
+                  <button class="workspace-dirs-pick" @click="handlePickWorkspaceDir">{{ t('settingsPanels.view.pickDir') }}</button>
                 </div>
 
                 <div class="workspace-dirs-list">
                   <div v-if="workspaceDirs.length === 0" class="workspace-dirs-empty">
-                    未选择文件夹，默认使用：<code>{{ defaultProjectDir || '（内置项目目录）' }}</code>
+                    {{ t('settingsPanels.view.workdirEmpty') }}<code>{{ defaultProjectDir || t('settingsPanels.view.builtinDir') }}</code>
                   </div>
                   <div
                     v-for="(dir, i) in workspaceDirs"
@@ -398,25 +394,25 @@
                     class="workspace-dir-item"
                   >
                     <span class="workspace-dir-path" :title="dir">{{ dir }}</span>
-                    <button class="workspace-dir-remove" :aria-label="`移除 ${dir}`" @click="handleRemoveWorkspaceDir(i)">移除</button>
+                    <button class="workspace-dir-remove" :aria-label="t('settingsPanels.view.removeAria', { dir })" @click="handleRemoveWorkspaceDir(i)">{{ t('settingsPanels.view.remove') }}</button>
                   </div>
                 </div>
                 <div v-if="workspaceDirsError" class="workspace-dirs-error">{{ workspaceDirsError }}</div>
-                <div v-if="workspaceDirsSaved" class="workspace-dirs-saved">已保存</div>
+                <div v-if="workspaceDirsSaved" class="workspace-dirs-saved">{{ t('settingsPanels.view.saved') }}</div>
               </div>
             </section>
 
             <!-- 预算守卫 v1：日上限 + 接近/到达提醒（只提醒不阻断） -->
             <div class="settings-h" style="margin-top: var(--space-4)">
-              <h2>成本预算</h2>
-              <div class="settings-h__desc">设定每日花费上限；当日记账成本到达上限的 80% 与 100% 时，聊天工具条会出现提醒 pill。成本以主进程账本为准，未配置定价的模型按 $0 计。</div>
+              <h2>{{ t('settingsPanels.view.secBudget') }}</h2>
+              <div class="settings-h__desc">{{ t('settingsPanels.view.budgetDesc') }}</div>
             </div>
 
             <section class="settings-section" id="settings-sec-budget">
               <div class="setting-row" id="settings-row-budget-limit">
                 <div>
-                  <div class="setting-label">日预算上限（美元）</div>
-                  <div class="setting-desc">留空即停用。到达上限只提醒，不会自动停止发送。</div>
+                  <div class="setting-label">{{ t('settingsPanels.view.budgetLimit') }}</div>
+                  <div class="setting-desc">{{ t('settingsPanels.view.budgetLimitDesc') }}</div>
                 </div>
                 <div class="budget-limit-control">
                   <el-input-number
@@ -427,16 +423,16 @@
                     controls-position="right"
                     @change="(v: unknown) => handleBudgetLimitChange(v)"
                   />
-                  <el-button v-if="costBudget.dailyLimitUsd !== null" size="small" text @click="handleBudgetDisable">停用</el-button>
+                  <el-button v-if="costBudget.dailyLimitUsd !== null" size="small" text @click="handleBudgetDisable">{{ t('settingsPanels.view.disable') }}</el-button>
                 </div>
               </div>
 
               <div class="setting-row" id="settings-row-budget-status">
                 <div>
-                  <div class="setting-label">今日状态</div>
+                  <div class="setting-label">{{ t('settingsPanels.view.budgetToday') }}</div>
                   <div class="setting-desc">{{ budgetStatusText }}</div>
                 </div>
-                <el-button size="small" text @click="refreshBudgetStatus">刷新</el-button>
+                <el-button size="small" text @click="refreshBudgetStatus">{{ t('settingsPanels.view.refresh') }}</el-button>
               </div>
             </section>
 
@@ -829,29 +825,29 @@
         >
           <div class="tab-content">
             <div class="section-header">
-              <span class="mcp-count">{{ mcpServers.length }} 个已配置</span>
+              <span class="mcp-count">{{ t('settingsPanels.view.mcpCount', { n: mcpServers.length }) }}</span>
               <div class="mcp-header-actions">
                 <el-button size="small" text :loading="mcpControlPending.all === true" @click="handleStartAllEnabled">
-                  全部启动
+                  {{ t('settingsPanels.view.startAll') }}
                 </el-button>
                 <el-button size="small" text type="warning" :loading="mcpControlPending.all === true" @click="handleStopAll">
-                  全部停止
+                  {{ t('settingsPanels.view.stopAll') }}
                 </el-button>
-                <el-tooltip content="刷新配置与运行态" placement="top">
+                <el-tooltip :content="t('settingsPanels.view.mcpRefreshTip')" placement="top">
                   <el-button text circle @click="loadMcpServers()">
                     <el-icon><Refresh /></el-icon>
                   </el-button>
                 </el-tooltip>
                 <el-button type="primary" @click="openAddDialog">
                   <el-icon><Plus /></el-icon>
-                  添加 MCP Server
+                  {{ t('settingsPanels.view.addMcp') }}
                 </el-button>
               </div>
             </div>
 
-            <EmptyState v-if="mcpServers.length === 0" :icon="Connection" title="暂无 MCP Server 配置">
+            <EmptyState v-if="mcpServers.length === 0" :icon="Connection" :title="t('settingsPanels.view.mcpEmpty')">
               <template #action>
-                <el-button type="primary" @click="openAddDialog">添加 MCP Server</el-button>
+                <el-button type="primary" @click="openAddDialog">{{ t('settingsPanels.view.addMcp') }}</el-button>
               </template>
             </EmptyState>
 
@@ -1379,7 +1375,7 @@
     <el-dialog v-model="manageModelsDialogVisible" :title="t('models.manageModelsTitle')" width="600px">
       <div v-if="currentProvider">
         <div class="model-list">
-          <EmptyState v-if="editingModels.length === 0" :icon="Box" title="暂无模型" />
+          <EmptyState v-if="editingModels.length === 0" :icon="Box" :title="t('settingsPanels.view.modelsEmpty')" />
           <div v-else>
             <div v-for="(model, index) in editingModels" :key="model.id" class="model-item">
               <div class="model-item-main">
@@ -1390,9 +1386,9 @@
                   size="small"
                   @change="ensureChatCapability(model)"
                 >
-                  <el-checkbox-button label="chat">文本</el-checkbox-button>
-                  <el-checkbox-button label="vision">图片</el-checkbox-button>
-                  <el-checkbox-button label="function">工具</el-checkbox-button>
+                  <el-checkbox-button label="chat">{{ t('settingsPanels.view.capText') }}</el-checkbox-button>
+                  <el-checkbox-button label="vision">{{ t('settingsPanels.view.capVision') }}</el-checkbox-button>
+                  <el-checkbox-button label="function">{{ t('settingsPanels.view.capTool') }}</el-checkbox-button>
                 </el-checkbox-group>
               </div>
               <el-button size="small" type="danger" text @click="removeModel(index)">{{ t('common.delete') }}</el-button>

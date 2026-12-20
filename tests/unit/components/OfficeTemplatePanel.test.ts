@@ -14,7 +14,11 @@ const { message, messageBox } = vi.hoisted(() => ({
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
 vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: messageBox }))
 
+import { createI18n } from 'vue-i18n'
+import zhMessages from '../../../src/locales/zh-CN'
 import OfficeTemplatePanel from '../../../src/components/settings/OfficeTemplatePanel.vue'
+
+const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 
 // el-button stub 必须 emit 带 stopPropagation 的假事件:
 // 组件里删除按钮用了 @click.stop,Vue 的 withModifiers 会直接调用
@@ -80,7 +84,7 @@ function mockDialogFile(picked: { canceled?: boolean; filePaths?: string[] } | u
 }
 
 async function mountPanel() {
-  const wrapper = mount(OfficeTemplatePanel, { global: { stubs } })
+  const wrapper = mount(OfficeTemplatePanel, { global: { stubs, plugins: [i18n] } })
   await flushPromises()
   await flushPromises()
   return wrapper

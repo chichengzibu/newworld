@@ -16,16 +16,19 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Delete, EditPen, Plus, VideoPlay } from '@element-plus/icons-vue'
 import type { HookOutcome, HookRule, HookSnapshot } from '@/types/electron-api'
+import { useI18n } from 'vue-i18n'
 
-const EVENT_LABELS: Record<string, string> = {
-  PreToolUse: '执行前拦截',
-  PostToolUse: '执行后观察',
+const { t } = useI18n()
+
+const EVENT_KEYS: Record<string, string> = {
+  PreToolUse: 'eventPre',
+  PostToolUse: 'eventPost',
 }
 
-const DECISION_LABELS: Record<string, string> = {
-  allow: '放行',
-  block: '拦截',
-  error: '错误(非阻断)',
+const DECISION_KEYS: Record<string, string> = {
+  allow: 'decisionAllow',
+  block: 'decisionBlock',
+  error: 'decisionError',
 }
 
 const snapshot = ref<HookSnapshot>({ enabled: true, rules: [] })
@@ -52,7 +55,13 @@ const apiAvailable = computed(() => typeof window.electronAPI?.hooks?.list === '
 const enabledCount = computed(() => snapshot.value.rules.filter((r) => r.enabled).length)
 
 function eventLabel(event: string): string {
-  return EVENT_LABELS[event] ?? event
+  const key = EVENT_KEYS[event]
+  return key ? t(`settingsPanels.hook.${key}`) : event
+}
+
+function decisionLabel(decision: string): string {
+  const key = DECISION_KEYS[decision]
+  return key ? t(`settingsPanels.hook.${key}`) : decision
 }
 
 function decisionType(decision: string): 'success' | 'danger' | 'warning' {
@@ -87,9 +96,9 @@ async function onMasterToggle(value: boolean): Promise<void> {
     const result = await window.electronAPI?.hooks?.setEnabled?.(value)
     if (result?.success && result.data) {
       snapshot.value = result.data
-      ElMessage.success(value ? '已启用全部 hooks' : '已停用全部 hooks（规则保留）')
+      ElMessage.success(value ? t('settingsPanels.hook.masterOn') : t('settingsPanels.hook.masterOff'))
     } else {
-      ElMessage.error(result?.error ?? '切换失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.hook.toggleFailed'))
       await load()
     }
   } catch (error) {
@@ -124,11 +133,11 @@ function openEdit(rule: HookRule): void {
 async function saveDialog(): Promise<void> {
   if (saving.value) return
   if (!form.matcher.trim()) {
-    ElMessage.error('matcher 不能为空')
+    ElMessage.error(t('settingsPanels.hook.matcherEmpty'))
     return
   }
   if (!form.command.trim()) {
-    ElMessage.error('command 不能为空')
+    ElMessage.error(t('settingsPanels.hook.commandEmpty'))
     return
   }
   saving.value = true
@@ -147,9 +156,9 @@ async function saveDialog(): Promise<void> {
     if (result?.success && result.data) {
       snapshot.value = result.data
       dialogVisible.value = false
-      ElMessage.success(dialogMode.value === 'add' ? '已添加 hook' : '已保存修改')
+      ElMessage.success(dialogMode.value === 'add' ? t('settingsPanels.hook.added') : t('settingsPanels.hook.saved'))
     } else {
-      ElMessage.error(result?.error ?? '保存失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.hook.saveFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -166,7 +175,7 @@ async function toggleRule(rule: HookRule, value: boolean): Promise<void> {
     if (result?.success && result.data) {
       snapshot.value = result.data
     } else {
-      ElMessage.error(result?.error ?? '切换失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.hook.toggleFailed'))
       await load()
     }
   } catch (error) {
@@ -179,9 +188,9 @@ async function toggleRule(rule: HookRule, value: boolean): Promise<void> {
 async function removeRule(rule: HookRule): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `确定删除 hook「${rule.matcher}」吗？命令：${rule.command}`,
-      '删除 Hook',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+      t('settingsPanels.hook.deleteConfirm', { matcher: rule.matcher, command: rule.command }),
+      t('settingsPanels.hook.deleteTitle'),
+      { confirmButtonText: t('settingsPanels.hook.confirmDelete'), cancelButtonText: t('settingsPanels.hook.confirmCancel'), type: 'warning' },
     )
   } catch {
     return // 用户取消
@@ -193,9 +202,9 @@ async function removeRule(rule: HookRule): Promise<void> {
     if (result?.success && result.data) {
       snapshot.value = result.data
       if (testResult.value?.ruleId === rule.id) testResult.value = null
-      ElMessage.success('已删除')
+      ElMessage.success(t('settingsPanels.hook.deleted'))
     } else {
-      ElMessage.error(result?.error ?? '删除失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.hook.deleteFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -213,7 +222,7 @@ async function testRule(rule: HookRule): Promise<void> {
     if (result?.success && result.data) {
       testResult.value = { ruleId: rule.id, outcome: result.data.outcome }
     } else {
-      ElMessage.error(result?.error ?? '试运行失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.hook.testFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -229,16 +238,16 @@ onMounted(load)
   <div class="hook-panel" data-testid="hook-panel">
     <div class="hook-panel__toolbar">
       <div class="hook-panel__heading">
-        <span class="hook-panel__title">生命周期 Hooks</span>
+        <span class="hook-panel__title">{{ t('settingsPanels.hook.title') }}</span>
         <span v-if="!loading && !loadFailed && apiAvailable" class="hook-panel__count">
-          共 {{ snapshot.rules.length }} 条<template v-if="snapshot.rules.length"> · 启用 {{ enabledCount }} 条</template>
+          {{ t('settingsPanels.hook.count', { count: snapshot.rules.length }) }}<template v-if="snapshot.rules.length">{{ t('settingsPanels.hook.countEnabled', { count: enabledCount }) }}</template>
         </span>
         <el-switch
           v-if="apiAvailable && !loading && !loadFailed && snapshot.rules.length > 0"
           :model-value="snapshot.enabled"
           :loading="busyMaster"
           size="small"
-          active-text="总开关"
+          :active-text="t('settingsPanels.hook.masterSwitch')"
           inline-prompt
           data-testid="hook-master-switch"
           @update:model-value="onMasterToggle"
@@ -247,25 +256,22 @@ onMounted(load)
       <div class="hook-panel__toolbar-actions">
         <el-button size="small" type="primary" :disabled="!apiAvailable" @click="openAdd">
           <el-icon><Plus /></el-icon>
-          新建 Hook
+          {{ t('settingsPanels.hook.add') }}
         </el-button>
       </div>
     </div>
 
     <p class="hook-panel__note">
-      hook 是工具执行前后的用户扩展点（对齐 Claude Code hooks 语义）：
-      <strong>执行前拦截</strong>在权限门放行后、工具执行前运行，命令退出码 2 或输出
-      <code>{"decision":"block"}</code> 即拦截并把原因回喂模型；<strong>执行后观察</strong>只通知不拦截。
-      命令经 stdin 收 JSON 载荷（工具名/参数/运行上下文），超时自动终止。
-      <strong>命令以你的用户权限在本机执行，无沙箱隔离</strong>，请只配置可信命令；
-      每次实际运行都记录在 <code>userData/audit/hooks.audit.jsonl</code>。
+      {{ t('settingsPanels.hook.noteIntro') }}
+      <strong>{{ t('settingsPanels.hook.notePre') }}</strong>{{ t('settingsPanels.hook.notePreMid') }}<code>{"decision":"block"}</code>{{ t('settingsPanels.hook.notePreAfterCode') }}<strong>{{ t('settingsPanels.hook.notePost') }}</strong>{{ t('settingsPanels.hook.notePostMid') }}
+      <strong>{{ t('settingsPanels.hook.noteNoSandbox') }}</strong>{{ t('settingsPanels.hook.noteTail') }}<code>userData/audit/hooks.audit.jsonl</code>{{ t('settingsPanels.hook.noteAuditTail') }}
     </p>
 
-    <div v-if="loading" class="hook-panel__empty">加载中…</div>
-    <div v-else-if="!apiAvailable" class="hook-panel__empty">Hooks API 不可用（当前为降级环境）</div>
-    <div v-else-if="loadFailed" class="hook-panel__empty">加载失败，请重启应用后重试</div>
+    <div v-if="loading" class="hook-panel__empty">{{ t('settingsPanels.hook.loading') }}</div>
+    <div v-else-if="!apiAvailable" class="hook-panel__empty">{{ t('settingsPanels.hook.apiUnavailable') }}</div>
+    <div v-else-if="loadFailed" class="hook-panel__empty">{{ t('settingsPanels.hook.loadFailed') }}</div>
     <div v-else-if="snapshot.rules.length === 0" class="hook-panel__empty" data-testid="hook-empty">
-      还没有 hooks。点「新建 Hook」添加第一条规则，例如：matcher 填 <code>Bash</code>，命令填一条通知脚本，在每次命令执行前拦截或执行后记录。
+      {{ t('settingsPanels.hook.emptyA') }}<code>Bash</code>{{ t('settingsPanels.hook.emptyB') }}
     </div>
     <div v-else class="hook-panel__list">
       <div
@@ -290,18 +296,18 @@ onMounted(load)
           </div>
           <div class="hook-card__command"><code>{{ rule.command }}</code></div>
           <div class="hook-card__meta">
-            <span>超时 {{ Math.round(rule.timeoutMs / 1000) }}s</span>
-            <span v-if="!snapshot.enabled">总开关已停用</span>
-            <span v-else-if="!rule.enabled">本条已停用</span>
+            <span>{{ t('settingsPanels.hook.timeout', { s: Math.round(rule.timeoutMs / 1000) }) }}</span>
+            <span v-if="!snapshot.enabled">{{ t('settingsPanels.hook.masterDisabled') }}</span>
+            <span v-else-if="!rule.enabled">{{ t('settingsPanels.hook.ruleDisabled') }}</span>
           </div>
           <div v-if="testResult && testResult.ruleId === rule.id" class="hook-test-result" :data-testid="`hook-test-result-${rule.id}`">
             <div class="hook-test-result__head">
               <el-tag :type="decisionType(testResult.outcome.decision)" size="small">
-                试运行：{{ DECISION_LABELS[testResult.outcome.decision] ?? testResult.outcome.decision }}
+                {{ t('settingsPanels.hook.testResult', { decision: decisionLabel(testResult.outcome.decision) }) }}
               </el-tag>
               <span class="hook-test-result__meta">
-                退出码 {{ testResult.outcome.exitCode ?? '—' }} · {{ testResult.outcome.durationMs }}ms
-                <template v-if="testResult.outcome.timedOut"> · 超时终止</template>
+                {{ t('settingsPanels.hook.exitCode', { code: testResult.outcome.exitCode ?? '—', ms: testResult.outcome.durationMs }) }}
+                <template v-if="testResult.outcome.timedOut">{{ t('settingsPanels.hook.timedOut') }}</template>
               </span>
             </div>
             <div v-if="testResult.outcome.reason" class="hook-test-result__reason">{{ testResult.outcome.reason }}</div>
@@ -317,11 +323,11 @@ onMounted(load)
             @click="testRule(rule)"
           >
             <el-icon><VideoPlay /></el-icon>
-            试运行
+            {{ t('settingsPanels.hook.test') }}
           </el-button>
           <el-button size="small" @click="openEdit(rule)">
             <el-icon><EditPen /></el-icon>
-            编辑
+            {{ t('settingsPanels.hook.edit') }}
           </el-button>
           <el-button
             size="small"
@@ -332,7 +338,7 @@ onMounted(load)
             @click="removeRule(rule)"
           >
             <el-icon><Delete /></el-icon>
-            删除
+            {{ t('settingsPanels.hook.delete') }}
           </el-button>
         </div>
       </div>
@@ -340,44 +346,43 @@ onMounted(load)
 
     <el-dialog
       v-model="dialogVisible"
-      :title="dialogMode === 'add' ? '新建 Hook' : '编辑 Hook'"
+      :title="dialogMode === 'add' ? t('settingsPanels.hook.dialogTitleAdd') : t('settingsPanels.hook.dialogTitleEdit')"
       width="560px"
       :close-on-click-modal="false"
     >
       <el-form label-width="88px" label-position="left">
-        <el-form-item label="触发时机">
+        <el-form-item :label="t('settingsPanels.hook.trigger')">
           <el-select v-model="form.event" style="width: 100%">
-            <el-option label="执行前拦截（PreToolUse）" value="PreToolUse" />
-            <el-option label="执行后观察（PostToolUse）" value="PostToolUse" />
+            <el-option :label="t('settingsPanels.hook.optionPre')" value="PreToolUse" />
+            <el-option :label="t('settingsPanels.hook.optionPost')" value="PostToolUse" />
           </el-select>
         </el-form-item>
-        <el-form-item label="匹配工具">
-          <el-input v-model="form.matcher" placeholder="如 Bash / Read,Glob / web_* / *" data-testid="hook-form-matcher" />
-          <div class="hook-form-hint">逗号分隔多个工具名；段尾 <code>*</code> 为前缀通配；<code>*</code> 匹配全部。</div>
+        <el-form-item :label="t('settingsPanels.hook.matcher')">
+          <el-input v-model="form.matcher" :placeholder="t('settingsPanels.hook.matcherPlaceholder')" data-testid="hook-form-matcher" />
+          <div class="hook-form-hint">{{ t('settingsPanels.hook.matcherHintIntro') }}<code>*</code>{{ t('settingsPanels.hook.matcherHintMid') }}<code>*</code>{{ t('settingsPanels.hook.matcherHintTail') }}</div>
         </el-form-item>
-        <el-form-item label="命令">
+        <el-form-item :label="t('settingsPanels.hook.command')">
           <el-input
             v-model="form.command"
             type="textarea"
             :rows="3"
-            placeholder="以你的用户权限执行；JSON 载荷从 stdin 读入"
+            :placeholder="t('settingsPanels.hook.commandPlaceholder')"
             data-testid="hook-form-command"
           />
           <div class="hook-form-hint">
-            stdin JSON 字段：<code>hookEventName / tool_name / tool_input / tool_use_id / run_id / context_kind</code>（Post 另含 <code>ok / duration_ms / tool_result</code>）。
-            退出码 0=放行，2=拦截（stderr 为原因），其他=非阻断错误。
+            {{ t('settingsPanels.hook.commandHintLine1') }}<code>hookEventName / tool_name / tool_input / tool_use_id / run_id / context_kind</code>{{ t('settingsPanels.hook.commandHintLine2') }}<code>ok / duration_ms / tool_result</code>{{ t('settingsPanels.hook.commandHintLine3') }}
           </div>
         </el-form-item>
-        <el-form-item label="超时(秒)">
+        <el-form-item :label="t('settingsPanels.hook.timeoutLabel')">
           <el-input-number v-model="form.timeoutSeconds" :min="1" :max="120" :step="1" />
         </el-form-item>
-        <el-form-item label="启用">
+        <el-form-item :label="t('settingsPanels.hook.enable')">
           <el-switch v-model="form.enabled" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" data-testid="hook-form-save" @click="saveDialog">保存</el-button>
+        <el-button @click="dialogVisible = false">{{ t('settingsPanels.hook.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" data-testid="hook-form-save" @click="saveDialog">{{ t('settingsPanels.hook.save') }}</el-button>
       </template>
     </el-dialog>
   </div>

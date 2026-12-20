@@ -27,6 +27,10 @@ vi.mock('@element-plus/icons-vue', () => ({
   Search: { template: '<i />' },
 }))
 
+import { createI18n } from 'vue-i18n'
+import zhMessages from '../../src/locales/zh-CN'
+
+const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 import McpServerFormDialog from '../../src/components/settings/McpServerFormDialog.vue'
 
 async function mountDialog(server?: Record<string, unknown>) {
@@ -36,7 +40,7 @@ async function mountDialog(server?: Record<string, unknown>) {
   // 直接以 true 挂载不会触发 watch(那是测试假象,不是产品行为)。
   const w = mount(McpServerFormDialog, {
     props: { modelValue: false, ...(server ? { server } : {}) },
-    global: { plugins: [ElementPlus] },
+    global: { plugins: [ElementPlus, i18n] },
   })
   await flushPromises()
   await w.setProps({ modelValue: true })

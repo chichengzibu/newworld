@@ -53,16 +53,22 @@ G12 成本硬闸门（现状只提醒不阻断，grep 复核）；G14 Computer U
 | --- | --- | --- | --- |
 | inc-423 ✅已交付 | G10 i18n 收口一期：设置目录 + 命令面板 + chat-top 状态条 + 路由标题全量接 vue-i18n；UI 微残余（语音页外层页面面移除、toast 契约静态钉扎）；新增 i18n 覆盖门禁 | i18n:coverage 门禁 + typecheck/eslint/build + 全量单测 + walkthrough 深浅两态 | 可见 CJK 实测（目录 47 / 面板 71 / Skills 250 / ClawHub 43 / ImManagement 523 行）决定分批；面板测试空 messages 挂载一并接真语言包 |
 | inc-424 ✅已交付 | G10 i18n 收口二期：SkillsView + ClawHub 迁移（门禁 SCOPE 追加） | 同 inc-423 + 门禁扩范围 | 纯清债；语言包新增 skillsView(~200 键)+clawhub(~35 键) 双命名空间，门禁追加两视图可见 CJK 清零扫描 + 路由 titleKey 多行形态识别；代价为 locale AST 增大（zh +~98.5KB 内嵌 / en +~108KB 懒加载），性能预算 3 项展示告警如实记录 |
-| inc-425 | G10 i18n 收口三期：ImManagement + 设置子面板迁移（门禁 SCOPE 追加） | 同 inc-423 + 门禁扩范围 | 最大单文件债务（523 行可见中文） |
-| inc-426 | G3① Plugin hooks v2：PreToolUse/PostToolUse 风格拦截，复用 ToolGate 审计链，每 hook 权限边界 + 失败路径 | 单测 + e2e（hook 拒绝路径 / 超时路径 / 审计落盘） | 生态三件套最小先行项 |
-| inc-427 | G8 余：调度失败系统通知 + 任务有效期 + 运行历史下钻（复用 TaskHistoryPanel） | e2e 调度 spec 扩展；通知用 e2e 断言而非真弹窗 | 小 UI 批，先效果图 |
-| inc-428 | G13 会话回退 UX：checkpoint → 用户可见「回退到此步 / 从此分叉重试」 | e2e 矩形/状态探针 + 截图；副作用安全沿用 RunRecoveryCoordinator | 中批，先效果图 |
-| inc-429 | G3③ 自身 MCP server 暴露：默认关 + 令牌鉴权 + operation 白名单（filesystem-server.mjs 同模式） | e2e 握手 + 鉴权拒绝路径；攻击面目录同步更新 | 暴露面扩张需守卫测试 |
-| inc-430 | G7 子代理深度：独立上下文 + token 预算 + 结构化回报；聊天流父子轨迹折叠 | 单测 + e2e 并发/预算断言 | 并发上限可配置 |
+| inc-425 ✅已交付 | G10 i18n 收口三期（拆分收窄）：设置子面板集群全量迁移 —— Settings.vue 残余 + ShortcutRecorder + PluginPanel + McpServerCard + NwMcpServerPanel + McpToolsDialog + McpServerFormDialog + OfficeTemplatePanel + HookPanel + InsightsDashboard（门禁 SCOPE 追加 12 文件） | 同 inc-423 + 门禁扩范围 | 纯清债；语言包新增 settingsPanels 顶层命名空间（10 子块，zh/en 双包键路径 parity 钉扎）；InsightsDashboard 测试接真语言包；代价为 locale AST 进一步增大（性能预算 3 项展示告警如实记录）；原计划所含 ImManagement 拆出顺延 inc-426 |
+| inc-426 | G10 i18n 收口三期（余）：IM 全视图 —— ImManagement（481 行可见中文）+ ImAccounts（13）+ IMWebhookPanel（64）迁移（门禁 SCOPE 追加） | 同 inc-423 + 门禁扩范围 | 最大单文件债务；注意 vue-i18n 转义：文案含「日程\|schedule」等竖线占位，须按 {'|'} 处理 |
+| inc-427 | G3① Plugin hooks v2：PreToolUse/PostToolUse 风格拦截，复用 ToolGate 审计链，每 hook 权限边界 + 失败路径 | 单测 + e2e（hook 拒绝路径 / 超时路径 / 审计落盘） | 生态三件套最小先行项 |
+| inc-428 | G8 余：调度失败系统通知 + 任务有效期 + 运行历史下钻（复用 TaskHistoryPanel） | e2e 调度 spec 扩展；通知用 e2e 断言而非真弹窗 | 小 UI 批，先效果图 |
+| inc-429 | G13 会话回退 UX：checkpoint → 用户可见「回退到此步 / 从此分叉重试」 | e2e 矩形/状态探针 + 截图；副作用安全沿用 RunRecoveryCoordinator | 中批，先效果图 |
+| inc-430 | G3③ 自身 MCP server 暴露：默认关 + 令牌鉴权 + operation 白名单（filesystem-server.mjs 同模式） | e2e 握手 + 鉴权拒绝路径；攻击面目录同步更新 | 暴露面扩张需守卫测试 |
+| inc-431 | G7 子代理深度：独立上下文 + token 预算 + 结构化回报；聊天流父子轨迹折叠 | 单测 + e2e 并发/预算断言 | 并发上限可配置 |
 
-> 批次重排说明：12-19 复核实测可见中文体量后，i18n 二期/三期插入为 inc-424/425，
+> 批次重排说明（第一次，12-19）：复核实测可见中文体量后，i18n 二期/三期插入为 inc-424/425，
 > 原排程（hooks/调度/回退/MCP server/子代理）顺延为 inc-426~430；模型 chip「能力后缀」
 > 经代码核实当前标签构造仅「供应商 · 模型」无后缀，残余所指为 chat-top 硬编码中文，已随 inc-423 收口。
+>
+> 批次重排说明（第二次，12-20）：inc-425 执行时实测可见 CJK 总债务 1028 行 —— 设置子面板集群
+> 10 文件约 470 行、IM 全视图三文件约 558 行（ImManagement 481 为最大单文件）。为控制单批
+> 体量与验证面，inc-425 拆分为「设置子面板集群」（已交付）+「IM 全视图」（顺延为 inc-426）；
+> 原排程（hooks/调度/回退/MCP server/子代理）相应顺延为 inc-427~431。
 
 ## 3. 外部并行轨道（需用户决策，不排队）
 

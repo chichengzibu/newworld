@@ -24,39 +24,37 @@ import type {
   UserProfileStatsView,
   UserProfileView,
 } from '@/types/electron-api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const ANOMALY_FILTERS = [
-  { key: 'failed', label: '失败' },
-  { key: 'cancelled', label: '已取消' },
-  { key: 'incomplete', label: '未完成' },
-  { key: 'unpriced', label: '未定价' },
-  { key: 'all', label: '全部' },
+  { key: 'failed' },
+  { key: 'cancelled' },
+  { key: 'incomplete' },
+  { key: 'unpriced' },
+  { key: 'all' },
 ] as const
 
 /** 【P1-9 多维下钻】维度选项(与 RunBreakdown 的 RunBreakdownDimension 对齐) */
 const BREAKDOWN_DIMENSIONS = [
-  { key: 'model', label: '模型' },
-  { key: 'source', label: '来源' },
-  { key: 'skill', label: '技能' },
-  { key: 'toolCategory', label: '工具类别' },
-  { key: 'hour', label: '时段' },
+  { key: 'model' },
+  { key: 'source' },
+  { key: 'skill' },
+  { key: 'toolCategory' },
+  { key: 'hour' },
 ] as const
 
-const STATUS_LABELS: Record<string, string> = {
-  success: '成功',
-  failed: '失败',
-  cancelled: '已取消',
-  unknown: '未完成',
-}
+const STATUS_KEYS: string[] = ['success', 'failed', 'cancelled', 'unknown']
 
-const CATEGORY_LABELS: Record<string, string> = {
-  checkpoint: '检查点守卫',
-  'fail-closed': '失败关闭',
-  approval: '审批受阻',
-  tool: '工具失败',
-  exception: '未处理异常',
-  'run-error': '运行错误',
-  unknown: '证据不足',
+const CATEGORY_KEYS: Record<string, string> = {
+  checkpoint: 'checkpoint',
+  'fail-closed': 'failClosed',
+  approval: 'approval',
+  tool: 'tool',
+  exception: 'exception',
+  'run-error': 'runError',
+  unknown: 'unknown',
 }
 
 /** 【P1-9 阈值 v2】阈值编辑草稿的扁平形状(p95 以秒显示,保存时换回毫秒) */
@@ -170,18 +168,15 @@ const maxAttributionCount = computed(() => {
 })
 
 function categoryLabel(category: string): string {
-  return CATEGORY_LABELS[category] ?? category
+  const key = CATEGORY_KEYS[category]
+  return key ? t(`settingsPanels.insights.categories.${key}`) : category
 }
 
 /** 【P1-6 预算预测】置信度分档文案(门槛:low<10 / medium<30 / high>=30) */
-const CONFIDENCE_LABELS: Record<string, string> = {
-  low: '低',
-  medium: '中',
-  high: '高',
-}
+const CONFIDENCE_KEYS: string[] = ['low', 'medium', 'high']
 
 function confidenceLabel(level: string): string {
-  return CONFIDENCE_LABELS[level] ?? level
+  return CONFIDENCE_KEYS.includes(level) ? t(`settingsPanels.insights.confidence.${level}`) : level
 }
 
 function attributionBarWidth(count: number): string {
@@ -218,22 +213,22 @@ function deltaText(
   previous: number | undefined,
   kind: 'rate' | 'relative',
 ): string {
-  if (typeof current !== 'number' || typeof previous !== 'number') return '无对比基线'
+  if (typeof current !== 'number' || typeof previous !== 'number') return t('settingsPanels.insights.noBaseline')
   if (kind === 'rate') {
     const pp = (current - previous) * 100
     return `${pp >= 0 ? '+' : ''}${pp.toFixed(1)}pp`
   }
-  if (previous === 0) return current === 0 ? '持平' : '新增'
+  if (previous === 0) return current === 0 ? t('settingsPanels.insights.flat') : t('settingsPanels.insights.added')
   const pct = ((current - previous) / previous) * 100
   return `${pct >= 0 ? '+' : ''}${pct.toFixed(0)}%`
 }
 
 function statusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? status
+  return STATUS_KEYS.includes(status) ? t(`settingsPanels.insights.status.${status}`) : status
 }
 
 function costText(run: AgentRunRecordView): string {
-  if (run.costStatus === 'unpriced') return '未定价'
+  if (run.costStatus === 'unpriced') return t('settingsPanels.insights.unpriced')
   if (run.costStatus === 'no-usage' || run.costStatus === 'unavailable') return '—'
   return fmtMoney(run.costUsd)
 }
@@ -254,25 +249,25 @@ function profilePeriod(stats: UserProfileStatsView): string {
 }
 
 function profileModels(stats: UserProfileStatsView): string {
-  return stats.topModels.map((m) => `${m.provider}/${m.model}(${m.uses} 次)`).join('、')
+  return stats.topModels.map((m) => t('settingsPanels.insights.profileModelRow', { provider: m.provider, model: m.model, uses: m.uses })).join('、')
 }
 
 function profileSkills(stats: UserProfileStatsView): string {
-  return stats.topSkills.map((s) => `${s.name}(${s.uses} 次)`).join('、')
+  return stats.topSkills.map((s) => t('settingsPanels.insights.profileSkillRow', { name: s.name, uses: s.uses })).join('、')
 }
 
 function profileHours(stats: UserProfileStatsView): string {
-  return stats.topHours.map((h) => `${h.hour} 时`).join(' / ')
+  return stats.topHours.map((h) => t('settingsPanels.insights.profileHour', { hour: h.hour })).join(' / ')
 }
 
 function profileTools(stats: UserProfileStatsView): string {
   return stats.topTools
-    .map((t) => (t.failures > 0 ? `${t.name}(${t.calls} 次, ${t.failures} 失败)` : `${t.name}(${t.calls} 次)`))
+    .map((tool) => (tool.failures > 0 ? t('settingsPanels.insights.profileToolRowFail', { name: tool.name, calls: tool.calls, fail: tool.failures }) : t('settingsPanels.insights.profileToolRow', { name: tool.name, calls: tool.calls })))
     .join('、')
 }
 
 function profileErrorCodes(stats: UserProfileStatsView): string {
-  return stats.topErrorCodes.map((e) => `${e.errorCode}(${e.runs} 次)`).join('、')
+  return stats.topErrorCodes.map((e) => t('settingsPanels.insights.errorCodeRow', { code: e.errorCode, runs: e.runs })).join('、')
 }
 
 async function refreshTrends(): Promise<void> {
@@ -516,23 +511,23 @@ async function savePricing(): Promise<void> {
   const inputPer1kUsd = Number(pricingForm.inputPer1kUsd)
   const outputPer1kUsd = Number(pricingForm.outputPer1kUsd)
   if (!model) {
-    ElMessage.warning('模型名不能为空')
+    ElMessage.warning(t('settingsPanels.insights.modelNameEmpty'))
     return
   }
   if (!Number.isFinite(inputPer1kUsd) || !Number.isFinite(outputPer1kUsd) || inputPer1kUsd < 0 || outputPer1kUsd < 0) {
-    ElMessage.warning('单价必须是非负数(每 1k token 的美元价)')
+    ElMessage.warning(t('settingsPanels.insights.priceInvalid'))
     return
   }
   pricingSaving.value = true
   try {
     const result = await window.electronAPI?.insight?.setPricing?.({ model, inputPer1kUsd, outputPer1kUsd })
     if (result?.success) {
-      ElMessage.success(`已保存 ${model} 的定价`)
+      ElMessage.success(t('settingsPanels.insights.savedPricing', { model }))
       Object.assign(pricingForm, { model: '', inputPer1kUsd: 0, outputPer1kUsd: 0 })
       await refreshPricing()
       void refreshCoverage()
     } else {
-      ElMessage.error(result?.error ?? '定价保存失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.insights.pricingSaveFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -557,7 +552,7 @@ async function applyAlertConfig(
       alertsFailed.value = false
     } else {
       if (result) console.warn('[Insights] 趋势告警配置失败:', result.error)
-      ElMessage.error(result?.error ?? '告警配置失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.insights.alertConfigFailed'))
       void refreshAlerts()
     }
   } catch (error) {
@@ -626,13 +621,13 @@ async function handleExport(format: 'json' | 'csv'): Promise<void> {
   try {
     const result = await window.electronAPI?.insight?.exportMetrics?.({ format, days: 30 })
     const payload = result?.data
-    if (!result?.success || !payload) throw new Error(result?.error || '导出失败')
+    if (!result?.success || !payload) throw new Error(result?.error || t('settingsPanels.insights.exportFailed'))
     downloadText(
       payload.filename,
       payload.content,
       format === 'csv' ? 'text/csv' : 'application/json',
     )
-    ElMessage.success(`已导出 ${payload.filename}`)
+    ElMessage.success(t('settingsPanels.insights.exported', { filename: payload.filename }))
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -659,129 +654,129 @@ onMounted(refreshAll)
 <template>
   <div class="insights-dashboard">
     <div class="insights-toolbar">
-      <span class="insights-title">Agent 运行观测（最近 {{ trends?.days ?? 14 }} 天）</span>
+      <span class="insights-title">{{ t('settingsPanels.insights.title', { days: trends?.days ?? 14 }) }}</span>
       <div class="insights-actions">
         <el-button :loading="exporting" @click="handleExport('json')">
           <el-icon><Download /></el-icon>
-          导出 JSON
+          {{ t('settingsPanels.insights.exportJson') }}
         </el-button>
         <el-button :loading="exporting" @click="handleExport('csv')">
           <el-icon><Download /></el-icon>
-          导出 CSV
+          {{ t('settingsPanels.insights.exportCsv') }}
         </el-button>
         <el-button @click="refreshAll">
           <el-icon><Refresh /></el-icon>
-          刷新
+          {{ t('settingsPanels.insights.refresh') }}
         </el-button>
       </div>
     </div>
 
     <p v-if="trends && !trends.sampleSufficient" class="insights-note">
-      当前窗口终态样本不足 {{ trends.sampleGate }} 个，指标仅供参考，不能作为发布证据。
+      {{ t('settingsPanels.insights.sampleGateWarn', { n: trends.sampleGate }) }}
     </p>
 
     <div class="insights-stats">
       <div class="insights-stat">
-        <span class="insights-stat__label">运行数</span>
+        <span class="insights-stat__label">{{ t('settingsPanels.insights.statRuns') }}</span>
         <span class="insights-stat__value">{{ comparison?.current.sampleSize ?? '—' }}</span>
         <span class="insights-stat__delta">{{ deltaText(comparison?.current.sampleSize, comparison?.previous.sampleSize, 'relative') }}</span>
       </div>
       <div class="insights-stat">
-        <span class="insights-stat__label">成功率</span>
+        <span class="insights-stat__label">{{ t('settingsPanels.insights.rate') }}</span>
         <span class="insights-stat__value">{{ fmtPct(comparison?.current.successRate) }}</span>
         <span class="insights-stat__delta">{{ deltaText(comparison?.current.successRate, comparison?.previous.successRate, 'rate') }}</span>
       </div>
       <div class="insights-stat">
-        <span class="insights-stat__label">p95 时长</span>
+        <span class="insights-stat__label">{{ t('settingsPanels.insights.statP95') }}</span>
         <span class="insights-stat__value">{{ fmtMs(comparison?.current.p95Ms) }}</span>
         <span class="insights-stat__delta">{{ deltaText(comparison?.current.p95Ms, comparison?.previous.p95Ms, 'relative') }}</span>
       </div>
       <div class="insights-stat">
-        <span class="insights-stat__label">成本</span>
+        <span class="insights-stat__label">{{ t('settingsPanels.insights.statCost') }}</span>
         <span class="insights-stat__value">{{ comparison ? fmtMoney(comparison.current.costUsd) : '—' }}</span>
-        <span class="insights-stat__delta">{{ comparison ? deltaText(comparison.current.costUsd, comparison.previous.costUsd, 'relative') : '无对比基线' }}</span>
+        <span class="insights-stat__delta">{{ comparison ? deltaText(comparison.current.costUsd, comparison.previous.costUsd, 'relative') : t('settingsPanels.insights.noBaseline') }}</span>
       </div>
       <div class="insights-stat">
-        <span class="insights-stat__label">工具失败</span>
+        <span class="insights-stat__label">{{ t('settingsPanels.insights.statToolFail') }}</span>
         <span class="insights-stat__value">{{ comparison?.current.toolFailures ?? '—' }}</span>
         <span class="insights-stat__delta">{{ deltaText(comparison?.current.toolFailures, comparison?.previous.toolFailures, 'relative') }}</span>
       </div>
     </div>
 
     <div class="insights-section">
-      <div class="insights-section__header"><span>用户画像</span></div>
-      <div v-if="loadingProfile" class="insights-empty">加载中…</div>
-      <div v-else-if="profileFailed || !profile" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div class="insights-section__header"><span>{{ t('settingsPanels.insights.profile.title') }}</span></div>
+      <div v-if="loadingProfile" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="profileFailed || !profile" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else-if="profile.stats.totalRuns === 0" class="insights-empty">
-        运行账本为空，尚未归纳用户画像
+        {{ t('settingsPanels.insights.profile.emptyLedger') }}
       </div>
       <div v-else-if="profile.stats.totalRuns < profile.minRuns" class="insights-empty">
-        样本不足（{{ profile.stats.totalRuns }}/{{ profile.minRuns }} 次运行），达到门槛后自动归纳
+        {{ t('settingsPanels.insights.profile.belowMin', { cur: profile.stats.totalRuns, min: profile.minRuns }) }}
       </div>
       <div v-else class="insights-profile">
         <p class="insights-note">
-          系统从运行账本自动归纳的统计偏好，非用户明示偏好；随 agent 上下文注入，账本即唯一真源、按需派生。
+          {{ t('settingsPanels.insights.profile.desc') }}
         </p>
         <div class="insights-profile__row">
-          <span class="insights-profile__label">样本</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.sample') }}</span>
           <span class="insights-profile__value">
-            {{ profile.stats.totalRuns }} 次运行<template v-if="profilePeriod(profile.stats)">（{{ profilePeriod(profile.stats) }}）</template>
+            {{ t('settingsPanels.insights.profile.runs', { n: profile.stats.totalRuns }) }}<template v-if="profilePeriod(profile.stats)">{{ t('settingsPanels.insights.profile.periodParen', { period: profilePeriod(profile.stats) }) }}</template>
           </span>
         </div>
         <div class="insights-profile__row">
-          <span class="insights-profile__label">成功率</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.rate') }}</span>
           <span class="insights-profile__value">
             <template v-if="profile.stats.successRate !== null">
-              {{ fmtPct(profile.stats.successRate ?? undefined) }}（{{ profile.stats.successRuns }}/{{ profile.stats.decidedRuns }} 次已判定）
+              {{ fmtPct(profile.stats.successRate ?? undefined) }}{{ t('settingsPanels.insights.profile.decidedParen', { ok: profile.stats.successRuns, decided: profile.stats.decidedRuns }) }}
             </template>
-            <template v-else>无已判定样本</template>
+            <template v-else>{{ t('settingsPanels.insights.profile.noDecided') }}</template>
           </span>
         </div>
         <div class="insights-profile__row">
-          <span class="insights-profile__label">平均耗时</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.avgDuration') }}</span>
           <span class="insights-profile__value">
-            {{ profile.stats.avgDurationMs !== null ? fmtMs(profile.stats.avgDurationMs ?? undefined) : '无有效耗时记录' }}
+            {{ profile.stats.avgDurationMs !== null ? fmtMs(profile.stats.avgDurationMs ?? undefined) : t('settingsPanels.insights.profile.noDuration') }}
           </span>
         </div>
         <div v-if="profile.stats.topModels.length > 0" class="insights-profile__row">
-          <span class="insights-profile__label">常用模型</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.topModels') }}</span>
           <span class="insights-profile__value">{{ profileModels(profile.stats) }}</span>
         </div>
         <div v-if="profile.stats.topSkills.length > 0" class="insights-profile__row">
-          <span class="insights-profile__label">常用技能</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.topSkills') }}</span>
           <span class="insights-profile__value">{{ profileSkills(profile.stats) }}</span>
         </div>
         <div v-if="profile.stats.topHours.length > 0" class="insights-profile__row">
-          <span class="insights-profile__label">活跃高峰</span>
-          <span class="insights-profile__value">{{ profileHours(profile.stats) }}（本地时区）</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.peakHours') }}</span>
+          <span class="insights-profile__value">{{ profileHours(profile.stats) }}{{ t('settingsPanels.insights.profile.localTz') }}</span>
         </div>
         <div v-if="profile.stats.topTools.length > 0" class="insights-profile__row">
-          <span class="insights-profile__label">常用工具</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.topTools') }}</span>
           <span class="insights-profile__value">{{ profileTools(profile.stats) }}</span>
         </div>
         <div v-if="profile.stats.approvalStats" class="insights-profile__row">
-          <span class="insights-profile__label">审批行为</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.approvalBehavior') }}</span>
           <span class="insights-profile__value">
-            需审批 {{ profile.stats.approvalStats.requested }} 次 · 批准 {{ profile.stats.approvalStats.approved }} / 拒绝 {{ profile.stats.approvalStats.denied }} / 超时 {{ profile.stats.approvalStats.timedOut }}
+            {{ t('settingsPanels.insights.profile.approvalStats', { req: profile.stats.approvalStats.requested, ok: profile.stats.approvalStats.approved, denied: profile.stats.approvalStats.denied, timedOut: profile.stats.approvalStats.timedOut }) }}
           </span>
         </div>
         <div v-if="profile.stats.topErrorCodes.length > 0" class="insights-profile__row">
-          <span class="insights-profile__label">常见失败类型</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.failTypes') }}</span>
           <span class="insights-profile__value">{{ profileErrorCodes(profile.stats) }}</span>
         </div>
         <div v-if="profile.stats.avgIterations !== null" class="insights-profile__row">
-          <span class="insights-profile__label">平均迭代</span>
-          <span class="insights-profile__value">{{ profile.stats.avgIterations }} 轮/次</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.profile.avgIterations') }}</span>
+          <span class="insights-profile__value">{{ t('settingsPanels.insights.profile.iterationsUnit', { n: profile.stats.avgIterations }) }}</span>
         </div>
       </div>
     </div>
 
     <div class="insights-section">
-      <div class="insights-section__header">每日趋势</div>
-      <div v-if="loadingTrends" class="insights-empty">加载中…</div>
-      <div v-else-if="trendsFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div class="insights-section__header">{{ t('settingsPanels.insights.trends.title') }}</div>
+      <div v-if="loadingTrends" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="trendsFailed" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else-if="!trends || trends.buckets.every(b => b.total === 0)" class="insights-empty">
-        最近 {{ trends?.days ?? 14 }} 天暂无运行记录
+        {{ t('settingsPanels.insights.trends.empty', { days: trends?.days ?? 14 }) }}
       </div>
       <div v-else class="insights-trends">
         <div
@@ -794,8 +789,8 @@ onMounted(refreshAll)
             <div class="insights-trend-row__bar" :style="{ width: barWidth(bucket.total) }"></div>
           </div>
           <span class="insights-trend-row__count">{{ bucket.total }}</span>
-          <span class="insights-trend-row__meta">成功 {{ bucket.success }} / 失败 {{ bucket.failed }} / 取消 {{ bucket.cancelled }}</span>
-          <span class="insights-trend-row__meta">成功率 {{ fmtPct(bucket.successRate) }}</span>
+          <span class="insights-trend-row__meta">{{ t('settingsPanels.insights.trends.rowMeta', { ok: bucket.success, failed: bucket.failed, cancelled: bucket.cancelled }) }}</span>
+          <span class="insights-trend-row__meta">{{ t('settingsPanels.insights.trends.rowRate', { rate: fmtPct(bucket.successRate) }) }}</span>
           <span class="insights-trend-row__meta">p95 {{ fmtMs(bucket.p95Ms) }}</span>
           <span class="insights-trend-row__meta">{{ fmtMoney(bucket.costUsd) }}</span>
         </div>
@@ -803,45 +798,45 @@ onMounted(refreshAll)
     </div>
 
     <div class="insights-section">
-      <div class="insights-section__header"><span>成本覆盖与模型定价</span></div>
-      <div v-if="loadingCoverage || loadingPricing" class="insights-empty">加载中…</div>
-      <div v-else-if="coverageFailed && pricingFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div class="insights-section__header"><span>{{ t('settingsPanels.insights.coverage.title') }}</span></div>
+      <div v-if="loadingCoverage || loadingPricing" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="coverageFailed && pricingFailed" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else class="insights-pricing">
         <div v-if="coverage" class="insights-profile__row">
-          <span class="insights-profile__label">成本覆盖率（账本全量）</span>
+          <span class="insights-profile__label">{{ t('settingsPanels.insights.coverage.rateLabel') }}</span>
           <span class="insights-profile__value">
             <template v-if="typeof coverage.summary.cost.coverageRate === 'number'">
-              {{ fmtPct(coverage.summary.cost.coverageRate) }}（已定价 {{ coverage.summary.cost.knownCostRuns }} / 未定价 {{ coverage.summary.cost.unpricedRuns }} 次运行）
+              {{ fmtPct(coverage.summary.cost.coverageRate) }}{{ t('settingsPanels.insights.coverage.rateValue', { known: coverage.summary.cost.knownCostRuns, unpriced: coverage.summary.cost.unpricedRuns }) }}
             </template>
-            <template v-else>暂无成本样本</template>
+            <template v-else>{{ t('settingsPanels.insights.coverage.noCostSample') }}</template>
           </span>
         </div>
         <p v-if="coverage && coverage.summary.cost.unpricedRuns > 0" class="insights-note">
-          未定价运行所用模型不在定价表中，其成本未计入上方「成本」统计；在下方表单配置对应模型单价后，新运行即可正确计费（历史未定价运行不回溯）。
+          {{ t('settingsPanels.insights.coverage.unpricedNote') }}
         </p>
-        <div v-if="pricingFailed" class="insights-empty">定价表加载失败，请点击刷新重试</div>
+        <div v-if="pricingFailed" class="insights-empty">{{ t('settingsPanels.insights.coverage.pricingFailed') }}</div>
         <div v-else-if="pricingList.length > 0" class="insights-pricing__table">
           <div v-for="entry in pricingList" :key="entry.model" class="insights-profile__row">
-            <span class="insights-profile__label">{{ entry.model }}<span v-if="entry.custom" class="insights-pricing__custom">自定义</span></span>
-            <span class="insights-profile__value">输入 {{ entry.inputPer1kUsd }} / 输出 {{ entry.outputPer1kUsd }}（每 1k token）</span>
+            <span class="insights-profile__label">{{ entry.model }}<span v-if="entry.custom" class="insights-pricing__custom">{{ t('settingsPanels.insights.coverage.custom') }}</span></span>
+            <span class="insights-profile__value">{{ t('settingsPanels.insights.coverage.priceValue', { input: entry.inputPer1kUsd, output: entry.outputPer1kUsd }) }}</span>
           </div>
         </div>
         <div class="insights-pricing__form">
           <div class="insights-pricing__form-header">
-            <span class="insights-pricing__form-title">配置定价（模型已存在时保存将覆盖其单价）</span>
-            <el-button :loading="pricingSaving" @click="savePricing">保存定价</el-button>
+            <span class="insights-pricing__form-title">{{ t('settingsPanels.insights.coverage.formTitle') }}</span>
+            <el-button :loading="pricingSaving" @click="savePricing">{{ t('settingsPanels.insights.coverage.save') }}</el-button>
           </div>
           <div class="insights-pricing__grid">
             <label class="insights-pricing__field insights-pricing__field-wide">
-              <span>模型名</span>
-              <el-input v-model="pricingForm.model" placeholder="与运行账本记录的模型名一致" />
+              <span>{{ t('settingsPanels.insights.coverage.modelLabel') }}</span>
+              <el-input v-model="pricingForm.model" :placeholder="t('settingsPanels.insights.coverage.modelPlaceholder')" />
             </label>
             <label class="insights-pricing__field">
-              <span>输入单价（$ / 1k token）</span>
+              <span>{{ t('settingsPanels.insights.coverage.inputLabel') }}</span>
               <el-input-number v-model="pricingForm.inputPer1kUsd" :min="0" :step="0.001" controls-position="right" />
             </label>
             <label class="insights-pricing__field">
-              <span>输出单价（$ / 1k token）</span>
+              <span>{{ t('settingsPanels.insights.coverage.outputLabel') }}</span>
               <el-input-number v-model="pricingForm.outputPer1kUsd" :min="0" :step="0.001" controls-position="right" />
             </label>
           </div>
@@ -851,7 +846,7 @@ onMounted(refreshAll)
 
     <div class="insights-section">
       <div class="insights-section__header">
-        <span>多维下钻</span>
+        <span>{{ t('settingsPanels.insights.breakdown.title') }}</span>
         <div class="insights-filters">
           <button
             v-for="item in BREAKDOWN_DIMENSIONS"
@@ -860,25 +855,25 @@ onMounted(refreshAll)
             :class="['insights-filter', { 'is-active': breakdownDimension === item.key }]"
             @click="selectBreakdownDimension(item.key)"
           >
-            {{ item.label }}
+            {{ t(`settingsPanels.insights.dims.${item.key}`) }}
           </button>
         </div>
       </div>
-      <div v-if="loadingBreakdown" class="insights-empty">加载中…</div>
-      <div v-else-if="breakdownFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div v-if="loadingBreakdown" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="breakdownFailed" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else-if="!breakdown || breakdown.buckets.length === 0" class="insights-empty">
-        最近 {{ breakdown?.days ?? 14 }} 天暂无可分桶的运行
+        {{ t('settingsPanels.insights.breakdown.empty', { days: breakdown?.days ?? 14 }) }}
       </div>
       <template v-else>
         <div class="insights-breakdown">
           <div class="insights-breakdown__row insights-breakdown__row--head">
-            <span class="insights-breakdown__key">维度值</span>
-            <span>样本</span>
-            <span>终态</span>
-            <span>成功率</span>
+            <span class="insights-breakdown__key">{{ t('settingsPanels.insights.breakdown.dimValue') }}</span>
+            <span>{{ t('settingsPanels.insights.profile.sample') }}</span>
+            <span>{{ t('settingsPanels.insights.breakdown.finalState') }}</span>
+            <span>{{ t('settingsPanels.insights.rate') }}</span>
             <span>p95</span>
-            <span>成本</span>
-            <span>工具失败</span>
+            <span>{{ t('settingsPanels.insights.statCost') }}</span>
+            <span>{{ t('settingsPanels.insights.statToolFail') }}</span>
           </div>
           <div v-for="bucket in breakdown.buckets" :key="bucket.key" class="insights-breakdown__row">
             <span class="insights-breakdown__key" :title="bucket.key">{{ bucket.key }}</span>
@@ -891,10 +886,10 @@ onMounted(refreshAll)
           </div>
         </div>
         <p v-if="breakdown.truncated" class="insights-note insights-note--dim">
-          共 {{ breakdown.distinctCount }} 个维度值，按样本量显示前 {{ breakdown.buckets.length }} 个。
+          {{ t('settingsPanels.insights.breakdown.footer', { distinct: breakdown.distinctCount, shown: breakdown.buckets.length }) }}
         </p>
         <p v-if="!breakdown.sampleSufficient" class="insights-note insights-note--dim">
-          当前窗口终态样本不足（门槛 {{ breakdown.sampleGate }}），分桶比率仅供参考。
+          {{ t('settingsPanels.insights.breakdown.gateWarn', { gate: breakdown.sampleGate }) }}
         </p>
         <p v-for="note in breakdown.limitations" :key="note" class="insights-note insights-note--dim">
           {{ note }}
@@ -904,22 +899,22 @@ onMounted(refreshAll)
 
     <div class="insights-section">
       <div class="insights-section__header">
-        <span>预算预测</span>
+        <span>{{ t('settingsPanels.insights.forecast.title') }}</span>
       </div>
-      <div v-if="loadingForecast" class="insights-empty">加载中…</div>
-      <div v-else-if="forecastFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div v-if="loadingForecast" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="forecastFailed" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else-if="!forecast || forecast.entries.length === 0" class="insights-empty">
-        最近 {{ forecast?.days ?? 14 }} 天暂无定价已知的完成 run，无法给出预测
+        {{ t('settingsPanels.insights.forecast.empty', { days: forecast?.days ?? 14 }) }}
       </div>
       <template v-else>
         <div class="insights-breakdown">
           <div class="insights-breakdown__row insights-breakdown__row--head insights-breakdown__row--forecast">
-            <span class="insights-breakdown__key">模型</span>
-            <span>样本</span>
-            <span>平均成本</span>
-            <span>p95 成本</span>
-            <span>平均 token</span>
-            <span>置信度</span>
+            <span class="insights-breakdown__key">{{ t('settingsPanels.insights.forecast.model') }}</span>
+            <span>{{ t('settingsPanels.insights.profile.sample') }}</span>
+            <span>{{ t('settingsPanels.insights.forecast.avgCost') }}</span>
+            <span>{{ t('settingsPanels.insights.forecast.p95Cost') }}</span>
+            <span>{{ t('settingsPanels.insights.forecast.avgToken') }}</span>
+            <span>{{ t('settingsPanels.insights.forecast.confidence') }}</span>
           </div>
           <div v-for="entry in forecast.entries" :key="entry.key" class="insights-breakdown__row insights-breakdown__row--forecast">
             <span class="insights-breakdown__key" :title="entry.key">{{ entry.key }}</span>
@@ -931,10 +926,10 @@ onMounted(refreshAll)
           </div>
         </div>
         <p v-if="forecast.excludedRuns > 0" class="insights-note insights-note--dim">
-          有 {{ forecast.excludedRuns }} 个样本的模型运行不足 {{ forecast.minSamples }} 次，未产出预测条目。
+          {{ t('settingsPanels.insights.forecast.excluded', { n: forecast.excludedRuns, min: forecast.minSamples }) }}
         </p>
         <p class="insights-note insights-note--dim">
-          样本口径：定价已知 {{ forecast.pricedRuns }} 次（另有未定价 {{ forecast.unpricedRuns }} 次、无模型归属 {{ forecast.unattributedRuns }} 次）。
+          {{ t('settingsPanels.insights.forecast.scope', { priced: forecast.pricedRuns, unpriced: forecast.unpricedRuns, unattributed: forecast.unattributedRuns }) }}
         </p>
         <p v-for="note in forecast.limitations" :key="note" class="insights-note insights-note--dim">
           {{ note }}
@@ -944,23 +939,23 @@ onMounted(refreshAll)
 
     <div class="insights-section">
       <div class="insights-section__header">
-        <span>路由证据</span>
+        <span>{{ t('settingsPanels.insights.evidence.title') }}</span>
       </div>
-      <div v-if="loadingEvidence" class="insights-empty">加载中…</div>
-      <div v-else-if="evidenceFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div v-if="loadingEvidence" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="evidenceFailed" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else-if="!evidence || evidence.entries.length === 0" class="insights-empty">
-        最近 {{ evidence?.days ?? 14 }} 天暂无带 provider 归属的终态 run，无法给出证据（旧账本 run 未记录 provider 配置 id）
+        {{ t('settingsPanels.insights.evidence.empty', { days: evidence?.days ?? 14 }) }}
       </div>
       <template v-else>
         <div class="insights-breakdown">
           <div class="insights-breakdown__row insights-breakdown__row--head insights-breakdown__row--evidence">
             <span class="insights-breakdown__key">Provider</span>
-            <span>样本</span>
-            <span>成功/失败</span>
-            <span>成功率</span>
-            <span>平均耗时</span>
-            <span>平均成本</span>
-            <span>置信度</span>
+            <span>{{ t('settingsPanels.insights.profile.sample') }}</span>
+            <span>{{ t('settingsPanels.insights.evidence.successFail') }}</span>
+            <span>{{ t('settingsPanels.insights.rate') }}</span>
+            <span>{{ t('settingsPanels.insights.profile.avgDuration') }}</span>
+            <span>{{ t('settingsPanels.insights.evidence.avgCost') }}</span>
+            <span>{{ t('settingsPanels.insights.forecast.confidence') }}</span>
           </div>
           <div v-for="entry in evidence.entries" :key="entry.providerId" class="insights-breakdown__row insights-breakdown__row--evidence">
             <span class="insights-breakdown__key" :title="entry.providerId">{{ entry.providerId }}</span>
@@ -973,27 +968,27 @@ onMounted(refreshAll)
           </div>
         </div>
         <p v-if="evidence.excludedRuns > 0" class="insights-note insights-note--dim">
-          有 {{ evidence.excludedRuns }} 次来自样本不足（低于 {{ evidence.minSamples }} 次）的 provider 运行，未产出证据条目。
+          {{ t('settingsPanels.insights.evidence.excluded', { n: evidence.excludedRuns, min: evidence.minSamples }) }}
         </p>
         <p class="insights-note insights-note--dim">
-          样本口径：终态带 provider 归属 {{ evidence.attributedRuns }} 次（另有 {{ evidence.unattributedRuns }} 次无 provider 归属，多为旧账本 run）。
+          {{ t('settingsPanels.insights.evidence.scope', { attributed: evidence.attributedRuns, unattributed: evidence.unattributedRuns }) }}
         </p>
         <p v-for="note in evidence.limitations" :key="note" class="insights-note insights-note--dim">
           {{ note }}
         </p>
         <template v-if="evidence.models && evidence.models.entries.length > 0">
           <div class="insights-model-drilldown">
-            <div class="insights-model-drilldown__title">模型级下钻（Provider × 模型）</div>
+            <div class="insights-model-drilldown__title">{{ t('settingsPanels.insights.modelDrill.title') }}</div>
             <div class="insights-breakdown">
               <div class="insights-breakdown__row insights-breakdown__row--head insights-breakdown__row--model-evidence">
                 <span class="insights-breakdown__key">Provider</span>
                 <span>Model</span>
-                <span>样本</span>
-                <span>成功/失败</span>
-                <span>成功率</span>
-                <span>平均耗时</span>
-                <span>平均成本</span>
-                <span>置信度</span>
+                <span>{{ t('settingsPanels.insights.profile.sample') }}</span>
+                <span>{{ t('settingsPanels.insights.evidence.successFail') }}</span>
+                <span>{{ t('settingsPanels.insights.rate') }}</span>
+                <span>{{ t('settingsPanels.insights.profile.avgDuration') }}</span>
+                <span>{{ t('settingsPanels.insights.modelDrill.avgCost') }}</span>
+                <span>{{ t('settingsPanels.insights.forecast.confidence') }}</span>
               </div>
               <div
                 v-for="entry in evidence.models.entries"
@@ -1011,10 +1006,10 @@ onMounted(refreshAll)
               </div>
             </div>
             <p v-if="evidence.models.excludedRuns > 0" class="insights-note insights-note--dim">
-              有 {{ evidence.models.excludedRuns }} 次来自样本不足（低于 {{ evidence.models.minSamples }} 次）的 provider+模型 组合运行，未产出模型级证据条目。
+              {{ t('settingsPanels.insights.modelDrill.excluded', { n: evidence.models.excludedRuns, min: evidence.models.minSamples }) }}
             </p>
             <p class="insights-note insights-note--dim">
-              模型级样本口径：终态带 provider 归属 {{ evidence.models.attributedRuns }} 次（另有 {{ evidence.models.unattributedModelRuns }} 次缺 model 字段、{{ evidence.models.unattributedRuns }} 次无 provider 归属）。
+              {{ t('settingsPanels.insights.modelDrill.scope', { attributed: evidence.models.attributedRuns, unattributed: evidence.models.unattributedModelRuns, unattributedModel: evidence.models.unattributedRuns }) }}
             </p>
             <p v-for="note in evidence.models.limitations" :key="note" class="insights-note insights-note--dim">
               {{ note }}
@@ -1022,14 +1017,14 @@ onMounted(refreshAll)
           </div>
         </template>
         <p v-else-if="evidence.models" class="insights-note insights-note--dim">
-          最近 {{ evidence.models.days }} 天暂无达到样本门槛的 provider+模型 组合，未产出模型级证据。
+          {{ t('settingsPanels.insights.modelDrill.empty', { days: evidence.models.days }) }}
         </p>
       </template>
     </div>
 
     <div class="insights-section">
       <div class="insights-section__header">
-        <span>异常下钻</span>
+        <span>{{ t('settingsPanels.insights.anomalies.title') }}</span>
         <div class="insights-filters">
           <button
             v-for="item in ANOMALY_FILTERS"
@@ -1038,14 +1033,14 @@ onMounted(refreshAll)
             :class="['insights-filter', { 'is-active': anomalyFilter === item.key }]"
             @click="selectFilter(item.key)"
           >
-            {{ item.label }}
+            {{ t(`settingsPanels.insights.filters.${item.key}`) }}
           </button>
         </div>
       </div>
-      <div v-if="loadingAnomalies" class="insights-empty">加载中…</div>
-      <div v-else-if="anomaliesFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div v-if="loadingAnomalies" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="anomaliesFailed" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else-if="!anomalies || anomalies.runs.length === 0" class="insights-empty">
-        该口径下暂无记录
+        {{ t('settingsPanels.insights.anomalies.empty') }}
       </div>
       <div v-else class="insights-runs">
         <div v-for="run in anomalies.runs" :key="run.id" class="insights-run">
@@ -1062,43 +1057,43 @@ onMounted(refreshAll)
             <div class="insights-detail-grid">
               <span class="insights-detail-grid__label">runId</span>
               <span class="insights-detail-grid__value">{{ run.runId }}</span>
-              <span class="insights-detail-grid__label">会话</span>
+              <span class="insights-detail-grid__label">{{ t('settingsPanels.insights.anomalies.session') }}</span>
               <span class="insights-detail-grid__value">{{ run.conversationId }}</span>
-              <span class="insights-detail-grid__label">Provider / 模型</span>
+              <span class="insights-detail-grid__label">{{ t('settingsPanels.insights.anomalies.providerModel') }}</span>
               <span class="insights-detail-grid__value">{{ run.provider || '—' }} / {{ run.model || '—' }}</span>
-              <span class="insights-detail-grid__label">迭代 / 工具调用</span>
-              <span class="insights-detail-grid__value">{{ run.iterations }} / {{ run.toolCallCount }}（失败 {{ run.toolFailureCount }}）</span>
-              <span class="insights-detail-grid__label">审批</span>
-              <span class="insights-detail-grid__value">请求 {{ run.approvalRequested }} / 批准 {{ run.approvalApproved }} / 拒绝 {{ run.approvalDenied }} / 超时 {{ run.approvalTimedOut }}</span>
+              <span class="insights-detail-grid__label">{{ t('settingsPanels.insights.anomalies.iterTools') }}</span>
+              <span class="insights-detail-grid__value">{{ t('settingsPanels.insights.anomalies.iterToolsVal', { iter: run.iterations, tools: run.toolCallCount, fail: run.toolFailureCount }) }}</span>
+              <span class="insights-detail-grid__label">{{ t('settingsPanels.insights.anomalies.approval') }}</span>
+              <span class="insights-detail-grid__value">{{ t('settingsPanels.insights.anomalies.approvalVal', { req: run.approvalRequested, ok: run.approvalApproved, denied: run.approvalDenied, timedOut: run.approvalTimedOut }) }}</span>
               <span class="insights-detail-grid__label">Token</span>
-              <span class="insights-detail-grid__value">提示 {{ run.promptTokens }} / 输出 {{ run.completionTokens }} / 合计 {{ run.totalTokens }}</span>
-              <span class="insights-detail-grid__label">成本</span>
+              <span class="insights-detail-grid__value">{{ t('settingsPanels.insights.anomalies.tokensVal', { prompt: run.promptTokens, completion: run.completionTokens, total: run.totalTokens }) }}</span>
+              <span class="insights-detail-grid__label">{{ t('settingsPanels.insights.statCost') }}</span>
               <span class="insights-detail-grid__value">{{ fmtMoney(run.costUsd) }}（{{ run.costStatus }}）</span>
-              <span v-if="run.appliedSkills.length" class="insights-detail-grid__label">技能</span>
+              <span v-if="run.appliedSkills.length" class="insights-detail-grid__label">{{ t('settingsPanels.insights.anomalies.skills') }}</span>
               <span v-if="run.appliedSkills.length" class="insights-detail-grid__value">{{ run.appliedSkills.join('、') }}</span>
             </div>
             <div v-if="run.tools.length" class="insights-detail-tools">
-              <span class="insights-detail-tools__label">工具明细</span>
+              <span class="insights-detail-tools__label">{{ t('settingsPanels.insights.anomalies.toolsDetail') }}</span>
               <ul class="insights-detail-tools__list">
                 <li v-for="tool in run.tools.slice(0, 8)" :key="tool.name">
-                  {{ tool.name }}：{{ tool.calls }} 次（失败 {{ tool.failures }}）
+                  {{ t('settingsPanels.insights.anomalies.toolRow', { name: tool.name, calls: tool.calls, fail: tool.failures }) }}
                 </li>
               </ul>
             </div>
           </div>
         </div>
         <p v-if="anomalies && anomalies.total > anomalies.runs.length" class="insights-note">
-          共命中 {{ anomalies.total }} 条，仅显示最近 {{ anomalies.runs.length }} 条。
+          {{ t('settingsPanels.insights.anomalies.footer', { total: anomalies.total, shown: anomalies.runs.length }) }}
         </p>
       </div>
     </div>
 
     <div class="insights-section">
-      <div class="insights-section__header"><span>失败归因</span></div>
-      <div v-if="loadingAttribution" class="insights-empty">加载中…</div>
-      <div v-else-if="attributionFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div class="insights-section__header"><span>{{ t('settingsPanels.insights.attribution.title') }}</span></div>
+      <div v-if="loadingAttribution" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="attributionFailed" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else-if="!attribution || attribution.totalFailures === 0" class="insights-empty">
-        暂无失败运行
+        {{ t('settingsPanels.insights.attribution.empty') }}
       </div>
       <div v-else class="insights-attribution">
         <div
@@ -1117,7 +1112,7 @@ onMounted(refreshAll)
           <span class="insights-attribution-row__meta">{{ fmtPct(bucket.rate) }}</span>
         </div>
         <p class="insights-note">
-          共 {{ attribution.totalFailures }} 个失败 run，{{ attribution.attributed }} 个命中信号；样本 runId 可在上方异常下钻对照。
+          {{ t('settingsPanels.insights.attribution.footer', { total: attribution.totalFailures, attributed: attribution.attributed }) }}
         </p>
         <p class="insights-note insights-note--dim">{{ attribution.limitations[0] }}</p>
         <p class="insights-note insights-note--dim">{{ attribution.limitations[1] }}</p>
@@ -1126,15 +1121,15 @@ onMounted(refreshAll)
 
     <div class="insights-section">
       <div class="insights-section__header">
-        <span>趋势告警</span>
+        <span>{{ t('settingsPanels.insights.alerts.title') }}</span>
         <el-switch
           :model-value="alerts?.notificationsEnabled ?? false"
           size="small"
           @change="(v: unknown) => toggleNotifications(Boolean(v))"
         />
       </div>
-      <div v-if="loadingAlerts" class="insights-empty">加载中…</div>
-      <div v-else-if="alertsFailed" class="insights-empty">加载失败，请点击刷新重试</div>
+      <div v-if="loadingAlerts" class="insights-empty">{{ t('settingsPanels.insights.loading') }}</div>
+      <div v-else-if="alertsFailed" class="insights-empty">{{ t('settingsPanels.insights.loadFailed') }}</div>
       <div v-else-if="alerts" class="insights-alerts">
         <template v-if="alerts.recentAlerts.length > 0">
           <div
@@ -1146,7 +1141,7 @@ onMounted(refreshAll)
               class="insights-alert__badge"
               :class="{ 'insights-alert__badge--critical': alert.severity === 'critical' }"
             >
-              {{ alert.severity === 'critical' ? '严重' : '警告' }}
+              {{ alert.severity === 'critical' ? t('settingsPanels.insights.alerts.critical') : t('settingsPanels.insights.alerts.warning') }}
             </span>
             <div class="insights-alert__body">
               <span class="insights-alert__title">{{ alert.title }}</span>
@@ -1155,7 +1150,7 @@ onMounted(refreshAll)
             <span class="insights-alert__time">{{ fmtTime(alert.firedAt) }}</span>
           </div>
         </template>
-        <div v-else class="insights-empty">最近没有触发告警</div>
+        <div v-else class="insights-empty">{{ t('settingsPanels.insights.alerts.none') }}</div>
         <div class="insights-alerts__rules">
           <div v-for="rule in alerts.rules" :key="rule.id" class="insights-alerts__rule">
             <div class="insights-alerts__rule-info">
@@ -1163,7 +1158,7 @@ onMounted(refreshAll)
               <span class="insights-alerts__rule-desc">{{ rule.description }}</span>
             </div>
             <span v-if="rule.lastFiredAt" class="insights-alerts__rule-fired">
-              上次触发 {{ fmtTime(rule.lastFiredAt) }}
+              {{ t('settingsPanels.insights.alerts.lastFired', { time: fmtTime(rule.lastFiredAt) }) }}
             </span>
             <el-switch
               :model-value="rule.enabled"
@@ -1174,56 +1169,56 @@ onMounted(refreshAll)
         </div>
         <div v-if="thresholdForm" class="insights-alerts__thresholds">
           <div class="insights-alerts__thresholds-header">
-            <span class="insights-alerts__thresholds-title">告警阈值</span>
-            <el-button size="small" @click="saveThresholds">保存阈值</el-button>
+            <span class="insights-alerts__thresholds-title">{{ t('settingsPanels.insights.alerts.thresholdsTitle') }}</span>
+            <el-button size="small" @click="saveThresholds">{{ t('settingsPanels.insights.alerts.saveThresholds') }}</el-button>
           </div>
           <div class="insights-alerts__threshold-grid">
             <label class="insights-alerts__threshold-field">
-              <span>连续失败数</span>
+              <span>{{ t('settingsPanels.insights.alerts.consecutiveFail') }}</span>
               <el-input-number v-model="thresholdForm.consecutiveFailuresCount" :min="2" :max="100" :step="1" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>成功率 · 最小样本</span>
+              <span>{{ t('settingsPanels.insights.alerts.rateMinSample') }}</span>
               <el-input-number v-model="thresholdForm.successRateMinSamples" :min="1" :max="1000" :step="1" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>成功率阈值（%）</span>
+              <span>{{ t('settingsPanels.insights.alerts.rateThreshold') }}</span>
               <el-input-number v-model="thresholdForm.successRateThresholdPercent" :min="1" :max="100" :step="1" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>p95 · 最小样本</span>
+              <span>{{ t('settingsPanels.insights.alerts.p95MinSample') }}</span>
               <el-input-number v-model="thresholdForm.p95MinSamples" :min="1" :max="1000" :step="1" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>p95 阈值（秒）</span>
+              <span>{{ t('settingsPanels.insights.alerts.p95Threshold') }}</span>
               <el-input-number v-model="thresholdForm.p95ThresholdSeconds" :min="1" :max="86400" :step="10" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>突增 · 每窗最小样本</span>
+              <span>{{ t('settingsPanels.insights.alerts.spikeMinSample') }}</span>
               <el-input-number v-model="thresholdForm.spikeMinSamplesPerWindow" :min="1" :max="1000" :step="1" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>突增阈值（pp）</span>
+              <span>{{ t('settingsPanels.insights.alerts.spikeThreshold') }}</span>
               <el-input-number v-model="thresholdForm.spikePercentPoints" :min="1" :max="100" :step="1" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>成本 · 最小已知 run</span>
+              <span>{{ t('settingsPanels.insights.alerts.costMinRuns') }}</span>
               <el-input-number v-model="thresholdForm.costMinKnownRuns" :min="1" :max="1000" :step="1" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>成本阈值（$）</span>
+              <span>{{ t('settingsPanels.insights.alerts.costThreshold') }}</span>
               <el-input-number v-model="thresholdForm.costThresholdUsd" :min="0.01" :max="100000" :step="1" :precision="2" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>单次成本 · 最小样本</span>
+              <span>{{ t('settingsPanels.insights.alerts.unitCostMinSample') }}</span>
               <el-input-number v-model="thresholdForm.forecastMinSamples" :min="1" :max="1000" :step="1" size="small" controls-position="right" />
             </label>
             <label class="insights-alerts__threshold-field">
-              <span>单次成本阈值（$）</span>
+              <span>{{ t('settingsPanels.insights.alerts.unitCostThreshold') }}</span>
               <el-input-number v-model="thresholdForm.forecastThresholdUsd" :min="0.01" :max="100000" :step="0.1" :precision="2" size="small" controls-position="right" />
             </label>
           </div>
-          <p class="insights-note insights-note--dim">评估窗口固定（24h，突增规则双 12h 窗，单次成本规则 14 天预测窗）；阈值越界会被夹回安全区间。</p>
+          <p class="insights-note insights-note--dim">{{ t('settingsPanels.insights.alerts.windowNote') }}</p>
         </div>
         <div v-if="alerts.suppressed.length > 0" class="insights-alerts__suppressed">
           <p
@@ -1241,7 +1236,7 @@ onMounted(refreshAll)
     </div>
 
     <p v-if="trends" class="insights-retention">
-      账本本地保留，上限 {{ trends.retention.maxRuns }} 条（当前存储 {{ trends.retention.stored }} 条）；导出口是完整快照的唯一出口。账本不保存提示词、截图与工具参数。
+      {{ t('settingsPanels.insights.retentionNote', { max: trends.retention.maxRuns, stored: trends.retention.stored }) }}
     </p>
   </div>
 </template>

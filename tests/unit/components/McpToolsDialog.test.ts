@@ -8,6 +8,10 @@
  */
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import zhMessages from '../../../src/locales/zh-CN'
+
+const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 import McpToolsDialog from '../../../src/components/settings/McpToolsDialog.vue'
 
 const stubs = {
@@ -33,7 +37,7 @@ const stubs = {
 }
 
 function mountDialog(props: Record<string, unknown>) {
-  return mount(McpToolsDialog, { props, global: { stubs } })
+  return mount(McpToolsDialog, { props, global: { stubs, plugins: [i18n] } })
 }
 
 const TOOLS = [

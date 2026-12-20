@@ -12,7 +12,11 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import type { McpServerRuntimeStatus } from '../../../src/composables/useMcpServers'
 
+import { createI18n } from 'vue-i18n'
 import McpServerCard from '../../../src/components/settings/McpServerCard.vue'
+import zhMessages from '../../../src/locales/zh-CN'
+
+const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 
 const SERVER = { name: 'alpha', transport: 'stdio' as const, command: 'a.exe', enabled: true }
 
@@ -44,7 +48,7 @@ const stubs = {
 }
 
 function mountCard(props: Record<string, unknown>) {
-  return mount(McpServerCard, { props, global: { stubs } })
+  return mount(McpServerCard, { props, global: { stubs, plugins: [i18n] } })
 }
 
 describe('McpServerCard - 运行态呈现(inc-172)', () => {

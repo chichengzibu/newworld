@@ -2,13 +2,13 @@
   <div class="nw-mcp-panel">
     <div class="nw-mcp-head">
       <div class="nw-mcp-titles">
-        <h3 class="nw-mcp-title">将 NW 暴露为 MCP Server</h3>
-        <p class="nw-mcp-sub">v1 只读三工具 · 默认关闭 · 调用仍走 OpenClaw 权限校验与审计</p>
+        <h3 class="nw-mcp-title">{{ t('settingsPanels.nwMcp.title') }}</h3>
+        <p class="nw-mcp-sub">{{ t('settingsPanels.nwMcp.sub') }}</p>
       </div>
       <el-switch
         :model-value="enabled"
         :loading="saving"
-        aria-label="MCP 暴露开关"
+        :aria-label="t('settingsPanels.nwMcp.switchLabel')"
         @update:model-value="toggle"
       />
     </div>
@@ -18,35 +18,33 @@
       type="info"
       :closable="false"
       show-icon
-      title="开关关闭:外部 MCP 客户端的调用会被拒绝(fail-closed)"
+      :title="t('settingsPanels.nwMcp.alertOff')"
     />
     <el-alert
       v-else-if="status?.scriptPath === null"
       type="warning"
       :closable="false"
       show-icon
-      title="桥脚本 nw-mcp-server.mjs 未找到:请确认安装包完整(vite copy 插件应复制 electron/mcp/bin)"
+      :title="t('settingsPanels.nwMcp.alertNoScript')"
     />
 
     <template v-if="enabled && status?.scriptPath">
       <div class="nw-mcp-row">
-        <span class="nw-mcp-label">网关端口</span>
+        <span class="nw-mcp-label">{{ t('settingsPanels.nwMcp.port') }}</span>
         <code class="nw-mcp-code">{{ status.gatewayPort }}</code>
-        <span class="nw-mcp-label">令牌</span>
+        <span class="nw-mcp-label">{{ t('settingsPanels.nwMcp.token') }}</span>
         <template v-if="token">
           <code class="nw-mcp-code nw-mcp-token">{{ token ? token.slice(0, 8) + '…' + token.slice(-4) : '' }}</code>
-          <el-button size="small" text @click="copyToken">复制令牌</el-button>
+          <el-button size="small" text @click="copyToken">{{ t('settingsPanels.nwMcp.copyToken') }}</el-button>
         </template>
-        <el-button v-else size="small" text :loading="tokenLoading" @click="loadToken">读取令牌</el-button>
+        <el-button v-else size="small" text :loading="tokenLoading" @click="loadToken">{{ t('settingsPanels.nwMcp.loadToken') }}</el-button>
       </div>
 
-      <div class="nw-mcp-label">接入片段(MCP 客户端通用)</div>
+      <div class="nw-mcp-label">{{ t('settingsPanels.nwMcp.snippetLabel') }}</div>
       <pre class="nw-mcp-snippet">{{ snippet }}</pre>
 
       <div class="nw-mcp-disclose">
-        信任披露:暴露面 v1 仅 read_file / list_directory / file_exists 三个只读工具,
-        写与执行类操作不在暴露面内;每次调用仍经 OpenClaw 网关逐操作权限校验与审计。
-        令牌等同本机只读文件面的控制凭据,请勿外泄或提交入库。
+        {{ t('settingsPanels.nwMcp.disclose') }}
       </div>
     </template>
   </div>
@@ -62,6 +60,9 @@
  */
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
 
 interface McpExposureStatus {
   enabled: boolean;
@@ -78,7 +79,7 @@ const tokenLoading = ref(false);
 const enabled = computed(() => status.value?.enabled === true);
 
 const snippet = computed(() => {
-  const script = status.value?.scriptPath ?? '<nw-mcp-server.mjs 路径>';
+  const script = status.value?.scriptPath ?? t('settingsPanels.nwMcp.scriptPathPlaceholder');
   const port = status.value?.gatewayPort ?? 18789;
   return JSON.stringify(
     {
@@ -87,7 +88,7 @@ const snippet = computed(() => {
           command: 'node',
           args: [script],
           env: {
-            NW_MCP_TOKEN: token.value || '<粘贴令牌>',
+            NW_MCP_TOKEN: token.value || t('settingsPanels.nwMcp.tokenPlaceholder'),
             NW_MCP_GATEWAY_URL: `http://127.0.0.1:${port}`,
           },
         },
@@ -112,9 +113,9 @@ async function loadToken(): Promise<void> {
   try {
     const res = await (window as any).electronAPI?.gateway?.getAuthToken?.();
     if (res?.success) token.value = res.data?.token ?? '';
-    else ElMessage.error(res?.error || '读取令牌失败');
+    else ElMessage.error(res?.error || t('settingsPanels.nwMcp.tokenReadFailed'));
   } catch {
-    ElMessage.error('读取令牌失败');
+    ElMessage.error(t('settingsPanels.nwMcp.tokenReadFailed'));
   } finally {
     tokenLoading.value = false;
   }
@@ -127,12 +128,12 @@ async function toggle(next: unknown): Promise<void> {
     const res = await (window as any).electronAPI?.mcpExposure?.setEnabled?.(next);
     if (res?.success) {
       status.value = res.data ? { ...(status.value as McpExposureStatus), ...res.data } : status.value;
-      ElMessage.success(next ? 'MCP 暴露已开启(默认只读三工具)' : 'MCP 暴露已关闭');
+      ElMessage.success(next ? t('settingsPanels.nwMcp.onToast') : t('settingsPanels.nwMcp.offToast'));
     } else {
-      ElMessage.error(res?.error || '切换失败');
+      ElMessage.error(res?.error || t('settingsPanels.nwMcp.toggleFailed'));
     }
   } catch {
-    ElMessage.error('切换失败');
+    ElMessage.error(t('settingsPanels.nwMcp.toggleFailed'));
   } finally {
     saving.value = false;
   }
@@ -141,9 +142,9 @@ async function toggle(next: unknown): Promise<void> {
 async function copyToken(): Promise<void> {
   try {
     await navigator.clipboard.writeText(token.value);
-    ElMessage.success('令牌已复制');
+    ElMessage.success(t('settingsPanels.nwMcp.copied'));
   } catch {
-    ElMessage.error('复制失败');
+    ElMessage.error(t('settingsPanels.nwMcp.copyFailed'));
   }
 }
 

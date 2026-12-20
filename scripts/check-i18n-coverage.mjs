@@ -8,8 +8,8 @@
  *     (zh title 保留为调用方未传 tr 时的回退, 属设计而非债务);
  *  3) router/index.ts 生产路由(非 devOnly)的 meta 带 titleKey(单行与多行 meta 都扫),
  *     document.title 经 i18n.global.t 解析;
- *  4) SkillsView.vue / ClawHub.vue 在注释与 console 开发者日志之外零可见中文
- *     (inc-424 i18n 二期; inc-425 ImManagement/设置面板时继续追加文件)。
+ *  4) SkillsView.vue / ClawHub.vue 及 inc-425 设置面板簇在注释与 console 开发者日志之外零可见中文
+ *     (inc-424 i18n 二期; inc-425 追加设置面板簇; ImManagement/IMWebhook 在 inc-426 追加)。
  * 门禁失败 exit 1 并逐行报告。
  */
 import fs from 'node:fs'
@@ -50,8 +50,21 @@ routerLines.forEach((ln, i) => {
   fails.push(`router L${i + 1} meta 缺 titleKey: ${ln.trim().slice(0, 60)}`)
 })
 
-// 4) inc-424: SkillsView/ClawHub 可见中文清零(console 开发者日志有意保留中文)
-for (const rel of ['src/views/SkillsView.vue', 'src/views/ClawHub.vue']) {
+// 4) inc-424/425: 已收口视图可见中文清零(console 开发者日志有意保留中文)
+for (const rel of [
+  'src/views/SkillsView.vue',
+  'src/views/ClawHub.vue',
+  'src/views/Settings.vue',
+  'src/components/settings/ShortcutRecorder.vue',
+  'src/components/settings/PluginPanel.vue',
+  'src/components/settings/McpServerCard.vue',
+  'src/components/settings/NwMcpServerPanel.vue',
+  'src/components/settings/McpToolsDialog.vue',
+  'src/components/settings/McpServerFormDialog.vue',
+  'src/components/settings/OfficeTemplatePanel.vue',
+  'src/components/settings/HookPanel.vue',
+  'src/components/settings/InsightsDashboard.vue',
+]) {
   const viewSrc = fs.readFileSync(path.join(root, rel), 'utf-8')
   stripComments(viewSrc).split('\n').forEach((ln, i) => {
     if (/console\.(warn|error|log|info|debug)/.test(ln)) return

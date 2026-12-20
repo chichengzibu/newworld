@@ -12,7 +12,11 @@ const { message } = vi.hoisted(() => ({
 }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
 
+import { createI18n } from 'vue-i18n'
 import PluginPanel from '../../../src/components/settings/PluginPanel.vue'
+import zhMessages from '../../../src/locales/zh-CN'
+
+const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 
 const stubs = {
   'el-icon': { template: '<i><slot /></i>' },
@@ -62,7 +66,7 @@ function findInstallButton(wrapper: any) {
 }
 
 async function mountPanel() {
-  const wrapper = mount(PluginPanel, { global: { stubs } })
+  const wrapper = mount(PluginPanel, { global: { stubs, plugins: [i18n] } })
   await flushPromises()
   await flushPromises()
   return wrapper
@@ -242,7 +246,7 @@ describe('PluginPanel', () => {
 
   it('导入插件：plugin API 缺失（降级环境）时如实报错', async () => {
     ;(window as any).electronAPI = {}
-    const wrapper = mount(PluginPanel, { global: { stubs } })
+    const wrapper = mount(PluginPanel, { global: { stubs, plugins: [i18n] } })
     await flushPromises()
     expect(wrapper.text()).toContain('插件 API 不可用')
     await findInstallButton(wrapper)!.trigger('click')

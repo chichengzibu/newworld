@@ -1,33 +1,33 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="isEdit ? '编辑 MCP Server' : '添加 MCP Server'"
+    :title="isEdit ? t('settingsPanels.mcpForm.titleEdit') : t('settingsPanels.mcpForm.titleAdd')"
     width="600px"
     :close-on-click-modal="false"
     @update:model-value="handleDialogClose"
   >
     <el-form ref="formRef" :model="formData" :rules="formRules" label-width="120px">
-      <el-form-item label="名称" prop="name">
-        <el-input v-model="formData.name" placeholder="请输入名称" />
+      <el-form-item :label="t('settingsPanels.mcpForm.name')" prop="name">
+        <el-input v-model="formData.name" :placeholder="t('settingsPanels.mcpForm.namePlaceholder')" />
       </el-form-item>
 
-      <el-form-item label="传输方式">
+      <el-form-item :label="t('settingsPanels.mcpForm.transport')">
         <el-select v-model="formData.transport" style="width: 100%">
-          <el-option label="本地进程 (stdio)" value="stdio" />
+          <el-option :label="t('settingsPanels.mcpForm.stdio')" value="stdio" />
           <el-option label="Streamable HTTP" value="http" />
-          <el-option label="旧版 SSE" value="sse" />
+          <el-option :label="t('settingsPanels.mcpForm.sse')" value="sse" />
         </el-select>
       </el-form-item>
 
-      <el-form-item v-if="formData.transport === 'stdio'" label="命令" prop="command">
-        <el-input v-model="formData.command" placeholder="例如: npx -y @modelcontextprotocol/server-filesystem" />
+      <el-form-item v-if="formData.transport === 'stdio'" :label="t('settingsPanels.mcpForm.command')" prop="command">
+        <el-input v-model="formData.command" :placeholder="t('settingsPanels.mcpForm.commandPlaceholder')" />
       </el-form-item>
 
-      <el-form-item v-if="formData.transport === 'stdio'" label="参数">
+      <el-form-item v-if="formData.transport === 'stdio'" :label="t('settingsPanels.mcpForm.args')">
         <div class="args-container">
           <div class="args-list">
             <div class="arg-row" v-for="(arg, index) in formData.args" :key="index">
-              <el-input v-model="formData.args[index]" :placeholder="'参数 ' + (index + 1)" class="arg-input" />
+              <el-input v-model="formData.args[index]" :placeholder="t('settingsPanels.mcpForm.argPlaceholder', { n: index + 1 })" class="arg-input" />
               <el-button size="small" @click="removeArg(index)">
                 <el-icon><Delete /></el-icon>
               </el-button>
@@ -35,17 +35,17 @@
           </div>
           <el-button size="small" type="primary" text @click="addArg">
             <el-icon><Plus /></el-icon>
-            添加参数
+            {{ t('settingsPanels.mcpForm.addArg') }}
           </el-button>
         </div>
       </el-form-item>
 
-      <el-form-item v-if="formData.transport === 'stdio'" label="环境变量">
+      <el-form-item v-if="formData.transport === 'stdio'" :label="t('settingsPanels.mcpForm.env')">
         <div class="env-container">
           <div class="env-list">
             <div class="env-row" v-for="(value, key) in formData.env" :key="key">
-              <el-input v-model="formData.envKeys[key]" placeholder="键" class="env-key" />
-              <el-input v-model="formData.env[key]" placeholder="值" class="env-value" />
+              <el-input v-model="formData.envKeys[key]" :placeholder="t('settingsPanels.mcpForm.key')" class="env-key" />
+              <el-input v-model="formData.env[key]" :placeholder="t('settingsPanels.mcpForm.value')" class="env-value" />
               <el-button size="small" @click="removeEnv(key)">
                 <el-icon><Delete /></el-icon>
               </el-button>
@@ -53,82 +53,81 @@
           </div>
           <el-button size="small" type="primary" text @click="addEnv">
             <el-icon><Plus /></el-icon>
-            添加环境变量
+            {{ t('settingsPanels.mcpForm.addEnv') }}
           </el-button>
         </div>
       </el-form-item>
 
-      <el-form-item v-else label="服务地址" prop="url">
+      <el-form-item v-else :label="t('settingsPanels.mcpForm.url')" prop="url">
         <el-input v-model="formData.url" placeholder="https://example.com/mcp" />
       </el-form-item>
 
-      <el-form-item v-if="formData.transport !== 'stdio'" label="HTTP 请求头">
+      <el-form-item v-if="formData.transport !== 'stdio'" :label="t('settingsPanels.mcpForm.headers')">
         <el-input
           v-model="headersText"
           type="textarea"
           :rows="3"
-          placeholder="每行一个 Header，例如：&#10;Authorization: Bearer ..."
+          :placeholder="t('settingsPanels.mcpForm.headersPlaceholder')"
         />
       </el-form-item>
 
       <el-form-item
         v-if="formData.transport === 'stdio' || formData.exposeRoots"
-        label="允许路径"
+        :label="t('settingsPanels.mcpForm.allowedPaths')"
       >
         <el-input
           v-model="allowedPathsText"
           type="textarea"
           :rows="3"
-          placeholder="每行一个目录,例如:&#10;D:\MyProject&#10;留空 = 只允许访问应用自己的沙箱目录"
+          :placeholder="t('settingsPanels.mcpForm.allowedPathsPlaceholder')"
         />
         <div class="dir-empty">
-          路径沙箱:文件类 MCP Server 只能访问这里列出的目录。未列出的目录一律拒绝 ——
-          留空则只允许应用自己的沙箱目录(不包含程序的工作目录)。
+          {{ t('settingsPanels.mcpForm.pathSandbox') }}
         </div>
       </el-form-item>
 
-      <el-form-item v-if="formData.transport === 'stdio'" label="网络访问">
+      <el-form-item v-if="formData.transport === 'stdio'" :label="t('settingsPanels.mcpForm.network')">
         <div class="network-toggle">
           <el-switch v-model="formData.networkAccess" />
-          <span>默认关闭；仅在此 server 确需联网时开启</span>
+          <span>{{ t('settingsPanels.mcpForm.networkHint') }}</span>
         </div>
       </el-form-item>
 
-      <el-form-item label="客户端能力">
+      <el-form-item :label="t('settingsPanels.mcpForm.capabilities')">
         <div class="capability-list">
           <div class="capability-row">
             <el-switch v-model="formData.exposeRoots" />
             <div class="capability-copy">
-              <strong>暴露 Roots</strong>
-              <span>仅将上方允许路径提供给此 server，不会暴露其他工作区。</span>
+              <strong>{{ t('settingsPanels.mcpForm.rootsTitle') }}</strong>
+              <span>{{ t('settingsPanels.mcpForm.rootsDesc') }}</span>
             </div>
           </div>
           <div class="capability-row">
             <el-switch v-model="formData.samplingEnabled" />
             <div class="capability-copy">
-              <strong>允许模型采样</strong>
-              <span>server 可发起额外模型请求，可能产生费用；默认限流并禁止工具调用。</span>
+              <strong>{{ t('settingsPanels.mcpForm.samplingTitle') }}</strong>
+              <span>{{ t('settingsPanels.mcpForm.samplingDesc') }}</span>
             </div>
           </div>
           <div class="capability-row">
             <el-switch v-model="formData.elicitationEnabled" />
             <div class="capability-copy">
-              <strong>允许请求用户输入</strong>
-              <span>server 可显示结构化表单；内容不落盘，超时或无人操作会自动取消。</span>
+              <strong>{{ t('settingsPanels.mcpForm.elicitationTitle') }}</strong>
+              <span>{{ t('settingsPanels.mcpForm.elicitationDesc') }}</span>
             </div>
           </div>
         </div>
       </el-form-item>
 
-      <el-form-item label="启用">
+      <el-form-item :label="t('settingsPanels.mcpForm.enable')">
         <el-switch v-model="formData.enabled" />
       </el-form-item>
     </el-form>
 
     <template #footer>
-      <el-button @click="handleDialogClose">取消</el-button>
+      <el-button @click="handleDialogClose">{{ t('settingsPanels.mcpForm.cancel') }}</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">
-        {{ isEdit ? '保存' : '添加' }}
+        {{ isEdit ? t('settingsPanels.mcpForm.save') : t('settingsPanels.mcpForm.add') }}
       </el-button>
     </template>
   </el-dialog>
@@ -138,6 +137,9 @@
 import { ref, reactive, computed, watch } from 'vue';
 import type { FormInstance, FormRules } from 'element-plus';
 import { Plus, Delete } from '@element-plus/icons-vue';
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   modelValue: boolean;
@@ -230,14 +232,14 @@ const samplingPolicy = reactive({
 
 const formRules = computed<FormRules>(() => ({
   name: [
-    { required: true, message: '请输入名称', trigger: 'blur' }
+    { required: true, message: t('settingsPanels.mcpForm.ruleName'), trigger: 'blur' }
   ],
   command: formData.transport === 'stdio'
-    ? [{ required: true, message: '请输入命令', trigger: 'blur' }]
+    ? [{ required: true, message: t('settingsPanels.mcpForm.ruleCommand'), trigger: 'blur' }]
     : [],
   url: formData.transport === 'stdio'
     ? []
-    : [{ required: true, message: '请输入服务地址', trigger: 'blur' }],
+    : [{ required: true, message: t('settingsPanels.mcpForm.ruleUrl'), trigger: 'blur' }],
 }));
 
 const isEdit = computed(() => !!props.server);

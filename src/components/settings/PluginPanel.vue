@@ -14,12 +14,15 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Refresh, Upload } from '@element-plus/icons-vue'
 import type { PluginRecord } from '@/types/electron-api'
+import { useI18n } from 'vue-i18n'
 
-const STATE_LABELS: Record<string, string> = {
-  disabled: '未启用',
-  active: '已启用',
-  error: '清单错误',
-  deactivated: '已停用',
+const { t } = useI18n()
+
+const STATE_KEYS: Record<string, string> = {
+  disabled: 'disabled',
+  active: 'active',
+  error: 'error',
+  deactivated: 'deactivated',
 }
 
 const plugins = ref<PluginRecord[]>([])
@@ -35,7 +38,8 @@ const activeCount = computed(() => plugins.value.filter((p) => p.state === 'acti
 const errorCount = computed(() => plugins.value.filter((p) => p.state === 'error').length)
 
 function stateLabel(state: string): string {
-  return STATE_LABELS[state] ?? state
+  const key = STATE_KEYS[state]
+  return key ? t(`settingsPanels.plugin.state.${key}`) : state
 }
 
 async function load(): Promise<void> {
@@ -68,10 +72,10 @@ async function toggle(plugin: PluginRecord): Promise<void> {
       ? await window.electronAPI?.plugin?.enable?.(plugin.manifest.id)
       : await window.electronAPI?.plugin?.disable?.(plugin.manifest.id)
     if (result?.success) {
-      ElMessage.success(enabling ? `已启用插件 ${plugin.manifest.name}` : `已停用插件 ${plugin.manifest.name}`)
+      ElMessage.success(enabling ? t('settingsPanels.plugin.enabledToast', { name: plugin.manifest.name }) : t('settingsPanels.plugin.disabledToast', { name: plugin.manifest.name }))
       await load()
     } else {
-      ElMessage.error(result?.error ?? (enabling ? '启用失败' : '停用失败'))
+      ElMessage.error(result?.error ?? (enabling ? t('settingsPanels.plugin.enableFailed') : t('settingsPanels.plugin.disableFailed')))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -88,9 +92,9 @@ async function rescan(): Promise<void> {
     if (result?.success) {
       plugins.value = result.data?.plugins ?? []
       loadFailed.value = false
-      ElMessage.success('已重新扫描插件目录')
+      ElMessage.success(t('settingsPanels.plugin.rescanDone'))
     } else {
-      ElMessage.error(result?.error ?? '重新扫描失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.plugin.rescanFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -104,31 +108,31 @@ async function onInstall(): Promise<void> {
   if (installing.value) return
   const installFn = window.electronAPI?.plugin?.install
   if (typeof installFn !== 'function') {
-    ElMessage.error('插件 API 不可用（当前为降级环境）')
+    ElMessage.error(t('settingsPanels.plugin.apiUnavailableToast'))
     return
   }
   const openFile = (window as any).electronAPI?.dialog?.openFile
   if (typeof openFile !== 'function') {
-    ElMessage.error('当前环境不支持文件选择，无法导入插件')
+    ElMessage.error(t('settingsPanels.plugin.noFilePicker'))
     return
   }
   installing.value = true
   try {
     const picked = await openFile({
       properties: ['openFile'],
-      title: '选择插件压缩包',
-      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
+      title: t('settingsPanels.plugin.pickTitle'),
+      filters: [{ name: t('settingsPanels.plugin.zipFilter'), extensions: ['zip'] }],
     }) as { canceled?: boolean; filePaths?: string[]; path?: string } | undefined
     if (!picked || picked.canceled) return
     const zipPath = picked.filePaths?.[0] ?? picked.path
     if (!zipPath) return
     const result = await installFn(zipPath)
     if (result?.success) {
-      ElMessage.success(`已导入插件 ${result.data?.pluginId ?? ''}`.trim())
+      ElMessage.success(t('settingsPanels.plugin.importedToast', { id: result.data?.pluginId ?? '' }))
       plugins.value = result.data?.plugins ?? []
       loadFailed.value = false
     } else {
-      ElMessage.error(result?.error ?? '导入插件失败')
+      ElMessage.error(result?.error ?? t('settingsPanels.plugin.importFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -144,35 +148,33 @@ onMounted(load)
   <div class="plugin-panel">
     <div class="plugin-panel__toolbar">
       <div class="plugin-panel__heading">
-        <span class="plugin-panel__title">插件</span>
+        <span class="plugin-panel__title">{{ t('settingsPanels.plugin.title') }}</span>
         <span v-if="!loading && !loadFailed && apiAvailable" class="plugin-panel__count">
-          共 {{ plugins.length }} 个 · 已启用 {{ activeCount }} 个<template v-if="errorCount"> · 清单错误 {{ errorCount }} 个</template>
+          {{ t('settingsPanels.plugin.count', { count: plugins.length, active: activeCount }) }}<template v-if="errorCount">{{ t('settingsPanels.plugin.countErrors', { errors: errorCount }) }}</template>
         </span>
       </div>
       <div class="plugin-panel__toolbar-actions">
         <el-button size="small" type="primary" :loading="installing" @click="onInstall">
           <el-icon><Upload /></el-icon>
-          导入插件
+          {{ t('settingsPanels.plugin.import') }}
         </el-button>
         <el-button size="small" :loading="rescanning" @click="rescan">
           <el-icon><Refresh /></el-icon>
-          重新扫描目录
+          {{ t('settingsPanels.plugin.rescan') }}
         </el-button>
       </div>
     </div>
 
     <p class="plugin-panel__note">
-      插件放在 <code>userData/plugins/&lt;id&gt;/</code>（清单 <code>plugin.json</code> + 入口模块），
-      可点「导入插件」选择 zip 包安装，也可手动放置目录后重新扫描。
-      启用的插件会在主进程内执行代码，<strong>没有沙箱隔离</strong>；工具强制命名空间并经权限确认门。
-      请只启用可信来源的插件。
+      {{ t('settingsPanels.plugin.noteIntro') }}<code>userData/plugins/&lt;id&gt;/</code>{{ t('settingsPanels.plugin.noteMid') }}<code>plugin.json</code>{{ t('settingsPanels.plugin.noteAfterManifest') }}
+      <strong>{{ t('settingsPanels.plugin.noteNoSandbox') }}</strong>{{ t('settingsPanels.plugin.noteTail') }}
     </p>
 
-    <div v-if="loading" class="plugin-panel__empty">加载中…</div>
-    <div v-else-if="!apiAvailable" class="plugin-panel__empty">插件 API 不可用（当前为降级环境）</div>
-    <div v-else-if="loadFailed" class="plugin-panel__empty">加载失败，请点击「重新扫描目录」重试</div>
+    <div v-if="loading" class="plugin-panel__empty">{{ t('settingsPanels.plugin.loading') }}</div>
+    <div v-else-if="!apiAvailable" class="plugin-panel__empty">{{ t('settingsPanels.plugin.apiUnavailable') }}</div>
+    <div v-else-if="loadFailed" class="plugin-panel__empty">{{ t('settingsPanels.plugin.loadFailed') }}</div>
     <div v-else-if="plugins.length === 0" class="plugin-panel__empty">
-      还没有插件。点「导入插件」选择 zip 包，或把插件目录放到 userData/plugins 后点「重新扫描目录」。
+      {{ t('settingsPanels.plugin.empty') }}
     </div>
     <div v-else class="plugin-panel__list">
       <div v-for="plugin in plugins" :key="plugin.manifest.id" class="plugin-card">
@@ -182,11 +184,11 @@ onMounted(load)
             <span class="plugin-card__version">v{{ plugin.manifest.version }}</span>
             <span :class="['plugin-card__badge', `plugin-card__badge--${plugin.state}`]">{{ stateLabel(plugin.state) }}</span>
           </div>
-          <div class="plugin-card__desc">{{ plugin.manifest.description || '（无描述）' }}</div>
+          <div class="plugin-card__desc">{{ plugin.manifest.description || t('settingsPanels.plugin.noDesc') }}</div>
           <div class="plugin-card__meta">
             <span>ID：{{ plugin.manifest.id }}</span>
-            <span v-if="plugin.state === 'active'">{{ plugin.tools.length }} 个工具</span>
-            <span v-if="plugin.manifest.author">作者：{{ plugin.manifest.author }}</span>
+            <span v-if="plugin.state === 'active'">{{ t('settingsPanels.plugin.toolsCount', { count: plugin.tools.length }) }}</span>
+            <span v-if="plugin.manifest.author">{{ t('settingsPanels.plugin.author') }}{{ plugin.manifest.author }}</span>
           </div>
           <div v-if="plugin.state === 'error' && plugin.error" class="plugin-card__error">{{ plugin.error }}</div>
         </div>
@@ -198,9 +200,9 @@ onMounted(load)
             :loading="busyId === plugin.manifest.id"
             @click="toggle(plugin)"
           >
-            {{ plugin.state === 'active' ? '停用' : '启用' }}
+            {{ plugin.state === 'active' ? t('settingsPanels.plugin.stop') : t('settingsPanels.plugin.enable') }}
           </el-button>
-          <el-button v-else size="small" disabled title="清单校验失败，请修正 plugin.json">无法启用</el-button>
+          <el-button v-else size="small" disabled :title="t('settingsPanels.plugin.manifestBroken')">{{ t('settingsPanels.plugin.cannotEnable') }}</el-button>
         </div>
       </div>
     </div>
