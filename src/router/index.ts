@@ -24,6 +24,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/Chat.vue'),
     meta: {
       title: '对话',
+      titleKey: 'catalog.meta.chat',
       icon: 'ChatDotRound'
     }
   },
@@ -33,6 +34,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/SkillsView.vue'),
     meta: {
       title: '技能管理',
+      titleKey: 'catalog.meta.skills',
       icon: 'Box'
     }
   },
@@ -42,6 +44,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/Settings.vue'),
     meta: {
       title: '设置',
+      titleKey: 'catalog.meta.settings',
       icon: 'Setting'
     }
   },

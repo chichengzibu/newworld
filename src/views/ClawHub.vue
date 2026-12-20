@@ -2,9 +2,9 @@
   <div class="clawhub-page">
     <div class="page-header">
       <div class="header-left">
-        <h1 class="page-title">{{ '私有技能仓库' }}</h1>
+        <h1 class="page-title">{{ t('clawhub.title') }}</h1>
         <p class="page-desc">
-          {{ '连接你自己托管的技能仓库（带 Ed25519 签名的 zip 包），查看并安装。' }}
+          {{ t('clawhub.desc') }}
         </p>
       </div>
     </div>
@@ -30,25 +30,25 @@
       :closable="false"
       show-icon
       style="margin-bottom: var(--space-md);"
-      :title="'公开的开源技能在技能页的「开源技能库」里找；本页用于自建仓库（签名包）。'"
+      :title="t('clawhub.alert')"
     />
 
     <el-card>
       <div class="registry-header">
         <el-input
           v-model="registryBaseUrl"
-          placeholder="registry 基址，例如 https://example.com/my-registry"
+          :placeholder="t('clawhub.basePlaceholder')"
           clearable
           style="width: 420px;"
         />
         <el-button type="primary" :loading="registryLoading" @click="loadRegistry">
-          {{ registryList.length ? '检查更新' : '连接仓库' }}
+          {{ registryList.length ? t('clawhub.checkUpdates') : t('clawhub.connect') }}
         </el-button>
         <span v-if="registryList.length" class="registry-meta">
-          共 {{ registryList.length }} 个 · 可更新 {{ registryList.filter((r) => r.hasUpdate && !r.revoked).length }} 个
+          {{ t('clawhub.registryMeta', { count: registryList.length, updatable: registryList.filter((r) => r.hasUpdate && !r.revoked).length }) }}
         </span>
         <span v-else-if="!registryLoading" class="registry-meta registry-meta--muted">
-          {{ '未连接或离线。先在远端放好 index.json 与签名 .zip。' }}
+          {{ t('clawhub.offlineHint') }}
         </span>
       </div>
 
@@ -58,8 +58,8 @@
 
       <div v-else-if="registryList.length === 0" class="empty-hint">
         <!-- 【设计审计 #P1-5】环境变量/文件路径是运维细节 → 用户视角一句话, 细节收进 hover -->
-        <p :title="'基址: 环境变量 NW_CLAWHUB_REGISTRY 或页面内填写; 签名公钥: 环境变量 NW_CLAWHUB_PUBKEY 或 userData/clawhub-pubkey.txt'">
-          {{ '尚未连接私有技能仓库 — 在上方填入仓库地址并连接，即可浏览与安装签名技能包。' }}
+        <p :title="t('clawhub.opsTooltip')">
+          {{ t('clawhub.emptyHint') }}
         </p>
       </div>
 
@@ -74,29 +74,29 @@
                  title 由原生 span 承载(与 SkillCard 徽标同一修正:el-tag 不透传 attr)。 -->
             <div v-if="r.revoked" class="registry-revoked">
               <span :title="revokedTitle(r)">
-                <el-tag size="small" type="danger">{{ '已撤销' }}</el-tag>
+                <el-tag size="small" type="danger">{{ t('clawhub.revoked') }}</el-tag>
               </span>
             </div>
             <p class="registry-desc">{{ r.description }}</p>
             <!-- inc-82: 来源与签名可见 —— 作者 + 签名包徽标;
                  title 由原生 span 承载(与 SkillCard 徽标同一修正:el-tag 不透传 attr)。 -->
             <div class="registry-author">
-              <span v-if="r.author">{{ '作者' }}: {{ r.author }}</span>
-              <span class="registry-sig" :title="'每个 zip 由作者 Ed25519 私钥签名;应用安装前强制验签,验签失败拒绝安装。'">
-                <el-tag size="small" type="success" effect="plain">{{ '签名包' }}</el-tag>
+              <span v-if="r.author">{{ t('clawhub.author') }}: {{ r.author }}</span>
+              <span class="registry-sig" :title="t('clawhub.sigTooltip')">
+                <el-tag size="small" type="success" effect="plain">{{ t('clawhub.signed') }}</el-tag>
               </span>
             </div>
             <div class="registry-tags">
-              <el-tag v-for="t in r.tags" :key="t" size="small" effect="plain">{{ t }}</el-tag>
+              <el-tag v-for="tag in r.tags" :key="tag" size="small" effect="plain">{{ tag }}</el-tag>
             </div>
             <div class="registry-version">
-              <span>{{ '远端' }} v{{ r.version }}</span>
+              <span>{{ t('clawhub.remote') }} v{{ r.version }}</span>
               <span v-if="r.installedVersion">
-                · {{ '已装' }} v{{ r.installedVersion }}
-                <el-tag v-if="r.hasUpdate" size="small" type="warning">{{ '可更新' }}</el-tag>
-                <el-tag v-else size="small" type="success">{{ '已最新' }}</el-tag>
+                · {{ t('clawhub.installedVer') }} v{{ r.installedVersion }}
+                <el-tag v-if="r.hasUpdate" size="small" type="warning">{{ t('clawhub.updatable') }}</el-tag>
+                <el-tag v-else size="small" type="success">{{ t('clawhub.upToDate') }}</el-tag>
               </span>
-              <span v-else>· {{ '未安装' }}</span>
+              <span v-else>· {{ t('clawhub.notInstalled') }}</span>
             </div>
             <el-button
               v-if="!r.revoked"
@@ -106,7 +106,7 @@
               :loading="installingId === r.id"
               @click="installFromRegistry(r)"
             >
-              {{ r.installedVersion ? (r.hasUpdate ? '更新' : '重装') : '安装' }}
+              {{ r.installedVersion ? (r.hasUpdate ? t('clawhub.update') : t('clawhub.reinstall')) : t('clawhub.install') }}
             </el-button>
           </el-card>
         </el-col>
@@ -118,6 +118,10 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
+import { useI18n } from 'vue-i18n';
+
+// inc-424 i18n 二期: 视图文案全量走语言包
+const { t } = useI18n();
 
 /**
  * 私有技能仓库（自建、带签名）。
@@ -131,10 +135,10 @@ import { ElMessage } from 'element-plus/es/components/message/index';
  */
 /** 【inc-85】撤销原因 tooltip —— 原因与时间, 有则展示 */
 const revokedTitle = (r: any): string => {
-  const parts: string[] = ['已被作者撤销, 拒绝安装']
-  if (r?.revokedReason) parts.push(`原因: ${r.revokedReason}`)
+  const parts: string[] = [t('clawhub.revokedTitle')]
+  if (r?.revokedReason) parts.push(t('clawhub.revokedReason', { reason: r.revokedReason }))
   if (typeof r?.revokedAt === 'number' && r.revokedAt > 0) {
-    parts.push(`撤销时间: ${new Date(r.revokedAt).toLocaleString()}`)
+    parts.push(t('clawhub.revokedAt', { time: new Date(r.revokedAt).toLocaleString() }))
   }
   return parts.join('；')
 }
@@ -153,13 +157,13 @@ async function loadRegistry(): Promise<void> {
     if (r?.success) {
       registryList.value = r.data || [];
       if (registryList.value.length === 0) {
-        ElMessage.info('仓库为空或暂不可达');
+        ElMessage.info(t('clawhub.registryEmpty'));
       }
     } else {
-      ElMessage.error('连接仓库失败: ' + (r?.error || '未知错误'));
+      ElMessage.error(`${t('clawhub.connectFailed')}: ${r?.error || t('clawhub.unknownError')}`);
     }
   } catch (e) {
-    ElMessage.error('连接仓库失败: ' + String(e));
+    ElMessage.error(`${t('clawhub.connectFailed')}: ${String(e)}`);
   } finally {
     registryLoading.value = false;
   }
@@ -173,13 +177,13 @@ async function installFromRegistry(entry: any): Promise<void> {
       registryBaseUrl.value.trim() || undefined,
     );
     if (r?.success) {
-      ElMessage.success(`已安装: ${entry.name}`);
+      ElMessage.success(t('clawhub.installedToast', { name: entry.name }));
       await loadRegistry();
     } else {
-      ElMessage.error('安装失败: ' + (r?.error || '未知错误'));
+      ElMessage.error(`${t('clawhub.installFailed')}: ${r?.error || t('clawhub.unknownError')}`);
     }
   } catch (e) {
-    ElMessage.error('安装失败: ' + String(e));
+    ElMessage.error(`${t('clawhub.installFailed')}: ${String(e)}`);
   } finally {
     installingId.value = null;
   }

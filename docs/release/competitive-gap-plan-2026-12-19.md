@@ -52,7 +52,7 @@ G12 成本硬闸门（现状只提醒不阻断，grep 复核）；G14 Computer U
 | 批次 | 范围 | 验证 | 备注 |
 | --- | --- | --- | --- |
 | inc-423 ✅已交付 | G10 i18n 收口一期：设置目录 + 命令面板 + chat-top 状态条 + 路由标题全量接 vue-i18n；UI 微残余（语音页外层页面面移除、toast 契约静态钉扎）；新增 i18n 覆盖门禁 | i18n:coverage 门禁 + typecheck/eslint/build + 全量单测 + walkthrough 深浅两态 | 可见 CJK 实测（目录 47 / 面板 71 / Skills 250 / ClawHub 43 / ImManagement 523 行）决定分批；面板测试空 messages 挂载一并接真语言包 |
-| inc-424 | G10 i18n 收口二期：SkillsView + ClawHub 迁移（门禁 SCOPE 追加） | 同 inc-423 + 门禁扩范围 | 纯清债 |
+| inc-424 ✅已交付 | G10 i18n 收口二期：SkillsView + ClawHub 迁移（门禁 SCOPE 追加） | 同 inc-423 + 门禁扩范围 | 纯清债；语言包新增 skillsView(~200 键)+clawhub(~35 键) 双命名空间，门禁追加两视图可见 CJK 清零扫描 + 路由 titleKey 多行形态识别；代价为 locale AST 增大（zh +~98.5KB 内嵌 / en +~108KB 懒加载），性能预算 3 项展示告警如实记录 |
 | inc-425 | G10 i18n 收口三期：ImManagement + 设置子面板迁移（门禁 SCOPE 追加） | 同 inc-423 + 门禁扩范围 | 最大单文件债务（523 行可见中文） |
 | inc-426 | G3① Plugin hooks v2：PreToolUse/PostToolUse 风格拦截，复用 ToolGate 审计链，每 hook 权限边界 + 失败路径 | 单测 + e2e（hook 拒绝路径 / 超时路径 / 审计落盘） | 生态三件套最小先行项 |
 | inc-427 | G8 余：调度失败系统通知 + 任务有效期 + 运行历史下钻（复用 TaskHistoryPanel） | e2e 调度 spec 扩展；通知用 e2e 断言而非真弹窗 | 小 UI 批，先效果图 |

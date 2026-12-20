@@ -47,9 +47,14 @@ const elementPlusStubs = {
 }
 
 import ClawHub from '../../../src/views/ClawHub.vue'
+import { createI18n } from 'vue-i18n'
+import zhMessages from '../../../src/locales/zh-CN'
+
+// inc-424: 视图接 vue-i18n, 测试挂真 zh 语言包(与 CommandPalette.test 同法)
+const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 
 async function mountView() {
-  const w = mount(ClawHub, { global: { stubs: elementPlusStubs } })
+  const w = mount(ClawHub, { global: { stubs: elementPlusStubs, plugins: [i18n] } })
   await flushPromises()
   return w
 }

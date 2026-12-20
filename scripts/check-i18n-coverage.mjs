@@ -1,15 +1,16 @@
 /**
  * inc-423 i18n 覆盖门禁
  *
- * 钉三件事:
+ * 钉四件事:
  *  1) CommandPalette.vue 在注释与 keywords 检索词之外零可见中文
  *     (keywords 是双语检索提示, 有意保留中文; 注释是仓库 house style);
  *  2) settingsCatalog.ts 全部目录条目带 titleKey, 两个 builder 接受 tr
  *     (zh title 保留为调用方未传 tr 时的回退, 属设计而非债务);
- *  3) router/index.ts 生产路由(非 devOnly)的 meta 带 titleKey,
- *     document.title 经 i18n.global.t 解析。
- * inc-424/425 迁移 SkillsView/ClawHub/ImManagement/设置面板时, 把对应文件
- * 追加进 SCOPE 并收紧断言; 门禁失败 exit 1 并逐行报告。
+ *  3) router/index.ts 生产路由(非 devOnly)的 meta 带 titleKey(单行与多行 meta 都扫),
+ *     document.title 经 i18n.global.t 解析;
+ *  4) SkillsView.vue / ClawHub.vue 在注释与 console 开发者日志之外零可见中文
+ *     (inc-424 i18n 二期; inc-425 ImManagement/设置面板时继续追加文件)。
+ * 门禁失败 exit 1 并逐行报告。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -39,12 +40,24 @@ const titleKeys = (cat.match(/titleKey: 'catalog\./g) || []).length
 if (titleKeys < 41) fails.push(`catalog titleKey 数量 ${titleKeys} < 41`)
 if (!/tr\?: \(key: string/.test(cat)) fails.push('catalog builder 缺少 tr 选项')
 
-// 3) 生产路由 meta titleKey
+// 3) 生产路由 meta titleKey(单行与多行 meta 都扫; devOnly 演示路由保留中文)
 const routerSrc = fs.readFileSync(path.join(root, 'src/router/index.ts'), 'utf-8')
-routerSrc.split('\n').forEach((ln, i) => {
-  if (!/meta: \{ title:/.test(ln) || /devOnly/.test(ln)) return
-  if (!/titleKey:/.test(ln)) fails.push(`router L${i + 1} meta 缺 titleKey: ${ln.trim().slice(0, 60)}`)
+const routerLines = routerSrc.split('\n')
+routerLines.forEach((ln, i) => {
+  if (!/title: '/.test(ln) || /titleKey:/.test(ln)) return
+  const window3 = routerLines.slice(i, i + 3).join(' ')
+  if (/titleKey:/.test(window3) || /devOnly/.test(window3)) return
+  fails.push(`router L${i + 1} meta 缺 titleKey: ${ln.trim().slice(0, 60)}`)
 })
+
+// 4) inc-424: SkillsView/ClawHub 可见中文清零(console 开发者日志有意保留中文)
+for (const rel of ['src/views/SkillsView.vue', 'src/views/ClawHub.vue']) {
+  const viewSrc = fs.readFileSync(path.join(root, rel), 'utf-8')
+  stripComments(viewSrc).split('\n').forEach((ln, i) => {
+    if (/console\.(warn|error|log|info|debug)/.test(ln)) return
+    if (/[\u4e00-\u9fa5]/.test(ln)) fails.push(`${rel} L${i + 1}: ${ln.trim().slice(0, 70)}`)
+  })
+}
 
 if (fails.length) {
   console.error(`i18n coverage gate FAILED (${fails.length}):`)

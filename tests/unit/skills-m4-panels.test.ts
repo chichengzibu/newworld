@@ -41,6 +41,11 @@ vi.mock('@element-plus/icons-vue', () => ({
 }))
 
 import SkillsView from '../../src/views/SkillsView.vue'
+import { createI18n } from 'vue-i18n'
+import zhMessages from '../../src/locales/zh-CN'
+
+// inc-424: 视图接 vue-i18n, 测试挂真 zh 语言包(与 CommandPalette.test 同法)
+const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 
 /**
  * 【为什么用真组件而不是 stub】
@@ -133,7 +138,7 @@ async function mountView() {
   const ElementPlus = (await import('element-plus')).default
   const w = mount(SkillsView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [ElementPlus, i18n],
       mocks: {
         $route: { path: '/skills', push: vi.fn() },
         $router: { push: vi.fn() },
