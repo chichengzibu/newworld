@@ -5,7 +5,7 @@
  * 图片 base64 读取、附件列表增删、全局截图接入(消费 screenshotStore 的
  * 截图进入附件区,截图唯一旧截图替换,含 pending watcher)。screenshotStore 经
  * useScreenshotStore() 在 composable 内获取(与 Chat.vue 同一单例);
- * 行为与文案口径不变;模板绑定名保持原样。
+ * 文案走语言包键(inc-427 收口);模板绑定名保持原样。
  *
  * inc-164(决策队列 #2 D1 缺陷收口):文档附件内容接线——旧版 readFileAsData 对非图片
  * resolve {},AttachedFile.content 从未赋值,Chat.vue 发送路径
@@ -23,6 +23,7 @@
 import { nextTick, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { useScreenshotStore } from '@/stores/screenshot';
+import i18n from '@/locales';
 
 interface AttachedFile {
   id: string;
@@ -97,16 +98,16 @@ export function useChatAttachments() {
       // 校验格式(inc-164:已知但无法解析内容的格式给出明确原因,而非笼统「不支持」)
       if (!ALLOWED_EXTENSIONS.has(ext)) {
         if (CONTENT_PENDING_EXTENSIONS.has(ext)) {
-          ElMessage.warning(`「${file.name}」(${ext}) 暂不支持内容解析,附件不会进入模型上下文;请转为文本格式或 PNG/JPEG/WebP 图片后重试`);
+          ElMessage.warning(i18n.global.t('chatAttachments.parseUnsupported', { name: file.name, ext }));
         } else {
-          ElMessage.warning(`不支持的文件格式: ${ext}`);
+          ElMessage.warning(i18n.global.t('chatAttachments.unsupportedFormat', { ext }));
         }
         continue;
       }
 
       // 校验大小
       if (file.size > MAX_FILE_SIZE) {
-        ElMessage.warning(`文件大小超过限制 (${MAX_FILE_SIZE / 1024 / 1024}MB)`);
+        ElMessage.warning(i18n.global.t('chatAttachments.sizeExceeded', { maxMB: MAX_FILE_SIZE / 1024 / 1024 }));
         continue;
       }
 
@@ -120,32 +121,32 @@ export function useChatAttachments() {
         fileData = await readImageData(file);
       } else if (OFFICE_EXTENSIONS.has(ext)) {
         if (file.size > MAX_OFFICE_EXTRACT_BYTES) {
-          ElMessage.warning(`「${file.name}」超过内容解析大小上限(${MAX_OFFICE_EXTRACT_BYTES / 1024 / 1024}MB)`);
+          ElMessage.warning(i18n.global.t('chatAttachments.extractSizeExceeded', { name: file.name, maxMB: MAX_OFFICE_EXTRACT_BYTES / 1024 / 1024 }));
           continue;
         }
         try {
           const base64 = await readFileBase64(file);
           const extract = window.electronAPI?.file?.extractOffice;
           if (!extract) {
-            ElMessage.warning(`「${file.name}」内容提取不可用(IPC 接口缺失),请重启应用后重试`);
+            ElMessage.warning(i18n.global.t('chatAttachments.extractUnavailable', { name: file.name }));
             continue;
           }
           const res = await extract({ ext, base64 });
           const text = res?.success ? res.data?.text : undefined;
           if (typeof text !== 'string') {
-            ElMessage.warning(`「${file.name}」解析失败(${res?.error || '无可提取内容'}),请重试`);
+            ElMessage.warning(i18n.global.t('chatAttachments.extractFailed', { name: file.name, error: res?.error || i18n.global.t('chatAttachments.noExtractableContent') }));
             continue;
           }
           fileData = { content: applyContentCap(text) };
         } catch {
-          ElMessage.warning(`「${file.name}」解析失败(文件可能损坏或格式不兼容),请重试`);
+          ElMessage.warning(i18n.global.t('chatAttachments.extractFailedDamaged', { name: file.name }));
           continue;
         }
       } else {
         try {
           fileData = { content: await readDocumentContent(file) };
         } catch {
-          ElMessage.warning(`读取「${file.name}」失败,请重试`);
+          ElMessage.warning(i18n.global.t('chatAttachments.readFailed', { name: file.name }));
           continue;
         }
       }
@@ -185,7 +186,7 @@ export function useChatAttachments() {
         const result = String(reader.result ?? '');
         resolve(result.split(',')[1] ?? '');
       };
-      reader.onerror = () => reject(new Error('文件读取失败'));
+      reader.onerror = () => reject(new Error(i18n.global.t('chatAttachments.readError')));
       reader.readAsDataURL(file);
     });
   }
@@ -196,7 +197,8 @@ export function useChatAttachments() {
   function applyContentCap(text: string): string {
     if (text.length <= MAX_INJECTED_CONTENT_CHARS) return text;
     return text.slice(0, MAX_INJECTED_CONTENT_CHARS) +
-      `\n\n【内容已截断:原文 ${text.length} 字符,注入上限 ${MAX_INJECTED_CONTENT_CHARS} 字符】`;
+      '\n\n' +
+      i18n.global.t('chatAttachments.contentTruncated', { chars: text.length, maxChars: MAX_INJECTED_CONTENT_CHARS });
   }
 
   /**
@@ -226,7 +228,7 @@ export function useChatAttachments() {
     attachedFiles.value = attachedFiles.value.filter((file) => file.source !== 'screenshot');
     attachedFiles.value.push({
       id: `screenshot_${capture.ts || Date.now()}`,
-      name: `屏幕截图 ${stamp}.png`,
+      name: i18n.global.t('chatAttachments.screenshotFileName', { stamp }),
       size: capture.sizeBytes ?? Math.floor((base64.length * 3) / 4),
       type: 'image',
       mimeType: 'image/png',

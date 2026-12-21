@@ -4,7 +4,7 @@
       <div class="header-left">
         <h1 class="page-title">{{ t('permissions.title') }}</h1>
         <el-tag v-if="permissionsStore.activeSet" type="primary" effect="dark">
-          当前: {{ permissionsStore.activeSet.name }}
+          {{ t('permissions.currentLabel') }} {{ permissionsStore.activeSet.name }}
         </el-tag>
       </div>
       <div class="header-right">
@@ -435,7 +435,7 @@ async function handleCreateSubmit(): Promise<void> {
 
 function handleDuplicate(): void {
   if (!selectedSet.value) return;
-  duplicateName.value = `${selectedSet.value.name} (副本)`;
+  duplicateName.value = t('permissions.duplicateName', { name: selectedSet.value.name });
   duplicateDialogVisible.value = true;
 }
 

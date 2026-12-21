@@ -21,14 +21,14 @@
       type="button"
       class="thinking-toggle"
       :aria-expanded="expanded"
-      :aria-label="expanded ? '折叠思考过程' : '展开思考过程'"
+      :aria-label="t(expanded ? 'chat.thinkCollapse' : 'chat.thinkExpand')"
       @click="toggle"
     >
       <span class="thinking-icon">
         <el-icon><Loading v-if="streaming" /><Cpu v-else /></el-icon>
       </span>
       <span class="thinking-label">
-        {{ streaming ? '正在思考…' : expanded ? '思考过程' : '已思考' }}
+        {{ t(streaming ? 'chat.thinkingNow' : expanded ? 'chat.thoughtProcess' : 'chat.thoughtDone') }}
       </span>
       <span class="thinking-meta" v-if="durationMs">
         · {{ formatDuration(durationMs) }}
@@ -47,6 +47,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { ref } from 'vue'
 import { Loading, Cpu, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 

@@ -20,6 +20,7 @@ import { ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import type { CrashReportData } from '@/types/electron-api';
+import i18n from '@/locales';
 
 export interface CrashReportItem {
   id: string;
@@ -51,7 +52,7 @@ export function useCrashReports() {
   async function loadReports(): Promise<void> {
     const api = window.electronAPI;
     if (!api?.task?.crashList) {
-      ElMessage.warning('崩溃报告查看不可用(当前非 Electron 环境)');
+      ElMessage.warning(i18n.global.t('crashReports.viewUnavailable'));
       return;
     }
     try {
@@ -63,11 +64,11 @@ export function useCrashReports() {
           expandedId.value = null;
         }
       } else {
-        ElMessage.error(res?.error || '加载崩溃报告失败');
+        ElMessage.error(res?.error || i18n.global.t('crashReports.loadFailed'));
       }
     } catch (error) {
       console.error('加载崩溃报告失败:', error);
-      ElMessage.error('加载崩溃报告失败');
+      ElMessage.error(i18n.global.t('crashReports.loadFailed'));
     }
   }
 
@@ -80,14 +81,14 @@ export function useCrashReports() {
   async function clearReports(): Promise<void> {
     const api = window.electronAPI;
     if (!api?.task?.crashClear) {
-      ElMessage.warning('崩溃报告清除不可用(当前非 Electron 环境)');
+      ElMessage.warning(i18n.global.t('crashReports.clearUnavailable'));
       return;
     }
     try {
       await ElMessageBox.confirm(
-        `将删除崩溃报告目录下的全部 ${count.value} 份报告文件,不可恢复。确定继续?`,
-        '清除崩溃报告',
-        { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+        i18n.global.t('crashReports.clearConfirm', { count: count.value }),
+        i18n.global.t('crashReports.clearTitle'),
+        { confirmButtonText: i18n.global.t('common.delete'), cancelButtonText: i18n.global.t('common.cancel'), type: 'warning' }
       );
     } catch {
       return; // 用户取消,不动 IPC
@@ -98,13 +99,13 @@ export function useCrashReports() {
         reports.value = [];
         expandedId.value = null;
         count.value = 0;
-        ElMessage.success(`已清除 ${res.data?.cleared ?? 0} 份崩溃报告`);
+        ElMessage.success(i18n.global.t('crashReports.cleared', { count: res.data?.cleared ?? 0 }));
       } else {
-        ElMessage.error(res?.error || '清除崩溃报告失败');
+        ElMessage.error(res?.error || i18n.global.t('crashReports.clearFailed'));
       }
     } catch (error) {
       console.error('清除崩溃报告失败:', error);
-      ElMessage.error('清除崩溃报告失败');
+      ElMessage.error(i18n.global.t('crashReports.clearFailed'));
     }
   }
 

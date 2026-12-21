@@ -7,6 +7,7 @@
  */
 
 import type { MessageIntent, RoutingAttachment } from './modelRouting';
+import i18n from '@/locales';
 
 /** 单条模型定价，与主进程 insight:getPricing 返回结构对齐。 */
 export interface RoutingPricingEntry {
@@ -128,20 +129,20 @@ export function estimateRoutingCost(options: {
   return { inputTokens, outputTokens, costUsd, pricingKnown: resolved.known };
 }
 
-/** 把预估格式化为追加在路由说明后面的中文提示。 */
+/** 把预估格式化为追加在路由说明后面的提示(文案走语言包键, inc-427)。 */
 export function formatRoutingCostEstimate(estimate: RoutingCostEstimate): string {
   const inputLabel = estimate.inputTokens >= 1000
     ? `~${(estimate.inputTokens / 1000).toFixed(1)}k`
     : `~${estimate.inputTokens}`;
   if (!estimate.pricingKnown) {
-    return `预计输入 ${inputLabel} tokens；该模型未配置定价，成本不估算。`;
+    return i18n.global.t('routingEstimate.noPricing', { input: inputLabel });
   }
   const costUsd = estimate.costUsd ?? 0;
   if (costUsd === 0) {
-    return `预计输入 ${inputLabel} tokens；该模型无 API 费用（本地或免费定价）。`;
+    return i18n.global.t('routingEstimate.freePricing', { input: inputLabel });
   }
   const costLabel = costUsd >= 0.0001
     ? `$${costUsd.toFixed(4)}`
     : `$${costUsd.toExponential(1)}`;
-  return `预计输入 ${inputLabel} tokens，成本约 ${costLabel}（粗略估算，以配置定价为准）。`;
+  return i18n.global.t('routingEstimate.estimated', { input: inputLabel, cost: costLabel });
 }

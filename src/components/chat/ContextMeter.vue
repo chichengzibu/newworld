@@ -38,15 +38,19 @@
     <button
       v-if="ratio >= 0.95"
       class="ctx-meter-reset"
-      title="重置上下文计数（新开对话也会自动清零）"
+      :title="t('chat.ctxResetTitle')"
       @click.stop="emit('reset')"
     >
-      重置
+      {{ t('common.reset') }}
     </button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { computed } from 'vue'
 
 const props = withDefaults(defineProps<{
@@ -78,17 +82,17 @@ const percent = computed(() => Math.round(ratio.value * 100))
 
 const tooltip = computed(() => {
   const lines = [
-    `上下文已用：${fmt(props.used)} / ${fmt(props.limit)} tokens（${percent.value}%）`,
-    `数据来源：${props.source === 'exact' ? '模型真实回传' : '字符估算（尚无真实 usage）'}`,
+    t('chat.ctxUsed', { used: fmt(props.used), limit: fmt(props.limit), percent: percent.value }),
+    t('chat.ctxSource', { source: t(props.source === 'exact' ? 'chat.ctxSourceExact' : 'chat.ctxSourceEstimate') }),
   ]
   if (props.source === 'exact' && (props.promptTokens || props.completionTokens)) {
-    lines.push(`本轮输入 ${fmt(props.promptTokens)} / 输出 ${fmt(props.completionTokens)}`)
+    lines.push(t('chat.ctxTurn', { input: fmt(props.promptTokens), output: fmt(props.completionTokens) }))
   }
-  if (props.model) lines.push(`模型：${props.model}`)
+  if (props.model) lines.push(t('chat.ctxModel', { model: props.model }))
   if (ratio.value >= 0.95) {
-    lines.push('', '⚠️ 已接近窗口上限，历史开始被裁剪/摘要。建议「重置」或新开对话。')
+    lines.push('', t('chat.ctxNearLimit'))
   } else if (ratio.value >= 0.85) {
-    lines.push('', '已用超过 85%。可以继续，但建议在方便时新开对话。')
+    lines.push('', t('chat.ctxOver85'))
   }
   return lines.join('\n')
 })

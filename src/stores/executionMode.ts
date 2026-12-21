@@ -19,6 +19,7 @@
 
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
+import i18n from '@/locales';
 
 /** 【v4.6】两档。历史 'plan' 由主进程归一化为 'craft'。 */
 export type ExecutionMode = 'safe' | 'craft';
@@ -30,20 +31,9 @@ export interface ExecutionModeConfig {
   icon: string;
 }
 
-export const EXECUTION_MODE_LIST: ExecutionModeConfig[] = [
-  {
-    mode: 'safe',
-    name: '纯对话',
-    description: '只回答、不执行。所有文件与命令操作都不进行',
-    icon: 'Lock',
-  },
-  {
-    mode: 'craft',
-    name: '执行',
-    description: '允许执行；写文件、越界路径、系统命令按权限规则向你确认',
-    icon: 'Unlock',
-  },
-];
+// 【inc-427】EXECUTION_MODE_LIST 移入 store 内部 computed（i18n.global.t 语言切换响应式）;
+// 模块级导出全仓零消费方, 删除; 文案统一走 executionMode.safe/craft/safeDesc/craftDesc 键
+// （原 safe 描述与语言包 safeDesc 同义, 归一为单一事实源）。
 
 const electronAPI = window.electronAPI as any;
 
@@ -54,8 +44,23 @@ export const useExecutionModeStore = defineStore('executionMode', () => {
   const currentMode = ref<ExecutionMode>('safe');
   const loading = ref(false);
 
+  const EXECUTION_MODE_LIST = computed<ExecutionModeConfig[]>(() => [
+    {
+      mode: 'safe',
+      name: i18n.global.t('executionMode.safe'),
+      description: i18n.global.t('executionMode.safeDesc'),
+      icon: 'Lock',
+    },
+    {
+      mode: 'craft',
+      name: i18n.global.t('executionMode.craft'),
+      description: i18n.global.t('executionMode.craftDesc'),
+      icon: 'Unlock',
+    },
+  ]);
+
   const currentModeConfig = computed(() =>
-    EXECUTION_MODE_LIST.find(m => m.mode === currentMode.value)
+    EXECUTION_MODE_LIST.value.find(m => m.mode === currentMode.value)
   );
 
   /** 是否允许执行（safe 时 false） */

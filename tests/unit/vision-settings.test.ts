@@ -53,7 +53,7 @@ describe('useVisionSettings: 初始状态与选项', () => {
     const m = setup()
     expect(m.visionProvider.value).toBe('')
     expect(m.visionModel.value).toBe('')
-    expect(m.visionProviderOptions.map(o => o.value)).toEqual(['openai', 'anthropic', 'zhipu', 'openai-compatible'])
+    expect(m.visionProviderOptions.value.map(o => o.value)).toEqual(['openai', 'anthropic', 'zhipu', 'openai-compatible'])
   })
 })
 

@@ -6,10 +6,10 @@
         <component :is="success ? CircleCheck : CircleClose" />
       </el-icon>
       <span class="result-title">
-        {{ success ? '任务执行成功' : '任务执行失败' }}
+        {{ t(success ? 'chat.taskSuccess' : 'chat.taskFailure') }}
       </span>
       <span v-if="duration != null" class="result-duration">
-        · {{ steps.length }} 步 · {{ duration }}ms
+        {{ t('chat.taskStepsDuration', { steps: steps.length, ms: duration }) }}
       </span>
       <span class="toggle-icon">{{ expanded ? '▼' : '▶' }}</span>
     </div>
@@ -27,19 +27,19 @@
               <component :is="stepStatusIcon(step.status)" />
             </el-icon>
             <div class="step-content">
-              <span class="step-description">{{ step.description || '执行步骤' }}</span>
+              <span class="step-description">{{ step.description || t('chat.stepFallback') }}</span>
               <div v-if="step.params" class="step-params">
                 <span v-if="step.params.filePath || step.params.path" class="param-item">
-                  <el-icon :size="12"><Document /></el-icon> 路径：<code>{{ step.params.filePath || step.params.path }}</code>
+                  <el-icon :size="12"><Document /></el-icon> {{ t('chat.pathLabel') }}<code>{{ step.params.filePath || step.params.path }}</code>
                 </span>
                 <span v-if="step.params.content" class="param-item">
-                  <el-icon :size="12"><EditPen /></el-icon> 内容：<code>{{ getContentPreview(step.params.content) }}</code>
+                  <el-icon :size="12"><EditPen /></el-icon> {{ t('chat.contentLabel') }}<code>{{ getContentPreview(step.params.content) }}</code>
                 </span>
                 <span v-if="step.params.command" class="param-item">
-                  <el-icon :size="12"><Lightning /></el-icon> 命令：<code>{{ step.params.command }}</code>
+                  <el-icon :size="12"><Lightning /></el-icon> {{ t('chat.commandLabel') }}<code>{{ step.params.command }}</code>
                 </span>
                 <span v-if="step.params.newPath" class="param-item">
-                  <el-icon :size="12"><RefreshRight /></el-icon> 新路径：<code>{{ step.params.newPath }}</code>
+                  <el-icon :size="12"><RefreshRight /></el-icon> {{ t('chat.newPathLabel') }}<code>{{ step.params.newPath }}</code>
                 </span>
                 <span v-if="step.params.url" class="param-item">
                   <el-icon :size="12"><Connection /></el-icon> URL：<code>{{ step.params.url }}</code>
@@ -51,7 +51,7 @@
         </div>
 
         <div v-if="error" class="result-error">
-          <span class="error-label">错误详情：</span>
+          <span class="error-label">{{ t('chat.errorDetailLabel') }}</span>
           <span class="error-content">{{ error }}</span>
         </div>
       </div>
@@ -60,6 +60,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { ref, watch, type Component } from 'vue';
 import { CircleCheck, CircleClose, Document, EditPen, Lightning, RefreshRight, Connection, Clock, Refresh } from '@element-plus/icons-vue';
 import type { TaskStepResult } from '@/stores/chat';

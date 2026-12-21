@@ -53,7 +53,7 @@ describe('useAudioSettings: 初始状态与选项', () => {
     const m = setup()
     expect(m.audioProvider.value).toBe('')
     expect(m.audioModel.value).toBe('')
-    expect(m.audioProviderOptions.map(o => o.value)).toEqual(['openai', 'openai-compatible'])
+    expect(m.audioProviderOptions.value.map(o => o.value)).toEqual(['openai', 'openai-compatible'])
   })
 })
 

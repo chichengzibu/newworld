@@ -37,38 +37,9 @@ export interface PermissionCheckResult {
   requiresConfirmation?: boolean;
 }
 
-export const PERMISSION_CATEGORIES: Record<PermissionCategory, {
-  name: string;
-  description: string;
-  icon: string;
-}> = {
-  filesystem: { name: '文件系统', description: '读写文件和目录', icon: 'Folder' },
-  network: { name: '网络', description: '发起网络请求和连接', icon: 'Connection' },
-  process: { name: '进程', description: '启动和管理进程', icon: 'Operation' },
-  system: { name: '系统', description: '系统级别操作', icon: 'Monitor' },
-  clipboard: { name: '剪贴板', description: '读写剪贴板内容', icon: 'Document' },
-  shell: { name: 'Shell', description: '执行shell命令', icon: 'Lightning' },
-  environment: { name: '环境变量', description: '读取和修改环境变量', icon: 'Tools' }
-};
-
-export const PERMISSION_LEVELS: Record<PermissionLevel, {
-  name: string;
-  description: string;
-  color: string;
-}> = {
-  none: { name: '禁止', description: '完全禁止此操作', color: 'danger' },
-  read: { name: '只读', description: '仅允许读取', color: 'info' },
-  write: { name: '读写', description: '允许读取和写入', color: 'warning' },
-  execute: { name: '执行', description: '允许执行操作', color: 'success' },
-  all: { name: '完全', description: '允许所有操作', color: 'success' }
-};
-
-export const TEMPLATE_NAMES: Record<PermissionTemplate, string> = {
-  safe: '安全模式',
-  standard: '标准模式',
-  permissive: '开放模式',
-  custom: '自定义'
-};
+// 【inc-427】删除 PERMISSION_CATEGORIES / PERMISSION_LEVELS / TEMPLATE_NAMES:
+// 生产零消费方（Permissions.vue 已走 permissions.* 语言包键）, 仅测试引用;
+// 保留会造成硬编码中文与视图键双份漂移。类型定义保留。
 
 export const usePermissionsStore = defineStore('permissions', () => {
   const permissionSets = ref<PermissionSet[]>([]);

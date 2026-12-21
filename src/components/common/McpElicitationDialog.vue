@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     v-model="visible"
-    title="MCP 请求输入"
+    :title="t('elicitation.title')"
     width="560px"
     :close-on-click-modal="false"
     :close-on-press-escape="false"
@@ -12,13 +12,13 @@
       type="warning"
       :closable="false"
       show-icon
-      title="此表单由 MCP Server 发起"
-      description="只填写你愿意提供给该 Server 的信息。内容不会写入本地配置，取消或超时不会返回任何字段。"
+      :title="t('elicitation.serverTitle')"
+      :description="t('elicitation.serverDesc')"
       style="margin-bottom: 14px"
     />
 
     <div class="server-line">
-      <span>来源</span>
+      <span>{{ t('elicitation.sourceLabel') }}</span>
       <code>{{ current?.server }}</code>
     </div>
     <div class="prompt-message">{{ current?.message }}</div>
@@ -74,16 +74,20 @@
     </el-form>
 
     <template #footer>
-      <el-button @click="respond('cancel')">取消</el-button>
-      <el-button @click="respond('decline')">拒绝</el-button>
+      <el-button @click="respond('cancel')">{{ t('common.cancel') }}</el-button>
+      <el-button @click="respond('decline')">{{ t('common.reject') }}</el-button>
       <el-button type="primary" :disabled="!canAccept" @click="respond('accept')">
-        提交
+        {{ t('common.submit') }}
       </el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type {
   McpElicitationPrimitive,

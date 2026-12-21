@@ -5,6 +5,7 @@
  * CDP 后端接管的是用户系统 Chrome 的调试实例（独立 profile）。
  */
 import { defineStore } from 'pinia';
+import i18n from '@/locales';
 import { ref } from 'vue';
 
 export type BrowserBackend = 'webcontents' | 'cdp';
@@ -40,7 +41,7 @@ export const useBrowserStore = defineStore('browser', () => {
     try {
       const res = await window.electronAPI.browser.connectCdp(endpoint);
       if (res?.ok) { backend.value = 'cdp'; show(); return true; }
-      cdpError.value = res?.error || 'CDP 连接失败';
+      cdpError.value = res?.error || i18n.global.t('browserPanel.cdpConnectFailed');
       return false;
     } catch (e) {
       cdpError.value = String(e);

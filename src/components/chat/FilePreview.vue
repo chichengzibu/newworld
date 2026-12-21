@@ -25,12 +25,16 @@
       </el-button>
     </div>
     <el-button v-if="files.length > 0" size="small" text @click="clearAll">
-      清空全部
+      {{ t('chat.clearAll') }}
     </el-button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { Document, Close } from '@element-plus/icons-vue';
 
 interface FileItem {

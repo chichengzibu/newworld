@@ -13,7 +13,7 @@
     - 减少 layout shift(用 contain-intrinsic-size)
 -->
 <template>
-  <div :class="['skeleton', `skeleton--${type}`]" :aria-busy="true" aria-label="加载中">
+  <div :class="['skeleton', `skeleton--${type}`]" :aria-busy="true" :aria-label="t('common.loading')">
     <template v-if="type === 'text'">
       <div
         v-for="i in lines"
@@ -60,6 +60,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 interface Props {
   type?: 'text' | 'card' | 'avatar' | 'table' | 'rect'
   lines?: number

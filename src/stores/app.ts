@@ -10,6 +10,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import type { AppRuntimeInfo, IpcResponse } from '@/types/electron-api';
+import i18n from '@/locales';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -60,7 +61,7 @@ export const useAppStore = defineStore('app', () => {
    * 初始化应用
    */
   async function initialize(): Promise<void> {
-    initStatus.value = '正在初始化...';
+    initStatus.value = i18n.global.t('app.initInitializing');
 
     try {
       // 获取应用版本
@@ -138,10 +139,10 @@ export const useAppStore = defineStore('app', () => {
       applyTheme();
 
       initialized.value = true;
-      initStatus.value = '初始化完成';
+      initStatus.value = i18n.global.t('app.initDone');
     } catch (error) {
       console.error('应用初始化失败:', error);
-      initStatus.value = '初始化失败';
+      initStatus.value = i18n.global.t('app.initFailed');
     }
   }
 
@@ -250,14 +251,14 @@ export const useAppStore = defineStore('app', () => {
 
   async function restartNormal(): Promise<IpcResponse<boolean>> {
     if (!window.electronAPI) {
-      return { success: false, error: 'Electron API 不可用' };
+      return { success: false, error: i18n.global.t('app.electronApiUnavailable') };
     }
     return window.electronAPI.app.restartNormal();
   }
 
   async function rollbackUpdate(): Promise<IpcResponse<{ targetVersion: string }>> {
     if (!window.electronAPI) {
-      return { success: false, error: 'Electron API 不可用' };
+      return { success: false, error: i18n.global.t('app.electronApiUnavailable') };
     }
     return window.electronAPI.app.rollbackUpdate();
   }
@@ -265,7 +266,7 @@ export const useAppStore = defineStore('app', () => {
   /** inc-352: 恢复模式路径接线 —— 用户主动安全模式请求(一次性请求落盘, 下次启动 beginBoot 消费) */
   async function requestSafeMode(): Promise<IpcResponse<boolean>> {
     if (!window.electronAPI) {
-      return { success: false, error: 'Electron API 不可用' };
+      return { success: false, error: i18n.global.t('app.electronApiUnavailable') };
     }
     return window.electronAPI.app.requestSafeMode();
   }
@@ -273,7 +274,7 @@ export const useAppStore = defineStore('app', () => {
   /** inc-372: 安全模式请求取消面 —— 取消待处理的一次性请求(诚实返回 data.canceled) */
   async function cancelSafeModeRequest(): Promise<IpcResponse<{ canceled: boolean }>> {
     if (!window.electronAPI) {
-      return { success: false, error: 'Electron API 不可用' };
+      return { success: false, error: i18n.global.t('app.electronApiUnavailable') };
     }
     return window.electronAPI.app.cancelSafeModeRequest();
   }

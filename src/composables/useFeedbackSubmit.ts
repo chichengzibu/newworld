@@ -13,9 +13,11 @@
  *   - copyTextToClipboard: navigator.clipboard.writeText,缺失降级 textarea +
  *     execCommand(同 Search.vue onCopy 口径)
  *   - submitFeedback: 整理 + 复制,返回是否复制成功;失败不谎报成功
- * 文案硬编码中文:FeedbackModal 全文无 i18n(既有口径,useCrashReports 同),
- * 本簇从同口径,弹窗 i18n 化另行入账。
+ * 文案口径(inc-427 起):FeedbackModal 全文与 buildFeedbackText 已全量 i18n
+ * (feedback 命名空间),useCrashReports 同批收口(crashReports 命名空间)——
+ * 原「弹窗 i18n 化另行入账」挂账随 inc-427 清零。
  */
+import i18n from '@/locales';
 import type { CrashReportItem } from '@/composables/useCrashReports';
 
 export interface FeedbackPayload {
@@ -49,26 +51,26 @@ const MAX_STACK_CHARS = 500;
 export function buildFeedbackText(payload: FeedbackPayload, options: FeedbackSubmitOptions): string {
   const { typeLabel, version, platform, reports } = options;
   const lines: string[] = [];
-  lines.push(`【反馈类型】${typeLabel}`);
-  lines.push('【问题描述】');
+  lines.push(i18n.global.t('feedback.bodyTypeLine', { label: typeLabel }));
+  lines.push(i18n.global.t('feedback.bodyDescLine'));
   lines.push(payload.description.trim());
-  lines.push('【联系方式】');
-  lines.push(payload.contact.trim() || '未提供');
+  lines.push(i18n.global.t('feedback.bodyContactLine'));
+  lines.push(payload.contact.trim() || i18n.global.t('feedback.notProvided'));
   lines.push('');
-  lines.push('【环境信息】');
-  lines.push(`版本 ${version || '未知'} · 平台 ${platform || '未知'} · 时间 ${new Date().toLocaleString()}`);
+  lines.push(i18n.global.t('feedback.bodyEnvLine'));
+  lines.push(i18n.global.t('feedback.bodyEnvMeta', { version: version || i18n.global.t('feedback.unknown'), platform: platform || i18n.global.t('feedback.unknown'), time: new Date().toLocaleString() }));
 
   const attached = reports.slice(0, MAX_ATTACHED_REPORTS);
   if (attached.length > 0) {
     lines.push('');
-    lines.push(`【最近崩溃报告】(附最近 ${attached.length} 条,共 ${reports.length} 条)`);
+    lines.push(i18n.global.t('feedback.bodyCrashLine', { n: attached.length, m: reports.length }));
     attached.forEach((item, index) => {
       const data = item.data;
-      const message = data.error?.message || '(无错误消息)';
+      const message = data.error?.message || i18n.global.t('feedback.noErrorMessage');
       lines.push(`${index + 1}. ${data.timestamp} · ${data.type} · ${message}`);
       const stack = data.error?.stack;
       if (stack) {
-        lines.push(stack.length > MAX_STACK_CHARS ? `${stack.slice(0, MAX_STACK_CHARS)}…(截断)` : stack);
+        lines.push(stack.length > MAX_STACK_CHARS ? `${stack.slice(0, MAX_STACK_CHARS)}${i18n.global.t('feedback.truncated')}` : stack);
       }
     });
   }

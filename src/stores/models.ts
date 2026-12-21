@@ -5,6 +5,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index";
+import i18n from '@/locales';
 
 export type ProviderType = 'openai' | 'anthropic' | 'deepseek' | 'azure' | 'ollama' | 'custom' | 'openrouter' | 'volc_ark';
 
@@ -323,7 +324,7 @@ export const useModelsStore = defineStore('models', () => {
       }
       feedProbeIntoRouting(providerId, modelId, {
         success: false,
-        error: typeof result?.error === 'string' ? result.error : '连接测试失败',
+        error: typeof result?.error === 'string' ? result.error : i18n.global.t('models.testFailed'),
       });
     } catch (err) {
       console.error('测试模型连接失败:', err);
@@ -398,7 +399,7 @@ export const useModelsStore = defineStore('models', () => {
       console.log('[Models] addModelToProvider - modelId:', modelId);
       const provider = providers.value.find(p => p.id === providerId);
       if (!provider) {
-        ElMessage.error('提供商不存在');
+        ElMessage.error(i18n.global.t('models.providerNotFound'));
         return false;
       }
 
@@ -407,7 +408,7 @@ export const useModelsStore = defineStore('models', () => {
       // 检查模型ID是否已存在
       const existingModel = provider.models.find(m => m.id === modelId);
       if (existingModel) {
-        ElMessage.warning('该模型ID已存在');
+        ElMessage.warning(i18n.global.t('models.modelIdExists'));
         return false;
       }
 
@@ -417,7 +418,7 @@ export const useModelsStore = defineStore('models', () => {
         name: modelName || modelId,
         provider: providerId,
         capabilities: capabilities || ['chat'],
-        description: '手动添加的模型',
+        description: i18n.global.t('models.manualModelDesc'),
         disabled: false
       };
 
@@ -447,7 +448,7 @@ export const useModelsStore = defineStore('models', () => {
       return false;
     } catch (err) {
       console.error('添加模型失败:', err);
-      ElMessage.error('添加模型失败');
+      ElMessage.error(i18n.global.t('models.addModelFailed'));
       return false;
     } finally {
       loading.value = false;

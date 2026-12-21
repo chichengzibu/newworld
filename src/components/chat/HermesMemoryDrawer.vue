@@ -2,47 +2,47 @@
   <!-- Hermes 记忆管理抽屉 -->
   <el-drawer
     v-model="hermesMemoryStore.showMemoryDrawer"
-    title="Hermes 记忆管理"
+    :title="t('chat.hermesMemoryTitle')"
     :size="480"
     direction="rtl"
   >
     <div class="memory-drawer-content">
       <!-- 记忆开关 -->
       <div class="memory-section">
-        <div class="section-title">功能开关</div>
+        <div class="section-title">{{ t('chat.memoryFunctionSwitch') }}</div>
         <div class="switch-container">
           <el-switch
             v-model="hermesMemoryStore.memoryEnabled"
-            active-text="启用记忆注入"
-            inactive-text="禁用记忆注入"
+            :active-text="t('chat.memoryEnableInjection')"
+            :inactive-text="t('chat.memoryDisableInjection')"
           />
         </div>
         <div class="help-text" v-if="hermesMemoryStore.memoryEnabled">
-          开启后，核心记忆将在每次对话中自动注入到系统提示词中
+          {{ t('chat.memoryInjectionHint') }}
         </div>
       </div>
 
       <!-- 核心记忆编辑 -->
       <div class="memory-section">
-        <div class="section-title">核心记忆</div>
+        <div class="section-title">{{ t('chat.memoryCoreMemory') }}</div>
         <el-input
           v-model="hermesMemoryStore.editingCoreMemory"
           type="textarea"
           :rows="8"
-          placeholder="输入您的核心记忆，例如：我的名字是李明，我喜欢编程，我在上海工作..."
+          :placeholder="t('chat.memoryCorePlaceholder')"
           @input="handleCoreMemoryChange"
         />
         <div class="help-text">
-          这里的内容将实时保存，所有对话都可以使用
+          {{ t('chat.memoryCoreHelp') }}
         </div>
       </div>
 
       <!-- 本次对话注入预览 -->
       <div class="memory-section" v-if="hermesMemoryStore.memoryEnabled">
-        <div class="section-title">本次对话注入预览</div>
+        <div class="section-title">{{ t('chat.memoryPreview') }}</div>
         <div class="preview-box">
           <div v-if="!hermesMemoryStore.generateInjectedMemory()" class="empty-preview">
-            暂无记忆内容
+            {{ t('chat.memoryEmpty') }}
           </div>
           <div v-else class="memory-preview">
             {{ hermesMemoryStore.generateInjectedMemory() }}
@@ -52,7 +52,7 @@
 
       <!-- 经验记忆（只读） -->
       <div class="memory-section" v-if="hermesMemoryStore.experienceMemory">
-        <div class="section-title">经验记忆（只读）</div>
+        <div class="section-title">{{ t('chat.memoryExperience') }}</div>
         <div class="readonly-box">
           {{ hermesMemoryStore.experienceMemory }}
         </div>
@@ -60,7 +60,7 @@
 
       <!-- 对话记忆（只读） -->
       <div class="memory-section" v-if="hermesMemoryStore.memories.length > 0">
-        <div class="section-title">对话记忆（只读）</div>
+        <div class="section-title">{{ t('chat.memoryDialogue') }}</div>
         <div class="memory-list-preview">
           <div
             v-for="mem in hermesMemoryStore.memories.slice(-5).reverse()"
@@ -81,6 +81,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import MemoryAuditPanel from '@/components/settings/MemoryAuditPanel.vue';
 

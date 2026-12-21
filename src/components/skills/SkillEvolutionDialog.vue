@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="skill ? `版本与修订 · ${skill.name}` : '版本与修订'"
+    :title="skill ? t('skillsView.revisionTitleNamed', { name: skill.name }) : t('skillsView.revisionTitle')"
     width="720px"
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
@@ -11,11 +11,11 @@
       <section class="revision-form">
         <div class="section-heading">
           <div>
-            <h3>追加修订</h3>
-            <p>只补充新的步骤，不覆盖已有内容。</p>
+            <h3>{{ t('skillsView.appendRevision') }}</h3>
+            <p>{{ t('skillsView.appendRevisionHint') }}</p>
           </div>
           <el-tag v-if="currentRevision > 0" size="small" type="info">
-            最近快照 rev-{{ currentRevision }}
+            {{ t('skillsView.latestSnapshot', { rev: currentRevision }) }}
           </el-tag>
         </div>
 
@@ -25,16 +25,16 @@
           :rows="4"
           maxlength="8000"
           show-word-limit
-          placeholder="每行一条要补充的操作步骤"
+          :placeholder="t('skillsView.stepPlaceholder')"
         />
         <el-input
           v-model="note"
           maxlength="500"
           show-word-limit
-          placeholder="为什么修订，例如：补充了漏掉的登录状态检查"
+          :placeholder="t('skillsView.reasonPlaceholder')"
         />
         <div class="form-footer">
-          <span class="form-hint">修订前会自动保存当前版本，可随时回滚。</span>
+          <span class="form-hint">{{ t('skillsView.revisionAutoSaveHint') }}</span>
           <el-button
             type="primary"
             :loading="revising"
@@ -42,7 +42,7 @@
             @click="submitRevision"
           >
             <el-icon><Plus /></el-icon>
-            保存修订
+            {{ t('skillsView.saveRevision') }}
           </el-button>
         </div>
       </section>
@@ -52,20 +52,20 @@
       <section class="history-section">
         <div class="section-heading">
           <div>
-            <h3>历史版本</h3>
-            <p>回滚也会生成一个新版本，因此回滚本身仍可撤销。</p>
+            <h3>{{ t('skillsView.historyTitle') }}</h3>
+            <p>{{ t('skillsView.rollbackHint') }}</p>
           </div>
           <el-button size="small" text :loading="loadingHistory" @click="loadHistory">
             <el-icon><Refresh /></el-icon>
-            刷新
+            {{ t('common.refresh') }}
           </el-button>
         </div>
 
         <div v-if="loadingHistory && history.length === 0" class="history-empty">
-          正在读取历史版本...
+          {{ t('skillsView.loadingHistory') }}
         </div>
         <div v-else-if="history.length === 0" class="history-empty">
-          暂无历史版本。完成第一次修订后会出现在这里。
+          {{ t('skillsView.noHistory') }}
         </div>
         <div v-else class="history-list">
           <div v-for="entry in history" :key="entry.id" class="history-row">
@@ -80,7 +80,7 @@
               @click="rollback(entry)"
             >
               <el-icon><RefreshLeft /></el-icon>
-              回滚到此版本
+              {{ t('skillsView.rollbackTo') }}
             </el-button>
           </div>
         </div>
@@ -90,6 +90,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { computed, ref, watch } from 'vue'
 import { Plus, Refresh, RefreshLeft } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -143,7 +147,7 @@ async function loadHistory(): Promise<void> {
     if (result.success) {
       history.value = result.data ?? []
     } else {
-      ElMessage.error(result.error || '读取历史版本失败')
+      ElMessage.error(result.error || t('skillsView.loadHistoryFailed'))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -163,12 +167,12 @@ async function submitRevision(): Promise<void> {
       source: 'correction',
     })
     if (!result.success) {
-      ElMessage.error(result.error || '保存修订失败')
+      ElMessage.error(result.error || t('skillsView.saveRevisionFailed'))
       return
     }
     additionsText.value = ''
     note.value = ''
-    ElMessage.success(`已保存 rev-${result.data?.revision ?? ''}`)
+    ElMessage.success(t('skillsView.savedRevision', { rev: result.data?.revision ?? '' }))
     await loadHistory()
     emit('changed')
   } catch (error) {
@@ -182,11 +186,11 @@ async function rollback(entry: SkillHistoryEntry): Promise<void> {
   if (!props.skill) return
   try {
     await ElMessageBox.confirm(
-      `恢复到 rev-${entry.revision}（${formatTime(entry.at)}）？当前内容会先保存为新的历史版本。`,
-      '确认回滚',
+      t('skillsView.rollbackConfirmMsg', { rev: entry.revision, time: formatTime(entry.at) }),
+      t('skillsView.rollbackConfirmTitle'),
       {
-        confirmButtonText: '回滚',
-        cancelButtonText: '取消',
+        confirmButtonText: t('skillsView.rollback'),
+        cancelButtonText: t('common.cancel'),
         type: 'warning',
       },
     )
@@ -201,10 +205,10 @@ async function rollback(entry: SkillHistoryEntry): Promise<void> {
       historyId: entry.id,
     })
     if (!result.success) {
-      ElMessage.error(result.error || '回滚失败')
+      ElMessage.error(result.error || t('skillsView.rollbackFailed'))
       return
     }
-    ElMessage.success(`已回滚，并记录为 rev-${result.data?.revision ?? ''}`)
+    ElMessage.success(t('skillsView.rolledBack', { rev: result.data?.revision ?? '' }))
     await loadHistory()
     emit('changed')
   } catch (error) {

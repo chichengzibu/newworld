@@ -75,9 +75,6 @@ import {
   type PermissionSet,
   type PermissionRule,
   type PermissionCheckResult,
-  PERMISSION_CATEGORIES,
-  PERMISSION_LEVELS,
-  TEMPLATE_NAMES,
 } from '../../../src/stores/permissions'
 
 const now = 1700000000000
@@ -340,11 +337,4 @@ describe('usePermissionsStore', () => {
     expect(store.customSets.map(s => s.id)).toEqual(['set-custom'])
   })
 
-  it('exposes static metadata dictionaries', () => {
-    // 图标自迁移起为 element-plus 组件名(Folder 等),非旧版 emoji
-    expect(PERMISSION_CATEGORIES.filesystem.icon).toBe('Folder')
-    expect(PERMISSION_LEVELS.all.name).toBe('完全')
-    expect(TEMPLATE_NAMES.safe).toBe('安全模式')
-    expect(TEMPLATE_NAMES.custom).toBe('自定义')
-  })
 })

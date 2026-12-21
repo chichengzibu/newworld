@@ -4,6 +4,7 @@
 
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
+import i18n from '@/locales';
 
 // ========== 类型定义 ==========
 
@@ -94,11 +95,11 @@ export const useGatewayStore = defineStore('gateway', () => {
   /** 状态文本 */
   const stateText = computed(() => {
     const stateMap: Record<GatewayState, string> = {
-      stopped: '已停止',
-      starting: '启动中',
-      running: '运行中',
-      failed: '启动失败',
-      stopping: '停止中'
+      stopped: i18n.global.t('gateway.stateStopped'),
+      starting: i18n.global.t('gateway.stateStarting'),
+      running: i18n.global.t('gateway.stateRunning'),
+      failed: i18n.global.t('gateway.stateFailed'),
+      stopping: i18n.global.t('gateway.stateStopping')
     };
     return stateMap[status.value.state];
   });
@@ -157,10 +158,10 @@ export const useGatewayStore = defineStore('gateway', () => {
     try {
       const result = await (window as any).electronAPI?.gateway?.start(options);
       if (!result?.success) {
-        error.value = result?.error || '启动失败';
+        error.value = result?.error || i18n.global.t('gateway.startFailed');
       }
     } catch (err: any) {
-      error.value = err.message || '启动失败';
+      error.value = err.message || i18n.global.t('gateway.startFailed');
       console.error('启动网关失败:', err);
     } finally {
       loading.value = false;
@@ -177,10 +178,10 @@ export const useGatewayStore = defineStore('gateway', () => {
     try {
       const result = await (window as any).electronAPI?.gateway?.stop();
       if (!result?.success) {
-        error.value = result?.error || '停止失败';
+        error.value = result?.error || i18n.global.t('gateway.stopFailed');
       }
     } catch (err: any) {
-      error.value = err.message || '停止失败';
+      error.value = err.message || i18n.global.t('gateway.stopFailed');
       console.error('停止网关失败:', err);
     } finally {
       loading.value = false;
@@ -197,10 +198,10 @@ export const useGatewayStore = defineStore('gateway', () => {
     try {
       const result = await (window as any).electronAPI?.gateway?.restart();
       if (!result?.success) {
-        error.value = result?.error || '重启失败';
+        error.value = result?.error || i18n.global.t('gateway.restartFailed');
       }
     } catch (err: any) {
-      error.value = err.message || '重启失败';
+      error.value = err.message || i18n.global.t('gateway.restartFailed');
       console.error('重启网关失败:', err);
     } finally {
       loading.value = false;

@@ -1,30 +1,30 @@
 <template>
   <el-dialog
     v-model="visible"
-    title="提交反馈"
+    :title="t('feedback.title')"
     width="500px"
   >
     <el-form :model="formData" label-width="100px">
-      <el-form-item label="反馈类型">
-        <el-select v-model="formData.type" placeholder="请选择反馈类型">
-          <el-option label="Bug 反馈" value="bug" />
-          <el-option label="功能需求" value="feature" />
-          <el-option label="体验优化" value="improvement" />
-          <el-option label="其他" value="other" />
+      <el-form-item :label="t('feedback.typeLabel')">
+        <el-select v-model="formData.type" :placeholder="t('feedback.typePlaceholder')">
+          <el-option :label="t('feedback.typeBug')" value="bug" />
+          <el-option :label="t('feedback.typeFeature')" value="feature" />
+          <el-option :label="t('feedback.typeImprovement')" value="improvement" />
+          <el-option :label="t('feedback.typeOther')" value="other" />
         </el-select>
       </el-form-item>
-      <el-form-item label="问题描述">
+      <el-form-item :label="t('feedback.descLabel')">
         <el-input
           v-model="formData.description"
           type="textarea"
           :rows="5"
-          placeholder="请详细描述您的问题或建议"
+          :placeholder="t('feedback.descPlaceholder')"
         />
       </el-form-item>
-      <el-form-item label="联系方式">
+      <el-form-item :label="t('feedback.contactLabel')">
         <el-input
           v-model="formData.contact"
-          placeholder="请留下您的联系方式（可选）"
+          :placeholder="t('feedback.contactPlaceholder')"
         />
       </el-form-item>
       <!-- P4-T5.4 / inc-167: 本地崩溃报告诚实口径 —— 旧版「已自动附加」文案为虚假声明
@@ -32,45 +32,49 @@
            不展示任何详情)。现只陈述检测事实,详情就地查看(crash:list 投影载荷含
            完整 CrashReportData,无需二次请求),清除需 confirm 先行(实现口径为全删
            报告文件、不可恢复,旧注释「只清已读列表」已按实现语义修正)。 -->
-      <el-form-item v-if="count > 0" label="崩溃报告">
+      <el-form-item v-if="count > 0" :label="t('feedback.crashLabel')">
         <div class="crash-reports">
           <div class="crash-reports__summary">
             <el-tag type="warning" effect="plain">
               <el-icon><WarningFilled /></el-icon>
-              检测到最近 {{ count }} 条本地崩溃报告
+              {{ t('feedback.crashDetected', { count }) }}
             </el-tag>
-            <el-button text size="small" @click="handleToggleList">{{ listOpen ? '收起' : '查看详情' }}</el-button>
+            <el-button text size="small" @click="handleToggleList">{{ t(listOpen ? 'feedback.collapse' : 'feedback.viewDetail') }}</el-button>
           </div>
           <div v-if="listOpen" class="crash-reports__list">
-            <div v-if="reports.length === 0" class="crash-reports__empty">暂无可查看的报告</div>
+            <div v-if="reports.length === 0" class="crash-reports__empty">{{ t('feedback.noReports') }}</div>
             <div v-for="item in reports" :key="item.id" class="crash-reports__item">
               <div class="crash-reports__head" @click="toggleDetail(item.id)">
                 <span class="crash-reports__time">{{ formatTime(item.data.timestamp) }}</span>
                 <span class="crash-reports__type">{{ typeLabel(item.data.type) }}</span>
-                <span class="crash-reports__message">{{ item.data.error?.message || '(无错误消息)' }}</span>
+                <span class="crash-reports__message">{{ item.data.error?.message || t('feedback.noErrorMessage') }}</span>
               </div>
               <div v-if="expandedId === item.id" class="crash-reports__detail">
-                <div class="crash-reports__line"><b>错误:</b> {{ item.data.error?.name }}: {{ item.data.error?.message }}</div>
+                <div class="crash-reports__line"><b>{{ t('feedback.errorPrefix') }}</b> {{ item.data.error?.name }}: {{ item.data.error?.message }}</div>
                 <pre v-if="item.data.error?.stack" class="crash-reports__stack">{{ item.data.error.stack }}</pre>
-                <div v-if="item.data.context" class="crash-reports__line"><b>上下文:</b> {{ formatContext(item.data.context) }}</div>
+                <div v-if="item.data.context" class="crash-reports__line"><b>{{ t('feedback.contextPrefix') }}</b> {{ formatContext(item.data.context) }}</div>
                 <div class="crash-reports__meta">
-                  版本 {{ item.data.appVersion }} · {{ item.data.platform }}/{{ item.data.arch }} · Node {{ item.data.nodeVersion }} · 运行时长 {{ formatUptime(item.data.uptimeMs) }}
+                  {{ t('feedback.versionLabel') }} {{ item.data.appVersion }} · {{ item.data.platform }}/{{ item.data.arch }} · Node {{ item.data.nodeVersion }} · {{ t('feedback.uptimeLabel') }} {{ formatUptime(item.data.uptimeMs) }}
                 </div>
               </div>
             </div>
-            <el-button size="small" type="danger" plain @click="handleClear">清除全部报告</el-button>
+            <el-button size="small" type="danger" plain @click="handleClear">{{ t('feedback.clearAllReports') }}</el-button>
           </div>
         </div>
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" @click="handleSubmit">提交</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" @click="handleSubmit">{{ t('feedback.submit') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { reactive, computed, ref, watch } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 import { WarningFilled } from '@element-plus/icons-vue';
@@ -138,25 +142,27 @@ async function handleClear(): Promise<void> {
   await clearReports();
 }
 
-const CRASH_TYPE_LABELS: Record<string, string> = {
-  uncaughtException: '未捕获异常',
-  unhandledRejection: '未处理拒绝',
-  'render-process-gone': '渲染进程崩溃',
+const CRASH_TYPE_KEYS: Record<string, string> = {
+  uncaughtException: 'feedback.crashUncaught',
+  unhandledRejection: 'feedback.crashUnhandled',
+  'render-process-gone': 'feedback.crashRenderGone',
 };
 
 function typeLabel(type: string): string {
-  return CRASH_TYPE_LABELS[type] || type;
+  const key = CRASH_TYPE_KEYS[type];
+  return key ? t(key) : type;
 }
 
-const FEEDBACK_TYPE_LABELS: Record<string, string> = {
-  bug: 'Bug 反馈',
-  feature: '功能需求',
-  improvement: '体验优化',
-  other: '其他',
+const FEEDBACK_TYPE_KEYS: Record<string, string> = {
+  bug: 'feedback.typeBug',
+  feature: 'feedback.typeFeature',
+  improvement: 'feedback.typeImprovement',
+  other: 'feedback.typeOther',
 };
 
 function feedbackTypeLabel(type: string): string {
-  return FEEDBACK_TYPE_LABELS[type] || type;
+  const key = FEEDBACK_TYPE_KEYS[type];
+  return key ? t(key) : type;
 }
 
 function formatTime(iso: string): string {
@@ -165,14 +171,14 @@ function formatTime(iso: string): string {
 }
 
 function formatUptime(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '未知';
+  if (!Number.isFinite(ms) || ms < 0) return t('feedback.unknown');
   const totalSec = Math.floor(ms / 1000);
-  if (totalSec < 60) return `${totalSec} 秒`;
+  if (totalSec < 60) return t('feedback.seconds', { n: totalSec });
   const min = Math.floor(totalSec / 60);
   const sec = totalSec % 60;
-  if (min < 60) return `${min} 分 ${sec} 秒`;
+  if (min < 60) return t('feedback.minutesSeconds', { min, sec });
   const hr = Math.floor(min / 60);
-  return `${hr} 小时 ${min % 60} 分`;
+  return t('feedback.hoursMinutes', { hr, min: min % 60 });
 }
 
 /** context 为任意对象:单行 JSON,超 300 字符截断避免撑爆详情区 */
@@ -195,7 +201,7 @@ function resetForm(): void {
 // 不谎报成功（保留表单可重试）；崩溃摘要仅在确有报告时附加并在提示中如实计数。
 async function handleSubmit(): Promise<void> {
   if (!formData.type || !formData.description) {
-    ElMessage.warning('请填写反馈类型和问题描述');
+    ElMessage.warning(t('feedback.requiredWarning'));
     return;
   }
   // 附加崩溃摘要前确保报告已加载（count>0 而列表为空时回读一次，保证「已附加」如实）
@@ -212,11 +218,11 @@ async function handleSubmit(): Promise<void> {
     }
   );
   if (!result.copied) {
-    ElMessage.error('复制失败，请重试或手动复制描述内容');
+    ElMessage.error(t('feedback.copyFailed'));
     return;
   }
-  const crashNote = reports.value.length > 0 ? `（已附加最近 ${reports.value.length} 条崩溃报告摘要）` : '';
-  ElMessage.success(`反馈内容已复制到剪贴板，可粘贴至项目 GitHub Issues 提交${crashNote}`);
+  const crashNote = reports.value.length > 0 ? t('feedback.crashNote', { n: reports.value.length }) : '';
+  ElMessage.success(t('feedback.copiedSuccess', { note: crashNote }));
   visible.value = false;
   resetForm();
 }

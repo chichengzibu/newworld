@@ -12,6 +12,7 @@ import { ElMessage } from "element-plus/es/components/message/index"
 import { useChatStore } from '@/stores/chat';
 import { useModelsStore } from '@/stores/models';
 import { useOrbStore } from '@/stores/orb';
+import i18n from '@/locales';
 
 export function useModelSelection() {
   const chatStore = useChatStore();
@@ -102,13 +103,13 @@ export function useModelSelection() {
         } else {
           currentModelId.value = null;
         }
-        ElMessage.warning('当前选择的模型不再可用，已自动重置');
+        ElMessage.warning(i18n.global.t('models.selectedModelGone'));
       }
     }
   });
 
   function getModelName(providerId?: string, modelId?: string): string {
-    if (!providerId || !modelId) return '未知模型';
+    if (!providerId || !modelId) return i18n.global.t('models.unknownModel');
     const provider = modelsStore.getProviderById(providerId);
     if (!provider) return modelId;
     const model = provider.models.find(m => m.id === modelId);
@@ -133,7 +134,7 @@ export function useModelSelection() {
       }
     } else if (provider?.models.length === 0) {
       // 如果该 provider 没有模型，给出提示
-      ElMessage.warning(`${provider.name} 暂无可用模型，请先配置模型`);
+      ElMessage.warning(i18n.global.t('models.providerNoModels', { provider: provider.name }));
     }
   }
 

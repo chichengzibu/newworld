@@ -2,17 +2,17 @@
   <!-- 左侧会话列表面板 (P1-3b) -->
   <div class="sidebar" :style="{ width: chatSidebarWidth + 'px' }">
     <div class="sidebar-header">
-      <span class="sidebar-title">会话</span>
+      <span class="sidebar-title">{{ t('chat.conversations') }}</span>
       <el-button
         type="primary"
         size="small"
-        title="新建对话"
-        aria-label="新建对话"
+        :title="t('chat.newChat')"
+        :aria-label="t('chat.newChat')"
         class="new-chat-btn"
         @click="emit('new-chat')"
       >
         <el-icon><Plus /></el-icon>
-        <span class="new-chat-text">新建</span>
+        <span class="new-chat-text">{{ t('chat.newButton') }}</span>
       </el-button>
     </div>
 
@@ -20,7 +20,7 @@
     <div class="search-box">
       <el-input
         v-model="searchKeyword"
-        placeholder="搜索会话..."
+        :placeholder="t('chat.searchConversation')"
         size="small"
         clearable
         @input="handleSearch"
@@ -33,15 +33,15 @@
 
     <!-- 批量操作栏 -->
     <div v-if="chatStore.selectedConversations.length > 0" class="batch-actions">
-      <span class="selected-count">已选中 {{ chatStore.selectedConversations.length }} 项</span>
+      <span class="selected-count">{{ t('chat.selectedCount', { count: chatStore.selectedConversations.length }) }}</span>
       <el-button size="small" type="danger" @click="emit('batch-delete')">
-        批量删除
+        {{ t('chat.batchDelete') }}
       </el-button>
       <el-button size="small" @click="emit('batch-archive')">
-        批量归档
+        {{ t('chat.batchArchive') }}
       </el-button>
       <el-button size="small" text @click="chatStore.clearConversationSelection">
-        取消
+        {{ t('common.cancel') }}
       </el-button>
     </div>
 
@@ -49,7 +49,7 @@
       <!-- 搜索结果：命中列表 / 搜索中 / 未找到 三态 -->
       <template v-if="searchKeyword">
         <div v-if="chatStore.searchHits.length > 0" class="conversation-group">
-          <div class="group-label">搜索结果</div>
+          <div class="group-label">{{ t('chat.searchResult') }}</div>
           <div
             v-for="hit in chatStore.searchHits"
             :key="hit.conversationId"
@@ -70,13 +70,13 @@
             <span class="search-hit-time">{{ formatHitTime(hit.timestamp) }}</span>
           </div>
         </div>
-        <div v-else-if="chatStore.searching" class="search-empty-hint">搜索中…</div>
-        <div v-else class="search-empty-hint">未找到相关会话</div>
+        <div v-else-if="chatStore.searching" class="search-empty-hint">{{ t('chat.searching') }}</div>
+        <div v-else class="search-empty-hint">{{ t('chat.searchEmpty') }}</div>
       </template>
 
       <!-- 置顶会话 -->
       <div v-if="chatStore.pinnedConversations.length > 0" class="conversation-group">
-        <div class="group-label">置顶</div>
+        <div class="group-label">{{ t('chat.pinned') }}</div>
         <div
           v-for="conv in chatStore.pinnedConversations"
           :key="conv.id"
@@ -95,11 +95,11 @@
             <el-icon class="more-icon"><MoreFilled /></el-icon>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="rename">重命名</el-dropdown-item>
-                <el-dropdown-item command="unpin">取消置顶</el-dropdown-item>
-                <el-dropdown-item command="archive">归档</el-dropdown-item>
-                <el-dropdown-item command="export">导出</el-dropdown-item>
-                <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                <el-dropdown-item command="rename">{{ t('chat.rename') }}</el-dropdown-item>
+                <el-dropdown-item command="unpin">{{ t('chat.unpin') }}</el-dropdown-item>
+                <el-dropdown-item command="archive">{{ t('chat.archive') }}</el-dropdown-item>
+                <el-dropdown-item command="export">{{ t('chat.export_') }}</el-dropdown-item>
+                <el-dropdown-item command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -108,7 +108,7 @@
 
       <!-- 最近会话 -->
       <div class="conversation-group">
-        <div class="group-label">最近</div>
+        <div class="group-label">{{ t('chat.recent') }}</div>
         <div
           v-for="conv in displayedConversations"
           :key="conv.id"
@@ -127,24 +127,24 @@
             <el-icon class="more-icon"><MoreFilled /></el-icon>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="pin">置顶</el-dropdown-item>
-                <el-dropdown-item command="rename">重命名</el-dropdown-item>
-                <el-dropdown-item command="archive">归档</el-dropdown-item>
-                <el-dropdown-item command="export">导出</el-dropdown-item>
-                <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                <el-dropdown-item command="pin">{{ t('chat.pin') }}</el-dropdown-item>
+                <el-dropdown-item command="rename">{{ t('chat.rename') }}</el-dropdown-item>
+                <el-dropdown-item command="archive">{{ t('chat.archive') }}</el-dropdown-item>
+                <el-dropdown-item command="export">{{ t('chat.export_') }}</el-dropdown-item>
+                <el-dropdown-item command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
         </div>
         <div v-if="displayedConversations.length === 0" class="empty-hint">
-          <span class="empty-hint-title">暂无会话</span>
-          <span class="empty-hint-guide">发送第一条消息,会话会出现在这里</span>
+          <span class="empty-hint-title">{{ t('chat.noConversations') }}</span>
+          <span class="empty-hint-guide">{{ t('chat.emptyGuide') }}</span>
         </div>
       </div>
 
       <!-- 归档会话 -->
       <div v-if="chatStore.archivedConversations.length > 0" class="conversation-group">
-        <div class="group-label">已归档</div>
+        <div class="group-label">{{ t('chat.archived') }}</div>
         <div
           v-for="conv in chatStore.archivedConversations"
           :key="conv.id"
@@ -154,7 +154,7 @@
           <el-icon class="conversation-icon" :size="14"><Box /></el-icon>
           <span class="conversation-title">{{ conv.title }}</span>
           <el-button size="small" text type="primary" @click.stop="emit('unarchive', conv.id)">
-            恢复
+            {{ t('chat.unarchive') }}
           </el-button>
         </div>
       </div>
@@ -172,11 +172,14 @@ import { ref, computed } from 'vue';
 import { Plus, Search, MoreFilled, Star, ChatDotRound, Box } from '@element-plus/icons-vue';
 import type { Conversation } from '@/stores/chat';
 import { useChatStore } from '@/stores/chat';
+import { useI18n } from 'vue-i18n';
 
 defineProps<{
   /** 侧栏宽度 (px) — 由 parent 控制拖拽 */
   chatSidebarWidth: number;
 }>();
+
+const { t } = useI18n();
 
 const emit = defineEmits<{
   (e: 'new-chat'): void;

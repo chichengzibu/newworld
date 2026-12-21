@@ -5,8 +5,8 @@
 <template>
   <div class="artifact-panel" data-testid="artifact-panel">
     <div class="artifact-head">
-      <span class="artifact-title">成品文件</span>
-      <span class="artifact-count">{{ artifacts.length }} 份</span>
+      <span class="artifact-title">{{ t('chat.artifactTitle') }}</span>
+      <span class="artifact-count">{{ t('chat.artifactCount', { n: artifacts.length }) }}</span>
     </div>
     <div class="artifact-list">
       <div
@@ -21,8 +21,8 @@
           <div class="artifact-meta">{{ formatSize(a.size) }}</div>
         </div>
         <div class="artifact-actions">
-          <el-button size="small" text @click="openFile(a)">打开</el-button>
-          <el-button size="small" text @click="showInFolder(a)">所在文件夹</el-button>
+          <el-button size="small" text @click="openFile(a)">{{ t('common.open') }}</el-button>
+          <el-button size="small" text @click="showInFolder(a)">{{ t('chat.showInFolder') }}</el-button>
         </div>
       </div>
     </div>
@@ -31,6 +31,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { ref } from 'vue'
 import type { ProducedArtifact } from '@/types/electron-api'
 
@@ -39,10 +43,10 @@ defineProps<{ artifacts: ProducedArtifact[] }>()
 const error = ref('')
 
 function kindLabel(kind: ProducedArtifact['kind']): string {
-  if (kind === 'document') return '文档'
-  if (kind === 'spreadsheet') return '表格'
-  if (kind === 'presentation') return '演示'
-  return '文件'
+  if (kind === 'document') return t('chat.kindDocument')
+  if (kind === 'spreadsheet') return t('chat.kindSpreadsheet')
+  if (kind === 'presentation') return t('chat.kindPresentation')
+  return t('chat.kindFile')
 }
 
 function formatSize(bytes: number): string {
@@ -56,9 +60,9 @@ async function openFile(a: ProducedArtifact): Promise<void> {
   error.value = ''
   try {
     const res = await window.electronAPI.file.open(a.path)
-    if (!res?.success) error.value = res?.error || '打开文件失败'
+    if (!res?.success) error.value = res?.error || t('chat.openFileFailed')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '打开文件失败'
+    error.value = e instanceof Error ? e.message : t('chat.openFileFailed')
   }
 }
 
@@ -66,9 +70,9 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
   error.value = ''
   try {
     const res = await window.electronAPI.file.showInFolder(a.path)
-    if (!res?.success) error.value = res?.error || '定位文件失败'
+    if (!res?.success) error.value = res?.error || t('chat.locateFileFailed')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '定位文件失败'
+    error.value = e instanceof Error ? e.message : t('chat.locateFileFailed')
   }
 }
 </script>

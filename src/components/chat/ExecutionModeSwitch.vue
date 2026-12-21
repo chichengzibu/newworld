@@ -24,7 +24,7 @@
       <button
         class="mode-badge"
         :class="[`mode-${currentMode}`, { 'is-high-risk': currentMode === 'craft' }]"
-        :aria-label="`执行模式:${config?.name ?? currentMode}`"
+        :aria-label="`${t('executionMode.tooltipPrefix')}:${config?.name ?? currentMode}`"
         :title="tooltipText"
         @click="dropdownVisible = !dropdownVisible"
       >
@@ -96,7 +96,7 @@ async function onSelect(cmd: string): Promise<void> {
     ElMessageBox.alert(
       t('executionMode.aboutDetail'),
       t('executionMode.about'),
-      { confirmButtonText: t('common.ok') ?? '知道了' },
+      { confirmButtonText: t('common.ok') },
     )
     return
   }
@@ -112,7 +112,7 @@ async function onSelect(cmd: string): Promise<void> {
         {
           type: 'warning',
           confirmButtonText: t('executionMode.craftConfirmOk'),
-          cancelButtonText: t('common.cancel') ?? '取消',
+          cancelButtonText: t('common.cancel'),
         },
       )
     } catch {

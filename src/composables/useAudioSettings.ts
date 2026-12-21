@@ -6,7 +6,7 @@
  * LlmClient 从 LlmConfigStore 同名 provider 复用。转写面仅与 openai / openai-compatible
  * 同构(anthropic/zhipu 语音面挂账)—— 选项列表如实只列两家。消息文案经 t 注入 —— i18n 同口径。
  */
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 
 /** [inc-382] 正有限数透传; 其余 undefined(空/0 = 跟随默认限制)。 */
@@ -38,10 +38,11 @@ export function useAudioSettings(options: UseAudioSettingsOptions) {
   const { t } = options;
 
   // ===== inc-343 入站语音转写配置 =====
-  const audioProviderOptions = [
+  // 【inc-427】computed 化: 语言切换时选项标签响应式重算(inc-426 sandbox 同型)
+  const audioProviderOptions = computed(() => [
     { value: 'openai', label: 'OpenAI' },
-    { value: 'openai-compatible', label: 'OpenAI 兼容（whisper.cpp / faster-whisper / 自定义）' },
-  ];
+    { value: 'openai-compatible', label: t('models.audioProviderCompatible') },
+  ]);
   const audioProvider = ref<string>('');
   const audioModel = ref<string>('');
   // [inc-382] 转写限制用户可配置面: 空/0 = 默认限制(时长秒 / 大小 MB / 字数)

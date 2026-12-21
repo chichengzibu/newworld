@@ -5,12 +5,13 @@
  * 重新生成(先上报最强负面接受度信号,再按上一条 user 消息重发)/
  * 继续生成(待核对恢复门拒绝自动重放)/ 放弃恢复(核对确认门后关闭 checkpoint)。
  * chatStore / gatewayStore 经各自 useXStore() 在 composable 内获取(与 Chat.vue 同一单例);
- * 文案保持原样(硬编码中文,与抽出源同口径)。
+ * 文案走语言包键(inc-427 收口);接受度信号 reason 为持久化数据,保留原文。
  */
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useChatStore } from '@/stores/chat';
 import { useGatewayStore } from '@/stores/gateway';
+import i18n from '@/locales';
 
 export function useMessageActions() {
   const chatStore = useChatStore();
@@ -27,16 +28,16 @@ export function useMessageActions() {
 
       // 如果有思考过程，添加到复制内容中
       if (message.thinking) {
-        text += '【思考过程】\n' + message.thinking + '\n\n';
+        text += i18n.global.t('chat.copyThinkingMarker') + '\n' + message.thinking + '\n\n';
       }
 
       // 添加正文
       text += message.content;
 
       await navigator.clipboard.writeText(text);
-      ElMessage.success('已复制');
+      ElMessage.success(i18n.global.t('common.copied'));
     } catch {
-      ElMessage.error('复制失败');
+      ElMessage.error(i18n.global.t('common.copyFailed'));
     }
   }
 
@@ -74,7 +75,7 @@ export function useMessageActions() {
 
   async function handleContinue(): Promise<void> {
     if (chatStore.currentRecoverableRun?.requiresReconciliation) {
-      ElMessage.warning('上次工具执行结果尚未核对，系统不会自动重放');
+      ElMessage.warning(i18n.global.t('chat.toolResultUnverified'));
       return;
     }
     // 执行前校验并启动网关
@@ -88,11 +89,11 @@ export function useMessageActions() {
 
     try {
       await ElMessageBox.confirm(
-        '请确认已经核对工具的实际执行结果。放弃后本次 checkpoint 将被关闭，系统不会重放尚未确认的副作用。',
-        '核对执行结果',
+        i18n.global.t('recovery.abandonRecoverConfirm'),
+        i18n.global.t('recovery.abandonRecoverTitle'),
         {
-          confirmButtonText: '我已核对，放弃恢复',
-          cancelButtonText: '返回',
+          confirmButtonText: i18n.global.t('recovery.abandonRecoverConfirmBtn'),
+          cancelButtonText: i18n.global.t('common.back'),
           type: 'warning',
         },
       );
@@ -101,7 +102,7 @@ export function useMessageActions() {
     }
 
     const abandoned = await chatStore.abandonRecoverableRun(run.runId);
-    if (abandoned) ElMessage.success('已放弃恢复，本次 checkpoint 不再提示');
+    if (abandoned) ElMessage.success(i18n.global.t('recovery.abandonRecoverDone'));
   }
 
   return {

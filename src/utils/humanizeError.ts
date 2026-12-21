@@ -7,6 +7,8 @@
  *   showToast(userMessage)
  */
 
+import i18n from '@/locales'
+
 export interface HumanizedError {
   /** 给用户看的主消息 */
   userMessage: string
@@ -20,74 +22,78 @@ export interface HumanizedError {
   kind: 'network' | 'auth' | 'permission' | 'rate-limit' | 'config' | 'not-found' | 'oom' | 'unknown'
 }
 
+// 【inc-427】文案改键 + 调用时解析: humanizeError() 被错误路径即时调用, 取当前语言
 const PATTERNS: Array<{
   test: RegExp
   kind: HumanizedError['kind']
-  userMessage: string
-  hint?: string
-  action?: HumanizedError['action']
+  messageKey: string
+  hintKey?: string
+  actionKey?: string
+  actionRoute?: string
 }> = [
   {
     test: /ECONNREFUSED|connection refused|connect ECONNREFUSED/i,
     kind: 'network',
-    userMessage: '本地服务没起来,连不上',
-    hint: '检查目标地址和端口,或启动对应服务',
+    messageKey: 'humanizeError.connRefusedMessage',
+    hintKey: 'humanizeError.connRefusedHint',
   },
   {
     test: /ENOTFOUND|getaddrinfo|dns/i,
     kind: 'network',
-    userMessage: '找不到服务器(DNS 解析失败)',
-    hint: '检查网络连接,或换个 DNS',
+    messageKey: 'humanizeError.dnsMessage',
+    hintKey: 'humanizeError.dnsHint',
   },
   {
     test: /ETIMEDOUT|timeout|timed out/i,
     kind: 'network',
-    userMessage: '请求超时,服务没在限定时间内回应',
-    hint: '网络慢,或服务在忙。可以稍后重试',
+    messageKey: 'humanizeError.timeoutMessage',
+    hintKey: 'humanizeError.timeoutHint',
   },
   {
     test: /EADDRINUSE|address already in use/i,
     kind: 'network',
-    userMessage: '端口已被占用,启不起来',
-    hint: '关掉占用端口的进程,或换个端口',
+    messageKey: 'humanizeError.portInUseMessage',
+    hintKey: 'humanizeError.portInUseHint',
   },
   {
     test: /401|unauthorized|invalid api key|authentication/i,
     kind: 'auth',
-    userMessage: 'API Key 不对,或没填',
-    hint: '去 模型管理 检查 API Key',
-    action: { label: '打开模型管理', route: '/models' },
+    messageKey: 'humanizeError.authMessage',
+    hintKey: 'humanizeError.authHint',
+    actionKey: 'humanizeError.openModelsAction',
+    actionRoute: '/models',
   },
   {
     test: /403|forbidden|permission denied/i,
     kind: 'permission',
-    userMessage: '权限不够,操作被拒绝',
-    hint: '检查账号权限,或找管理员开权限',
+    messageKey: 'humanizeError.forbiddenMessage',
+    hintKey: 'humanizeError.forbiddenHint',
   },
   {
     test: /429|rate limit|quota/i,
     kind: 'rate-limit',
-    userMessage: '请求太快,被限流了',
-    hint: '稍等 1-2 分钟,或升级套餐',
+    messageKey: 'humanizeError.rateLimitMessage',
+    hintKey: 'humanizeError.rateLimitHint',
   },
   {
     test: /404|not found|ENOENT/i,
     kind: 'not-found',
-    userMessage: '找不到资源(文件 / API / 页面)',
-    hint: '检查路径是否正确,或文件还在不在',
+    messageKey: 'humanizeError.notFoundMessage',
+    hintKey: 'humanizeError.notFoundHint',
   },
   {
     test: /OOM|out of memory|ENOMEM|cannot allocate/i,
     kind: 'oom',
-    userMessage: '内存爆了,任务被系统杀掉',
-    hint: '减小数据规模,或关闭其他应用释放内存',
+    messageKey: 'humanizeError.oomMessage',
+    hintKey: 'humanizeError.oomHint',
   },
   {
     test: /no.*provider|apiKey missing|not configured/i,
     kind: 'config',
-    userMessage: '还没配置 LLM provider',
-    hint: '先去 模型管理 添加 provider',
-    action: { label: '打开模型管理', route: '/models' },
+    messageKey: 'humanizeError.configMessage',
+    hintKey: 'humanizeError.configHint',
+    actionKey: 'humanizeError.openModelsAction',
+    actionRoute: '/models',
   },
 ]
 
@@ -99,17 +105,17 @@ export function humanizeError(err: unknown): HumanizedError {
   for (const p of PATTERNS) {
     if (p.test.test(raw)) {
       return {
-        userMessage: p.userMessage,
-        hint: p.hint,
-        action: p.action,
+        userMessage: i18n.global.t(p.messageKey),
+        hint: p.hintKey ? i18n.global.t(p.hintKey) : undefined,
+        action: p.actionKey ? { label: i18n.global.t(p.actionKey), route: p.actionRoute } : undefined,
         raw,
         kind: p.kind,
       }
     }
   }
   return {
-    userMessage: '出错了,详细信息看控制台',
-    hint: '如果一直出现,把错误截图给开发者',
+    userMessage: i18n.global.t('humanizeError.unknownMessage'),
+    hint: i18n.global.t('humanizeError.unknownHint'),
     raw,
     kind: 'unknown',
   }

@@ -16,6 +16,8 @@
  * - 正文取不到 → 不谎报「干净」,如实披露「未扫描」。
  */
 
+import i18n from '@/locales'
+
 export interface HubSecurityFinding {
   code: string
   severity: 'danger' | 'warn'
@@ -62,35 +64,35 @@ export function buildHubInstallGate(data: HubPreviewData | null | undefined): Hu
 
   if (findings.length > 0) {
     const shown = findings.slice(0, MAX_FINDINGS_SHOWN)
-    const list = shown.map(f => `[${f.severity === 'danger' ? '高危' : '注意'}] ${f.message}`).join('；')
-    const tail = findings.length > MAX_FINDINGS_SHOWN ? `；等共 ${findings.length} 处` : ''
-    sections.push(`安全扫描发现 ${findings.length} 处风险：${list}${tail}。`)
+    const list = shown.map(f => `[${f.severity === 'danger' ? i18n.global.t('hubInstallGate.findingDanger') : i18n.global.t('hubInstallGate.findingWarning')}] ${f.message}`).join('；')
+    const tail = findings.length > MAX_FINDINGS_SHOWN ? i18n.global.t('hubInstallGate.findingsTail', { count: findings.length }) : ''
+    sections.push(i18n.global.t('hubInstallGate.scanFound', { count: findings.length, list, tail }))
   } else if (!scanned) {
-    sections.push('无法读取技能正文（可能网络问题），未执行安全扫描。')
+    sections.push(i18n.global.t('hubInstallGate.unscannedBody'))
   }
 
   if (execs.length > 0) {
     const listText = execs.slice(0, 10).map(f => `· ${f}`).join('、')
-    const tail = execs.length > 10 ? `，等共 ${execs.length} 个` : ''
+    const tail = execs.length > 10 ? i18n.global.t('hubInstallGate.execTail', { count: execs.length }) : ''
     sections.push(
-      `这个技能包含 ${execs.length} 个可执行脚本：${listText}${tail}。` +
-        '它们只会在 agent 通过 Bash 调用时运行，且仍需通过白名单与确认；脚本正文不做内容扫描。',
+      i18n.global.t('hubInstallGate.execNotice', { count: execs.length, list: listText, tail }) +
+        i18n.global.t('hubInstallGate.execNoticeTail'),
     )
   }
 
   if (!official) {
-    const name = data.sourceName ? `来源「${data.sourceName}」` : '该技能'
+    const name = data.sourceName ? i18n.global.t('hubInstallGate.sourceNamed', { name: data.sourceName }) : i18n.global.t('hubInstallGate.thisSkill')
     sections.push(
-      `${name}为社区/自定义来源，未经官方审核。` +
-        (scanned ? '本地扫描为启发式规则，不构成安全保证。' : ''),
+      i18n.global.t('hubInstallGate.communitySource', { name }) +
+        (scanned ? i18n.global.t('hubInstallGate.heuristicDisclaimer') : ''),
     )
   }
 
   return {
-    title: hasDanger ? '安装前安全检查：发现高危内容' : '安装前确认',
+    title: hasDanger ? i18n.global.t('hubInstallGate.gateTitleDanger') : i18n.global.t('hubInstallGate.gateTitleConfirm'),
     message: sections.join('\n'),
     boxType: hasDanger ? 'error' : 'warning',
-    confirmText: '仍然安装',
-    cancelButtonText: '取消',
+    confirmText: i18n.global.t('common.installAnyway'),
+    cancelButtonText: i18n.global.t('common.cancel'),
   }
 }

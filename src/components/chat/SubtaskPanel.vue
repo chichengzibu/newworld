@@ -5,8 +5,8 @@
 <template>
   <div class="subtask-panel" data-testid="subtask-panel">
     <div class="subtask-head">
-      <span class="subtask-title">并行子任务</span>
-      <span class="subtask-summary">{{ doneCount }}/{{ entries.length }} 完成<span v-if="failedCount"> · {{ failedCount }} 失败</span></span>
+      <span class="subtask-title">{{ t('chat.subtaskTitle') }}</span>
+      <span class="subtask-summary">{{ t('chat.subtaskSummary', { done: doneCount, total: entries.length }) }}<span v-if="failedCount">{{ t('chat.subtaskFail', { n: failedCount }) }}</span></span>
     </div>
     <div class="subtask-list">
       <div
@@ -18,7 +18,7 @@
         <span class="subtask-index">{{ s.index + 1 }}</span>
         <div class="subtask-body">
           <div class="subtask-instruction">{{ s.instruction }}</div>
-          <div v-if="s.status === 'failed'" class="subtask-error">{{ s.error || '子任务失败' }}</div>
+          <div v-if="s.status === 'failed'" class="subtask-error">{{ s.error || t('chat.subtaskFailed') }}</div>
           <div v-else class="subtask-meta">
             {{ statusText(s.status) }}<span v-if="s.durationMs"> · {{ formatDuration(s.durationMs) }}</span><span v-if="s.status === 'done' && s.tokens"> · {{ s.tokens }} tokens</span>
           </div>
@@ -29,6 +29,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { computed } from 'vue'
 import type { SubtaskTraceEntry } from '@/stores/chat'
 
@@ -38,9 +42,9 @@ const doneCount = computed(() => props.entries.filter(s => s.status === 'done').
 const failedCount = computed(() => props.entries.filter(s => s.status === 'failed').length)
 
 function statusText(status: SubtaskTraceEntry['status']): string {
-  if (status === 'done') return '已完成'
-  if (status === 'failed') return '失败'
-  return '执行中'
+  if (status === 'done') return t('chat.subtaskDone')
+  if (status === 'failed') return t('common.fail')
+  return t('chat.runningShort')
 }
 
 function formatDuration(ms: number): string {

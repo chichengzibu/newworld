@@ -23,16 +23,16 @@
       type="button"
       class="trace-toggle"
       :aria-expanded="expanded"
-      :aria-label="expanded ? '折叠工具调用过程' : '展开工具调用过程'"
+      :aria-label="t(expanded ? 'chat.toolCollapse' : 'chat.toolExpand')"
       @click="expanded = !expanded"
     >
       <el-icon class="trace-icon"><Tools /></el-icon>
       <span class="trace-label">
-        {{ running > 0 ? '正在调用工具…' : '已调用工具' }}
+        {{ t(running > 0 ? 'chat.toolCalling' : 'chat.toolCalled') }}
       </span>
       <span class="trace-summary">
-        {{ successCount }} 成功<template v-if="failCount > 0"> · {{ failCount }} 失败</template>
-        · 共 {{ pairedEntries.length }} 次
+        {{ t('chat.toolSuccess', { n: successCount }) }}<template v-if="failCount > 0">{{ t('chat.toolFail', { n: failCount }) }}</template>
+        {{ t('chat.toolTotal', { n: pairedEntries.length }) }}
       </span>
       <span class="trace-total" v-if="totalDurationMs > 0">
         · {{ formatDuration(totalDurationMs) }}
@@ -89,30 +89,34 @@
                 {{ entry.progress }}/{{ entry.total }} · {{ progressPercent(entry) }}%
               </span>
             </div>
-            <span v-else class="trace-progress-label">执行中</span>
+            <span v-else class="trace-progress-label">{{ t('chat.runningShort') }}</span>
             <span v-if="entry.message" class="trace-progress-message">{{ entry.message }}</span>
           </div>
 
           <details v-if="entry.args && Object.keys(entry.args).length > 0" class="trace-detail">
-            <summary class="trace-detail-label">参数</summary>
+            <summary class="trace-detail-label">{{ t('chat.paramsLabel') }}</summary>
             <pre class="trace-pre">{{ truncate(formatJson(entry.args)) }}</pre>
           </details>
 
           <details v-if="entry.error" class="trace-detail is-error" open>
-            <summary class="trace-detail-label">错误</summary>
+            <summary class="trace-detail-label">{{ t('common.error') }}</summary>
             <pre class="trace-pre is-error">{{ truncate(entry.error) }}</pre>
           </details>
         </div>
       </div>
 
       <p v-if="pairedEntries.length === 0" class="trace-empty">
-        agent 正在思考,尚未调用工具。
+        {{ t('chat.noToolYet') }}
       </p>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { computed, ref } from 'vue'
 import {
   Tools, ArrowDown, ArrowUp, CircleCheck, CircleClose, Loading,
@@ -185,7 +189,7 @@ function formatJson(v: unknown): string {
 /** 大返回值不塞进 DOM —— 只给摘要和体积,详情可走 trace 查看器 */
 function truncate(s: string, max = 800): string {
   if (s.length <= max) return s
-  return `${s.slice(0, max)}\n… (共 ${s.length} 字符,已截断)`
+  return `${s.slice(0, max)}\n${t('chat.truncatedNote', { n: s.length })}`
 }
 
 function formatDuration(ms: number): string {

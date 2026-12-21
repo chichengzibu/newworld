@@ -14,7 +14,7 @@
           <span v-if="qualityIssues.length > 0" class="quality-tag" :title="qualityIssueText">
             <el-tag size="small" :type="hasQualityErrors ? 'danger' : 'warning'">
               <el-icon><Warning /></el-icon>
-              {{ hasQualityErrors ? '结构缺陷' : '结构提示' }}
+              {{ t(hasQualityErrors ? 'skillsView.structDefect' : 'skillsView.structHint') }}
             </el-tag>
           </span>
           <!-- inc-82: 安全扫描徽标 —— danger = 安全风险,warn-only = 安全提示;
@@ -27,7 +27,7 @@
           </span>
           <!-- inc-82: 权限预览 —— 技能声明了 allowed-tools 时显示「工具受限」徽标,title 列出工具名 -->
           <span v-if="allowedToolsText" class="quality-tag" :title="allowedToolsText">
-            <el-tag size="small" effect="plain">{{ '工具受限' }}</el-tag>
+            <el-tag size="small" effect="plain">{{ t('skillsView.toolsRestricted') }}</el-tag>
           </span>
         </div>
         <div class="skill-actions">
@@ -36,30 +36,30 @@
             v-if="hasSecurityDanger"
             size="small"
             :type="isSecurityGated ? 'warning' : 'default'"
-            :title="isSecurityGated ? '允许该高风险技能被 agent 使用' : '撤销允许,恢复默认门控'"
+            :title="t(isSecurityGated ? 'skillsView.securityAllowTitle' : 'skillsView.securityRevokeTitle')"
             @click="handleApproveSecurity"
           >
-            {{ isSecurityGated ? '允许使用' : '撤销允许' }}
+            {{ t(isSecurityGated ? 'skillsView.securityAllow' : 'skillsView.securityRevoke') }}
           </el-button>
           <el-button
             size="small"
             text
-            title="查看修订历史并追加修订"
+            :title="t('skillsView.revisionHistoryTitle')"
             @click="handleManage"
           >
             <el-icon><Clock /></el-icon>
-            版本
+            {{ t('skillsView.revisionVersion') }}
           </el-button>
           <!-- inc-178:删除入口 —— 确认门在宿主视图(SkillsView),本卡片只抛事件 -->
           <el-button
             size="small"
             text
             type="danger"
-            title="从磁盘删除该技能(不可恢复)"
+            :title="t('skillsView.deleteSkillTitle')"
             @click="handleDelete"
           >
             <el-icon><Delete /></el-icon>
-            删除
+            {{ t('common.delete') }}
           </el-button>
           <el-switch
             v-model="isEnabled"
@@ -85,16 +85,16 @@
       <div class="skill-stats">
         <span class="stat-item">
           <el-icon><View /></el-icon>
-          {{ skill.usageCount }} 次使用
+          {{ t('skillsView.usageCount', { n: skill.usageCount }) }}
         </span>
         <!--
           【M4-D】无数据时显示 "—" 而非 100%。
           此前写这两个字段的 recordSkillUsage() 零调用方 → 永远显示
           「0 次使用 / 100% 成功率」—— 那不是"还没数据",那是编造的。
         -->
-        <span class="stat-item" :title="skill.successRate === null ? '暂无使用记录' : ''">
+        <span class="stat-item" :title="skill.successRate === null ? t('skillsView.noUsageRecord') : ''">
           <el-icon><CircleCheck /></el-icon>
-          {{ skill.successRate === null || skill.successRate === undefined ? '—' : `${skill.successRate}%` }} 成功率
+          {{ skill.successRate === null || skill.successRate === undefined ? '—' : `${skill.successRate}%` }} {{ t('skillsView.successRate') }}
         </span>
         <span class="stat-item" v-if="skill.fileSize !== undefined">
           <el-icon><Document /></el-icon>
@@ -106,6 +106,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { ref, computed } from 'vue';
 import { View, CircleCheck, Document, Box, Clock, Warning, Delete } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
@@ -185,8 +189,8 @@ const securityIssueText = computed(() => securityFindings.value.map(f => f.messa
 // inc-83: 高风险门 —— 未允许的 danger 技能不进 agent 可用清单,load_skill 拒绝加载
 const isSecurityGated = computed(() => hasSecurityDanger.value && !props.skill.securityApproved);
 const securityBadgeText = computed(() => {
-  if (!hasSecurityDanger.value) return '安全提示';
-  return isSecurityGated.value ? '高风险·未允许' : '高风险·已允许';
+  if (!hasSecurityDanger.value) return t('skillsView.securityHint');
+  return t(isSecurityGated.value ? 'skillsView.highRiskNotAllowed' : 'skillsView.highRiskAllowed');
 });
 const handleApproveSecurity = () => {
   // 语义:当前被门控 → 点击是「允许」(true);已允许 → 点击是「撤销」(false)
@@ -196,13 +200,13 @@ emit('approve-security', props.skill.id, isSecurityGated.value);
 // inc-82: 权限预览 —— allowed-tools 声明进 title,不占额外布局
 const allowedToolsText = computed(() => {
   const tools = props.skill.allowedTools;
-  return tools && tools.length > 0 ? '本技能声明了工具限制(allowed-tools): ' + tools.join('、') : '';
+  return tools && tools.length > 0 ? t('skillsView.toolsRestrictedNote', { tools: tools.join('、') }) : '';
 });
 
 const handleToggle = (value: boolean) => {
   isEnabled.value = value;
   emit('toggle', props.skill.id, value);
-  ElMessage.success(value ? '技能已启用' : '技能已禁用');
+  ElMessage.success(t(value ? 'skillsView.skillEnabled' : 'skillsView.skillDisabled'));
 };
 
 const handleManage = () => {

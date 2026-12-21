@@ -16,6 +16,7 @@
  */
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
+import i18n from '@/locales';
 
 export const WEB_FETCH_ALLOW_PRIVATE_CONFIG_KEY = 'network.webFetchAllowPrivateNetwork';
 
@@ -38,7 +39,7 @@ export function useWebFetchNetworkPolicy() {
   async function handleWebFetchAllowPrivateChange(next: boolean): Promise<void> {
     const api = window.electronAPI;
     if (!api?.config?.set) {
-      ElMessage.warning('配置通道不可用,无法修改 web_fetch 内网放行设置');
+      ElMessage.warning(i18n.global.t('settings.webFetchChannelUnavailable'));
       return;
     }
     try {
@@ -46,11 +47,11 @@ export function useWebFetchNetworkPolicy() {
       if (result?.success) {
         allowPrivate.value = next;
       } else {
-        ElMessage.error(result?.error || '保存 web_fetch 内网放行设置失败');
+        ElMessage.error(result?.error || i18n.global.t('settings.webFetchSaveFailed'));
       }
     } catch (error) {
       console.error('修改 web_fetch 内网放行设置失败:', error);
-      ElMessage.error('保存 web_fetch 内网放行设置失败');
+      ElMessage.error(i18n.global.t('settings.webFetchSaveFailed'));
     }
   }
 

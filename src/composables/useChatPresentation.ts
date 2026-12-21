@@ -25,31 +25,31 @@ export function useChatPresentation(options: UseChatPresentationOptions) {
   const orbTooltip = computed(() => {
     const ctx = Math.round(orbStore.contextUsage * 100);
     const exact = orbStore.usageSource === 'exact';
-    const source = exact ? '真实 usage' : '流式估算';
+    const source = exact ? t('orb.tooltipSourceExact') : t('orb.tooltipSourceEstimated');
     const lines = [
-      `状态: ${t(orbStore.statusText)}`,
-      `呼吸周期: ${(orbStore.breathDuration / 1000).toFixed(2)}s`,
-      `神经激活: ${Math.round(orbStore.activity * 100)}%`,
-      `生成速率: ${orbStore.tokenRate} tok/s（${source}）`,
-      `上下文占用: ${ctx}%（累计 ${orbStore.tokenCount} tokens）`,
+      t('orb.tooltipStateLine', { state: t(orbStore.statusText) }),
+      t('orb.tooltipBreathLine', { seconds: (orbStore.breathDuration / 1000).toFixed(2) }),
+      t('orb.tooltipNeuralLine', { pct: Math.round(orbStore.activity * 100) }),
+      t('orb.tooltipRateLine', { rate: orbStore.tokenRate, source }),
+      t('orb.tooltipContextLine', { pct: ctx, tokens: orbStore.tokenCount }),
     ];
     if (exact) {
-      lines.push(`输入: ${orbStore.exactPromptTokens} / 输出: ${orbStore.exactCompletionTokens} tokens`);
+      lines.push(t('orb.tooltipIOLine', { input: orbStore.exactPromptTokens, output: orbStore.exactCompletionTokens }));
       // 只在 provider 真回传时显示 —— 没有数据就别拿估算值冒充
-      if (orbStore.exactReasoningTokens > 0) lines.push(`思考: ${orbStore.exactReasoningTokens} tokens`);
-      if (orbStore.usageModel) lines.push(`模型: ${orbStore.usageModel}`);
+      if (orbStore.exactReasoningTokens > 0) lines.push(t('orb.tooltipThinkingLine', { tokens: orbStore.exactReasoningTokens }));
+      if (orbStore.usageModel) lines.push(t('orb.tooltipModelLine', { model: orbStore.usageModel }));
     }
     return lines.join('\n');
   });
 
   const greetingText = computed(() => {
     const hour = new Date().getHours()
-    if (hour < 6) return '夜深了 — 还有我能帮的吗?'
-    if (hour < 12) return '早上好'
-    if (hour < 14) return '中午好,该吃饭啦'
-    if (hour < 18) return '下午好,继续加油'
-    if (hour < 22) return '晚上好,辛苦了一天'
-    return '深夜了 — 别忘了休息'
+    if (hour < 6) return t('chat.greetingSmallHours')
+    if (hour < 12) return t('chat.greetingMorning')
+    if (hour < 14) return t('chat.greetingNoon')
+    if (hour < 18) return t('chat.greetingAfternoon')
+    if (hour < 22) return t('chat.greetingEvening')
+    return t('chat.greetingLateNight')
   })
 
   /** 任务步骤状态 → Element Plus icon 组件 */

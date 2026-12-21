@@ -30,7 +30,7 @@
           :loading="downloading"
           @click="handleDownload"
         >
-          立即下载
+          {{ t('updateBanner.downloadNow') }}
         </el-button>
         <el-button
           v-if="type === 'success'"
@@ -38,14 +38,14 @@
           type="primary"
           @click="handleInstall"
         >
-          立即重启
+          {{ t('updateBanner.restartNow') }}
         </el-button>
         <el-button
           v-if="type === 'error'"
           size="small"
           @click="dismiss"
         >
-          知道了
+          {{ t('updateBanner.ack') }}
         </el-button>
         <el-button
           v-if="type === 'info'"
@@ -53,7 +53,7 @@
           text
           @click="dismiss"
         >
-          稍后
+          {{ t('updateBanner.later') }}
         </el-button>
       </div>
     </div>
@@ -61,6 +61,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Download, CircleCheck, WarningFilled } from '@element-plus/icons-vue'
 
@@ -81,9 +85,9 @@ const iconName = computed(() => {
 })
 
 const title = computed(() => {
-  if (type.value === 'info') return `New World v${version.value} 已可用`
-  if (type.value === 'success') return `v${version.value} 已下载完成`
-  if (type.value === 'error') return '更新检查失败'
+  if (type.value === 'info') return t('updateBanner.available', { v: version.value })
+  if (type.value === 'success') return t('updateBanner.downloaded', { v: version.value })
+  if (type.value === 'error') return t('updateBanner.checkFailed')
   return ''
 })
 
@@ -91,10 +95,10 @@ const desc = computed(() => {
   if (type.value === 'info') {
     return releaseNotes.value
       ? truncate(releaseNotes.value, 200)
-      : '点击「立即下载」获取新功能与修复'
+      : t('updateBanner.infoDesc')
   }
-  if (type.value === 'success') return '点击「立即重启」完成安装,所有未保存的内容会自动保留'
-  if (type.value === 'error') return '网络异常,稍后再试,或到「设置 → 关于」手动检查'
+  if (type.value === 'success') return t('updateBanner.restartHint')
+  if (type.value === 'error') return t('updateBanner.networkHint')
   return ''
 })
 

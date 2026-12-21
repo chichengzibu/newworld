@@ -90,7 +90,7 @@ export function useBackupManager(options: UseBackupManagerOptions) {
       const picked = await window.electronAPI.dialog.openFile({
         title: t('settings.backupImportSelect'),
         properties: ['openFile'],
-        filters: [{ name: '本地备份', extensions: ['zip'] }],
+        filters: [{ name: t('settings.backupFileFilter'), extensions: ['zip'] }],
       }) as { filePaths?: string[]; path?: string } | undefined;
       const filePath = picked?.filePaths?.[0] ?? picked?.path;
       if (filePath) await doRestore(filePath);
@@ -104,7 +104,7 @@ export function useBackupManager(options: UseBackupManagerOptions) {
       const saved = await window.electronAPI.dialog.saveFile({
         title: t('settings.backupExport'),
         defaultPath: filePath.split(/[\\/]/).pop(),
-        filters: [{ name: '本地备份', extensions: ['zip'] }],
+        filters: [{ name: t('settings.backupFileFilter'), extensions: ['zip'] }],
       });
       if (saved?.canceled || !saved.filePath) return;
       const r = await window.electronAPI.backup.copy(filePath, saved.filePath);

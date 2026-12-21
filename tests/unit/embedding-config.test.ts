@@ -251,11 +251,12 @@ describe('useEmbeddingConfig: 探针文案', () => {
     const m = setup()
     expect(m.embeddingProbeDetail.value).toBe('')
     m.embeddingProbe.value = { ok: true, dimension: 1024, latencyMs: 42 }
-    expect(m.embeddingProbeDetail.value).toBe('1024 维 · 42ms')
+    // 【inc-427】维度/计数文案已迁语言包; 本文件 t 为恒等替身, 断言锁键名与拼接结构
+    expect(m.embeddingProbeDetail.value).toBe('settings.embeddingDimension · 42ms')
     m.embeddingProbe.value = {
       ok: true,
       semanticCheck: { meaningful: true, similar: 0.9, unrelated: 0.1 },
     }
-    expect(m.embeddingProbeDetail.value).toBe('settings.embeddingSemanticOk · 相近 0.9 / 无关 0.1')
+    expect(m.embeddingProbeDetail.value).toBe('settings.embeddingSemanticOk · settings.embeddingSemanticCounts')
   })
 })

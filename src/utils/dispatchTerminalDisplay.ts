@@ -14,6 +14,8 @@
  * 标签类型语义 —— info = 本端/可恢复, warning = 投递歧义, danger = 确定平台侧失败。
  */
 
+import i18n from '@/locales'
+
 /** el-tag 类型(本项目面板既有口径: info/warning/danger 分级) */
 export type DispatchTerminalTagType = 'info' | 'warning' | 'danger'
 
@@ -37,14 +39,14 @@ export function describeDispatchTerminal(dispatch: unknown): DispatchTerminalDis
   if (dispatch === null || typeof dispatch !== 'object') return undefined
   const rec = dispatch as Record<string, unknown>
   if (rec.outcome === 'suppressed') {
-    if (rec.reason === 'cooldown-gate') return { label: '本端抑制', type: 'info' }
-    if (rec.reason === 'channel-missing') return { label: '通道缺位', type: 'info' }
+    if (rec.reason === 'cooldown-gate') return { label: i18n.global.t('dispatchTerminal.cooldownGate'), type: 'info' }
+    if (rec.reason === 'channel-missing') return { label: i18n.global.t('dispatchTerminal.channelMissing'), type: 'info' }
     return undefined
   }
   if (rec.outcome === 'failed') {
-    if (rec.stage === 'queue') return { label: '未派发', type: 'info' }
-    return { label: '派发失败', type: 'danger' }
+    if (rec.stage === 'queue') return { label: i18n.global.t('dispatchTerminal.notDispatched'), type: 'info' }
+    return { label: i18n.global.t('dispatchTerminal.dispatchFailed'), type: 'danger' }
   }
-  if (rec.outcome === 'unknown') return { label: '投递不明', type: 'warning' }
+  if (rec.outcome === 'unknown') return { label: i18n.global.t('dispatchTerminal.deliveryUnknown'), type: 'warning' }
   return undefined
 }

@@ -12,7 +12,7 @@
     <!-- 引用消息预览 -->
     <div v-if="quotedMessage" class="quoted-message-preview">
       <div class="quoted-header">
-        <span class="quoted-label">引用: {{ quotedMessage.role === 'user' ? '你' : 'AI' }}</span>
+        <span class="quoted-label">{{ t('chat.quotedLabel') }} {{ quotedMessage.role === 'user' ? t('chat.quotedYou') : 'AI' }}</span>
         <el-button size="small" text @click="emit('clear-quoted')">
           <el-icon><Close /></el-icon>
         </el-button>
@@ -32,7 +32,7 @@
         v-model="inputMessageLocal"
         type="textarea"
         :rows="2"
-        placeholder="输入消息...  (/goal 目标 → 自动持续推进；Ctrl+K 命令 · Enter 发送)"
+        :placeholder="t('chat.inputPlaceholder')"
         @keydown.enter.exact.prevent="handleSendClick"
         @keydown.enter.shift.exact="emit('shift-enter')"
       />
@@ -46,7 +46,7 @@
            (用户报障「小功能栏挤在一起甚至排第二行」), 现保证恰好两行: 能力行 + 运行态行。 -->
       <div class="toolbar-group">
       <!-- 点击式附件入口: 与拖拽/粘贴同一管线(processFiles), 之前只能靠拖拽发现不了 -->
-      <el-button class="attach-btn" circle size="small" title="添加附件" @click="fileInput?.click()">
+      <el-button class="attach-btn" circle size="small" :title="t('chat.attachTooltip')" @click="fileInput?.click()">
         <el-icon><Plus /></el-icon>
       </el-button>
       <!-- v4.8: 联网搜索是「给模型用的能力开关」——对齐 ChatGPT/Claude/WorkBuddy。
@@ -96,7 +96,7 @@
         @click="modelRouter.toggleAutoMode()"
       >
         <el-icon><MagicStick /></el-icon>
-        {{ modelRouter.isAutoMode ? '自动' : '手动' }}
+        {{ modelRouter.isAutoMode ? t('chat.modeAuto') : t('chat.modeManual') }}
       </button>
       <!-- 【inc-87】探索/利用 v1：opt-in 探索开关，只在自动路由模式显示；预算与轮换如实标注 -->
       <button
@@ -110,7 +110,7 @@
         @click="modelRouter.toggleExploration()"
       >
         <el-icon><Compass /></el-icon>
-        探索
+        {{ t('chat.explore') }}
       </button>
       <!-- 【inc-89】证据加权 v1：opt-in 开关，只在自动路由模式显示；降位门槛与 fail-open 语义如实标注 -->
       <button
@@ -124,7 +124,7 @@
         @click="modelRouter.toggleEvidenceWeighting()"
       >
         <el-icon><DataLine /></el-icon>
-        证据
+        {{ t('chat.evidence') }}
       </button>
       </div>
 
@@ -137,14 +137,14 @@
         class="model-pill"
         size="small"
         :model-value="combinedModelKey"
-        placeholder="选择模型"
+        :placeholder="t('chat.selectModel')"
         :disabled="modelRouter.isAutoMode"
         @change="onModelPillChange"
       >
         <el-option
           v-if="!enabledProviders.some((p) => p.models.length > 0)"
           key="empty"
-          label="暂无可用模型"
+          :label="t('settings.noModel')"
           value="none"
           disabled
         />
@@ -179,11 +179,11 @@
         <button
           class="memory-pill"
           :class="{ 'is-on': hermes.memoryEnabled }"
-          :title="hermes.memoryEnabled ? '记忆已启用 — 点击关闭' : '记忆未启用 — 点击开启'"
+          :title="hermes.memoryEnabled ? t('chat.memoryPillOn') : t('chat.memoryPillOff')"
           @click="hermes.toggleMemoryEnabled()"
         >
           <span class="pill-dot" aria-hidden="true"></span>
-          记忆
+          {{ t('chat.memory') }}
         </button>
 
         <!-- 【M1-E】执行模式常驻可见 —— 用户必须随时知道给 agent 多大权限 -->
@@ -336,18 +336,21 @@ const fileInput = ref<HTMLInputElement | null>(null);
 
 const routingTitle = computed(() => {
   if (!modelRouter.isAutoMode) {
-    return '当前为手动模型选择；点击启用按任务类型自动路由';
+    return t('chat.routingTitleManual');
   }
   return modelRouter.lastDecision?.explanation
-    ?? '自动路由已启用：图片要求视觉能力，代码优先工具能力，复杂任务优先上下文，简单任务优先成本，并避开近期失败端点';
+    ?? t('chat.routingTitleAutoDefault');
 });
 
 /* ===== 【inc-87】探索/利用 v1：探索开关 tooltip（预算、已用与不探索边界如实说明） ===== */
 const explorationTitle = computed(() => {
   if (modelRouter.explorationEnabled) {
-    return `探索模式已开启：偶尔（每天最多 ${modelRouter.explorationDailyBudget} 次）尝试次优候选，为路由积累真实证据，结果回流路由反馈。今日已用 ${modelRouter.explorationUsedToday}/${modelRouter.explorationDailyBudget}。点击关闭。`;
+    return t('chat.explorationTitleOn', {
+      budget: modelRouter.explorationDailyBudget,
+      used: modelRouter.explorationUsedToday,
+    });
   }
-  return `探索模式已关闭（默认）：自动路由始终选择当前最优候选。开启后偶尔（每天最多 ${modelRouter.explorationDailyBudget} 次）尝试次优候选以积累真实证据；故障转移与全部候选冷却时不探索。`;
+  return t('chat.explorationTitleOff', { budget: modelRouter.explorationDailyBudget });
 });
 
 /* ===== 【inc-89】证据加权 v1：开关 tooltip（降位门槛、无证据不罚与 fail-open 语义如实说明） ===== */
@@ -355,25 +358,28 @@ const evidenceTitle = computed(() => {
   const minSamples = modelRouter.evidenceDemoteMinSamples;
   const ratePercent = Math.round(modelRouter.evidenceDemoteSuccessRate * 100);
   if (modelRouter.evidenceWeightingEnabled) {
-    return `证据加权已开启：参考账本近 14 天终态 run 证据——样本 >= ${minSamples} 且成功率 < ${ratePercent}% 的 provider 本次降位到候选池尾部（绝不剔除）；无证据的 provider 原样保留；证据不可用时路由照常。点击关闭。`;
+    return t('chat.evidenceTitleOn', { minSamples, rate: ratePercent });
   }
-  return `证据加权已关闭（默认）：自动路由仅按规则选择。开启后参考账本近 14 天终态 run 证据，把样本 >= ${minSamples} 且成功率 < ${ratePercent}% 的 provider 本次降位到候选池尾部（绝不剔除）；无证据不罚，证据不可用时照常路由（fail-open）。`;
+  return t('chat.evidenceTitleOff', { minSamples, rate: ratePercent });
 });
 
 /* ===== 成本预算 v1：状态常驻 pill（只提醒不阻断；上限在设置「成本预算」调整） ===== */
 const budgetPillVisible = computed(() => costBudget.status.level !== 'disabled');
 const budgetPillText = computed(() => {
   const s = costBudget.status;
-  return `今日 ${formatUsd(s.todayCostUsd)}/${formatUsd(s.dailyLimitUsd ?? 0)}`;
+  return t('chat.budgetPillText', {
+    used: formatUsd(s.todayCostUsd),
+    limit: formatUsd(s.dailyLimitUsd ?? 0),
+  });
 });
 const budgetPillTitle = computed(() => {
   const s = costBudget.status;
   const used = formatUsd(s.todayCostUsd);
   const limit = formatUsd(s.dailyLimitUsd ?? 0);
   const remaining = formatUsd(s.remainingUsd ?? 0);
-  if (s.level === 'exceeded') return `今日已用 ${used}，已到达日预算 ${limit}。预算守卫只提醒，不会自动停止；可在设置「成本预算」中调整上限。`;
-  if (s.level === 'warning') return `今日已用 ${used}，接近日预算 ${limit}（剩余 ${remaining}）。预算守卫只提醒，不会自动停止。`;
-  return `今日已用 ${used}，日预算 ${limit}（剩余 ${remaining}）。`;
+  if (s.level === 'exceeded') return t('costBudget.pillExceeded', { used, limit });
+  if (s.level === 'warning') return t('costBudget.pillWarning', { used, limit, remaining });
+  return t('costBudget.statusOk', { used, limit, remaining });
 });
 
 function onPickFiles(evt: Event): void {

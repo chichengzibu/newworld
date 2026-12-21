@@ -23,7 +23,6 @@ const routes: RouteRecordRaw[] = [
     name: 'Chat',
     component: () => import('@/views/Chat.vue'),
     meta: {
-      title: '对话',
       titleKey: 'catalog.meta.chat',
       icon: 'ChatDotRound'
     }
@@ -33,7 +32,6 @@ const routes: RouteRecordRaw[] = [
     name: 'Skills',
     component: () => import('@/views/SkillsView.vue'),
     meta: {
-      title: '技能管理',
       titleKey: 'catalog.meta.skills',
       icon: 'Box'
     }
@@ -43,7 +41,6 @@ const routes: RouteRecordRaw[] = [
     name: 'Settings',
     component: () => import('@/views/Settings.vue'),
     meta: {
-      title: '设置',
       titleKey: 'catalog.meta.settings',
       icon: 'Setting'
     }
@@ -52,7 +49,7 @@ const routes: RouteRecordRaw[] = [
     path: '/models',
     name: 'Models',
     component: () => import('@/views/Models.vue'),
-    meta: { title: '模型', titleKey: 'catalog.meta.models', icon: 'Cpu' }
+    meta: { titleKey: 'catalog.meta.models', icon: 'Cpu' }
   },
   {
     // v4.9：配置中心四项不再是整页 —— 统一渲染 Settings，并在其右侧面板内切换
@@ -60,19 +57,19 @@ const routes: RouteRecordRaw[] = [
     name: 'Permissions',
     component: () => import('@/views/Settings.vue'),
     props: { initialConfigPath: '/permissions' },
-    meta: { title: '权限', titleKey: 'catalog.meta.permissions', icon: 'Lock' }
+    meta: { titleKey: 'catalog.meta.permissions', icon: 'Lock' }
   },
   {
     path: '/search',
     name: 'Search',
     component: () => import('@/views/Search.vue'),
-    meta: { title: '搜索', titleKey: 'catalog.meta.search', icon: 'Search' }
+    meta: { titleKey: 'catalog.meta.search', icon: 'Search' }
   },
   {
     path: '/voice',
     name: 'Voice',
     component: () => import('@/views/Voice.vue'),
-    meta: { title: '语音', titleKey: 'catalog.meta.voice', icon: 'Microphone' }
+    meta: { titleKey: 'catalog.meta.voice', icon: 'Microphone' }
   },
   {
     // 【设计审计 #P0-4】插件市场已下架 — 原页面为假数据演示卡(下载量/评分均为编造),
@@ -90,7 +87,7 @@ const routes: RouteRecordRaw[] = [
     path: '/schedule',
     name: 'Schedule',
     component: () => import('@/views/Schedule.vue'),
-    meta: { title: '计划任务', titleKey: 'catalog.meta.schedule', icon: 'Calendar' }
+    meta: { titleKey: 'catalog.meta.schedule', icon: 'Calendar' }
   },
   {
     // 【设计审计 #P0-3】/tasks(自动化任务)与 /schedule(定时任务)语义重叠 → 统一入口。
@@ -139,14 +136,14 @@ const routes: RouteRecordRaw[] = [
     name: 'ImManagement',
     component: () => import('@/views/Settings.vue'),
     props: { initialConfigPath: '/im-management' },
-    meta: { title: 'IM 管理', titleKey: 'catalog.meta.im', icon: 'ChatDotRound' },
+    meta: { titleKey: 'catalog.meta.im', icon: 'ChatDotRound' },
   },
   {
     path: '/clawhub',
     name: 'ClawHub',
     component: () => import('@/views/ClawHub.vue'),
     // 【M4-X】本地模拟市场已删 → 这页现在是「私有技能仓库」(自建仓库,带签名)
-    meta: { title: '私有技能仓库', titleKey: 'catalog.meta.clawhub', icon: 'Goods' },
+    meta: { titleKey: 'catalog.meta.clawhub', icon: 'Goods' },
   },
   {
     // 【设计审计 #P0-3】模型配置统一入口 = /models(模型管理)。

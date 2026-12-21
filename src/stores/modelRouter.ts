@@ -20,38 +20,17 @@ import {
 } from '@/utils/modelRouting';
 import type { RoutingPricingEntry } from '@/utils/routingEstimate';
 
+// 【inc-427】name/description 展示字段全仓零消费方, 删除（规则匹配只认 id/condition）
 export interface ModelRule {
   id: string;
-  name: string;
-  description: string;
   condition: MessageIntent;
 }
 
 const DEFAULT_RULES: ModelRule[] = [
-  {
-    id: 'simple',
-    name: '简单问答',
-    description: '简单问候、日常对话',
-    condition: 'simple'
-  },
-  {
-    id: 'complex',
-    name: '复杂推理',
-    description: '深度思考、复杂问题',
-    condition: 'complex'
-  },
-  {
-    id: 'code',
-    name: '代码生成',
-    description: '写代码、代码审查',
-    condition: 'code'
-  },
-  {
-    id: 'multimodal',
-    name: '多模态理解',
-    description: '图片理解、文档解析',
-    condition: 'multimodal'
-  }
+  { id: 'simple', condition: 'simple' },
+  { id: 'complex', condition: 'complex' },
+  { id: 'code', condition: 'code' },
+  { id: 'multimodal', condition: 'multimodal' }
 ];
 
 const AUTO_MODE_STORAGE_KEY = 'nw:model-auto-routing';

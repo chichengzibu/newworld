@@ -135,7 +135,8 @@ describe('i18n locale parity', () => {
 
   it('contains the required namespaces', () => {
     // 注: tasks 命名空间已随 Tasks.vue 下线删除(/tasks 现重定向到 /schedule)
-    const required = ['common', 'nav', 'settings', 'chat', 'skills', 'schedule', 'permissions', 'models', 'about', 'skillsView', 'clawhub', 'titleBar'];
+    // inc-427: 聊天面收口新增 17 个命名空间全部纳入必需清单(防误删)
+    const required = ['common', 'nav', 'settings', 'chat', 'skills', 'schedule', 'permissions', 'models', 'about', 'skillsView', 'clawhub', 'titleBar', 'feedback', 'commandConfirm', 'elicitation', 'updateBanner', 'browserPanel', 'app', 'gateway', 'skillHub', 'hubInstallGate', 'crashReports', 'chatAttachments', 'mcpServers', 'humanizeError', 'modelRouting', 'routingEstimate', 'dispatchTerminal', 'inboundMedia'];
     for (const ns of required) {
       expect((zhCN as any)[ns], `zh-CN missing namespace "${ns}"`).toBeDefined();
       expect((enUS as any)[ns], `en-US missing namespace "${ns}"`).toBeDefined();

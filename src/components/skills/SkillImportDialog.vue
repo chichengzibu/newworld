@@ -1,13 +1,13 @@
 <template>
   <el-dialog
     v-model="visible"
-    title="导入新技能"
+    :title="t('skillsView.importTitle')"
     width="560px"
     :close-on-click-modal="false"
     @closed="handleClosed"
   >
     <el-tabs v-model="activeTab">
-      <el-tab-pane label="从本地导入" name="file">
+      <el-tab-pane :label="t('skillsView.tabLocal')" name="file">
         <div class="upload-area">
           <div
             class="upload-drop-zone"
@@ -19,19 +19,19 @@
           >
             <el-icon class="upload-icon"><Upload /></el-icon>
             <div class="upload-text">
-              点击选择，或将技能包拖入此处
+              {{ t('skillsView.dropHint') }}
             </div>
             <div class="upload-tip">
-              支持 .md 单文件，或 .zip 跨平台技能包（含 OpenClaw / Claude Code 技能）
+              {{ t('skillsView.dropSubHint') }}
             </div>
           </div>
 
           <div v-if="selectedFilePath" class="selected-file">
             <el-icon><Document /></el-icon>
             <span class="file-name">{{ selectedFilePath.split(/[\/\\]/).pop() }}</span>
-            <el-tag v-if="selectedFileType === 'zip'" size="small" type="success">压缩包</el-tag>
+            <el-tag v-if="selectedFileType === 'zip'" size="small" type="success">{{ t('skillsView.zipTag') }}</el-tag>
             <el-tag v-else-if="selectedFileType === 'md'" size="small" type="info">Markdown</el-tag>
-            <el-tag v-else-if="selectedFileType === 'folder'" size="small" type="warning">文件夹</el-tag>
+            <el-tag v-else-if="selectedFileType === 'folder'" size="small" type="warning">{{ t('skillsView.folderTag') }}</el-tag>
             <el-button size="small" text @click="clearFile">
               <el-icon><Close /></el-icon>
             </el-button>
@@ -39,17 +39,17 @@
 
           <div class="upload-secondary">
             <el-button text type="primary" @click="openFolderDialog">
-              <el-icon><Folder /></el-icon> 选择技能文件夹
+              <el-icon><Folder /></el-icon> {{ t('skillsView.chooseFolder') }}
             </el-button>
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="从 ClawHub 导入" name="url">
+      <el-tab-pane :label="t('skillsView.tabClawhub')" name="url">
         <div class="url-area">
           <el-input
             v-model="skillUrl"
-            placeholder="输入技能的名称或 URL"
+            :placeholder="t('skillsView.nameOrUrlPlaceholder')"
             clearable
             size="large"
           >
@@ -60,7 +60,7 @@
 
           <div class="url-hint">
             <el-icon><InfoFilled /></el-icon>
-            <span>从 ClawHub 社区导入分享的技能模板</span>
+            <span>{{ t('skillsView.clawhubHint') }}</span>
           </div>
         </div>
       </el-tab-pane>
@@ -68,14 +68,14 @@
 
     <template #footer>
       <div class="dialog-footer">
-        <el-button @click="visible = false">取消</el-button>
+        <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
         <el-button
           type="primary"
           :loading="importing"
           :disabled="!canImport"
           @click="handleImport"
         >
-          导入
+          {{ t('common.import_') }}
         </el-button>
       </div>
     </template>
@@ -83,7 +83,12 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { ref, computed } from 'vue';
+import i18n from '@/locales';
 import { Upload, Document, Close, Link, InfoFilled, Folder } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 import { describeSkillQualityIssues, describeSecurityIssues } from '@/utils/skillQuality';
@@ -127,9 +132,9 @@ const clearFile = () => {
 const openFileDialog = async () => {
   const dialogResult = await (window as any).electronAPI?.dialog?.openFile({
     filters: [
-      { name: '技能包', extensions: ['zip', 'md'] },
+      { name: i18n.global.t('skillsView.filterSkillPack'), extensions: ['zip', 'md'] },
       { name: 'Markdown', extensions: ['md'] },
-      { name: '压缩包', extensions: ['zip'] }
+      { name: i18n.global.t('skillsView.filterZip'), extensions: ['zip'] }
     ],
     properties: ['openFile']
   });
@@ -168,7 +173,7 @@ const onDrop = (e: DragEvent) => {
   } else if (/\.md$/i.test(file.name)) {
     setSelected(p, 'md');
   } else {
-    ElMessage.warning('请拖入 .zip 技能包或 .md 技能文件');
+    ElMessage.warning(t('skillsView.dropWarn'));
   }
 };
 
@@ -182,7 +187,7 @@ const handleImport = async () => {
 
     if (activeTab.value === 'file') {
       if (!selectedFilePath.value) {
-        ElMessage.warning('请选择文件或文件夹');
+        ElMessage.warning(t('skillsView.chooseWarn'));
         return;
       }
       if (selectedFileType.value === 'zip') {
@@ -197,7 +202,7 @@ const handleImport = async () => {
     }
 
     if (result?.success) {
-      ElMessage.success('技能导入成功');
+      ElMessage.success(t('skillsView.importSuccess'));
       // 【inc-81】导入技能的结构健康反馈 —— quality 在加载时已计算(inc-79),
       // 这里把该技能的结构问题如实提示,用户可立即修正或重新导入;
       // 找不到该技能或无质量数据时保持静默(fail-soft,不阻塞成功路径)。
@@ -210,7 +215,7 @@ const handleImport = async () => {
       const issueText = [qualityText, securityText].filter(Boolean).join('；');
       if (issueText) {
         ElMessage.warning({
-          message: `技能「${imported?.name ?? result.skillId}」存在问题：${issueText}`,
+          message: t('skillsView.issueMessage', { name: imported?.name ?? result.skillId, issues: issueText }),
           duration: 8000,
         });
       }
@@ -222,10 +227,10 @@ const handleImport = async () => {
         emit('success');
       }
     } else {
-      ElMessage.error(result?.error || '导入失败，请重试');
+      ElMessage.error(result?.error || t('skillsView.importFailed'));
     }
   } catch (error: any) {
-    ElMessage.error(error?.message || '导入失败，请重试');
+    ElMessage.error(error?.message || t('skillsView.importFailed'));
   } finally {
     importing.value = false;
   }

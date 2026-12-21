@@ -83,6 +83,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 
 export type OrbVisualState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'hidden';
@@ -141,8 +145,8 @@ const contextColor = computed(() =>
 
 const ariaLabel = computed(() => {
   const desc: Record<OrbVisualState, string> = {
-    idle: 'NW 待命', listening: 'NW 聆听中', thinking: 'NW 思考中',
-    speaking: `NW 生成中, ${props.tokenRate} tokens 每秒`, hidden: 'NW 隐藏',
+    idle: t('orb.ariaIdle'), listening: t('orb.ariaListening'), thinking: t('orb.ariaThinking'),
+    speaking: t('orb.ariaSpeaking', { rate: props.tokenRate }), hidden: t('orb.ariaHidden'),
   };
   return desc[props.state];
 });

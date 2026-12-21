@@ -145,13 +145,13 @@ export function useEmbeddingConfig(options: UseEmbeddingConfigOptions) {
     const p = embeddingProbe.value;
     if (!p || !p.ok) return '';
     const parts: string[] = [];
-    if (p.dimension) parts.push(`${p.dimension} 维`);
+    if (p.dimension) parts.push(t('settings.embeddingDimension', { n: p.dimension }));
     if (p.latencyMs !== undefined) parts.push(`${p.latencyMs}ms`);
     if (p.semanticCheck) {
       parts.push(p.semanticCheck.meaningful
         ? t('settings.embeddingSemanticOk')
         : t('settings.embeddingSemanticBad'));
-      parts.push(`相近 ${p.semanticCheck.similar} / 无关 ${p.semanticCheck.unrelated}`);
+      parts.push(t('settings.embeddingSemanticCounts', { similar: p.semanticCheck.similar, unrelated: p.semanticCheck.unrelated }));
     }
     return parts.join(' · ');
   });

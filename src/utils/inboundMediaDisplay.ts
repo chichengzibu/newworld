@@ -15,6 +15,8 @@
  * 可预览判定(图片 + 本地文件); 渲染端本地实现(跨进程模块类型不可引入, 同 outboundReceiptDisplay 纪律)。
  */
 
+import i18n from '@/locales'
+
 /** 入站媒体事实展示描述符 */
 export interface InboundMediaFactView {
   /** 媒体种类(原始值; image/document/audio/video) */
@@ -31,19 +33,19 @@ export interface InboundMediaFactView {
   fileName?: string
 }
 
-/** 种类 → 中文标签(openclaw resolveFeishuMediaKind 四态等价; 未知诚实回落 资源) */
+/** 种类 → 展示标签(语言包键; openclaw resolveFeishuMediaKind 四态等价, 未知诚实回落 资源) */
 export function mediaKindLabel(kind: unknown): string {
   switch (kind) {
     case 'image':
-      return '图片'
+      return i18n.global.t('inboundMedia.kindImage')
     case 'document':
-      return '文件'
+      return i18n.global.t('inboundMedia.kindDocument')
     case 'audio':
-      return '语音'
+      return i18n.global.t('inboundMedia.kindAudio')
     case 'video':
-      return '视频'
+      return i18n.global.t('inboundMedia.kindVideo')
     default:
-      return '资源'
+      return i18n.global.t('inboundMedia.kindResource')
   }
 }
 
@@ -53,12 +55,12 @@ export function mediaFactLabel(fact: { fileName?: unknown; key?: unknown }): str
   if (name) return name
   const key = typeof fact.key === 'string' ? fact.key.trim() : ''
   if (key) return key
-  return '未知资源'
+  return i18n.global.t('inboundMedia.unknownResource')
 }
 
 /** 下载状态: path 有值 → 已下载; 否则待下载(诚实缺位) */
 export function mediaFactState(fact: { path?: unknown }): string {
-  return typeof fact.path === 'string' && fact.path.trim() ? '已下载' : '待下载'
+  return typeof fact.path === 'string' && fact.path.trim() ? i18n.global.t('inboundMedia.downloaded') : i18n.global.t('inboundMedia.pendingDownload')
 }
 
 /** 可内联预览判定: 图片且已有本地文件(与主进程白名单纪律对齐 —— svg 不在此列) */
@@ -92,6 +94,8 @@ export function describeInboundMediaFacts(raw: unknown): InboundMediaFactView[] 
 /** 内容列媒体摘要: N 项媒体(已下载 M) —— 空数组 → 空串(诚实不编造) */
 export function summarizeInboundMedia(facts: readonly InboundMediaFactView[] | unknown): string {
   if (!Array.isArray(facts) || facts.length === 0) return ''
-  const downloaded = facts.filter((f) => f && (f as InboundMediaFactView).state === '已下载').length
-  return facts.length + ' 项媒体' + (downloaded > 0 ? '(已下载 ' + downloaded + ')' : '')
+  // 【inc-427】path 真值判定与 mediaFactState 已下载口径等价, 不再比较展示串(语言切换即漂移)
+  const downloaded = facts.filter((f) => f && typeof (f as InboundMediaFactView).path === 'string' && (f as InboundMediaFactView).path!.trim()).length
+  const base = i18n.global.t('inboundMedia.summary', { count: facts.length })
+  return downloaded > 0 ? base + i18n.global.t('inboundMedia.downloadedSuffix', { count: downloaded }) : base
 }

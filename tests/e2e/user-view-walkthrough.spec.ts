@@ -425,11 +425,9 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
    *
    * 门禁(check-i18n-coverage)与 i18n-key-audit 只保证「源码无可见 CJK」与「双包键平价」;
    * 本测试补运行时证据: 真实英文态下代表页渲染正常、文案为英文、无硬运行时错误;
-   * 已全量收口的页面(/settings /skills /im-management /im-accounts)另做 CJK 零残留严格断言。
-   * /chat 例外: 聊天面组件(Chat.vue/ChatSidebar/ChatInput 等)尚未收口 —— U7 首跑实测
-   * 聊天面 .vue 余 415 行/30 文件(devOnly 演示 88 + DevPanel 4 有意保留, 生产余 323/24;
-   * .ts 层另 323 行/37 文件, 均挂账 inc-427),
-   * 排期 inc-427; 本页只断言英文岛屿(侧栏 aria-label)与无硬错误, 截图如实记录现状。
+   * inc-427 起五页全量(/chat 收口后 cjkStrict 例外移除)做 CJK 零残留严格断言。
+   * /chat 例外已于 inc-427 收口(聊天面 .vue 生产 323 行/24 文件 + .ts 层 323 行全部迁入
+   * 语言包; devOnly 演示 88 行与 DevPanel 4 行有意保留), 五页全量 CJK 零残留严格断言。
    * 页面覆盖 inc-423/424/425/426 四期迁移命名空间: chatTop/palette(chat)、
    * settingsPanels(settings)、skillsView(skills)、imManagement(IM 管理 —— inc-426 迁移的大头)。
    * 英文态切回中文收尾 —— per-test userData 已隔离(见 createUserDataDir 注释),
@@ -451,15 +449,15 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     ).toHaveCount(1)
 
     const EN_PAGES = [
-      { path: '/chat', slug: 'chat', probe: 'AI Chat', probeKind: 'aria', cjkStrict: false },
-      { path: '/settings', slug: 'settings', probe: 'English', probeKind: 'radio', cjkStrict: true },
-      { path: '/skills', slug: 'skills', probe: 'Skills', probeKind: 'text', cjkStrict: true },
-      { path: '/im-management', slug: 'im-management', probe: 'Channel Config', probeKind: 'text', cjkStrict: true },
-      { path: '/settings/im-accounts', slug: 'im-accounts', probe: 'Feishu', probeKind: 'text', cjkStrict: true },
+      { path: '/chat', slug: 'chat', probe: 'AI Chat', probeKind: 'aria' },
+      { path: '/settings', slug: 'settings', probe: 'English', probeKind: 'radio' },
+      { path: '/skills', slug: 'skills', probe: 'Skills', probeKind: 'text' },
+      { path: '/im-management', slug: 'im-management', probe: 'Channel Config', probeKind: 'text' },
+      { path: '/settings/im-accounts', slug: 'im-accounts', probe: 'Feishu', probeKind: 'text' },
     ] as const
 
     for (let i = 0; i < EN_PAGES.length; i++) {
-      const { path, slug, probe, probeKind, cjkStrict } = EN_PAGES[i]
+      const { path, slug, probe, probeKind } = EN_PAGES[i]
       errors.length = 0
       await gotoRoute(window, path)
       await window.waitForTimeout(500)
@@ -496,14 +494,11 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
       }, path)
       expect(metrics.textLen, `${path} 英文态不得白屏`).toBeGreaterThan(20)
       expect(metrics.overflowXPx, `${path} 英文态不得横向溢出`).toBeLessThanOrEqual(2)
-      // /chat 例外(cjkStrict=false): 聊天面组件尚未收口(见 U7 头注释, 排期 inc-427),
-      // 英文岛屿断言与截图照常, CJK 零残留断言待收口后启用。
-      if (cjkStrict) {
-        expect(
-          metrics.cjkCount,
-          `${path} 英文态不得有 CJK 残留(样本: "${metrics.cjkSample}")`,
-        ).toBe(0)
-      }
+      // inc-427: 聊天面已收口, cjkStrict 例外移除 —— 五页全量 CJK 零残留严格断言。
+      expect(
+        metrics.cjkCount,
+        `${path} 英文态不得有 CJK 残留(样本: "${metrics.cjkSample}")`,
+      ).toBe(0)
 
       await window.screenshot({ path: `${DIR}/en-${String(i + 1).padStart(2, '0')}-${slug}.png` })
     }

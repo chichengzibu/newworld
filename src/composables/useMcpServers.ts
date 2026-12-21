@@ -4,12 +4,12 @@
  * 自 Settings.vue 机械抽出(代码结构整理):MCP server 列表加载 / 新增-编辑对话框 /
  * 保存(新增与更新双路径) / 删除确认门 / 连接测试 / 运行态加载(inc-172:
  * mcp:list-servers 此前零消费者) / 运行时控制(inc-174:mcp:start-server/stop-server/
- * start-all-enabled/stop-all 此前零消费者)。消息文案保持原样
- * (硬编码中文,与抽出源同口径);模板绑定名不变。
+ * start-all-enabled/stop-all 此前零消费者)。消息文案走 mcpServers.* 语言包键(inc-427 收口);模板绑定名不变。
  */
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
+import i18n from '@/locales';
 
 /**
  * MCP server 运行态(inc-172)——electron/mcp/types.ts McpServerStatus 的渲染端镜像
@@ -229,33 +229,33 @@ export function useMcpServers() {
       }
 
       if (result?.success) {
-        ElMessage.success(data.isEdit ? '更新成功' : '添加成功');
+        ElMessage.success(data.isEdit ? i18n.global.t('mcpServers.updateSuccess') : i18n.global.t('mcpServers.addSuccess'));
         mcpDialogVisible.value = false;
         loadMcpServers();
       } else {
-        ElMessage.error(result?.error || '保存失败');
+        ElMessage.error(result?.error || i18n.global.t('error.saveFailed'));
       }
     } catch (error) {
       console.error('保存 MCP Server 失败:', error);
-      ElMessage.error('保存失败');
+      ElMessage.error(i18n.global.t('error.saveFailed'));
     }
   }
 
   async function handleDeleteServer(name: string): Promise<void> {
     try {
       await ElMessageBox.confirm(
-        `确定要删除 MCP Server "${name}" 吗？`,
-        '删除确认',
+        i18n.global.t('mcpServers.deleteConfirm', { name }),
+        i18n.global.t('common.deleteConfirm'),
         {
-          confirmButtonText: '删除',
-          cancelButtonText: '取消',
+          confirmButtonText: i18n.global.t('common.delete'),
+          cancelButtonText: i18n.global.t('common.cancel'),
           type: 'warning'
         }
       );
 
       const result = await (window as any).electronAPI?.mcp?.remove(name);
       if (result?.success) {
-        ElMessage.success('删除成功');
+        ElMessage.success(i18n.global.t('mcpServers.deleteSuccess'));
         loadMcpServers();
       }
     } catch {}
@@ -265,15 +265,15 @@ export function useMcpServers() {
     try {
       const result = await (window as any).electronAPI?.mcp?.test(name);
       if (result?.success) {
-        ElMessage.success('连接测试成功');
+        ElMessage.success(i18n.global.t('mcpServers.testSuccess'));
       } else {
-        ElMessage.error('连接测试失败: ' + (result?.error || '未知错误'));
+        ElMessage.error(i18n.global.t('error.testFailedWithReason', { reason: result?.error || i18n.global.t('error.unknown') }));
       }
       // inc-172: 测试后刷新运行态(测试探测可能改变实例状态;无论成败都如实重读)
       void loadMcpServerStatus();
     } catch (error) {
       console.error('测试 MCP Server 连接失败:', error);
-      ElMessage.error('连接测试失败');
+      ElMessage.error(i18n.global.t('error.testFailed'));
     }
   }
 
@@ -298,7 +298,7 @@ export function useMcpServers() {
   function controlApiReady(method: 'startServer' | 'stopServer' | 'startAllEnabled' | 'stopAll'): boolean {
     const api = (window as any).electronAPI?.mcp;
     if (typeof api?.[method] !== 'function') {
-      ElMessage.warning('当前环境不支持 MCP 运行时控制');
+      ElMessage.warning(i18n.global.t('mcpServers.runtimeUnsupported'));
       return false;
     }
     return true;
@@ -312,13 +312,13 @@ export function useMcpServers() {
     try {
       const result = await (window as any).electronAPI?.mcp?.startServer(server);
       if (result?.success) {
-        ElMessage.success(`"${key}" 已启动`);
+        ElMessage.success(i18n.global.t('mcpServers.started', { key }));
       } else {
-        ElMessage.error('启动失败: ' + (result?.error || '未知错误'));
+        ElMessage.error(i18n.global.t('mcpServers.startFailedDetail', { error: result?.error || i18n.global.t('error.unknown') }));
       }
     } catch (error) {
       console.error('启动 MCP Server 失败:', error);
-      ElMessage.error('启动失败');
+      ElMessage.error(i18n.global.t('mcpServers.startFailed'));
     } finally {
       setControlPending(key, false);
       void loadMcpServerStatus(); // 无论成败如实重读运行态(与连接测试同口径)
@@ -332,13 +332,13 @@ export function useMcpServers() {
     try {
       const result = await (window as any).electronAPI?.mcp?.stopServer(name);
       if (result?.success) {
-        ElMessage.success(`"${name}" 已停止`);
+        ElMessage.success(i18n.global.t('mcpServers.stopped', { name }));
       } else {
-        ElMessage.error('停止失败: ' + (result?.error || '未知错误'));
+        ElMessage.error(i18n.global.t('mcpServers.stopFailedDetail', { error: result?.error || i18n.global.t('error.unknown') }));
       }
     } catch (error) {
       console.error('停止 MCP Server 失败:', error);
-      ElMessage.error('停止失败');
+      ElMessage.error(i18n.global.t('mcpServers.stopFailed'));
     } finally {
       setControlPending(name, false);
       void loadMcpServerStatus();
@@ -353,13 +353,13 @@ export function useMcpServers() {
       const result = await (window as any).electronAPI?.mcp?.startAllEnabled();
       if (result?.success && Array.isArray(result?.data)) {
         const ready = (result.data as McpServerRuntimeStatus[]).filter((s) => s?.state === 'ready').length;
-        ElMessage.success(`已启动 ${ready}/${result.data.length} 个已启用服务`);
+        ElMessage.success(i18n.global.t('mcpServers.allStarted', { ready, total: result.data.length }));
       } else {
-        ElMessage.error('全部启动失败: ' + (result?.error || '未知错误'));
+        ElMessage.error(i18n.global.t('mcpServers.allStartFailedDetail', { error: result?.error || i18n.global.t('error.unknown') }));
       }
     } catch (error) {
       console.error('全部启动 MCP Server 失败:', error);
-      ElMessage.error('全部启动失败');
+      ElMessage.error(i18n.global.t('mcpServers.allStartFailed'));
     } finally {
       setControlPending('all', false);
       void loadMcpServerStatus();
@@ -373,13 +373,13 @@ export function useMcpServers() {
     try {
       const result = await (window as any).electronAPI?.mcp?.stopAll();
       if (result?.success) {
-        ElMessage.success('已全部停止 MCP Server');
+        ElMessage.success(i18n.global.t('mcpServers.allStopped'));
       } else {
-        ElMessage.error('全部停止失败: ' + (result?.error || '未知错误'));
+        ElMessage.error(i18n.global.t('mcpServers.allStopFailedDetail', { error: result?.error || i18n.global.t('error.unknown') }));
       }
     } catch (error) {
       console.error('全部停止 MCP Server 失败:', error);
-      ElMessage.error('全部停止失败');
+      ElMessage.error(i18n.global.t('mcpServers.allStopFailed'));
     } finally {
       setControlPending('all', false);
       void loadMcpServerStatus();
@@ -405,7 +405,7 @@ export function useMcpServers() {
       typeof api?.listPrompts !== 'function' ||
       typeof api?.listResources !== 'function'
     ) {
-      ElMessage.warning('当前环境不支持 MCP 能力检视图');
+      ElMessage.warning(i18n.global.t('mcpServers.inspectUnsupported'));
       return;
     }
     mcpToolsLoading.value = true;
@@ -417,11 +417,11 @@ export function useMcpServers() {
         if (result?.success && Array.isArray(result.data)) {
           apply(result.data);
         } else {
-          ElMessage.error(label + '读取失败:' + (result?.error || '未知错误'));
+          ElMessage.error(i18n.global.t('mcpServers.readFailedDetail', { label, error: result?.error || i18n.global.t('error.unknown') }));
         }
       } catch (error) {
         console.error('加载 ' + label + ' 失败:', error);
-        ElMessage.error(label + '读取失败');
+        ElMessage.error(i18n.global.t('mcpServers.readFailed', { label }));
       }
     };
     await Promise.all([
@@ -434,7 +434,7 @@ export function useMcpServers() {
             inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
           }))
           .filter((t: McpToolItem) => t.name);
-      }, '工具列表'),
+      }, i18n.global.t('mcpServers.toolsLabel')),
       settle(api.listPrompts(), (data) => {
         inspectedPrompts.value = data
           .filter((p: any) => p && p.server === name)
@@ -448,7 +448,7 @@ export function useMcpServers() {
               : [],
           }))
           .filter((p: McpPromptItem) => p.name);
-      }, '提示词列表'),
+      }, i18n.global.t('mcpServers.promptsLabel')),
       settle(api.listResources(), (data) => {
         inspectedResources.value = data
           .filter((r: any) => r && r.server === name)
@@ -459,7 +459,7 @@ export function useMcpServers() {
             mimeType: typeof r.mimeType === 'string' ? r.mimeType : '',
           }))
           .filter((r: McpResourceItem) => r.uri || r.name);
-      }, '资源列表'),
+      }, i18n.global.t('mcpServers.resourcesLabel')),
     ]);
     mcpToolsLoading.value = false;
   }
@@ -485,7 +485,7 @@ export function useMcpServers() {
     inspectResourceDetail.value = detail;
     const api = (window as any).electronAPI?.mcp;
     if (typeof api?.readResource !== 'function') {
-      detail = { ...detail, loading: false, error: '当前环境不支持资源内容读取' };
+      detail = { ...detail, loading: false, error: i18n.global.t('mcpServers.resourceContentUnsupported') };
       inspectResourceDetail.value = detail;
       return;
     }
@@ -514,12 +514,12 @@ export function useMcpServers() {
         }
         patch = { loading: false, contents, truncated };
       } else {
-        patch = { loading: false, error: '资源内容读取失败:' + (op?.error || result?.error || '未知错误') };
+        patch = { loading: false, error: i18n.global.t('mcpServers.resourceReadFailedDetail', { error: op?.error || result?.error || i18n.global.t('error.unknown') }) };
       }
     } catch (error) {
       if (resourceInspectSeq !== seq) return;
       console.error('读取资源内容失败:', error);
-      patch = { loading: false, error: '资源内容读取失败' };
+      patch = { loading: false, error: i18n.global.t('mcpServers.resourceReadFailed') };
     }
     detail = { ...detail, ...patch };
     inspectResourceDetail.value = detail;
@@ -562,7 +562,7 @@ export function useMcpServers() {
     inspectPromptDetail.value = { ...current, loading: true, error: '', generated: false, messages: [] };
     const api = (window as any).electronAPI?.mcp;
     if (typeof api?.getPrompt !== 'function') {
-      inspectPromptDetail.value = { ...inspectPromptDetail.value!, loading: false, error: '当前环境不支持提示词渲染' };
+      inspectPromptDetail.value = { ...inspectPromptDetail.value!, loading: false, error: i18n.global.t('mcpServers.promptRenderUnsupported') };
       return;
     }
     // 结算补丁:成功呈消息,失败呈显式错误;loading 在各结算分支统一收尾。
@@ -579,12 +579,12 @@ export function useMcpServers() {
           messages: normalizePromptMessages(op.data.messages),
         };
       } else {
-        patch = { loading: false, error: '提示词渲染失败:' + (op?.error || result?.error || '未知错误') };
+        patch = { loading: false, error: i18n.global.t('mcpServers.promptRenderFailedDetail', { error: op?.error || result?.error || i18n.global.t('error.unknown') }) };
       }
     } catch (error) {
       if (promptRenderSeq !== seq) return;
       console.error('渲染提示词失败:', error);
-      patch = { loading: false, error: '提示词渲染失败' };
+      patch = { loading: false, error: i18n.global.t('mcpServers.promptRenderFailed') };
     }
     inspectPromptDetail.value = { ...inspectPromptDetail.value!, ...patch };
   }

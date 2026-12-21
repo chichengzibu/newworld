@@ -2,12 +2,12 @@
   <aside
     class="browser-panel"
     :style="{ width: browser.width + 'px' }"
-    aria-label="应用内浏览器面板"
+    :aria-label="t('browserPanel.aria')"
   >
     <!-- 拖拽手柄：调整面板宽度 -->
     <div
       class="browser-resize-handle"
-      title="拖动调整宽度"
+      :title="t('browserPanel.resizeHint')"
       @mousedown="onResizeStart"
     />
 
@@ -16,24 +16,24 @@
       <div class="browser-title-row">
         <span class="browser-dot" />
         <span class="browser-title" :title="browser.title || browser.url">
-          {{ browser.title || (browser.backend === 'cdp' ? '系统 Chrome（CDP 接管）' : '应用内浏览器') }}
+          {{ browser.title || t(browser.backend === 'cdp' ? 'browserPanel.cdpTitle' : 'browserPanel.inAppTitle') }}
         </span>
         <span class="browser-backend-tag" :class="{ 'is-cdp': browser.backend === 'cdp' }">
-          {{ browser.backend === 'cdp' ? 'CDP' : '内置' }}
+          {{ browser.backend === 'cdp' ? 'CDP' : t('browserPanel.builtin') }}
         </span>
-        <button class="browser-close" title="关闭面板" @click="onClose">✕</button>
+        <button class="browser-close" :title="t('browserPanel.closePanel')" @click="onClose">✕</button>
       </div>
       <div class="browser-address-row">
         <input
           v-model="addressInput"
           class="browser-address"
           type="text"
-          :placeholder="browser.backend === 'cdp' ? '接管模式下：在 Chrome 里手动导航，Agent 会跟随当前标签页' : '输入网址，回车打开（可在此手动登录 / 过验证码）'"
+          :placeholder="browser.backend === 'cdp' ? t('browserPanel.cdpNavPlaceholder') : t('browserPanel.inAppNavPlaceholder')"
           :disabled="browser.backend === 'cdp'"
           @keydown.enter="onGo"
         />
-        <button v-if="browser.backend !== 'cdp'" class="browser-go" title="打开" @click="onGo">打开</button>
-        <button v-else class="browser-go" title="断开接管" @click="onDisconnectCdp">断开</button>
+        <button v-if="browser.backend !== 'cdp'" class="browser-go" :title="t('browserPanel.open')" @click="onGo">{{ t('browserPanel.open') }}</button>
+        <button v-else class="browser-go" :title="t('browserPanel.disconnect')" @click="onDisconnectCdp">{{ t('browserPanel.disconnectShort') }}</button>
       </div>
       <!-- CDP 连接控件：仅内置模式显示，折叠式输入 -->
       <div v-if="browser.backend !== 'cdp'" class="browser-cdp-row">
@@ -41,10 +41,10 @@
           v-model="cdpEndpoint"
           class="browser-cdp-input"
           type="text"
-          placeholder="接管系统 Chrome：输入本机调试端口 9222"
+          :placeholder="t('browserPanel.cdpPortPlaceholder')"
           @keydown.enter="onConnectCdp"
         />
-        <button class="browser-cdp-btn" title="连接本机 Chrome 调试端点" @click="onConnectCdp">接管</button>
+        <button class="browser-cdp-btn" :title="t('browserPanel.cdpConnectTitle')" @click="onConnectCdp">{{ t('browserPanel.cdpConnect') }}</button>
       </div>
       <div v-if="browser.cdpError" class="browser-cdp-error" :title="browser.cdpError">
         {{ browser.cdpError }}
@@ -54,19 +54,19 @@
     <!-- 内置后端：WebContentsView 的占位宿主，主进程把 view 精确叠在这个矩形上 -->
     <div v-if="browser.backend !== 'cdp'" ref="hostRef" class="browser-host">
       <div v-if="!hasBounds" class="browser-host-placeholder">
-        正在准备浏览器面板…
+        {{ t('browserPanel.preparing') }}
       </div>
     </div>
     <!-- CDP 后端：接管的是用户系统 Chrome 窗口，无法嵌进本面板 -->
     <div v-else class="browser-host browser-host-cdp">
       <div class="browser-cdp-notice">
-        <div class="browser-cdp-notice-title">已接管系统 Chrome</div>
-        <p>浏览器窗口在你的桌面上，不在本面板内。Agent 与你共用这个 Chrome 标签页。</p>
+        <div class="browser-cdp-notice-title">{{ t('browserPanel.cdpActiveTitle') }}</div>
+        <p>{{ t('browserPanel.cdpActiveDesc') }}</p>
         <p class="browser-cdp-notice-hint">
-          Chrome 136+ 需以 <code>--remote-debugging-port=9222</code> 加独立
-          <code>--user-data-dir</code> 启动；默认 profile 出于安全策略不可接管。
+          {t('browserPanel.cdpReqSeg1')} <code>--remote-debugging-port=9222</code> {t('browserPanel.cdpReqSeg2')}
+          <code>--user-data-dir</code> {t('browserPanel.cdpReqSeg3')}
         </p>
-        <button class="browser-cdp-disconnect" @click="onDisconnectCdp">断开接管，切回内置面板</button>
+        <button class="browser-cdp-disconnect" @click="onDisconnectCdp">{{ t('browserPanel.cdpDisconnect') }}</button>
       </div>
     </div>
 
@@ -74,13 +74,17 @@
     <div class="browser-statusbar">
       <span class="browser-status-dot" />
       <span class="browser-status-text">
-        {{ browser.backend === 'cdp' ? 'CDP 接管 · 代理与你共用系统 Chrome 标签页' : '与 Agent 共用会话 · 你可在此手动操作' }}
+        {{ browser.backend === 'cdp' ? t('browserPanel.cdpFoot') : t('browserPanel.inAppFoot') }}
       </span>
     </div>
   </aside>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
+
 import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useBrowserStore } from '@/stores/browser';
 

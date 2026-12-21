@@ -65,8 +65,9 @@ describe('P5-UX: Skeleton 加载占位组件', () => {
     expect(w.attributes('aria-busy')).toBe('true')
   })
 
-  it('aria-label=加载中', () => {
+  it('aria-label=加载中(common.loading 统一口径)', () => {
     const w = mount(Skeleton)
-    expect(w.attributes('aria-label')).toBe('加载中')
+    // 【inc-427】原硬编码 '加载中' 迁入 common.loading('加载中...'), 与全应用加载文案统一
+    expect(w.attributes('aria-label')).toBe('加载中...')
   })
 })

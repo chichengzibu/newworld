@@ -6,7 +6,7 @@
  * 由主进程 visionSettings → LlmClient 从 LlmConfigStore 同名 provider 复用。
  * 消息文案经 t 注入 —— 行为与 i18n 口径不变;模板绑定名保持原样。
  */
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 
 export interface UseVisionSettingsOptions {
@@ -20,12 +20,13 @@ export function useVisionSettings(options: UseVisionSettingsOptions) {
   // ===== v4.14 视觉模型配置（screen / 浏览器截图理解）=====
   // 只存 provider + model 名到通用 ConfigStore（明文 JSON，绝不存 Key）；
   // API Key 由主进程 visionSettings → LlmClient 从 LlmConfigStore 同名 provider 复用。
-  const visionProviderOptions = [
+  // 【inc-427】computed 化保语言切换重渲染; 智谱 GLM 为品牌名保留原文
+  const visionProviderOptions = computed(() => [
     { value: 'openai', label: 'OpenAI' },
     { value: 'anthropic', label: 'Anthropic' },
     { value: 'zhipu', label: '智谱 GLM' },
-    { value: 'openai-compatible', label: 'OpenAI 兼容（Ollama / 自定义）' },
-  ];
+    { value: 'openai-compatible', label: t('models.visionProviderCompatible') },
+  ]);
   const visionProvider = ref<string>('');
   const visionModel = ref<string>('');
 

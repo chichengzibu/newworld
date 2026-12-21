@@ -10,6 +10,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index";
+import i18n from '@/locales';
 import { classifyAcceptance } from '@/utils/acceptanceSignal';
 import { useBrowserStore } from '@/stores/browser';
 import { useModelRouterStore, isModelRoutingFailure } from '@/stores/modelRouter';
@@ -324,7 +325,7 @@ export const useChatStore = defineStore('chat', () => {
         conversations.value = result.data;
       } else if (result?.error) {
         console.error('获取会话列表失败:', result.error);
-        ElMessage.error(`获取会话列表失败: ${result.error}`);
+        ElMessage.error(i18n.global.t('chat.fetchListFailedDetail', { error: result.error }));
       } else if (!result) {
         console.warn('electronAPI.chat.conversations 返回为空，可能初始化失败');
         conversations.value = []; // 即使失败也显示空列表，不让用户卡死
@@ -332,7 +333,7 @@ export const useChatStore = defineStore('chat', () => {
     } catch (err) {
       console.error('获取会话列表失败:', err);
       conversations.value = []; // 即使异常也显示空列表
-      ElMessage.error('获取会话列表失败，请重启应用');
+      ElMessage.error(i18n.global.t('chat.fetchListFailed'));
     } finally {
       loading.value = false;
     }
@@ -359,14 +360,14 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const result = await electronAPI?.chat?.abandonRecoverableRun?.(conversationId, runId);
       if (!result?.success || !result.data) {
-        ElMessage.error(result?.error || '放弃恢复失败');
+        ElMessage.error(result?.error || i18n.global.t('chat.abandonRecoveryFailed'));
         return false;
       }
       await fetchRecoverableRuns(conversationId);
       return true;
     } catch (err: any) {
       console.error('[ChatStore] 放弃恢复失败:', err);
-      ElMessage.error(err?.message || '放弃恢复失败');
+      ElMessage.error(err?.message || i18n.global.t('chat.abandonRecoveryFailed'));
       return false;
     }
   }
@@ -436,11 +437,11 @@ export const useChatStore = defineStore('chat', () => {
         return conv;
       } else if (result?.error) {
         console.error('创建会话失败:', result.error);
-        ElMessage.error(`创建会话失败: ${result.error}`);
+        ElMessage.error(i18n.global.t('chat.createConvFailedDetail', { error: result.error }));
       }
     } catch (err) {
       console.error('创建会话失败:', err);
-      ElMessage.error('创建会话失败，请重试');
+      ElMessage.error(i18n.global.t('chat.createConvFailed'));
     } finally {
       loading.value = false;
     }
@@ -647,7 +648,7 @@ export const useChatStore = defineStore('chat', () => {
       );
 
       if (!result?.success || result.data?.status === 'error') {
-        const errorMsg = result?.data?.error || result?.error || '发送失败';
+        const errorMsg = result?.data?.error || result?.error || i18n.global.t('chat.sendFailed');
         updateMessageLocally(conv.id, assistantMsgId, {
           status: 'error',
           error: errorMsg
@@ -669,7 +670,7 @@ export const useChatStore = defineStore('chat', () => {
       console.error('编辑重发失败:', err);
       updateMessageLocally(conv.id, assistantMsgId, {
         status: 'error',
-        error: '发送失败'
+        error: i18n.global.t('chat.sendFailed')
       });
       sending.value = false;
       return false;
@@ -754,7 +755,7 @@ export const useChatStore = defineStore('chat', () => {
         currentTaskResult.value = {
           success: false,
           status: 'failed',
-          error: resp.error ?? '确认已过期,请重新发起',
+          error: resp.error ?? i18n.global.t('chat.confirmExpired'),
         };
       }
     } catch (err) {
@@ -909,7 +910,7 @@ export const useChatStore = defineStore('chat', () => {
   ): Promise<boolean> {
     // 防止重复发送
     if (sending.value || isGenerating.value) {
-      ElMessage.warning('正在等待回复，请稍候');
+      ElMessage.warning(i18n.global.t('chat.waitingForReply'));
       return false;
     }
 
@@ -1002,13 +1003,13 @@ export const useChatStore = defineStore('chat', () => {
           if (succeeded) {
             recordRoutingOutcome(attemptStartedAt, attemptProviderId, attemptModelId, true, undefined);
           } else {
-            failure = result?.data?.error || result?.error || '发送失败';
+            failure = result?.data?.error || result?.error || i18n.global.t('chat.sendFailed');
             errorDisplay = failure;
             recordRoutingOutcome(attemptStartedAt, attemptProviderId, attemptModelId, false, failure);
           }
         } catch (err: any) {
           failure = err;
-          errorDisplay = err?.message || '发送失败';
+          errorDisplay = err?.message || i18n.global.t('chat.sendFailed');
           recordRoutingOutcome(attemptStartedAt, attemptProviderId, attemptModelId, false, err);
           console.error('[ChatStore] 发送消息失败:', err);
         }
@@ -1050,7 +1051,7 @@ export const useChatStore = defineStore('chat', () => {
           providerId: attemptProviderId,
           modelId: attemptModelId,
         });
-        ElMessage.info(`已自动切换到 ${next.providerName} / ${next.modelName}，正在重试…`);
+        ElMessage.info(i18n.global.t('chat.autoSwitchedRetry', { provider: next.providerName, model: next.modelName }));
       }
     } finally {
       sending.value = false;
@@ -1065,7 +1066,7 @@ export const useChatStore = defineStore('chat', () => {
     modelId?: string,
   ): Promise<boolean> {
     if (sending.value || isGenerating.value) {
-      ElMessage.warning('正在等待回复，请稍候');
+      ElMessage.warning(i18n.global.t('chat.waitingForReply'));
       return false;
     }
 
@@ -1076,17 +1077,17 @@ export const useChatStore = defineStore('chat', () => {
 
     const conv = currentConversation.value;
     if (!conv) {
-      ElMessage.error('创建会话失败，无法发送截图');
+      ElMessage.error(i18n.global.t('chat.createConvFailedScreenshot'));
       return false;
     }
 
     const effectiveProviderId = providerId || lastProviderId.value || conv.providerId;
     const effectiveModelId = modelId || lastModelId.value || conv.modelId;
-    const visibleQuestion = question.trim() || '请描述当前屏幕内容';
+    const visibleQuestion = question.trim() || i18n.global.t('chat.describeScreenDefault');
     const userMessage: ChatMessage = {
       id: `msg_${Date.now()}_screenshot_user`,
       role: 'user',
-      content: `[截图] ${visibleQuestion}`,
+      content: `${i18n.global.t('chat.screenshotMarker')} ${visibleQuestion}`,
       timestamp: Date.now(),
       status: 'sent',
       providerId: effectiveProviderId,
@@ -1128,12 +1129,12 @@ export const useChatStore = defineStore('chat', () => {
             assistantData = result.data;
             succeeded = result.data.status !== 'error';
             if (!succeeded) {
-              failure = result.data.error || '截图理解未完成';
+              failure = result.data.error || i18n.global.t('chat.screenshotUnderstandFailed');
               errorDisplay = failure;
             }
           } else {
             ipcLevelFailure = true;
-            failure = result?.error || '截图问答失败';
+            failure = result?.error || i18n.global.t('chat.screenshotQaFailed');
             errorDisplay = failure;
           }
           recordRoutingOutcome(
@@ -1195,7 +1196,7 @@ export const useChatStore = defineStore('chat', () => {
           providerId: attemptProviderId,
           modelId: attemptModelId,
         });
-        ElMessage.info(`已自动切换到 ${next.providerName} / ${next.modelName}，正在重试…`);
+        ElMessage.info(i18n.global.t('chat.autoSwitchedRetry', { provider: next.providerName, model: next.modelName }));
       }
     } finally {
       sending.value = false;
@@ -1237,7 +1238,7 @@ export const useChatStore = defineStore('chat', () => {
     if (!currentConversationId.value || sending.value) return;
 
     if (currentRecoverableRun.value?.requiresReconciliation) {
-      ElMessage.warning('上次工具执行结果尚未核对，系统不会自动重放');
+      ElMessage.warning(i18n.global.t('chat.toolResultUnverified'));
       return;
     }
 
@@ -1246,7 +1247,7 @@ export const useChatStore = defineStore('chat', () => {
 
     const lastMsg = conv.messages[conv.messages.length - 1];
     if (lastMsg.role !== 'assistant') {
-      ElMessage.warning('上一条消息不是AI回复');
+      ElMessage.warning(i18n.global.t('chat.lastMessageNotAi'));
       return;
     }
 
@@ -1256,7 +1257,7 @@ export const useChatStore = defineStore('chat', () => {
       await fetchRecoverableRuns(currentConversationId.value);
     } catch (err: any) {
       console.error('继续生成失败:', err);
-      ElMessage.error(err.message || '继续生成失败');
+      ElMessage.error(err.message || i18n.global.t('chat.continueFailed'));
       sending.value = false;
     }
   }
@@ -1555,7 +1556,7 @@ export const useChatStore = defineStore('chat', () => {
   function generateTitle(content: string): string {
     const firstLine = content.split('\n')[0].trim();
     if (firstLine.length <= 30) {
-      return firstLine || '新对话';
+      return firstLine || i18n.global.t('chat.newConversationTitle');
     }
     return firstLine.substring(0, 27) + '...';
   }

@@ -1,4 +1,5 @@
 import type { ModelInfo, ProviderConfig } from '@/stores/models';
+import i18n from '@/locales';
 import {
   estimateRoutingCost,
   formatRoutingCostEstimate,
@@ -395,20 +396,20 @@ function explanationFor(
   const label = `${candidate.providerName} / ${candidate.model.name}`;
   let explanation: string;
   if (intent === 'multimodal') {
-    explanation = `${label}：图片输入要求视觉能力，按视觉模型规则选择。`;
+    explanation = i18n.global.t('modelRouting.explainVision', { label });
   } else if (intent === 'code') {
-    explanation = `${label}：代码任务优先工具调用能力，其次比较近期稳定性、延迟、上下文窗口与成本。`;
+    explanation = i18n.global.t('modelRouting.explainCode', { label });
   } else if (intent === 'complex') {
-    explanation = `${label}：复杂任务优先更大上下文，其次比较近期稳定性、延迟、工具能力与成本。`;
+    explanation = i18n.global.t('modelRouting.explainComplex', { label });
   } else {
-    explanation = `${label}：简单任务优先低成本，再比较近期稳定性与延迟。`;
+    explanation = i18n.global.t('modelRouting.explainSimple', { label });
   }
   if (excludedCoolingDown > 0) {
-    explanation += ` 已避开 ${excludedCoolingDown} 个处于失败冷却期的模型。`;
+    explanation += ' ' + i18n.global.t('modelRouting.explainAvoided', { n: excludedCoolingDown });
   } else if (healthFallback) {
-    explanation += ' 所有候选均在失败冷却期，暂选最早恢复的模型。';
+    explanation += ' ' + i18n.global.t('modelRouting.explainHealthFallback');
   } else if (finiteNumber(candidate.observation?.latencyMs ?? undefined) !== null) {
-    explanation += ' 已参考近期成功与延迟反馈。';
+    explanation += ' ' + i18n.global.t('modelRouting.explainFeedback');
   }
   return explanation;
 }
@@ -503,11 +504,11 @@ export function routeModel(
   if (matched.length === 0) {
     let explanation: string;
     if (capabilityMatched.length > 0) {
-      explanation = `符合任务要求的 ${capabilityMatched.length} 个候选模型均已被调用方排除。请稍后重试，或切回手动选择模型。`;
+      explanation = i18n.global.t('modelRouting.explainAllExcluded', { count: capabilityMatched.length });
     } else if (candidates.length === 0) {
-      explanation = '没有已启用、已配置且可连接的聊天模型。请先在模型管理中完成配置。';
+      explanation = i18n.global.t('modelRouting.explainNoModels');
     } else {
-      explanation = '当前可用模型均未标记图片输入能力。请在模型管理里为视觉模型启用“图片”能力，或切回手动选择。';
+      explanation = i18n.global.t('modelRouting.explainNoVision');
     }
     return {
       intent,
@@ -568,11 +569,11 @@ export function routeModel(
     healthFallback,
   );
   if (exploration.attempted && request.exploration) {
-    explanation += ` 探索运行：本次尝试次优候选，为路由积累真实证据（今日探索 ${request.exploration.budgetUsed + 1}/${request.exploration.dailyBudget}）。`;
+    explanation += ' ' + i18n.global.t('modelRouting.explainExploration', { used: request.exploration.budgetUsed + 1, budget: request.exploration.dailyBudget });
   }
   if (evidenceAdjustment.demoted.length > 0) {
     const demotedNames = [...new Set(evidenceAdjustment.demoted.map((candidate) => candidate.providerName))];
-    explanation += ` 证据加权：${demotedNames.join('、')} 因账本近期成功率低，本次降位到候选池尾部（详见观测看板「路由证据」段；可在输入栏关闭）。`;
+    explanation += ' ' + i18n.global.t('modelRouting.explainEvidence', { names: demotedNames.join('、') });
   }
   if (estimate) {
     explanation += ` ${formatRoutingCostEstimate(estimate)}`;

@@ -32,10 +32,6 @@ export const useHermesMemoryStore = defineStore('hermesMemory', () => {
            memories.value.length > 0;
   });
 
-  const buttonText = computed(() => {
-    return memoryEnabled.value ? '记忆 已启用' : '记忆 未启用';
-  });
-
   function setCoreMemory(content: string): void {
     coreMemory.value = content;
   }
@@ -158,7 +154,6 @@ export const useHermesMemoryStore = defineStore('hermesMemory', () => {
     currentConversationMemory,
     editingCoreMemory,
     hasMemory,
-    buttonText,
     setCoreMemory,
     setExperienceMemory,
     setMemories,

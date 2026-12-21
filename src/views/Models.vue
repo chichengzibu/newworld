@@ -262,9 +262,9 @@
                   size="small"
                   @change="ensureChatCapability(model)"
                 >
-                  <el-checkbox-button label="chat">文本</el-checkbox-button>
-                  <el-checkbox-button label="vision">图片</el-checkbox-button>
-                  <el-checkbox-button label="function">工具</el-checkbox-button>
+                  <el-checkbox-button label="chat">{{ t('models.capText') }}</el-checkbox-button>
+                  <el-checkbox-button label="vision">{{ t('models.capVision') }}</el-checkbox-button>
+                  <el-checkbox-button label="function">{{ t('models.capTool') }}</el-checkbox-button>
                 </el-checkbox-group>
               </div>
               <el-button size="small" type="danger" text @click="removeModel(index)">{{ t('common.delete') }}</el-button>

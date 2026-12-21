@@ -34,7 +34,7 @@
                 :context-usage="orbStore.contextUsage"
                 :pulse-seq="orbStore.pulseSeq"
               />
-              <span class="nova-orb-text">{{ t(orbStore.statusText) }}<span v-if="orbStore.tokenRate > 0" class="nova-orb-rate"> · {{ orbStore.tokenRate }} tok/s<span v-if="orbStore.usageSource === 'exact'" class="nova-orb-exact" title="主进程真实 usage"> ✦</span></span></span>
+              <span class="nova-orb-text">{{ t(orbStore.statusText) }}<span v-if="orbStore.tokenRate > 0" class="nova-orb-rate"> · {{ orbStore.tokenRate }} tok/s<span v-if="orbStore.usageSource === 'exact'" class="nova-orb-exact" :title="t('chat.realUsage')"> ✦</span></span></span>
             </div>
           </div>
 
@@ -47,13 +47,13 @@
                <div class="memory-panel-header">
                  <div class="memory-panel-title">
                    <el-icon class="memory-panel-icon" :size="16"><Memo /></el-icon>
-                   <span>Hermes 记忆注入</span>
+                   <span>{{ t('chat.hermesMemoryPanel') }}</span>
                  </div>
                  <div class="memory-panel-actions">
                    <el-switch
                      v-model="hermesMemoryStore.memoryEnabled"
-                     active-text="启用"
-                     inactive-text="禁用"
+                     :active-text="t('chat.memoryEnabled')"
+                     :inactive-text="t('chat.memoryDisabled')"
                      size="small"
                    />
                    <el-button size="small" text @click="hermesMemoryStore.toggleMemoryPanel">
@@ -63,22 +63,22 @@
                </div>
                <div class="memory-panel-content">
                  <div v-if="!hermesMemoryStore.memoryEnabled" class="memory-disabled-hint">
-                   记忆功能已禁用，模型无法访问您的偏好和习惯
+                   {{ t('chat.memoryDisabledHint') }}
                  </div>
                  <div v-else-if="!hermesMemoryStore.hasMemory" class="memory-empty-hint">
-                   暂无记忆内容，您可以在系统设置中添加核心记忆
+                   {{ t('chat.memoryEmptyHint') }}
                  </div>
                  <div v-else class="memory-content">
                    <div v-if="hermesMemoryStore.coreMemory" class="memory-section">
-                     <div class="memory-section-title"><el-icon :size="13"><EditPen /></el-icon> 核心记忆</div>
+                     <div class="memory-section-title"><el-icon :size="13"><EditPen /></el-icon> {{ t('chat.memoryCoreMemory') }}</div>
                      <div class="memory-section-content">{{ hermesMemoryStore.coreMemory }}</div>
                    </div>
                    <div v-if="hermesMemoryStore.experienceMemory" class="memory-section">
-                     <div class="memory-section-title"><el-icon :size="13"><MagicStick /></el-icon> 经验记忆</div>
+                     <div class="memory-section-title"><el-icon :size="13"><MagicStick /></el-icon> {{ t('chat.memoryExperiencePlain') }}</div>
                      <div class="memory-section-content">{{ hermesMemoryStore.experienceMemory }}</div>
                    </div>
                    <div v-if="hermesMemoryStore.memories.length > 0" class="memory-section">
-                     <div class="memory-section-title"><el-icon :size="13"><ChatDotRound /></el-icon> 对话记忆 ({{ hermesMemoryStore.memories.length }})</div>
+                     <div class="memory-section-title"><el-icon :size="13"><ChatDotRound /></el-icon> {{ t('chat.memoryDialogueCount', { count: hermesMemoryStore.memories.length }) }}</div>
                      <div class="memory-list">
                        <div
                          v-for="mem in hermesMemoryStore.memories.slice(-5).reverse()"
@@ -98,7 +98,7 @@
              <div v-if="chatStore.executingTask" class="task-execution-status">
               <div class="task-status-header">
                 <el-icon class="task-status-icon" :size="14"><Lightning /></el-icon>
-                <span class="task-status-text">任务执行中...</span>
+                <span class="task-status-text">{{ t('chat.taskExecuting') }}</span>
                 <div class="task-status-spinner"></div>
               </div>
               <div v-if="chatStore.currentTaskResult?.steps?.length" class="task-steps-list">
@@ -202,7 +202,7 @@
                        替代旧单光标 —— 状态语义是「模型在思考, 尚未出字」 -->
                   <div v-else-if="row.message.status === 'streaming'" class="think-row" role="status">
                     <PixelGlobe :size="22" :speed="2.6" />
-                    <span class="think-label">思考中</span>
+                    <span class="think-label">{{ t('orb.status.thinking') }}</span>
                     <span class="tb" aria-hidden="true"></span>
                     <span class="tb" style="animation-delay: 0.2s" aria-hidden="true"></span>
                     <span class="tb" style="animation-delay: 0.4s" aria-hidden="true"></span>
@@ -215,17 +215,17 @@
                     {{ row.message.error }}
                   </div>
                   <div class="message-actions" v-if="row.message.role === 'assistant' && row.message.content">
-                    <el-tooltip :content="row.message.thinking ? '复制全部（含思考过程）' : '复制'">
+                    <el-tooltip :content="row.message.thinking ? t('chat.copyAllWithThinking') : t('common.copy')">
                       <el-button size="small" text @click="handleCopy(row.message)">
                         <el-icon><CopyDocument /></el-icon>
                       </el-button>
                     </el-tooltip>
-                    <el-tooltip content="重新生成">
+                    <el-tooltip :content="t('chat.regenerate')">
                       <el-button size="small" text @click="handleRegenerate(row.message.id)" :disabled="chatStore.sending">
                         <el-icon><RefreshRight /></el-icon>
                       </el-button>
                     </el-tooltip>
-                    <el-tooltip content="继续">
+                    <el-tooltip :content="t('chat.continue')">
                       <el-button size="small" text @click="handleContinue" :disabled="chatStore.sending">
                         <el-icon><DArrowRight /></el-icon>
                       </el-button>
@@ -233,7 +233,7 @@
                   </div>
                   <!-- 用户消息操作按钮 -->
                   <div class="message-actions" v-if="row.message.role === 'user' && row.message.content">
-                    <el-tooltip content="复制">
+                    <el-tooltip :content="t('common.copy')">
                       <el-button size="small" text @click="handleCopy(row.message)">
                         <el-icon><CopyDocument /></el-icon>
                       </el-button>
@@ -252,7 +252,7 @@
                         class="done-dot"
                         :class="{ pop: Date.now() - row.message.timestamp < 5000 }"
                         aria-hidden="true"
-                      ></span>完成
+                      ></span>{{ t('chat.done') }}
                     </span>
                     <span class="message-time">{{ formatTime(row.message.timestamp) }}</span>
                     <el-tag v-if="row.message.modelId" size="small" type="info" class="model-tag">
@@ -261,13 +261,13 @@
                     <!-- 消息状态标签 -->
                     <span v-if="row.message.role === 'assistant'" class="message-status-tag">
                       <el-icon v-if="row.message.status === 'streaming'" class="status-icon"><Loading /></el-icon>
-                      <span v-if="row.message.status === 'streaming'"> 生成中</span>
-                      <span v-else-if="row.message.status === 'stopped'" class="status-stopped">（已停止生成）</span>
+                      <span v-if="row.message.status === 'streaming'"> {{ t('chat.generating') }}</span>
+                      <span v-else-if="row.message.status === 'stopped'" class="status-stopped">{{ t('chat.stoppedTag') }}</span>
                       <span
                         v-else-if="row.message.status === 'error'"
                         class="status-error"
                         :title="row.message.error"
-                      >失败</span>
+                      >{{ t('common.fail') }}</span>
                     </span>
                   </div>
                 </div>
@@ -284,11 +284,11 @@
           >
             <el-icon><WarningFilled /></el-icon>
             <div class="checkpoint-recovery-copy">
-              <strong>{{ chatStore.currentRecoverableRun.requiresReconciliation ? '工具执行结果待核对' : '上次执行未完成' }}</strong>
+              <strong>{{ t(chatStore.currentRecoverableRun.requiresReconciliation ? 'recovery.reconTitle' : 'recovery.lastRunTitle') }}</strong>
               <span v-if="chatStore.currentRecoverableRun.requiresReconciliation">
-                有工具可能已产生外部副作用，系统不会自动重放。请先核对实际结果。
+                {{ t('recovery.reconHint') }}
               </span>
-              <span v-else>已保存工具结果，可从这里继续。</span>
+              <span v-else>{{ t('recovery.savedHint') }}</span>
             </div>
             <el-button
               v-if="chatStore.currentRecoverableRun.requiresReconciliation"
@@ -297,11 +297,11 @@
               @click="handleAbandonRecovery"
             >
               <el-icon><CircleCheck /></el-icon>
-              我已核对，放弃恢复
+              {{ t('recovery.abandonBtn') }}
             </el-button>
             <el-button v-else size="small" type="primary" @click="handleContinue">
               <el-icon><RefreshRight /></el-icon>
-              恢复执行
+              {{ t('recovery.resumeBtn') }}
             </el-button>
           </div>
 
@@ -340,7 +340,7 @@
             </div>
             <div class="empty-greeting">
               <h2 class="empty-title">{{ greetingText }}</h2>
-              <p class="empty-desc">直接输入问题开始对话,或从下面的建议挑一个。</p>
+              <p class="empty-desc">{{ t('chat.emptyDesc') }}</p>
             </div>
 
             <!-- NOVA #002: 3 条建议 chips (按能力/状态动态生成, 见 suggestionKeys; 点击填入输入框并发送) -->
@@ -358,7 +358,7 @@
 
             <div class="empty-tip" v-if="enabledProviders.length === 0">
               <el-icon><WarningFilled /></el-icon>
-              <span>还没有配置 LLM 模型 — 先到 <a @click="$router.push('/models')">模型管理</a> 添加 OpenAI / Anthropic / 智谱 / Ollama 等</span>
+              <span>{{ t('chat.noModelsLead') }}<a @click="$router.push('/models')">{{ t('nav.models') }}</a>{{ t('chat.noModelsTail') }}</span>
             </div>
 
             <!-- 空态同屏渲染输入框: 发送时 chatStore.sendMessage 自动创建会话 -->
@@ -392,9 +392,9 @@
     </div>
 
     <!-- 设置对话框 -->
-    <el-dialog v-model="showSettings" title="对话设置" width="500px" transition-name="fade-scale">
+    <el-dialog v-model="showSettings" :title="t('chat.settingsTitle')" width="500px" transition-name="fade-scale">
       <el-form label-width="100px">
-        <el-form-item label="温度 (Temperature)">
+        <el-form-item :label="t('chat.tempLabel')">
           <el-slider
             v-model="localSettings.temperature"
             :min="0"
@@ -404,7 +404,7 @@
           />
           <span class="setting-value">{{ localSettings.temperature.toFixed(1) }}</span>
         </el-form-item>
-        <el-form-item label="最大长度 (Max Tokens)">
+        <el-form-item :label="t('chat.maxTokensLabel')">
           <el-input-number
             v-model="localSettings.maxTokens"
             :min="100"
@@ -422,7 +422,7 @@
           />
           <span class="setting-value">{{ localSettings.topP.toFixed(2) }}</span>
         </el-form-item>
-        <el-form-item label="频率惩罚">
+        <el-form-item :label="t('chat.freqPenalty')">
           <el-slider
             v-model="localSettings.frequencyPenalty"
             :min="-2"
@@ -432,7 +432,7 @@
           />
           <span class="setting-value">{{ localSettings.frequencyPenalty.toFixed(1) }}</span>
         </el-form-item>
-        <el-form-item label="存在惩罚">
+        <el-form-item :label="t('chat.presencePenalty')">
           <el-slider
             v-model="localSettings.presencePenalty"
             :min="-2"
@@ -444,27 +444,27 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showSettings = false">取消</el-button>
-        <el-button type="primary" @click="handleSaveSettings">保存</el-button>
+        <el-button @click="showSettings = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="handleSaveSettings">{{ t('common.save') }}</el-button>
       </template>
      </el-dialog>
 
      <!-- 任务确认对话框 -->
      <el-dialog
        v-model="chatStore.showTaskConfirmDialog"
-       title="确认执行任务"
+       :title="t('chat.taskConfirmTitle')"
        width="600px"
        :close-on-click-modal="false"
        :close-on-press-escape="false"
      >
        <div class="task-confirm-content">
          <div class="task-confirm-instruction">
-           <div class="task-confirm-label">执行指令：</div>
+           <div class="task-confirm-label">{{ t('chat.taskInstructionLabel') }}</div>
            <div class="task-confirm-text">{{ chatStore.pendingTaskPlan?.instruction }}</div>
          </div>
 
          <div class="task-confirm-steps">
-           <div class="task-confirm-label">执行计划：</div>
+           <div class="task-confirm-label">{{ t('chat.taskPlanLabel') }}</div>
            <div class="task-steps-preview">
              <div
                v-for="(step, index) in chatStore.pendingTaskPlan?.steps"
@@ -483,7 +483,7 @@
            class="task-confirm-alert"
          >
            <template #title>
-             确认后将执行上述操作，请确保您已授予相应的权限
+             {{ t('chat.taskConfirmAlert') }}
            </template>
          </el-alert>
        </div>
@@ -491,14 +491,14 @@
        <template #footer>
          <div class="task-confirm-actions">
            <el-button @click="chatStore.cancelExecuteTask">
-             取消
+             {{ t('common.cancel') }}
            </el-button>
            <el-button
              type="primary"
              @click="handleConfirmExecute"
              :loading="chatStore.executingTask"
            >
-             确认执行
+             {{ t('chat.taskConfirmOk') }}
            </el-button>
          </div>
        </template>
@@ -507,7 +507,7 @@
       <!-- confirm 级工具执行确认 -->
       <el-dialog
         v-model="chatStore.showToolConfirmDialog"
-        title="确认工具执行"
+        :title="t('chat.toolConfirmTitle')"
         width="600px"
         :close-on-click-modal="false"
         :close-on-press-escape="false"
@@ -515,11 +515,11 @@
       >
         <div class="task-confirm-content">
           <div class="task-confirm-instruction">
-            <div class="task-confirm-label">工具：</div>
+            <div class="task-confirm-label">{{ t('chat.toolLabel') }}</div>
             <div class="task-confirm-text">{{ chatStore.pendingToolConfirmation?.toolName }}</div>
           </div>
           <div class="task-confirm-instruction">
-            <div class="task-confirm-label">操作详情：</div>
+            <div class="task-confirm-label">{{ t('chat.toolDetailLabel') }}</div>
             <div class="task-confirm-text tool-confirm-prompt">{{ chatStore.pendingToolConfirmation?.prompt }}</div>
           </div>
           <el-alert
@@ -528,16 +528,16 @@
             class="task-confirm-alert"
           >
             <template #title>
-              仅批准本次操作；超时或关闭窗口将默认拒绝
+              {{ t('chat.toolConfirmAlert') }}
             </template>
           </el-alert>
         </div>
 
         <template #footer>
           <div class="task-confirm-actions">
-            <el-button @click="chatStore.rejectToolRequest">拒绝</el-button>
+            <el-button @click="chatStore.rejectToolRequest">{{ t('common.reject') }}</el-button>
             <el-button type="primary" @click="chatStore.confirmToolRequest">
-              允许本次执行
+              {{ t('chat.toolConfirmOk') }}
             </el-button>
           </div>
         </template>
@@ -886,22 +886,22 @@ async function handleSend(): Promise<void> {
   const imageAttachment = attachedFiles.value.find((file) => file.type === 'image')
   if (imageAttachment) {
     if (attachedFiles.value.length > 1) {
-      ElMessage.warning('图片理解请单独发送一张图片，其他附件可在下一轮补充');
+      ElMessage.warning(t('chat.imageSoloWarning'));
       return;
     }
     const imageDataUrl =
       imageAttachment.url
       || (imageAttachment.base64 ? `data:${imageAttachment.mimeType};base64,${imageAttachment.base64}` : '')
     if (!imageDataUrl) {
-      ElMessage.error('图片数据已失效，请重新添加图片');
+      ElMessage.error(t('chat.imageExpired'));
       return
     }
     if (!/^data:image\/(png|jpe?g|webp);base64,/i.test(imageDataUrl)) {
-      ElMessage.warning('图片理解暂支持 PNG、JPEG、WebP；请转换格式后重试');
+      ElMessage.warning(t('chat.imageFormatWarning'));
       return
     }
 
-    const route = resolveModelRoute(content || '请描述这张图片的内容')
+    const route = resolveModelRoute(content || t('chat.describeImage'))
     if (!route) return
     const sent = await chatStore.sendScreenshotMessage(
       content,
@@ -931,16 +931,16 @@ async function handleSend(): Promise<void> {
   // 处理文档附件 - 简单拼接内容（实际项目中需更复杂处理）
   for (const file of attachedFiles.value) {
     if (file.type === 'document' && file.content) {
-      fullContent += `\n\n---\n【附件：${file.name}】\n${file.content}`;
+      fullContent += `\n\n---\n${t('chat.attachmentMarker', { name: file.name })}\n${file.content}`;
     }
   }
 
-  const route = resolveModelRoute(fullContent || '请查看附件')
+  const route = resolveModelRoute(fullContent || t('chat.viewAttachment'))
   if (!route) return
 
   // 发送消息（附件透传：故障转移重路由时保持意图分类一致）
   const sent = await chatStore.sendMessage(
-    fullContent || '请查看附件',
+    fullContent || t('chat.viewAttachment'),
     route.providerId,
     route.modelId || undefined,
     { attachments: attachedFiles.value },
@@ -968,7 +968,7 @@ function handleShiftEnter(): void {}
 async function handleSaveSettings(): Promise<void> {
   await chatStore.updateSettings(localSettings);
   showSettings.value = false;
-  ElMessage.success('设置已保存');
+  ElMessage.success(t('common.settingsSaved'));
 }
 
 // (handleCoreMemoryChange + memorySaveTimer 已抽出到 HermesMemoryDrawer.vue)

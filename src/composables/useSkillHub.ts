@@ -13,6 +13,7 @@ import { computed, reactive, ref, type Ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { buildHubInstallGate } from './hubInstallGate';
+import i18n from '@/locales';
 
 export interface UseSkillHubOptions {
   /** SkillsView 已加载技能列表(已安装判定与安装后回写;与 SkillsView 同一响应式源)。 */
@@ -93,14 +94,14 @@ export function useSkillHub(options: UseSkillHubOptions) {
       const res = await (window as any).electronAPI?.skills?.hubRefresh?.();
       if (res?.success) {
         hubIndex.value = res.data;
-        ElMessage.success(`索引已更新：${res.data?.count ?? 0} 条`);
+        ElMessage.success(i18n.global.t('skillHub.indexUpdated', { count: res.data?.count ?? 0 }));
         await loadHubRecommend();
       } else {
-        ElMessage.error(res?.error || '索引刷新失败（离线时不影响手动添加）');
+        ElMessage.error(res?.error || i18n.global.t('skillHub.indexRefreshFailed'));
       }
     } catch (e) {
       console.error('refreshHubIndex failed', e);
-      ElMessage.error('索引刷新失败（离线时不影响手动添加）');
+      ElMessage.error(i18n.global.t('skillHub.indexRefreshFailed'));
     } finally {
       hubRefreshing.value = false;
     }
@@ -121,9 +122,9 @@ export function useSkillHub(options: UseSkillHubOptions) {
     try {
       if (!preview?.success) {
         await ElMessageBox.confirm(
-          '无法列出包内文件（可能是网络问题）。仍要安装吗？',
-          '安装前预览失败',
-          { type: 'warning', confirmButtonText: '仍然安装', cancelButtonText: '取消' },
+          i18n.global.t('skillHub.previewFailedMessage'),
+          i18n.global.t('skillHub.previewFailedTitle'),
+          { type: 'warning', confirmButtonText: i18n.global.t('common.installAnyway'), cancelButtonText: i18n.global.t('common.cancel') },
         );
       } else {
         // 【inc-415 安装信任门】安全扫描命中、可执行脚本、来源信任分级合并为
@@ -146,18 +147,18 @@ export function useSkillHub(options: UseSkillHubOptions) {
     try {
       const res = await (window as any).electronAPI?.skills?.hubInstall?.(id);
       if (res?.success) {
-        ElMessage.success('已安装');
+        ElMessage.success(i18n.global.t('skillsView.hub.installed'));
         if (Array.isArray(res.data?.skills)) options.skills.value = res.data.skills;
         else await options.reloadSkills();
         await loadHubRecommend();
       } else {
         hubInstallError.value = id;
-        ElMessage.error(res?.error || '安装失败');
+        ElMessage.error(res?.error || i18n.global.t('skillHub.installFailed'));
       }
     } catch (e) {
       console.error('installHubSkill failed', e);
       hubInstallError.value = id;
-      ElMessage.error('安装失败');
+      ElMessage.error(i18n.global.t('skillHub.installFailed'));
     } finally {
       hubInstalling.value = '';
     }
@@ -215,16 +216,16 @@ export function useSkillHub(options: UseSkillHubOptions) {
       const res = await (window as any).electronAPI?.skills?.hubSourcesAdd?.({ ...sourceForm });
       if (res?.success) {
         hubSources.value = res.data ?? hubSources.value;
-        ElMessage.success('已添加，点「刷新索引」后生效');
+        ElMessage.success(i18n.global.t('skillHub.sourceAdded'));
         sourceForm.name = '';
         sourceForm.repo = '';
         sourceForm.indexUrl = '';
       } else {
-        ElMessage.error(res?.error || '添加失败');
+        ElMessage.error(res?.error || i18n.global.t('skillHub.addFailed'));
       }
     } catch (e) {
       console.error('addHubSource failed', e);
-      ElMessage.error('添加失败');
+      ElMessage.error(i18n.global.t('skillHub.addFailed'));
     } finally {
       sourceSaving.value = false;
     }
@@ -235,13 +236,13 @@ export function useSkillHub(options: UseSkillHubOptions) {
       const res = await (window as any).electronAPI?.skills?.hubSourcesRemove?.(id);
       if (res?.success) {
         hubSources.value = res.data ?? hubSources.value;
-        ElMessage.success('已删除，点「刷新索引」后生效');
+        ElMessage.success(i18n.global.t('skillHub.sourceDeleted'));
       } else {
-        ElMessage.error(res?.error || '删除失败');
+        ElMessage.error(res?.error || i18n.global.t('error.deleteFailed'));
       }
     } catch (e) {
       console.error('removeHubSource failed', e);
-      ElMessage.error('删除失败');
+      ElMessage.error(i18n.global.t('error.deleteFailed'));
     }
   };
 

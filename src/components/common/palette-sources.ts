@@ -13,6 +13,8 @@
  *   - 输入一律做形状守卫,畸形元素静默跳过而不是抛错(面板不该因一条脏数据崩掉)。
  */
 
+import i18n from '@/locales'
+
 /** 会话最小形状(与 stores/chat.ts Conversation 结构兼容的只读子集) */
 export interface PaletteConversationLike {
   id: string
@@ -99,7 +101,7 @@ export function buildConversationItems(
         refId: id,
         kind: 'conversation',
         title,
-        subtitle: '打开这个对话',
+        subtitle: i18n.global.t('palette.conversationSubtitle'),
         icon: 'ChatLineRound',
         keywords: ['conversation', 'huihua', '对话', '会话', id],
       },
@@ -157,10 +159,10 @@ export function buildSkillItems(
         refId: id,
         kind: 'skill',
         title: name,
-        subtitle: description || '技能',
+        subtitle: description || i18n.global.t('palette.skillSubtitle'),
         icon: 'Tools',
         keywords: ['skill', 'jineng', '技能', id, ...keywords],
-        badge: enabled ? undefined : '已停用',
+        badge: enabled ? undefined : i18n.global.t('palette.disabledBadge'),
       },
     })
   }
