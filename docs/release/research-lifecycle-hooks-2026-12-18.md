@@ -85,3 +85,31 @@ ToolGate（权限门）与 commandDecide 审计链——hooks 复用其纪律而
   调用方漏一层解包导致 `.filter` 抛错被兜底 catch 吞掉、hooks 静默失效——
   密集断言（outcomes 必须非空 + 审计必须落行）首跑即报红；重构为 `currentRules()`
   直接返回数组并在方法注释里钉住教训。
+
+## 7. inc-428 更新（插件 hooks v2，2026-12-22）
+
+- 规则源扩展：从「仅用户配置」到「用户 + 插件清单声明」。plugin.json 的
+  `contributes.hooks`（PreToolUse/PostToolUse 两事件，fail-closed 校验复用
+  `normalizeHookRuleInput`，单插件 ≤32 条，原型污染键整包拒绝），激活成功后由
+  PluginManager 经 `HookRuleRegistry` 注册进 HookEngine（逐提供者失败隔离 +
+  rules() 活性检查），停用/崩溃/目录消失即注销；引擎合并顺序 = 用户规则在前、
+  插件规则在后，串行 first-block-wins 不变。
+- 总开关语义明确：关 = 用户规则与插件规则全停（「关掉 hooks」就是全关）。
+- 每 hook 权限边界：插件 hook 进程宿主 env 白名单过滤（`buildSanitizedHookEnv`，
+  密钥/代理变量不透传；经 shell 执行时 cmd.exe 会自派生标准会话变量——
+  HOMEDRIVE/HOMEPATH/PROMPT 与登录身份三件套，实测口径见 e2e PH3）+ cwd 收敛
+  插件目录 + NW_PLUGIN_ID/NW_PLUGIN_DIR 身份注入；用户规则维持全量继承
+  （信任等价于本人 shell）。
+- 审计链复用（本批「复用 ToolGate 审计链」的落地口径）：hook 行并入统一账本
+  `userData/audit/openclaw.audit.jsonl`（kind:'hook'，信封与 commandDecide 的
+  writeDenyRow/mcpCallAudit/网络归因同构：denied/denialReason/phase/
+  confirmChannel='hook'/hookSource 出处），独立 hooks.audit.jsonl 退役（存量文件
+  不迁移，原地静置）；HookPanel 说明与 e2e 断言同批更新。
+- §5 残余状态：#4（细粒度 RBAC）——插件 hooks 已有执行边界，但能力级/网络级
+  拦截仍未做，用户 hooks 信任模型不变，观察项保持开放；#1/#2/#3/#5/#6 维持原样；
+  #7 已随 G10（inc-425）完成。
+- 新增测试证据：tests/unit/hook-rule-registry.test.ts（8 例）、
+  tests/unit/hook-engine-plugin.test.ts（14 例）、plugin-manifest.test.ts hooks 组
+  （5 例）、plugin-manager.test.ts hooks 生命周期组（6 例，含沙箱崩溃注销真实
+  子进程）、hook-config-store.test.ts 总开关/来源剥离组（2 例）；e2e
+  tests/e2e/plugin-hooks.spec.ts（PH1 拒绝/PH2 超时/PH3 边界+审计落盘/PH4 停用注销）。

@@ -10,6 +10,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManager } from '../../electron/plugin/PluginManager'
 import type { PluginDefinition } from '../../electron/plugin/PluginTypes'
 import type { PluginModuleLoader } from '../../electron/plugin/PluginHost'
+import {
+  allHookRuleProviderRules,
+  listHookRuleProviderLabels,
+  resetHookRuleRegistryForTest,
+} from '../../electron/hooks/HookRuleRegistry'
 
 const tmpRoots: string[] = []
 
@@ -24,6 +29,8 @@ afterEach(() => {
     const dir = tmpRoots.pop()
     if (dir) fs.rmSync(dir, { recursive: true, force: true })
   }
+  // inc-428: 注册表是模块级全局态, 逐用例复位防串
+  resetHookRuleRegistryForTest()
 })
 
 function createPlugin(root: string, manifest: Record<string, unknown>, entry = '// entry'): string {
@@ -181,6 +188,81 @@ describe('PluginManager 返回副本', () => {
   })
 })
 
+describe('PluginManager × hooks 提供者注册(inc-428,进程内模式)', () => {
+  function hooksOnlyManifest(id: string, hooks: unknown[]): Record<string, unknown> {
+    return { id, name: id, version: '1.0.0', description: 'd', main: 'index.js', contributes: { hooks } }
+  }
+
+  const noopDef: PluginDefinition = { activate() {} }
+
+  it('启用声明 hooks 的插件 → 提供者注册, 规则带 source/cwd 与归一 timeout', async () => {
+    const root = mkRoot()
+    createPlugin(root, hooksOnlyManifest('alpha', [
+      { event: 'PreToolUse', matcher: 'Glob', command: 'node h.cjs' },
+    ]))
+    const manager = PluginManager.createForTest({ pluginsDir: root, loader: makeLoader({ alpha: noopDef }) })
+    await manager.initialize()
+    await manager.enable('alpha')
+    expect(listHookRuleProviderLabels()).toContain('plugin:alpha')
+    const rules = allHookRuleProviderRules()
+    expect(rules).toHaveLength(1)
+    expect(rules[0].id).toBe('plugin__alpha__h0')
+    expect(rules[0].matcher).toBe('Glob')
+    expect(rules[0].timeoutMs).toBe(10_000)
+    expect(rules[0].source).toEqual({ kind: 'plugin', pluginId: 'alpha', dir: path.join(root, 'alpha') })
+  })
+
+  it('停用 → 提供者注销', async () => {
+    const root = mkRoot()
+    createPlugin(root, hooksOnlyManifest('alpha', [
+      { event: 'PreToolUse', matcher: '*', command: 'node h.cjs' },
+    ]))
+    const manager = PluginManager.createForTest({ pluginsDir: root, loader: makeLoader({ alpha: noopDef }) })
+    await manager.initialize()
+    await manager.enable('alpha')
+    await manager.disable('alpha')
+    expect(listHookRuleProviderLabels()).not.toContain('plugin:alpha')
+    expect(allHookRuleProviderRules()).toHaveLength(0)
+  })
+
+  it('未声明 hooks 的插件 → 不注册(激活本身照常)', async () => {
+    const root = mkRoot()
+    createPlugin(root, toolManifest('alpha', ['one']))
+    const manager = PluginManager.createForTest({
+      pluginsDir: root,
+      loader: makeLoader({ alpha: defRegistering('alpha', ['one']) }),
+    })
+    await manager.initialize()
+    await manager.enable('alpha')
+    expect(manager.get('alpha')?.state).toBe('active')
+    expect(listHookRuleProviderLabels()).not.toContain('plugin:alpha')
+  })
+
+  it('清单 hooks 非法 → 插件 error 态、无法启用、不注册', async () => {
+    const root = mkRoot()
+    createPlugin(root, hooksOnlyManifest('bad', [{ event: 'Nope', matcher: '*', command: 'x' }]))
+    const manager = PluginManager.createForTest({ pluginsDir: root, loader: makeLoader({}) })
+    const records = await manager.initialize()
+    expect(records[0].state).toBe('error')
+    await expect(manager.enable('bad')).rejects.toThrow()
+    expect(listHookRuleProviderLabels()).not.toContain('plugin:bad')
+  })
+
+  it('插件目录被删后 initialize 重建 → 无残留提供者注册', async () => {
+    const root = mkRoot()
+    createPlugin(root, hooksOnlyManifest('alpha', [
+      { event: 'PreToolUse', matcher: '*', command: 'node h.cjs' },
+    ]))
+    const manager = PluginManager.createForTest({ pluginsDir: root, loader: makeLoader({ alpha: noopDef }) })
+    await manager.initialize()
+    await manager.enable('alpha')
+    expect(listHookRuleProviderLabels()).toContain('plugin:alpha')
+    fs.rmSync(path.join(root, 'alpha'), { recursive: true, force: true })
+    await manager.refresh()
+    expect(listHookRuleProviderLabels()).not.toContain('plugin:alpha')
+  })
+})
+
 describe('PluginManager 沙箱模式(真实子进程)', () => {
   const BOOTSTRAP = path.resolve(process.cwd(), 'electron', 'plugin', 'sandbox', 'plugin-sandbox-bootstrap.cjs')
 
@@ -273,6 +355,36 @@ describe('PluginManager 沙箱模式(真实子进程)', () => {
     }
     expect(state.plugins.crashy?.enabled).toBe(false)
     expect(manager.getAllActiveTools()).toHaveLength(0)
+  })
+
+  it('沙箱崩溃 → hooks 提供者同步注销(inc-428)', async () => {
+    // 自杀延迟放大到 1500ms: enable 返回后的注册断言不与崩溃竞态
+    const delayedSuicideEntry = [
+      'module.exports = {',
+      '  async activate(ctx) {',
+      "    ctx.registerTool('echo', async () => ({ ok: true, result: 'echo' }))",
+      '    setTimeout(() => process.exit(3), 1500)',
+      '  },',
+      '}',
+    ].join('\n')
+    const root = mkRoot()
+    createPlugin(root, {
+      id: 'crashy', name: 'crashy', version: '1.0.0', description: 'd', main: 'index.js',
+      contributes: {
+        tools: [{ name: 'echo', description: 'echo' }],
+        hooks: [{ event: 'PreToolUse', matcher: '*', command: 'node h.cjs' }],
+      },
+    }, delayedSuicideEntry)
+    const manager = createManager(root)
+    const crashed: Array<{ id: string }> = []
+    manager.setCrashHandler((id) => crashed.push({ id }))
+    await manager.initialize()
+    await manager.enable('crashy')
+    expect(listHookRuleProviderLabels()).toContain('plugin:crashy')
+    await vi.waitFor(() => expect(crashed.length).toBe(1), { timeout: 8000 })
+    // 崩溃回调前管理器已同步注销提供者(handlePluginCrashed 先 sync 后回调)
+    expect(listHookRuleProviderLabels()).not.toContain('plugin:crashy')
+    expect(allHookRuleProviderRules()).toHaveLength(0)
   })
 
   it('崩溃后新实例 initialize 不自动复活插件', async () => {

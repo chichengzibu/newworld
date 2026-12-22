@@ -138,6 +138,11 @@ export class HookConfigStore {
     return this.health
   }
 
+  /** 总开关读取 (inc-428): 引擎据此把用户规则与插件规则一起停 */
+  isEnabled(): boolean {
+    return this.enabled
+  }
+
   setEnabled(enabled: boolean): HookSnapshot {
     this.enabled = Boolean(enabled)
     this.persist()

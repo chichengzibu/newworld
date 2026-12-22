@@ -8,7 +8,8 @@
  *
  * 信任模型如实呈现：hook 命令以用户权限在本机 shell 执行,无沙箱 ——
  * 只配置可信命令;总开关可一键停用全部规则;每次实际运行落
- * userData/audit/hooks.audit.jsonl。「试运行」用合成载荷先核对再依赖。
+ * userData/audit/openclaw.audit.jsonl（统一审计账本,kind:'hook',inc-428）。
+ * 「试运行」用合成载荷先核对再依赖。
  * 全程可选链防御：API 缺失（降级/测试环境）不崩溃,如实标注。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -264,7 +265,7 @@ onMounted(load)
     <p class="hook-panel__note">
       {{ t('settingsPanels.hook.noteIntro') }}
       <strong>{{ t('settingsPanels.hook.notePre') }}</strong>{{ t('settingsPanels.hook.notePreMid') }}<code>{"decision":"block"}</code>{{ t('settingsPanels.hook.notePreAfterCode') }}<strong>{{ t('settingsPanels.hook.notePost') }}</strong>{{ t('settingsPanels.hook.notePostMid') }}
-      <strong>{{ t('settingsPanels.hook.noteNoSandbox') }}</strong>{{ t('settingsPanels.hook.noteTail') }}<code>userData/audit/hooks.audit.jsonl</code>{{ t('settingsPanels.hook.noteAuditTail') }}
+      <strong>{{ t('settingsPanels.hook.noteNoSandbox') }}</strong>{{ t('settingsPanels.hook.noteTail') }}<code>userData/audit/openclaw.audit.jsonl</code>{{ t('settingsPanels.hook.noteAuditTail') }}
     </p>
 
     <div v-if="loading" class="hook-panel__empty">{{ t('settingsPanels.hook.loading') }}</div>

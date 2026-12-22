@@ -6,7 +6,8 @@
  * 本文件不做任何 IO —— 读盘与解析由 PluginHost 负责,这里只收
  * 已解析的 unknown 值,便于纯单测。
  */
-import type { PluginManifest, PluginToolContribution } from './PluginTypes'
+import type { PluginHookContribution, PluginManifest, PluginToolContribution } from './PluginTypes'
+import { normalizeHookRuleInput } from '../hooks/HookTypes'
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9.-]*$/
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/
@@ -16,6 +17,8 @@ const MAX_TOOLS = 64
 const MAX_PERMISSIONS = 32
 const MAX_NAME_LEN = 64
 const MAX_DESCRIPTION_LEN = 2000
+/** 单插件声明 hooks 上限 (inc-428;与工具/权限上限同量级,防清单膨胀) */
+const MAX_HOOKS = 32
 const BLOCKED_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 
 export interface ManifestParseResult {
@@ -81,6 +84,35 @@ function safeMainPath(main: string): boolean {
   if (main.includes('\0')) return false
   if (main.startsWith('/') || /^[a-zA-Z]:/.test(main)) return false
   return !main.split('/').includes('..')
+}
+
+/**
+ * contributes.hooks[i] 校验 (inc-428,fail-closed:非法即整包拒绝,与工具同纪律)。
+ * 字段校验复用用户 hooks 同一纯函数 (HookTypes.normalizeHookRuleInput):
+ * event 白名单 / matcher 非空有界无控制字符 / command 同 / timeoutMs 夹到 [1s,120s]。
+ * 插件 hooks 无 enabled 面 —— 停用插件即停用其全部 hooks (PluginManager 注销)。
+ */
+function parseHookContribution(raw: unknown, index: number): PluginHookContribution {
+  if (!isPlainObject(raw)) {
+    throw new Error(`contributes.hooks[${index}] 必须是对象`)
+  }
+  assertNoBlockedKeys(raw, `contributes.hooks[${index}]`)
+  const normalized = normalizeHookRuleInput({
+    event: raw.event,
+    matcher: raw.matcher,
+    command: raw.command,
+    timeoutMs: raw.timeoutMs,
+    enabled: true,
+  })
+  if (!normalized.ok) {
+    throw new Error(`contributes.hooks[${index}] 校验失败: ${normalized.error}`)
+  }
+  return {
+    event: normalized.rule.event,
+    matcher: normalized.rule.matcher,
+    command: normalized.rule.command,
+    timeoutMs: normalized.rule.timeoutMs,
+  }
 }
 
 export function parsePluginManifest(
@@ -150,6 +182,7 @@ export function parsePluginManifest(
         return { ok: false, error: 'contributes 必须是对象' }
       }
       assertNoBlockedKeys(raw.contributes, 'contributes')
+      const contributes: NonNullable<PluginManifest['contributes']> = {}
       const toolsRaw = raw.contributes.tools
       if (toolsRaw !== undefined) {
         if (!Array.isArray(toolsRaw)) {
@@ -166,8 +199,23 @@ export function parsePluginManifest(
           seen.add(tool.name)
           tools.push(tool)
         }
-        if (tools.length > 0) manifest.contributes = { tools }
+        if (tools.length > 0) contributes.tools = tools
       }
+      const hooksRaw = raw.contributes.hooks
+      if (hooksRaw !== undefined) {
+        if (!Array.isArray(hooksRaw)) {
+          return { ok: false, error: 'contributes.hooks 必须是数组' }
+        }
+        if (hooksRaw.length > MAX_HOOKS) {
+          return { ok: false, error: `贡献 hooks 过多(最多 ${MAX_HOOKS} 个)` }
+        }
+        const hooks: PluginHookContribution[] = []
+        for (let i = 0; i < hooksRaw.length; i++) {
+          hooks.push(parseHookContribution(hooksRaw[i], i))
+        }
+        if (hooks.length > 0) contributes.hooks = hooks
+      }
+      if (contributes.tools || contributes.hooks) manifest.contributes = contributes
     }
 
     return { ok: true, manifest }

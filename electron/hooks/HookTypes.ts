@@ -15,6 +15,15 @@
  *   · 不实现: hook 内修改工具入参 (updatedInput)、permissionDecision=ask、
  *     HTTP hooks —— 记入诚实残余, 见 research-lifecycle-hooks-2026-12-18.md。
  *
+ * 【inc-428 增量】规则来源从「仅用户配置」扩到「用户 + 插件清单声明」:
+ *   · 插件 hooks 经 HookRuleRegistry 并入引擎 (plugin 域 → hooks 域单向依赖,
+ *     引擎不反向 import 插件域);
+ *   · 每 hook 权限边界: 插件规则以净化 env + 插件目录 cwd 执行
+ *     (buildSanitizedHookEnv), 用户规则维持全量继承 (用户自配置, 信任
+ *     等价于本人 shell, 目录/文案如实呈现);
+ *   · 审计并入统一账本 openclaw.audit.jsonl (kind:'hook'), 不再单设
+ *     hooks.audit.jsonl —— 与 main.ts 网络归因「不另建日志体系」同哲学。
+ *
  * 【本文件零 electron 依赖】
  * 匹配/校验/判定解析全部是纯函数, node 环境直接单测 (仓库纪律: 纯函数先行,
  * I/O 层注入 —— 与 commandDecide 的决策/执行分离同款)。
@@ -27,9 +36,14 @@ export type HookEvent = (typeof HOOK_EVENTS)[number]
 /** 单次 hook 运行的判定结果 */
 export type HookDecision = 'allow' | 'block' | 'error'
 
-/** 一条用户配置的 hook 规则 (持久化形状) */
+/** 规则来源 (inc-428): 用户配置 vs 插件清单声明 —— 审计出处与执行边界都靠它区分 */
+export type HookRuleSource =
+  | { kind: 'user' }
+  | { kind: 'plugin'; pluginId: string; dir: string }
+
+/** 一条 hook 规则 (持久化形状; inc-428 起也可由插件清单声明, 见 source) */
 export interface HookRule {
-  /** 存储侧生成的稳定 id (更新/删除/测试的句柄) */
+  /** 存储侧生成的稳定 id (更新/删除/测试的句柄); 插件规则为 plugin__<id>__h<序号> */
   id: string
   event: HookEvent
   /**
@@ -42,6 +56,8 @@ export interface HookRule {
   /** 单次运行超时 (毫秒), 构造时夹到 [1s, 120s] */
   timeoutMs: number
   enabled: boolean
+  /** 来源标记 (可选; 缺省 = 用户规则)。不落盘: 磁盘规则恒为用户侧, 插件规则运行期构造 */
+  source?: HookRuleSource
 }
 
 /** 新增/更新规则的输入形状 (id 由存储生成, 不接受外部指定) */
@@ -60,6 +76,13 @@ export interface HookSnapshot {
   rules: HookRule[]
 }
 
+/** hook 进程执行上下文 (inc-428 每 hook 权限边界): 插件规则带净化 env 与收敛 cwd;
+ *  用户规则为 undefined = 全量继承 (用户自配置, 信任等价于本人 shell) */
+export interface HookExecContext {
+  cwd?: string
+  env?: Record<string, string>
+}
+
 /** 命令执行器的返回形状 (生产=spawn, 测试=注入替身) */
 export interface HookExecutionResult {
   /** 退出码; 启动失败/被超时杀死时为 null */
@@ -71,11 +94,12 @@ export interface HookExecutionResult {
   error?: string
 }
 
-/** 命令执行器注入点 */
+/** 命令执行器注入点 (inc-428: 第 4 参为可选执行边界上下文) */
 export type HookCommandExecutor = (
   command: string,
   stdinPayload: string,
   timeoutMs: number,
+  ctx?: HookExecContext,
 ) => Promise<HookExecutionResult>
 
 /** 一次 hook 运行的审计/回报条目 */
@@ -136,6 +160,56 @@ export const HOOK_STDIN_RESULT_MAX = 8 * 1024
 export const HOOK_AUDIT_OUTPUT_MAX = 2 * 1024
 /** hook 进程 stdout/stderr 采集上限 (超出截断并标记) */
 export const HOOK_OUTPUT_CAP = 8 * 1024
+
+/**
+ * 插件 hook 进程 env 白名单 (inc-428)。第三方命令不该拿到宿主全量 env
+ * (可能含 API key/token 等密钥); 白名单收敛到「跑系统命令所需最小集」,
+ * 名单外一律不透传 (含 HTTP(S)_PROXY 等代理变量与开发开关)。
+ * 匹配大小写不敏感 (Windows 环境变量名大小写不敏感)。
+ *
+ * 【如实边界 · 实测】经 shell(cmd.exe) 执行时, shell 层会在传入 env 之外
+ * 自行派生标准会话变量 (HOMEDRIVE/HOMEPATH/PROMPT 与登录会话身份
+ * USERNAME/USERDOMAIN/LOGONSERVER 等, 最小复现见 tests/e2e/plugin-hooks.spec.ts
+ * PH3 注释)。它们来自 cmd/登录会话而非宿主 env 透传, 不含密钥 ——
+ * 「净化」的准确含义是宿主 env 白名单过滤, 不是子进程 env 只剩白名单。
+ */
+export const HOOK_ENV_ALLOWLIST = [
+  'PATH', 'PATHEXT', 'COMSPEC',
+  'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR',
+  'OS', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS',
+  'TEMP', 'TMP',
+  'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+  'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432',
+] as const
+
+/** 插件身份注入变量 (hook 脚本据此定位自身目录/来源, 对应 Claude Code 的 CLAUDE_PLUGIN_ROOT 思路) */
+export const HOOK_ENV_PLUGIN_ID = 'NW_PLUGIN_ID'
+export const HOOK_ENV_PLUGIN_DIR = 'NW_PLUGIN_DIR'
+
+/**
+ * 构造插件 hook 的净化 env (纯函数): 白名单内的宿主变量 + 插件身份两枚。
+ * baseEnv 由调用方传入 (生产 = process.env), 便于 node 环境单测。
+ */
+export function buildSanitizedHookEnv(
+  pluginId: string,
+  pluginDir: string,
+  baseEnv: Record<string, string | undefined>,
+): Record<string, string> {
+  const allow = new Set(HOOK_ENV_ALLOWLIST.map((k) => k.toUpperCase()))
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(baseEnv ?? {})) {
+    if (value === undefined) continue
+    if (allow.has(key.toUpperCase())) out[key] = value
+  }
+  out[HOOK_ENV_PLUGIN_ID] = pluginId
+  out[HOOK_ENV_PLUGIN_DIR] = pluginDir
+  return out
+}
+
+/** 审计/展示的出处标签: 'user' 或 'plugin:<id>' (inc-428) */
+export function describeHookRuleSource(rule: Pick<HookRule, 'source'>): string {
+  return rule.source?.kind === 'plugin' ? `plugin:${rule.source.pluginId}` : 'user'
+}
 
 // ── 纯逻辑 ─────────────────────────────────────────────
 

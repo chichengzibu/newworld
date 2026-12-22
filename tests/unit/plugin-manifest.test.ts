@@ -123,3 +123,61 @@ describe('parsePluginManifest', () => {
     expect(parsePluginManifest(baseManifest({ permissions: [123] })).ok).toBe(false)
   })
 })
+
+describe('parsePluginManifest · contributes.hooks(inc-428)', () => {
+  const hooksManifest = (hooks: unknown): Record<string, unknown> =>
+    baseManifest({ contributes: { hooks } })
+
+  it('接受合法 hooks 声明并归一 timeoutMs(缺省 10s / 夹到 [1s,120s])', () => {
+    const r = parsePluginManifest(hooksManifest([
+      { event: 'PreToolUse', matcher: 'Glob', command: 'node h.cjs', timeoutMs: 5000 },
+      { event: 'PostToolUse', matcher: '*', command: 'node p.cjs' },
+    ]))
+    expect(r.ok).toBe(true)
+    const hooks = r.manifest?.contributes?.hooks
+    expect(hooks).toHaveLength(2)
+    expect(hooks![0]).toEqual({ event: 'PreToolUse', matcher: 'Glob', command: 'node h.cjs', timeoutMs: 5000 })
+    expect(hooks![1].timeoutMs).toBe(10_000)
+    const clamped = parsePluginManifest(hooksManifest([
+      { event: 'PreToolUse', matcher: '*', command: 'x', timeoutMs: 999_999 },
+    ]))
+    expect(clamped.manifest?.contributes?.hooks?.[0].timeoutMs).toBe(120_000)
+  })
+
+  it('hooks 与 tools 共存互不干扰', () => {
+    const r = parsePluginManifest(baseManifest({
+      contributes: {
+        tools: [{ name: 'hello', description: 'd' }],
+        hooks: [{ event: 'PreToolUse', matcher: '*', command: 'node h.cjs' }],
+      },
+    }))
+    expect(r.ok).toBe(true)
+    expect(r.manifest?.contributes?.tools).toHaveLength(1)
+    expect(r.manifest?.contributes?.hooks).toHaveLength(1)
+  })
+
+  it('非法 hooks 形态族拒绝(event/matcher/command/timeoutMs/非对象条目)', () => {
+    expect(parsePluginManifest(hooksManifest([{ event: 'Nope', matcher: '*', command: 'x' }])).ok).toBe(false)
+    expect(parsePluginManifest(hooksManifest([{ event: 'PreToolUse', matcher: '', command: 'x' }])).ok).toBe(false)
+    expect(parsePluginManifest(hooksManifest([{ event: 'PreToolUse', matcher: '*', command: '' }])).ok).toBe(false)
+    expect(parsePluginManifest(hooksManifest([{ event: 'PreToolUse', matcher: '*', command: 'a\nb' }])).ok).toBe(false)
+    expect(parsePluginManifest(hooksManifest([{ event: 'PreToolUse', matcher: '*', command: 'x', timeoutMs: 0 }])).ok).toBe(false)
+    expect(parsePluginManifest(hooksManifest(['not-an-object'])).ok).toBe(false)
+  })
+
+  it('hooks 非数组 / 超 32 条 / 原型污染键 → 拒绝', () => {
+    expect(parsePluginManifest(hooksManifest('nope')).ok).toBe(false)
+    const many = Array.from({ length: 33 }, () => ({ event: 'PreToolUse', matcher: '*', command: 'x' }))
+    expect(parsePluginManifest(hooksManifest(many)).ok).toBe(false)
+    const polluted = JSON.parse(
+      '{"id":"demo-plugin","name":"n","version":"1.0.0","description":"d","main":"i.js","contributes":{"hooks":[{"__proto__":{"admin":true},"event":"PreToolUse","matcher":"*","command":"x"}]}}',
+    )
+    expect(parsePluginManifest(polluted).ok).toBe(false)
+  })
+
+  it('空 hooks 数组 → 不产生 contributes', () => {
+    const r = parsePluginManifest(hooksManifest([]))
+    expect(r.ok).toBe(true)
+    expect(r.manifest?.contributes).toBeUndefined()
+  })
+})

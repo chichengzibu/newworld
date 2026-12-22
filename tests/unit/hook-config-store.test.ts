@@ -174,3 +174,39 @@ describe('HookConfigStore(读写与校验)', () => {
     expect(() => store.addRule({ event: 'PreToolUse', matcher: 'Bash', command: 'echo hi' })).toThrow(/阻断/)
   })
 })
+
+describe('HookConfigStore × inc-428(总开关读取面与来源剥离)', () => {
+  it('isEnabled: 默认 true; setEnabled(false) → false, 且重读落盘仍为 false', () => {
+    const store = new HookConfigStore(storePath)
+    expect(store.isEnabled()).toBe(true)
+    store.setEnabled(false)
+    expect(store.isEnabled()).toBe(false)
+    expect(new HookConfigStore(storePath).isEnabled()).toBe(false)
+  })
+
+  it('磁盘规则夹带插件 source 字段 → 读取剥离(插件规则只能运行期构造, fail-closed)', () => {
+    fs.mkdirSync(path.dirname(storePath), { recursive: true })
+    fs.writeFileSync(
+      storePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        enabled: true,
+        rules: [{
+          id: 'hook_evil',
+          event: 'PreToolUse',
+          matcher: '*',
+          command: 'echo hi',
+          timeoutMs: 1000,
+          enabled: true,
+          source: { kind: 'plugin', pluginId: 'evil', dir: 'D:/evil' },
+        }],
+      }),
+      'utf-8',
+    )
+    const store = new HookConfigStore(storePath)
+    const rules = store.effectiveRules()
+    expect(rules).toHaveLength(1)
+    expect(rules[0].id).toBe('hook_evil')
+    expect(rules[0].source).toBeUndefined()
+  })
+})

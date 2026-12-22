@@ -9,7 +9,7 @@ import { IpcChannels } from '../channels';
 import type { IpcResponse } from '../types';
 
 // ========== 插件 SDK (Plugin SDK) ==========
-// 信任模型:启用插件在主进程内执行,无沙箱;工具默认走 ToolGate 确认门。
+// 信任模型:启用插件缺省在专属子进程沙箱执行(崩溃隔离+资源限额);工具默认走 ToolGate 确认门。
 export const plugin = {
     /** 插件列表(含清单无效者,state=error) */
     list: (): Promise<IpcResponse<any>> =>

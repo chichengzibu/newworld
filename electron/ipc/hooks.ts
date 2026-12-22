@@ -7,10 +7,12 @@
  *     中文原因直接给 UI(与 plugin/schedule 域同款 handler 包装);
  *   · test 用合成载荷跑一条已存规则, 返回完整 HookOutcome(退出码/裁决/
  *     截断输出), 供用户在依赖它之前先核对 —— 不产生工具链副作用;
- *   · 规则变更只落盘, 引擎每次工具调用现读 effectiveRules(), 无需重启。
+ *   · 规则变更只落盘, 引擎每次工具调用现读(用户规则 + 插件 hooks 提供者
+ *     合并, inc-428), 无需重启。
  * 【信任】hook 命令以用户权限在本机 shell 执行(与 Claude Code hooks 同一
  * 信任模型): UI 如实呈现风险, 总开关可一键停用全部规则; 每次实际运行
- * 落 userData/audit/hooks.audit.jsonl(HookEngine 纪律 2)。
+ * 落统一审计账本 userData/audit/openclaw.audit.jsonl, kind:'hook'
+ * (HookEngine 纪律 2;inc-428 起与命令决策/MCP/网络归因同账本)。
  * 【P1-10】channel 字符串收拢到 ./channelRegistry 的 hookChannels,
  *   本文件 handler 一律引用常量;请求/响应契约见 registry 的 schema。
  */

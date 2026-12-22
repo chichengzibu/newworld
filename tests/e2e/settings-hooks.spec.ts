@@ -64,7 +64,8 @@ test.describe('inc-413 设置 hooks 端到端', () => {
     // 信任模型如实呈现:无沙箱 + 审计路径必须在场
     const note = await window.locator('.hook-panel__note').innerText()
     expect(note).toContain('无沙箱隔离')
-    expect(note).toContain('hooks.audit.jsonl')
+    // inc-428: 审计并入统一账本(与命令决策/MCP/网络归因同文件)
+    expect(note).toContain('openclaw.audit.jsonl')
     await window.screenshot({ path: 'test-results/e2e-hooks-empty.png' })
   })
 

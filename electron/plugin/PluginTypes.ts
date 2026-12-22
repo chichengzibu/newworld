@@ -18,6 +18,12 @@
  *   ④ 工具默认 requiresPermission=true / sideEffect=true,仍走 ToolGate;
  *   ⑤ 每个插件激活互相隔离,一个坏插件不影响其他插件与宿主;
  *   ⑥ 沙箱子进程崩溃 → 插件置 error 并移除工具,不回退主进程内执行。
+ *   ⑦ 插件声明的 hooks (contributes.hooks, inc-428) 经清单 fail-closed 校验后
+ *      由 PluginManager 注册进 HookEngine 合并生效;执行带边界:cwd 收敛到
+ *      插件目录 + 净化 env 白名单 (HookTypes.buildSanitizedHookEnv)+ NW_PLUGIN_*
+ *      身份注入,审计落统一账本 openclaw.audit.jsonl (kind:'hook') 含出处;
+ *      插件规则是只读声明,触不到用户规则库 (hooks.json)。同样【不】提供
+ *      网络/文件 ACL —— 信任模型与 ①-⑥ 一致,不得对外夸大。
  * 不得对外宣传「强隔离」「企业级安全沙箱」。
  */
 
@@ -32,6 +38,18 @@ export interface PluginToolContribution {
   requiresPermission?: boolean
   /** 是否有副作用,默认 true(未知按有副作用处理) */
   sideEffect?: boolean
+}
+
+/** 清单 contributes.hooks 条目 —— 插件声明的生命周期钩子 (inc-428, 对标 Claude Code 插件 hooks) */
+export interface PluginHookContribution {
+  /** 钩子事件:PreToolUse 可拦截 (exit 2 / decision=block),PostToolUse 只观察 */
+  event: 'PreToolUse' | 'PostToolUse'
+  /** 工具名匹配器(与用户 hooks 同口径:'*' 全匹配、逗号分隔、尾随 * 前缀通配) */
+  matcher: string
+  /** 命令(主进程经 shell 执行,stdin 收 JSON 载荷;执行边界 = 插件目录 cwd + 净化 env) */
+  command: string
+  /** 单次运行超时(毫秒);清单校验时已归一到 [1s, 120s],缺省 10s */
+  timeoutMs?: number
 }
 
 /** plugin.json 清单(规范化后的结构) */
@@ -50,6 +68,8 @@ export interface PluginManifest {
   permissions?: string[]
   contributes?: {
     tools?: PluginToolContribution[]
+    /** 插件声明的生命周期钩子 (inc-428);经校验后由 PluginManager 注册进 HookEngine 合并生效 */
+    hooks?: PluginHookContribution[]
   }
 }
 
