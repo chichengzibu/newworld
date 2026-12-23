@@ -522,7 +522,13 @@ export const useChatStore = defineStore('chat', () => {
       ElMessage.warning(i18n.global.t('chat.rewindAnchorMissing'));
       return null;
     }
-    const copied = conv.messages.slice(0, anchorIdx + 1);
+    // 【inc-430 e2e 取证】IPC 前必须深拷贝为纯对象:conv.messages 是 reactive 代理,
+    // Electron IPC 的结构化克隆对代理直接抛 "An object could not be cloned"
+    // (回退走查 e2e 实证,store catch 静默致分叉会话空壳)。JSON 往返经 reactive
+    // trap 读出纯数据;分叉语义本就是快照复制,与镜像解耦是应有之义。
+    const copied: Conversation['messages'] = JSON.parse(
+      JSON.stringify(conv.messages.slice(0, anchorIdx + 1)),
+    );
     const created = await createConversation({
       title: i18n.global.t('chat.forkTitle', { title: conv.title }),
       providerId: conv.providerId,
