@@ -17,7 +17,7 @@
     </div>
 
     <!-- 【inc-429】近 24h 失败横幅:与 rail 角标同源(scheduleNotifications.failCount24h,
-         主进程持久运行历史派生,独立于推送开关 —— 推送关时横幅仍可见);
+         主进程专用持久失败日志派生,独立于推送开关 —— 推送关时横幅仍可见);
          「查看失败详情」就地驱动历史面板过滤到失败运行并滚动定位。 -->
     <div v-if="failCount24h > 0" class="schedule-fail-banner" role="status" data-testid="schedule-fail-banner">
       <el-icon class="schedule-fail-banner__icon"><WarningFilled /></el-icon>

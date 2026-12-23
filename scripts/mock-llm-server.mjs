@@ -9,6 +9,8 @@
  *
  * 行为:
  *   - POST /v1/chat/completions:返回 { choices: [{ message: { content: "MOCK_RESPONSE_<ts>" } }] }
+ *   - 指令含 magic marker [NW_E2E_SUCCESS] 时:返回确定性成功步骤链(clipboard_read
+ *     步骤的 JSON 数组,供调度规划器解析;inc-429 残余1,详见分支内注释)
  *   - 记录所有请求到 stdout(便于 e2e 验证)
  *   - 健康检查 GET /health:返回 { status: "ok" }
  *
@@ -93,6 +95,32 @@ const server = createServer((req, res) => {
           usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
         }))
         return
+      }
+
+      /**
+       * 【inc-429 残余1】确定性成功步骤链(e2e success 语义):
+       * 指令含 magic marker [NW_E2E_SUCCESS] 时,返回可被 InstructionGenerator /
+       * ScheduledTaskPlanner 直接解析的步骤 JSON 数组。步骤选 clipboard_read:
+       * 无 params、无 resource,safe 权限模板 clipboard/read 放行,gateway 直达
+       * clipboard.readText() —— 零 fs/网络依赖,任何 e2e 环境下都确定性成功。
+       * marker 不命中时落入下方既有逻辑,行为一字不改(共享基础设施零回归)。
+       */
+      const wantsE2ESuccess = String(userMsg).includes('[NW_E2E_SUCCESS]');
+      if (wantsE2ESuccess) {
+        const stepsBody = JSON.stringify([
+          { action: 'clipboard_read', params: {}, description: '读取剪贴板(e2e 成功语义验证)' },
+        ]);
+        console.log(`[${ts}] POST /v1/chat/completions #${requestCount} E2E_SUCCESS -> ${stepsBody}`);
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({
+          id: `mock-chatcmpl-${requestCount}`,
+          object: 'chat.completion',
+          created: Math.floor(Date.now() / 1000),
+          model: payload.model || 'mock-gpt',
+          choices: [{ index: 0, message: { role: 'assistant', content: stepsBody }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: String(userMsg).length, completion_tokens: stepsBody.length, total_tokens: String(userMsg).length + stepsBody.length },
+        }));
+        return;
       }
 
       const marker = `MOCK_LLM_OK_${requestCount}_${userMsg.length > 0 ? 'WITH_INPUT' : 'NO_INPUT'}`

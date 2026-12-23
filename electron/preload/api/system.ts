@@ -102,7 +102,7 @@ export const schedule = {
       ipcRenderer.invoke(IpcChannels.SCHEDULE_SET_ENABLED, { id, enabled }),
     history: (taskId?: string): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_HISTORY, taskId),
     // 【inc-429】通知意图环形缓冲读取(e2e 探针 + 渲染端浮面/回放同源);
-    // 响应附带 failCount24h(角标/横幅计数源 = 持久运行历史派生,独立于推送开关)
+    // 响应附带 failCount24h(角标/横幅计数源 = 专用持久失败日志派生,独立于推送开关)
     notificationsList: (): Promise<IpcResponse<any[]> & { failCount24h?: number }> =>
       ipcRenderer.invoke(IpcChannels.SCHEDULE_NOTIFICATIONS_LIST),
     // 【inc-429】订阅主进程广播的调度通知意图;返回退订函数(autoUpdater.on* 同款口径)

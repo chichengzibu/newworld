@@ -71,8 +71,13 @@ export class InstructionGenerator {
           this.log.error('[InstructionGenerator] 没有可用的模型');
           return null;
         }
-        provider = providers[0];
-        model = provider.models.find((m: any) => m.enabled) || provider.models[0];
+        // 【inc-429 残余1 伴随修】兜底选「首个有模型的启用 provider」:种子 Ollama
+        // 默认 enabled 且 models 为空列表(动态获取),直接取 providers[0] 会让用户
+        // 实配的 provider 被它遮蔽 → model 解析为空 → 调度规划必失败(e2e success
+        // 语义验证时发现的既有缺陷)。无模型 provider 全缺时回退 providers[0],
+        // 保持原行为(由下方 !model 护栏兜住)。
+        provider = providers.find((p: any) => Array.isArray(p.models) && p.models.length > 0) ?? providers[0];
+        model = provider.models?.find((m: any) => m.enabled) || provider.models?.[0];
       }
 
       if (!model) {

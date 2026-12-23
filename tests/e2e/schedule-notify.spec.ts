@@ -1,8 +1,9 @@
-import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
+import { test, expect, shouldRunElectronE2E, addProviderAndReload } from './helpers/electron-app'
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnMockLlm } from './helpers/mock-llm-spawn'
 
 /**
  * inc-429「调度产品化三件套」e2e —— 调度通知四语义的端到端验收。
@@ -13,11 +14,16 @@ import path from 'node:path'
  *   · 执行失败 → fail intent 携带 reason/logId(日志 id 前缀契约)+ 右下角浮面
  *     双按钮(查看详情/立即重试)+ 点「立即重试」浮面即 dismiss
  *   · schedule.notify.fail 开关关 → 任务照跑照落账,但 fail intent 与浮面都不发射
+ *   · success 语义(残余1):开关关(默认)→ 任务真成功但零意图发射、失败计数不受
+ *     影响;开关开 → success intent 入环形缓冲(mock LLM marker 驱动)
  *   · 浮面「查看详情」→ 路由 /schedule + 任务过滤下钻:历史面板只剩被钻任务的日志
  *
- * 【有意不覆盖:success 语义】mock LLM(mock-llm-server.mjs)只回固定 marker,
- * 无法产出真实成功步骤链,success intent 在 e2e 里造不出来;其开关语义
- * (默认关/打开后发/missed 变体)由 schedule-notifier.test.ts 单测钉死。
+ * 【成功触发的确定性】(残余1,取代旧「有意不覆盖 success」缺口):自启专用 mock
+ * LLM(端口 9977,与 mock-llm.spec 的 9974 / learning-loop 的 9975/9976 错开)并
+ * 注入为启用 provider;指令含 [NW_E2E_SUCCESS] marker 时 mock 回 clipboard_read
+ * 步骤链(无 params、无 resource,safe 模板放行,gateway 直达 clipboard.readText(),
+ * 零 fs/网络依赖)。OS 真弹窗有意不断言(宿主环境不可控);missed 补执行文案变体
+ * 由 schedule-notifier.test.ts 单测钉死。
  *
  * 跑法(须先 npm run build 生成 dist-electron/main.js):
  *   $env:E2E_ELECTRON='1'; npx playwright test tests/e2e/schedule-notify.spec.ts
@@ -261,8 +267,9 @@ test.describe('schedule notifications (inc-429)', () => {
       expect(failIntents).toHaveLength(0)
       await expect(window.locator('[data-testid="schedule-fail-toast"]')).toHaveCount(0)
 
-      // 【保真修正钉】推送关只抑制意图/浮面/系统通知;角标/横幅计数源是持久运行历史
-      // (notificationsList.failCount24h,与 schedule:fail-count 广播同源),此失败必须仍被计数。
+      // 【保真修正钉】推送关只抑制意图/浮面/系统通知;角标/横幅计数源是专用持久失败
+      // 日志(notificationsList.failCount24h,与 schedule:fail-count 广播同源),
+      // 此失败必须仍被计数。
       const failCount = await window.evaluate(async () => {
         const result = await (window as any).electronAPI.schedule.notificationsList()
         return result?.failCount24h
@@ -270,6 +277,103 @@ test.describe('schedule notifications (inc-429)', () => {
       expect(typeof failCount).toBe('number')
       expect(failCount).toBeGreaterThanOrEqual(1)
     } finally {
+      if (app) await app.close().catch(() => {})
+      fs.rmSync(userDataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('success semantics: silent by default, intent emitted when the switch is on', async () => {
+    test.setTimeout(150_000)
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-schedule-notify-success-'))
+    // 【残余1】专用端口 mock LLM:spawnMockLlm 健康等待通过后才继续(启动失败响亮抛出)
+    const mock = await spawnMockLlm(9977)
+    let app: ElectronApplication | null = null
+    try {
+      const launched = await launch(userDataDir)
+      app = launched.app
+      const window = launched.window
+
+      // 注入启用 provider → 调度规划器经 InstructionGenerator 向 mock 要成功步骤链
+      await addProviderAndReload(window, {
+        name: 'e2e-success-mock',
+        baseUrl: `${mock.baseUrl}/v1`,
+        models: [{ id: 'mock-model', name: 'mock-model', capabilities: ['chat'] }],
+      })
+
+      // 任务一:success 开关默认关 → 任务真成功,但零意图发射、失败计数不受影响
+      const taskQuiet = await addTask(window, {
+        name: 'e2e成功静默任务',
+        instruction: '[NW_E2E_SUCCESS] 验证 success 默认静默',
+        scheduleType: 'once',
+        scheduleValue: new Date(Date.now() + 1500).toISOString(),
+        retryCount: 0,
+        enabled: true,
+      })
+      expect(taskQuiet?.id).toBeTruthy()
+      // 先证明任务真的跑成功了(否则「无 intent」可能是「没跑/跑了但失败」的假阴性)
+      await window.waitForFunction(
+        async (taskId: string) => {
+          const result = await (window as any).electronAPI.schedule.list()
+          const target = (result?.data ?? []).find((item: any) => item.id === taskId)
+          return target?.lastStatus === 'success' && target?.runCount === 1
+        },
+        taskQuiet.id,
+        { timeout: 60_000 },
+      )
+      // 发射窗口给足(3s > 3 个 tick):该任务零意图、零浮面
+      await window.waitForTimeout(3000)
+      const quietIntents = (await listIntents(window)).filter((candidate) => candidate.taskId === taskQuiet.id)
+      expect(quietIntents).toHaveLength(0)
+      await expect(window.locator('[data-testid="schedule-fail-toast"]')).toHaveCount(0)
+      // 成功不碰失败计数:全新 profile 无任何失败 → 0(failLog 路也不被误写)
+      const quietFailCount = await window.evaluate(async () => {
+        const result = await (window as any).electronAPI.schedule.notificationsList()
+        return result?.failCount24h
+      })
+      expect(quietFailCount).toBe(0)
+
+      // 任务二:打开 success 开关 → success intent 入环形缓冲(浮面只承载 fail,无 toast)
+      const setOk = await window.evaluate(async () => {
+        const result = await (window as any).electronAPI.config.set('schedule.notify.success', true)
+        return result?.success !== false
+      })
+      expect(setOk).toBe(true)
+
+      const taskLoud = await addTask(window, {
+        name: 'e2e成功发射任务',
+        instruction: '[NW_E2E_SUCCESS] 验证开关打开后 success intent 发射',
+        scheduleType: 'once',
+        scheduleValue: new Date(Date.now() + 1500).toISOString(),
+        retryCount: 0,
+        enabled: true,
+      })
+      expect(taskLoud?.id).toBeTruthy()
+
+      const intent = await waitForIntent(
+        window,
+        (candidate) => candidate.kind === 'success' && candidate.taskId === taskLoud.id,
+        60_000,
+      )
+      // intent 契约:标题 = 任务名 + 状态词;正文非空;kind/taskId 对齐
+      expect(intent.kind).toBe('success')
+      expect(intent.title).toContain('e2e成功发射任务')
+      expect(intent.title).toContain('执行成功')
+      expect(typeof intent.text).toBe('string')
+      expect(intent.text.length).toBeGreaterThan(0)
+
+      // 任务落账:lastStatus=success,runCount=1;成功仍不碰失败计数
+      const listed = (await listTasks(window)).find((item) => item.id === taskLoud.id)
+      expect(listed?.lastStatus).toBe('success')
+      expect(listed?.runCount).toBe(1)
+      const loudFailCount = await window.evaluate(async () => {
+        const result = await (window as any).electronAPI.schedule.notificationsList()
+        return result?.failCount24h
+      })
+      expect(loudFailCount).toBe(0)
+      // success 永不产浮面(浮面只承载 fail)
+      await expect(window.locator('[data-testid="schedule-fail-toast"]')).toHaveCount(0)
+    } finally {
+      mock.kill()
       if (app) await app.close().catch(() => {})
       fs.rmSync(userDataDir, { recursive: true, force: true })
     }

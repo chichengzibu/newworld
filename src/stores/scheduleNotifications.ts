@@ -6,7 +6,8 @@
  *   · 回放:挂载时经 schedule.notificationsList 拉意图环形缓冲 + failCount24h → seed
  * 两路数据分工明确(inc-429 保真修正):
  *   · 意图环形缓冲 → 只驱动失败浮面与 e2e/下钻(受推送开关约束,e2e 钉「开关关时不发意图」)
- *   · failCount24h 持久失败计数 → 主进程持久运行历史派生(与开关解耦、重启后仍在),
+ *   · failCount24h 持久失败计数 → 主进程专用持久失败日志(schedule.failLog)派生
+ *     (与开关解耦、重启后仍在、免疫历史 100 条截断),
  *     是角标(SideNav)与顶部横幅(Schedule)的唯一计数源 —— 对齐已批准效果图
  *     「推送关闭后仅 rail 角标与失败横幅可见」。
  *
@@ -15,7 +16,7 @@
  * 单例 store 保证「同源」——三处读到的失败计数永远一致。
  *
  * 【fail 唯一必达】只有 fail 意图驱动右下角浮面(带查看详情/立即重试双按钮);
- * expire/success/cancel 只入环形缓冲供 e2e 与审计回放,不弹浮面;失败计数另源自持久运行历史(见【定位】)。
+ * expire/success/cancel 只入环形缓冲供 e2e 与审计回放,不弹浮面;失败计数另源自专用持久失败日志(见【定位】)。
  */
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
@@ -80,10 +81,11 @@ export const useScheduleNotificationsStore = defineStore('scheduleNotifications'
   }
 
   /**
-   * 「近 24h 失败」计数 —— 角标与横幅同源。【保真修正】源自主进程持久运行历史派生
+   * 「近 24h 失败」计数 —— 角标与横幅同源。源自主进程专用持久失败日志派生
    * (notificationsList.seed 启动快照 + schedule:fail-count 广播增量),独立于推送开关:
-   * 推送关时无 fail 意图,计数仍随失败增长。不再取自意图环形缓冲(缓冲受开关约束,
-   * 取自它会让开关关时角标/横幅归零,与已批准效果图相悖)。
+   * 推送关时无 fail 意图,计数仍随失败增长。不取自意图环形缓冲(缓冲受开关约束,
+   * 取自它会让开关关时角标/横幅归零,与已批准效果图相悖),也不取自按 100 条截断的
+   * 运行历史(24h 内 >100 次运行会少计)。
    */
   const failCount24h = ref(0);
 

@@ -11,7 +11,8 @@
  *   · 三路:环形缓冲(上限 50 / listIntents 副本 / clearIntents 复位)+ 广播全部窗口
  *     (单窗失败不影响其余)+ 系统通知(isSupported=false 静默降级)。
  *   · fail-closed:任一路抛异常(如 ConfigStore 读取失败)→ notify 不抛、无意图、只记日志。
- *   · 计数路(保真修正):failCount24h 由注入的运行历史 provider 派生(独立于推送开关),
+ *   · 计数路(残余修正):failCount24h 由专用持久失败日志派生(schedule.failLog:
+ *     fail 时追加+即时持久化,独立于推送开关,免疫 schedule.history 的 100 条截断),
  *     fail 时先广播 'schedule:fail-count'(开关关也广播,角标/横幅仍可见)。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -44,6 +45,9 @@ vi.mock('../../electron/core/ConfigStore', () => ({
       get: (key: string) => {
         if (state.throwOnGet) throw new Error('config store unavailable')
         return state.config[key]
+      },
+      set: (key: string, value: unknown) => {
+        state.config[key] = value
       },
     }),
   },
@@ -110,11 +114,9 @@ describe('ScheduleNotifier: 开关矩阵', () => {
 
   it('fail 开关关 → 意图不发射、系统通知不弹;但计数广播仍发(角标/横幅可见)', () => {
     state.config['schedule.notify.fail'] = false
+    // 预置一条窗口内失败:验证开关关时「读旧日志 + 追加本次」都照走(计数 = 旧1 + 新1)
+    state.config['schedule.failLog'] = [Date.now() - 60_000]
     const n = freshNotifier()
-    n.setHistoryProvider(() => [
-      { status: 'failed', startTime: Date.now() },
-      { status: 'success', startTime: Date.now() },
-    ])
     n.notify('fail', TASK, { reason: 'x' })
     expect(n.listIntents()).toHaveLength(0)
     expect(state.osShown).toHaveLength(0)
@@ -122,7 +124,7 @@ describe('ScheduleNotifier: 开关矩阵', () => {
     expect(state.sent.filter((s) => s.channel === 'schedule:notification')).toHaveLength(0)
     const countSend = state.sent.find((s) => s.channel === 'schedule:fail-count')
     expect(countSend).toBeDefined()
-    expect((countSend?.intent as { count: number }).count).toBe(1)
+    expect((countSend?.intent as { count: number }).count).toBe(2)
   })
 
   it('expire 开关关 → 不发;默认开 → 发', () => {
@@ -250,38 +252,82 @@ describe('ScheduleNotifier: fail-closed', () => {
 
 
 describe('ScheduleNotifier: 持久失败计数(角标/横幅计数源)', () => {
-  it('无 provider → 计数为 0(回退)', () => {
+  it('failLog 缺键/为空 → 计数为 0', () => {
     const n = freshNotifier()
     expect(n.failCount24h()).toBe(0)
   })
 
-  it('由运行历史派生:只数 24h 窗口内的 failed', () => {
+  it('由 failLog 派生:只数 24h 窗口内的时间戳', () => {
     const now = Date.now()
+    state.config['schedule.failLog'] = [
+      now - 60_000, // 窗口内 → 计
+      now - 23 * 60 * 60 * 1000, // 窗口近缘 → 计
+      now - 24 * 60 * 60 * 1000 - 60_000, // 窗口外 → 不计
+    ]
     const n = freshNotifier()
-    n.setHistoryProvider(() => [
-      { status: 'failed', startTime: now - 60_000 }, // 窗口内 → 计
-      { status: 'failed', startTime: now - 23 * 60 * 60 * 1000 }, // 窗口近缘 → 计
-      { status: 'failed', startTime: now - 24 * 60 * 60 * 1000 - 60_000 }, // 窗口外 → 不计
-      { status: 'success', startTime: now - 1_000 },
-      { status: 'cancelled', startTime: now - 1_000 },
-      { status: 'running', startTime: now - 1_000 },
-    ])
     expect(n.failCount24h()).toBe(2)
   })
 
-  it('failed 条目缺 startTime → 视为窗口外(不误计)', () => {
+  it('脏条目(非正有限数)与非数组存储 → 过滤/视空日志', () => {
+    const now = Date.now()
+    state.config['schedule.failLog'] = ['abc', null, undefined, -5, 0, NaN, now - 1_000]
     const n = freshNotifier()
-    n.setHistoryProvider(() => [{ status: 'failed' }])
-    expect(n.failCount24h()).toBe(0)
+    expect(n.failCount24h()).toBe(1)
+    // 非数组(存储损坏)→ 视空日志,不抛
+    ;(ScheduleNotifier as any).instance = undefined
+    state.config['schedule.failLog'] = { garbage: true }
+    expect(ScheduleNotifier.getInstance().failCount24h()).toBe(0)
   })
 
-  it('provider 异常 → fail-closed 到 0,notify 不抛', () => {
+  it('ConfigStore 读取异常 → failCount24h fail-closed 到 0,notify 不抛且不覆写持久数据', () => {
+    state.config['schedule.failLog'] = [Date.now() - 1_000]
+    state.throwOnGet = true
     const n = freshNotifier()
-    n.setHistoryProvider(() => {
-      throw new Error('history unavailable')
-    })
     expect(n.failCount24h()).toBe(0)
     expect(() => n.notify('fail', TASK, { reason: 'x' })).not.toThrow()
+    // 读失败不得触发回写:旧持久日志原样保留(防「看似为空的日志」覆盖真实数据)
+    expect(state.config['schedule.failLog']).toHaveLength(1)
+  })
+
+  it('历史截断免疫:24h 内 150 次失败全部计数(旧实现按 100 条截断会少计)', () => {
+    const now = Date.now()
+    // 150 条间隔 1 分钟的失败(~2.5h 跨度,全部在窗):schedule.history 会在此截到 100 条,
+    // failLog 是独立专用日志,应全数计入;追加第 151 次失败后计数与持久化同步 +1
+    state.config['schedule.failLog'] = Array.from({ length: 150 }, (_, i) => now - i * 60_000)
+    const n = freshNotifier()
+    expect(n.failCount24h()).toBe(150)
+    n.notify('fail', TASK, { reason: 'x' })
+    expect(n.failCount24h()).toBe(151)
+    expect(state.config['schedule.failLog']).toHaveLength(151)
+  })
+
+  it('重启持久化:单例重建后从持久 failLog 读回计数,新失败继续累加', () => {
+    const n1 = freshNotifier()
+    n1.notify('fail', TASK, { reason: 'x' })
+    expect(n1.failCount24h()).toBe(1)
+    // 模拟应用重启:重建单例(新实例缓存为空,必须从 ConfigStore 重读)
+    ;(ScheduleNotifier as any).instance = undefined
+    const n2 = ScheduleNotifier.getInstance()
+    expect(n2.failCount24h()).toBe(1)
+    n2.notify('fail', TASK, { reason: 'y' })
+    expect(n2.failCount24h()).toBe(2)
+    expect(state.config['schedule.failLog']).toHaveLength(2)
+  })
+
+  it('修剪:超出 24h+2h 保留窗的条目在追加时丢弃;上限 5000 条', () => {
+    const now = Date.now()
+    const stale = now - (24 * 60 * 60 * 1000 + 3 * 60 * 60 * 1000) // 27h 前,超保留窗
+    // 升序种子(旧→新,与生产追加序一致):~14.2h 跨度,全在计数窗内
+    const recent = Array.from({ length: 5099 }, (_, i) => now - (5098 - i) * 10_000)
+    state.config['schedule.failLog'] = [stale, ...recent]
+    const n = freshNotifier()
+    n.notify('fail', TASK, { reason: 'x' })
+    const persisted = state.config['schedule.failLog'] as number[]
+    expect(persisted).toHaveLength(5000) // 5099+1=5100 → slice(-5000) 裁掉最旧 100 条
+    expect(persisted).not.toContain(stale) // 保留窗外条目被修剪
+    expect(persisted[0]).toBeGreaterThan(stale)
+    expect(persisted[persisted.length - 1]).toBeGreaterThanOrEqual(now)
+    expect(n.failCount24h()).toBe(5000) // 余下 5000 条全在 24h 计数窗内
   })
 
   it('非 fail kind 不广播计数;fail 才广播', () => {
@@ -290,6 +336,8 @@ describe('ScheduleNotifier: 持久失败计数(角标/横幅计数源)', () => {
     n.notify('expire', TASK)
     n.notify('cancel', TASK)
     expect(state.sent.filter((s) => s.channel === 'schedule:fail-count')).toHaveLength(0)
+    // 非 fail kind 也不写失败日志(计数只在 fail 时追加)
+    expect(state.config['schedule.failLog']).toBeUndefined()
     n.notify('fail', TASK, { reason: 'x' })
     expect(state.sent.filter((s) => s.channel === 'schedule:fail-count')).toHaveLength(1)
   })

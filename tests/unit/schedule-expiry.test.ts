@@ -102,8 +102,6 @@ vi.mock('../../electron/task/ScheduleNotifier', () => ({
       notify: state.notify,
       listIntents: () => [],
       clearIntents: vi.fn(),
-      // inc-429 保真修正:constructor 注入持久运行历史 provider(角标/横幅计数源),mock 须同签名。
-      setHistoryProvider: vi.fn(),
     }),
   },
 }))

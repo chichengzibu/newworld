@@ -29,10 +29,12 @@
  * 关闭某语义开关时该 kind 的意图**不发射**(e2e 钉「开关关时不发对应 intent」);
  * 运行历史与 TaskLog 由 ScheduleTask 始终写入,与本开关解耦。
  *
- * 【计数源 · 保真修正】rail 角标/顶部横幅的「近 24h 失败」计数(failCount24h)由
- * 持久运行历史派生(ScheduleTaskManager 注入 provider),与推送开关解耦:fail 开关
- * 关闭只抑制推送/浮面,计数路照走 —— 对齐已批准效果图「关闭后仅 rail 角标与失败
- * 横幅可见」。计数不再取自意图环形缓冲(缓冲受开关约束,会让开关关时角标/横幅归零)。
+ * 【计数源 · 残余修正】rail 角标/顶部横幅的「近 24h 失败」计数(failCount24h)由
+ * 专用持久失败日志(schedule.failLog,失败时间戳数组)派生,与推送开关解耦:
+ * fail 开关关闭只抑制推送/浮面,计数路照走 —— 对齐已批准效果图「关闭后仅 rail
+ * 角标与失败横幅可见」。不再取自 schedule.history:该历史在内存与持久化两端都按
+ * 100 条截断,24h 内运行 >100 次时计数会偏低;failLog 独立按「24h 窗口 + 2h 余量」
+ * 与 5000 条上限修剪,免疫历史面板截断。
  *
  * 【文案语言】主进程读不到 vue-i18n 打包 AST,故自带 zh/en 消息小字典(有意例外,
  * 见 humanizeScheduleError.ts 头注)。locale 真源 = ConfigStore 键 app.locale,由渲染
@@ -87,15 +89,14 @@ const DEFAULT_SWITCH: Record<ScheduleNotificationKind, boolean> = {
 /** 「近 24h 失败」窗口:角标(SideNav)与顶部横幅(Schedule)共用口径。 */
 const FAIL_WINDOW_MS = 24 * 60 * 60 * 1000
 
-/**
- * 计数派生所需的运行历史条目形态(与 ScheduleTask.TaskExecutionHistory 结构兼容)。
- * 用结构类型而非直接 import:ScheduleTask 已值依赖本模块,反向 import 会成环,
- * 结构类型在编译期归零,代价为零。
- */
-interface FailCountHistoryEntry {
-  status: string
-  startTime?: number
-}
+/** 专用持久失败日志的 ConfigStore 键:number[] 失败时间戳(重启后仍在)。 */
+const FAIL_LOG_KEY = 'schedule.failLog'
+
+/** 失败日志上限:每次追加后 slice(-5000),持久体积有界(每分钟 1 次失败也够 ~3.5 天)。 */
+const MAX_FAIL_LOG_ENTRIES = 5000
+
+/** 失败日志保留窗:24h 计数窗 + 2h 余量;追加时修剪窗外旧条目,数组不无限增长。 */
+const FAIL_LOG_KEEP_MS = FAIL_WINDOW_MS + 2 * 60 * 60 * 1000
 
 /** 主进程侧 zh/en 消息小字典(有意独立于 vue-i18n bundle,见头注)。 */
 const MESSAGES: Record<'zh-CN' | 'en-US', Record<string, string>> = {
@@ -145,10 +146,11 @@ export class ScheduleNotifier {
   private lastIntents: ScheduleNotificationIntent[] = []
   private static readonly MAX_INTENTS = 50
   /**
-   * 持久运行历史 provider(ScheduleTaskManager 构造时注入,见 setHistoryProvider)。
-   * 角标/横幅计数的唯一来源:始终写入、独立于推送开关、重启后仍在。
+   * 专用持久失败日志的内存缓存(首用时自 schedule.failLog 懒加载,见 loadFailLog)。
+   * 角标/横幅计数的唯一来源:fail 时追加并即时持久化,独立于推送开关、重启后仍在,
+   * 且不受 schedule.history 的 100 条截断影响。
    */
-  private historyProvider: (() => FailCountHistoryEntry[]) | null = null
+  private failLog: number[] | null = null
 
   private constructor() {}
 
@@ -188,9 +190,12 @@ export class ScheduleNotifier {
     params: Record<string, unknown> = {},
   ): void {
     try {
-      // 【保真修正】计数路先于开关门:fail 时先广播持久失败计数(角标/横幅开关关也
-      // 可见);意图发射仍受下方开关约束(e2e 钉「开关关时不发意图」)。
-      if (kind === 'fail') this.broadcastFailCount()
+      // 【计数路】先于开关门:fail 时先追加失败日志并持久化,再广播计数(角标/横幅
+      // 开关关也可见);意图发射仍受下方开关约束(e2e 钉「开关关时不发意图」)。
+      if (kind === 'fail') {
+        this.recordFailure()
+        this.broadcastFailCount()
+      }
       if (!this.kindSwitchEnabled(kind)) return
       const intent = this.buildIntent(kind, task, params)
       this.recordIntent(intent)
@@ -285,24 +290,48 @@ export class ScheduleNotifier {
   }
 
   /**
-   * 注入持久运行历史 provider(ScheduleTaskManager 构造时调用一次)。
-   * 传 null 卸载(单测回退:无 provider 时计数派生返回 0)。
+   * 懒加载失败日志:首用时读 schedule.failLog 并清洗(只留正有限数;存储损坏视
+   * 为空日志)。读异常直接上抛给调用方 fail-closed —— 读失败时**不写缓存**,
+   * 避免后续追加用「看似为空」的日志覆盖掉持久化的旧数据。
    */
-  public setHistoryProvider(provider: (() => FailCountHistoryEntry[]) | null): void {
-    this.historyProvider = provider
+  private loadFailLog(): number[] {
+    if (this.failLog) return this.failLog
+    const stored = this.configStore.get(FAIL_LOG_KEY)
+    const cleaned = Array.isArray(stored)
+      ? stored.filter((t): t is number => typeof t === 'number' && Number.isFinite(t) && t > 0)
+      : []
+    this.failLog = cleaned
+    return cleaned
+  }
+
+  /**
+   * 追加一条失败时间戳并即时持久化(notify 内 fail 分支调用,位于开关门之前 ——
+   * 独立于推送开关)。追加后按保留窗(24h+2h)与上限(5000 条)修剪,持久数组有界。
+   * fail-closed:读写异常只记日志,绝不向调度循环抛出。
+   */
+  private recordFailure(): void {
+    try {
+      const now = Date.now()
+      const kept = this.loadFailLog().filter((t) => t >= now - FAIL_LOG_KEEP_MS)
+      kept.push(now)
+      const trimmed = kept.length > MAX_FAIL_LOG_ENTRIES ? kept.slice(-MAX_FAIL_LOG_ENTRIES) : kept
+      this.failLog = trimmed
+      this.configStore.set(FAIL_LOG_KEY, trimmed)
+    } catch (error) {
+      this.log.warn('[ScheduleNotifier] 失败日志追加失败', error)
+    }
   }
 
   /**
    * 「近 24h 失败」计数 —— 角标(SideNav)与顶部横幅(Schedule)的唯一计数源。
-   * 由持久运行历史派生(始终写入、独立于推送开关、重启后仍在),与历史面板的
-   * 失败行数同源。运行历史按 100 条截断:极端高频调度(24h 内 >100 次运行)时
-   * 计数会偏低,如实记为边界。provider 异常 fail-closed 到 0。
+   * 由专用持久失败日志派生(fail 时追加并即时持久化:独立于推送开关、重启后
+   * 仍在,且不受 schedule.history 的 100 条截断影响 —— 24h 内 >100 次运行也
+   * 不少计)。加载/派生异常 fail-closed 到 0。
    */
   public failCount24h(): number {
     try {
-      if (!this.historyProvider) return 0
       const cutoff = Date.now() - FAIL_WINDOW_MS
-      return this.historyProvider().filter((h) => h.status === 'failed' && (h.startTime ?? 0) >= cutoff).length
+      return this.loadFailLog().filter((t) => t >= cutoff).length
     } catch (error) {
       this.log.warn('[ScheduleNotifier] 失败计数派生失败', error)
       return 0

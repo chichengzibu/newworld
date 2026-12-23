@@ -207,8 +207,8 @@ function badgeLabel(count: number): string {
   }
 }
 
-/* 【inc-429】失败角标:rail 图标右上角红点计数,与顶部横幅同源(failCount24h,
-   持久运行历史派生,独立于推送开关)。 */
+  /* 【inc-429】失败角标:rail 图标右上角红点计数,与顶部横幅同源(failCount24h,
+     专用持久失败日志派生,独立于推送开关)。 */
 .nav-badge {
   position: absolute;
   top: 2px;

@@ -85,9 +85,6 @@ export class ScheduleTaskManager {
   private runningTasks = new Set<string>();
 
   private constructor() {
-    // 【inc-429 保真修正】把持久运行历史注入通知器作角标/横幅计数源:运行历史
-    // 始终写入、与推送开关解耦,fail 推送关闭(及重启后)计数仍在。
-    this.notifier.setHistoryProvider(() => this.executionHistory);
     this.loadTasks();
     void this.startAllEnabledTasks();
   }

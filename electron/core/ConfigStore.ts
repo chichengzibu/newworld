@@ -361,16 +361,19 @@ export class ConfigStore {
         template: 'safe'
       },
 
-      // 【inc-429】调度通知开关簇。默认:失败/到期推送开,成功静默(只写运行历史)。
-      // 关闭某语义时仍写运行历史与横幅计数源,只是不发通知(见 ScheduleNotifier)。
-      // 与动态写入的 schedule.tasks / schedule.history 同节共存:mergeWithDefaults
-      // 深合并保证旧配置(无 notify 节)加载时补齐默认,新配置不丢 tasks/history。
+        // 【inc-429】调度通知开关簇。默认:失败/到期推送开,成功静默(只写运行历史)。
+        // 关闭某语义时仍写运行历史与横幅计数源,只是不发通知(见 ScheduleNotifier)。
+        // 与动态写入的 schedule.tasks / schedule.history / schedule.failLog 同节共存:
+        // mergeWithDefaults 深合并保证旧配置(无 notify 节)加载时补齐默认,新配置不丢
+        // tasks/history。failLog = 专用持久失败时间戳日志(角标/横幅计数源,由
+        // ScheduleNotifier 追加,独立于 schedule.history 的 100 条截断)。
       schedule: {
         notify: {
           fail: true,
           expire: true,
           success: false
-        }
+          },
+          failLog: [] as number[]
       },
 
       // 首次运行标记

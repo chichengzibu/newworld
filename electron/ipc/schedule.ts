@@ -144,8 +144,9 @@ export function registerScheduleIpc(ctx: IpcContext): void {
 
     // 【inc-429】通知意图环形缓冲读取:e2e 探针断言四类 intent 发射与深链参数,
     // 渲染端浮面/回放同源读取。无请求参数;通知器内部已 fail-closed,此处只读。
-    // 【inc-429 保真修正】响应附带 failCount24h:角标/横幅计数源 = 持久运行历史派生
-    // (独立于推送开关),与 'schedule:fail-count' 广播同源,启动 seed 读此值。
+      // 【inc-429 残余修正】响应附带 failCount24h:角标/横幅计数源 = 专用持久失败
+      // 日志(schedule.failLog)派生(独立于推送开关、免疫历史 100 条截断),与
+      // 'schedule:fail-count' 广播同源,启动 seed 读此值。
     ipcMain.handle(scheduleChannels.notificationsList, () => {
       try {
         const notifier = ScheduleNotifier.getInstance();
