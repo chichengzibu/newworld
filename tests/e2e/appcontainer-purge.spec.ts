@@ -143,6 +143,10 @@ test.describe('AppContainer purge (machine-wide, gated)', () => {
       expect(result.deleted ?? 0).toBeGreaterThanOrEqual(syntheticNames.length)
       expect(typeof result.revoked).toBe('number')
       expect(typeof result.missing).toBe('number')
+      // inc-434 批4:新版 runner 行携带 mappings(Mappings 残留清扫计数);
+      // 生产通道解析出数值字段本身即新字段往返证明。清扫先于枚举,故本跑
+      // missing 应为 0(残留已被 mappings= 清扫认领,不再以 missing 重现)。
+      expect(typeof result.mappings).toBe('number')
 
       // 3) 注册表复核:purge 后不允许残留任何 newworld* 键 —— 合成对 +
       //    清点入账的 24 枚孤儿(dead×23 + notoken×1)全部清除。

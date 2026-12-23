@@ -65,6 +65,25 @@ test.describe('AppContainer crash residue cleanup', () => {
   // 三态解析契约仍由单测覆盖(parseAppContainerPurgeLine,见
   // tests/unit/windows-job-object.test.ts)。
 
+  // inc-434 批4 残余 B 归因(设计决定入账,非代码变更):启动回收器
+  // CleanupOrphanAppContainers 只删 SID 被活动 grants cache 记录
+  // (LoadGrantCacheSids)的 profile,这是 cache 作用域纪律而非盲区 ——
+  // C# 侧 ERROR_NONE_MAPPED(1340) 注释说明:删除未记录授权的 profile 会
+  // 孤儿化其 ACE 并污染后续授权。归因证据(排除另两个候选):
+  // 1) 非 Children 盲区:Storage 走法递归 Children(批3 purge 找全 24 枚
+  //    嵌套孤儿;本文件单测钉死嵌套可见);Mappings 顶层不递归只隐藏
+  //    「元数据残留」,不隐藏活体/死体 profile(Storage 走法全覆盖)。
+  // 2) 非时刻问题:回收器启动时运行,上轮孤儿的 owner 届时已死;同轮
+  //    CLI prewarm profile 的 owner 活体、本就应 kept(设计)。
+  // 3) 生产自愈:默认 cache 跨会话持久,上轮 CLI prewarm 孤儿的 SID 已被
+  //    记录,下次启动回收器即可认领删除(本文件 test 1 = same-cache 启动
+  //    认领 dead-owner profile,2/2 绿两次实证)。临时 cache 的 e2e 孤儿
+  //    随测试目录消亡、永不可认领,只能由 purge 兜底(批3 实证 24/24
+  //    全清)。
+  // 4) 元数据残留(Mappings 子键 DisplayName 指向已消失的 Storage 键)
+  //    由 purge 的残余清扫(SweepNewWorldMappingResidue,汇总行 mappings=
+  //    计数)根除,不再跨轮累积 —— missing= 挂账就此消解。
+
   test('startup removes dead-owner profiles and preserves a live concurrent owner', async () => {
     test.setTimeout(90_000)
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-appcontainer-orphan-e2e-'))

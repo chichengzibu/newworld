@@ -776,6 +776,40 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
     })
   })
 
+  it('parses the mappings sweep field conditionally (inc-434 残余清扫批)', () => {
+    // 新版 runner 行携带 mappings:本次清扫掉的 Mappings 残留子键数。
+    expect(parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=2 deleted=2 missing=0 stale=0 mappings=10 revoked=44 failed=0',
+    )).toEqual({
+      ok: true,
+      profiles: 2,
+      revoked: 44,
+      failed: 0,
+      deleted: 2,
+      missing: 0,
+      stale: 0,
+      mappings: 10,
+    })
+
+    // mappings=0 也是新版行显式携带的字段(区分「清扫了 0 枚」与「旧版行」)。
+    const zeroSweep = parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=0 deleted=0 missing=0 stale=0 mappings=0 revoked=0 failed=0',
+    )
+    expect(zeroSweep.mappings).toBe(0)
+
+    // 旧版行(无 mappings 字段):解析输出连 mappings 键都没有 —— 向后兼容契约。
+    const legacy = parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=2 revoked=1 failed=0',
+    )
+    expect(legacy.mappings).toBeUndefined()
+    expect(Object.prototype.hasOwnProperty.call(legacy, 'mappings')).toBe(false)
+
+    // mappings 是清扫计数、不是失败信号:不参与 ok 判定。
+    expect(parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=0 deleted=0 missing=0 stale=0 mappings=5 revoked=0 failed=0',
+    )).toMatchObject({ ok: true, mappings: 5 })
+  })
+
   it('derives stable, distinct AppContainer names for independent owners', () => {
     const first = deriveAppContainerName('MCP', 'server-a')
     const firstAgain = deriveAppContainerName('MCP', 'server-a')

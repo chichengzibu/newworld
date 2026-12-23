@@ -67,6 +67,9 @@ export interface WindowsAppContainerPurgeResult {
   missing?: number
   /** inc-434: 删除调用后键仍在(静默失败)。>0 时 ok=false(fail-closed)。 */
   stale?: number
+  /** inc-434 残余清扫批: 本次清扫掉的 Mappings 残留子键数(仅新版 runner
+   *  汇总行携带;旧版 runner 行的解析结果没有此字段)。 */
+  mappings?: number
 }
 
 export interface WindowsAppContainerOrphanCleanupResult {
@@ -513,6 +516,11 @@ export function purgeWindowsAppContainers(
  * `stale`>0 时 ok=false(有 profile 没真删掉,不得报成功),`missing` 不是
  * 错误、不影响 ok。旧版汇总行没有新字段时退化为 missing=0/stale=0、
  * deleted=profiles,保持向后兼容。
+ *
+ * 残余清扫批新增 `mappings`:本次以 Mappings-only 残留清扫掉的子键数,
+ * 仅新版 runner 行携带;条件包含保证旧行解析输出连 mappings 键都没有,
+ * 既有断言与调用方行为不变。mappings 是清扫计数、不是失败信号,不参与
+ * ok 判定。
  */
 export function parseAppContainerPurgeLine(line: string): WindowsAppContainerPurgeResult {
   const fields = parseProbeFields(line)
@@ -521,7 +529,7 @@ export function parseAppContainerPurgeLine(line: string): WindowsAppContainerPur
   const missing = Number(fields.get('missing') ?? 0)
   const stale = Number(fields.get('stale') ?? 0)
   const deletedField = fields.get('deleted')
-  return {
+  const result: WindowsAppContainerPurgeResult = {
     ok: failed === 0 && stale === 0,
     profiles,
     revoked: Number(fields.get('revoked') ?? 0),
@@ -530,6 +538,13 @@ export function parseAppContainerPurgeLine(line: string): WindowsAppContainerPur
     missing,
     stale,
   }
+  // inc-434: mappings 字段只在新版 runner 行出现 —— 条件包含,旧行输出
+  // 保持无此键(向后兼容契约,单测钉死)。
+  const mappingsField = fields.get('mappings')
+  if (mappingsField !== undefined) {
+    result.mappings = Number(mappingsField)
+  }
+  return result
 }
 
 /**

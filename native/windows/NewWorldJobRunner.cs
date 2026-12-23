@@ -1620,12 +1620,27 @@ internal static class NewWorldJobRunner
             // Same row shape as the success path so parsers see one format;
             // failed>0 already makes the TS side fail-closed.
             Console.Out.WriteLine(
-                "NW_APP_CONTAINER_PURGE v=1 profiles=0 deleted=0 missing=0 stale=0 revoked=" +
+                "NW_APP_CONTAINER_PURGE v=1 profiles=0 deleted=0 missing=0 stale=0 mappings=0 revoked=" +
                 revoke.Revoked.ToString(CultureInfo.InvariantCulture) +
                 " failed=" +
                 revoke.Failed.ToString(CultureInfo.InvariantCulture));
             return 0;
         }
+
+        // inc-434: sweep Mappings-only residue before enumerating profiles.
+        // Earlier rounds (or partial deletions outside this runner) can leave
+        // Mappings subkeys whose DisplayName points at a Storage key that is
+        // already gone; enumeration surfaces those as missing= candidates on
+        // every purge. Sweeping first makes the enumeration start from clean
+        // metadata. Live profiles are protected: an entry is only removed
+        // when its Storage registration is confirmed absent (the same
+        // registry-truth primitive the delete loop uses). A verified
+        // DeleteAppContainerProfile does clean up its own Mappings entry
+        // (probe: synthetic purge-e2e profiles left zero residue), so this
+        // sweep targets older leftovers, not the deletes performed below.
+        int mappingsSwept = SweepNewWorldMappingResidue(
+            @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings",
+            0);
 
         int deleted = 0;
         int missing = 0;
@@ -1671,6 +1686,8 @@ internal static class NewWorldJobRunner
             missing.ToString(CultureInfo.InvariantCulture) +
             " stale=" +
             stale.ToString(CultureInfo.InvariantCulture) +
+            " mappings=" +
+            mappingsSwept.ToString(CultureInfo.InvariantCulture) +
             " revoked=" +
             revoke.Revoked.ToString(CultureInfo.InvariantCulture) +
             " failed=0");
@@ -1846,6 +1863,65 @@ internal static class NewWorldJobRunner
             }
         }
         return names;
+    }
+
+    // inc-434: bounded-depth sweep for Mappings-only residue. A Mappings
+    // subkey counts as residue when its DisplayName points at a NewWorld
+    // profile whose Storage key is already gone; such entries re-appear as
+    // missing= candidates on every purge because enumeration reads Mappings
+    // DisplayNames. Live profiles' mappings are never touched: the
+    // IsNewWorldProfileKeyRegistered gate only removes entries whose Storage
+    // registration is confirmed absent. Mappings nests profile entries under
+    // <sid>\Children (mirroring the Storage walk), so the sweep recurses
+    // with the same bounded depth as container scans.
+    private const int MappingSweepMaxDepth = 8;
+
+    private static int SweepNewWorldMappingResidue(string parentPath, int depth)
+    {
+        int deleted = 0;
+        // The writable handle is required: DeleteSubKeyTree against a
+        // read-only parent fails with an access-denied exception (inc-434
+        // purge e2e run 1). Unopenable levels stay a silent skip (return 0).
+        using (Microsoft.Win32.RegistryKey parent =
+            Microsoft.Win32.Registry.CurrentUser.OpenSubKey(parentPath, true))
+        {
+            if (parent == null) return 0;
+            string[] subKeyNames;
+            try
+            {
+                subKeyNames = parent.GetSubKeyNames();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return 0;
+            }
+            catch (System.Security.SecurityException)
+            {
+                return 0;
+            }
+            foreach (string sid in subKeyNames)
+            {
+                using (Microsoft.Win32.RegistryKey mapping = parent.OpenSubKey(sid))
+                {
+                    if (mapping == null) continue;
+                    string displayName = mapping.GetValue("DisplayName") as string;
+                    if (!String.IsNullOrWhiteSpace(displayName) &&
+                        displayName.StartsWith("NewWorld.", StringComparison.OrdinalIgnoreCase) &&
+                        !IsNewWorldProfileKeyRegistered(displayName))
+                    {
+                        parent.DeleteSubKeyTree(sid);
+                        deleted++;
+                        continue;
+                    }
+                }
+                if (depth < MappingSweepMaxDepth)
+                {
+                    deleted += SweepNewWorldMappingResidue(
+                        parentPath + "\\" + sid + "\\Children", depth + 1);
+                }
+            }
+        }
+        return deleted;
     }
 
     // Profiles created by a process that itself runs inside an AppContainer
