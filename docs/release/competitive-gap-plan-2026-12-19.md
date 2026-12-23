@@ -86,6 +86,8 @@ G12 成本硬闸门（现状只提醒不阻断，grep 复核）；G14 Computer U
 > Children 子树删除有效」取证一致）。注册表终态复核：Storage 直接层级 + 全部嵌套 Children 子树 NewWorld profile = 0，
 > Mappings SID 子键 614→139（消差 475 = 两轮删除的唯一 profile 数，agent.sandbox 直接/嵌套共用一个 SID）。
 > inc-433 挂账的存量孤儿清理至此全部清零，无保留项。
+>
+> **purge e2e 清零（2026-12-23，inc-434 批3，用户「解决残余」批准）**：purge e2e 落地（tests/e2e/appcontainer-purge.spec.ts，NW_E2E_PURGE=1 专用门 + 活体进程联锁），解决批2「purge 无 e2e」残余。清点：当前注册表 24 枚嵌套孤儿（cli×21/mcp×2/agent.sandbox×1；dead×23 + notoken×1，live=0）全为 e2e/巡览运行新产生，正是 purge 应清理对象；原两理由消解（待批准残留已二期删除；no-op 只影响直接层级、嵌套子树删除有效）。运行台账：跑1 before=24 synthetic=2 → {ok:true, profiles:26, revoked:44, failed:0, deleted:26, missing:10, stale:0}，26/26 全 verified 删除（24 孤儿 + 2 合成），跑后独立清点 TOTAL=0 佐证；跑2（修复 finally 同步版 .catch bug 后）1 passed（2.1s），跑后注册表复核 newworld* 键归零。终态：仅剩 newworld.agent.sandbox（notoken）—— Codex 宿主自身产物，删除后宿主按需重建，宿主活跃时注册表无法恒零（归因已取证，全库 rg 零创建者）；验证跑所留 1 枚 CLI prewarm 孤儿已走生产通道清除（profile=deleted verified=1）。re-prewarm 取证：cache 删除后 CollectGrant 只跳过 cache 已记录键（NewWorldJobRunner.cs:1077），main.ts:249 启动即 prewarm，purge 后 orphan e2e 复跑 app 正常启动 2/2 为授权路径重放活证。诚实残余：missing=10 Mappings 残留持续出现在每次 purge 汇总（根除需 runner 增 Mappings-only 清理，挂账）；CLI prewarm 孤儿累积面未变（inc-433 挂账）；验证数字见 commit e59895b。
 
 > 批次重排说明（第一次，12-19）：复核实测可见中文体量后，i18n 二期/三期插入为 inc-424/425，
 > 原排程（hooks/调度/回退/MCP server/子代理）顺延为 inc-426~430；模型 chip「能力后缀」
