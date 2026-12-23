@@ -53,20 +53,23 @@ describe('P5-UX: AppStore 主题系统 (light/dark/system)', () => {
     expect(a).toBe(b)
   })
 
-  it('默认 themeMode = system', () => {
+  // inc-435: 默认主题改 light 纸墨(对齐已批准效果图美术方向), 契约随默认值更新
+  it('默认 themeMode = light', () => {
     const store = useAppStore()
-    expect(store.themeMode).toBe('system')
+    expect(store.themeMode).toBe('light')
   })
 
   it('system 模式 + 系统浅色 → currentTheme = light', () => {
     prefersDark = false
     const store = useAppStore()
+    store.setTheme('system')
     expect(store.currentTheme).toBe('light')
   })
 
   it('system 模式 + 系统深色 → currentTheme = dark', () => {
     prefersDark = true
     const store = useAppStore()
+    store.setTheme('system')
     expect(store.currentTheme).toBe('dark')
   })
 
@@ -107,6 +110,7 @@ describe('P5-UX: AppStore 主题系统 (light/dark/system)', () => {
   it('toggleTheme:system + 系统浅色 → dark', () => {
     prefersDark = false
     const store = useAppStore()
+    store.setTheme('system')
     store.toggleTheme()
     expect(store.themeMode).toBe('dark')
   })
@@ -114,6 +118,7 @@ describe('P5-UX: AppStore 主题系统 (light/dark/system)', () => {
   it('toggleTheme:system + 系统深色 → light', () => {
     prefersDark = true
     const store = useAppStore()
+    store.setTheme('system')
     store.toggleTheme()
     expect(store.themeMode).toBe('light')
   })
@@ -153,17 +158,17 @@ describe('P5-UX: AppStore 主题系统 (light/dark/system)', () => {
     expect(store.themeMode).toBe('dark')
   })
 
-  it('initialize:保存的主题非法 → 保持 system', async () => {
+  it('initialize:保存的主题非法 → 保持 light', async () => {
     mockConfigStore['app.theme'] = 'rainbow'
     const store = useAppStore()
     await store.initialize()
-    expect(store.themeMode).toBe('system')
+    expect(store.themeMode).toBe('light')
   })
 
-  it('initialize:无保存主题 → system', async () => {
+  it('initialize:无保存主题 → light', async () => {
     const store = useAppStore()
     await store.initialize()
-    expect(store.themeMode).toBe('system')
+    expect(store.themeMode).toBe('light')
   })
 
   it('initialize 后 initialized = true', async () => {

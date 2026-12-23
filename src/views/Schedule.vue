@@ -12,8 +12,9 @@
       </div>
     </div>
 
+    <!-- inc-435: intro 改标题下灰字一行(效果图 panel-desc 语言), 退役 el-alert 彩条 -->
     <div class="schedule-intro">
-      <el-alert :title="t('schedule.intro')" type="info" :closable="false" show-icon />
+      <p class="schedule-intro__text">{{ t('schedule.intro') }}</p>
     </div>
 
     <!-- 【inc-429】近 24h 失败横幅:与 rail 角标同源(scheduleNotifications.failCount24h,
@@ -645,6 +646,13 @@ onMounted(loadTasks);
 
 .schedule-intro {
   margin-bottom: var(--content-padding);
+}
+
+.schedule-intro__text {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-tertiary);
+  line-height: 1.65;
 }
 
 .schedule-content {

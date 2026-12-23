@@ -237,7 +237,6 @@ const settingsCommands = computed<CommandItem[]>(() => {
  *  防御读取: checkpoints / currentConversation 在单测 store mock 中可能缺席。 */
 const rewindCommands = computed<CommandItem[]>(() => {
   const cps = (chatStore.checkpoints ?? []).filter((c) => !!c.anchorMessageId)
-  const kw = ['回退', '分叉', '检查点', '撤销', '折叠', 'rewind', 'fork', 'checkpoint', 'undo']
   const toast = (text: string): void => {
     window.dispatchEvent(new CustomEvent('cmd:toast', { detail: { type: 'info', text } }))
   }
@@ -246,7 +245,7 @@ const rewindCommands = computed<CommandItem[]>(() => {
       id: 'action-rewind-none', kind: 'action',
       title: t('palette.rewind.noCheckpoints'),
       icon: 'Memo',
-      keywords: kw,
+      keywords: ['回退', '分叉', '检查点', '撤销', '折叠', 'rewind', 'fork', 'checkpoint', 'undo'],
       action: () => toast(t('palette.rewind.noCheckpoints')),
     }]
   }
@@ -263,19 +262,19 @@ const rewindCommands = computed<CommandItem[]>(() => {
     {
       id: 'action-rewind-prev', kind: 'action',
       title: t('palette.rewind.prevTitle'), subtitle: t('palette.rewind.prevSub'), icon: 'Refresh',
-      keywords: kw,
+      keywords: ['回退', '分叉', '检查点', '撤销', '折叠', 'rewind', 'fork', 'checkpoint', 'undo'],
       action: () => goChat().then(() => chatStore.requestRewind(last)),
     },
     {
       id: 'action-rewind-fork', kind: 'action',
       title: t('palette.rewind.forkTitle'), subtitle: t('palette.rewind.forkSub'), icon: 'Connection',
-      keywords: kw,
+      keywords: ['回退', '分叉', '检查点', '撤销', '折叠', 'rewind', 'fork', 'checkpoint', 'undo'],
       action: () => goChat().then(() => chatStore.forkFromCheckpoint(last)),
     },
     {
       id: 'action-rewind-history', kind: 'action',
       title: t('palette.rewind.historyTitle'), subtitle: t('palette.rewind.historySub'), icon: 'Memo',
-      keywords: [...kw, '历史', 'history'],
+      keywords: ['回退', '分叉', '检查点', '撤销', '折叠', 'rewind', 'fork', 'checkpoint', 'undo', '历史', 'history'],
       action: () => goChat().then(() => chatStore.openCheckpointHistory()),
     },
     {
@@ -283,7 +282,7 @@ const rewindCommands = computed<CommandItem[]>(() => {
       title: t('palette.rewind.restoreTitle'),
       subtitle: isRewound ? t('palette.rewind.restoreSub') : t('palette.rewind.restoreDisabled'),
       icon: 'Back',
-      keywords: [...kw, '恢复', 'restore'],
+      keywords: ['回退', '分叉', '检查点', '撤销', '折叠', 'rewind', 'fork', 'checkpoint', 'undo', '恢复', 'restore'],
       action: () => {
         // CommandItem 无 disabled 字段 —— 未回退时降级为提示,不执行空操作
         if (!isRewound) {

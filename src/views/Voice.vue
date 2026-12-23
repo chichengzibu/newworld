@@ -285,6 +285,24 @@ onMounted(() => {
   flex: none;
 }
 
+/* inc-435: 滑杆对齐效果图细轨 —— 4px 轨 + 14px 圆拇指 */
+.setting-row--slider {
+  :deep(.el-slider__runway) {
+    height: 4px;
+    border-radius: 2px;
+  }
+
+  :deep(.el-slider__bar) {
+    height: 4px;
+    border-radius: 2px;
+  }
+
+  :deep(.el-slider__button) {
+    width: 14px;
+    height: 14px;
+  }
+}
+
 .voice-form {
   display: flex;
   flex-direction: column;

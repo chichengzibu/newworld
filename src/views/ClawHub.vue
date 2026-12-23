@@ -25,13 +25,11 @@
       自建仓库的包由作者私钥签名、应用验签(公开可校验);
       与「开源技能库」那些无签名的公开 SKILL.md 集合不是一回事。
     -->
-    <el-alert
-      type="info"
-      :closable="false"
-      show-icon
-      style="margin-bottom: var(--space-md);"
-      :title="t('clawhub.alert')"
-    />
+    <!-- inc-435: 语义说明改左竖线安静 note(效果图 .note 语言), 退役 el-alert 彩条 -->
+    <div class="clawhub-note">
+      <span class="clawhub-note__bar" aria-hidden="true"></span>
+      <p class="clawhub-note__text">{{ t('clawhub.alert') }}</p>
+    </div>
 
     <el-card>
       <div class="registry-header">
@@ -191,6 +189,31 @@ async function installFromRegistry(entry: any): Promise<void> {
 </script>
 
 <style lang="scss" scoped>
+
+/* inc-435: 左竖线安静 note(效果图 .note) */
+.clawhub-note {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  margin-bottom: var(--space-md);
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+
+  &__bar {
+    flex: 0 0 2px;
+    border-radius: 1px;
+    background: var(--accent-base);
+    opacity: 0.55;
+  }
+
+  &__text {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.65;
+    color: var(--fg-secondary);
+  }
+}
 .clawhub-page {
   padding: var(--space-lg);
 }

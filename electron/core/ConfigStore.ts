@@ -318,7 +318,8 @@ export class ConfigStore {
 
       // 应用设置
       app: {
-        theme: 'dark',
+        // inc-435: 默认主题浅色纸墨(对齐已批准效果图美术方向); 首启落盘后用户改选仍优先。
+        theme: 'light',
         language: 'zh-CN',
         // 【inc-429】调度通知文案语言真源。渲染进程 setLocale/initializeLocale 经
         // 既有 config:set 通道同步写入;主进程 ScheduleNotifier 读此键决定 zh/en 文案。

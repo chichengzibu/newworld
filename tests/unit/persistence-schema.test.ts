@@ -64,7 +64,8 @@ describe('数据 schema 与备份恢复 P0', () => {
     fs.writeFileSync(configPath, '{"app":', 'utf-8')
 
     const store = ConfigStore.getInstance()
-    expect(store.get('app.theme')).toBe('dark')
+    // inc-435: 默认主题契约随 ConfigStore 默认值改 light
+    expect(store.get('app.theme')).toBe('light')
     expect(store.getPersistenceHealth()?.status).toBe('recovered')
     expect(fs.readdirSync(TEST_USER_DATA).some(name => name.includes('corrupt'))).toBe(true)
 

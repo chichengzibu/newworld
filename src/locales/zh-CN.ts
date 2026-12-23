@@ -226,6 +226,9 @@ export default {
     pluginsTab: '插件',
     officeTemplatesTab: 'Office 模板',
     aboutTab: '关于',
+    // inc-435: 设置页头 desc 与「新」徽章文案(对齐已批准效果图)
+    pageDesc: '模型、连接器、通知与数据 —— 全部配置在一处管理。',
+    navBadgeNew: '新',
     basicTitle: '通用设置',
     autostartLabel: '开机自启',
     autostartDesc: '系统启动时自动在后台运行 New World',
@@ -586,6 +589,8 @@ export default {
       successDesc: '任务每次执行成功时推送通知；默认关闭，避免频繁打扰。',
       languageLabel: '通知语言',
       languageDesc: '通知文案跟随界面语言，可在基础设置页签中切换；无需单独设置。',
+      headDesc: '失败必达、到期提醒、成功静默 —— 三语义独立开关，改动即时持久化。',
+      languageFollow: '跟随系统',
     },
     plugin: {
       title: '插件',

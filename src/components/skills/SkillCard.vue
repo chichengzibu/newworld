@@ -1,7 +1,8 @@
 <template>
   <div class="skill-card" :class="{ disabled: !skill.enabled }">
-    <div class="skill-icon" :style="{ backgroundColor: iconColor }">
-      <el-icon class="icon-emoji" :size="28" color="#fff"><Box /></el-icon>
+    <!-- inc-435: 图标瓦片统一赤陶软底 + 赤陶图标(效果图语言), 退役逐技能彩色色阶 -->
+    <div class="skill-icon">
+      <el-icon class="icon-emoji" :size="28"><Box /></el-icon>
     </div>
 
     <div class="skill-content">
@@ -155,21 +156,6 @@ const emit = defineEmits(['toggle', 'manage', 'approve-security', 'delete']);
 
 const isEnabled = ref(props.skill.enabled);
 
-// v4.9：低饱和柔和色阶 —— 仍用于区分不同技能，但去掉高饱和「AI 感」撞色
-const iconColors = [
-  '#C08A3E', // 柔和琥珀
-  '#6E86A8', // 柔和靛蓝
-  '#5C9A7B', // 柔和青绿
-  '#8A7FA8', // 柔和紫灰
-  '#B0788A'  // 柔和玫瑰
-];
-
-const iconColor = computed(() => {
-  // 根据技能ID选择颜色
-  const index = props.skill.id.length % iconColors.length;
-  return iconColors[index];
-});
-
 // inc-79: 结构健康检查徽标数据 —— errors 是结构缺陷,warnings 是质量提示
 const qualityIssues = computed(() => {
   const q = props.skill.quality;
@@ -249,6 +235,11 @@ const handleDelete = () => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  background: var(--accent-soft);
+
+  .icon-emoji {
+    color: var(--accent-base);
+  }
 }
 
 .icon-emoji {

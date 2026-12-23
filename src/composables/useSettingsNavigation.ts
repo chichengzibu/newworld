@@ -103,7 +103,8 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
   const navTabs = computed(() => [
     { key: 'basic', label: t('settings.basicTab'), icon: 'Setting' },
     // 【inc-429】通知页签:调度通知三开关面板(settings-panel-notifications)。
-    { key: 'notifications', label: t('settings.notificationsTab'), icon: 'Bell' },
+    // inc-435: 「新」徽章对齐已批准效果图(赤陶软底小标签), 文案走 i18n。
+    { key: 'notifications', label: t('settings.notificationsTab'), icon: 'Bell', badge: t('settings.navBadgeNew') },
     {
       key: 'models',
       label: t('settings.modelsTab'),

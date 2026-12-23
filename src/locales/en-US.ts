@@ -213,6 +213,9 @@ export default {
     pluginsTab: 'Plugins',
     officeTemplatesTab: 'Office Templates',
     aboutTab: 'About',
+    // inc-435: settings page-head desc + "New" badge copy (approved mockup sync)
+    pageDesc: 'Models, connectors, notifications and data - all configured in one place.',
+    navBadgeNew: 'New',
     basicTitle: 'General Settings',
     autostartLabel: 'Launch on system startup',
     autostartDesc: 'Start New World in the background on system boot',
@@ -573,6 +576,8 @@ export default {
       successDesc: 'Push a notification every time a task run succeeds; off by default to avoid noise.',
       languageLabel: 'Notification language',
       languageDesc: 'Notification text follows the interface language, switched on the General settings tab; no separate setting needed.',
+      headDesc: 'Fail-must-deliver, expiry reminder, success-silent - three independent switches, persisted instantly.',
+      languageFollow: 'Follow system',
     },
     plugin: {
       title: 'Plugins',

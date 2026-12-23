@@ -2,6 +2,8 @@
   <div class="settings-page">
     <div class="page-header">
       <h1 class="page-title">{{ t('settings.title') }}</h1>
+      <!-- inc-435: 页头 desc 层, 对齐已批准效果图 panel-head 两行结构 -->
+      <p class="page-desc">{{ t('settings.pageDesc') }}</p>
     </div>
 
     <div class="settings-layout">
@@ -30,6 +32,7 @@
           </el-icon>
           <span class="settings-nav__label">{{ tab.label }}</span>
           <span v-if="tab.count" class="settings-nav__count">{{ tab.count }}</span>
+            <span v-if="tab.badge" class="settings-nav__tag">{{ tab.badge }}</span>
             </button>
           </div>
 
@@ -1169,12 +1172,17 @@
             role="tabpanel"
             aria-labelledby="settings-tab-notifications"
           >
+            <!-- inc-435: 通知页签改用与基础页签同语言的无头细边卡(.settings-h + .settings-section),
+                 退役 el-card 带头标题; 三开关行加「新」徽章, 语言行加「跟随系统」指示chip。 -->
             <div class="tab-content">
-              <el-card class="settings-card">
-                <template #header><span>{{ t('settingsPanels.notifications.title') }}</span></template>
+              <div class="settings-h">
+                <h2>{{ t('settingsPanels.notifications.title') }}</h2>
+                <div class="settings-h__desc">{{ t('settingsPanels.notifications.headDesc') }}</div>
+              </div>
+              <section class="settings-section">
                 <div class="setting-row" id="settings-row-notify-fail">
                   <div>
-                    <div class="setting-label">{{ t('settingsPanels.notifications.failLabel') }}</div>
+                    <div class="setting-label">{{ t('settingsPanels.notifications.failLabel') }}<span class="settings-row-tag">{{ t('settings.navBadgeNew') }}</span></div>
                     <div class="setting-desc">{{ t('settingsPanels.notifications.failDesc') }}</div>
                   </div>
                   <button
@@ -1187,7 +1195,7 @@
                 </div>
                 <div class="setting-row" id="settings-row-notify-expire">
                   <div>
-                    <div class="setting-label">{{ t('settingsPanels.notifications.expireLabel') }}</div>
+                    <div class="setting-label">{{ t('settingsPanels.notifications.expireLabel') }}<span class="settings-row-tag">{{ t('settings.navBadgeNew') }}</span></div>
                     <div class="setting-desc">{{ t('settingsPanels.notifications.expireDesc') }}</div>
                   </div>
                   <button
@@ -1200,7 +1208,7 @@
                 </div>
                 <div class="setting-row" id="settings-row-notify-success">
                   <div>
-                    <div class="setting-label">{{ t('settingsPanels.notifications.successLabel') }}</div>
+                    <div class="setting-label">{{ t('settingsPanels.notifications.successLabel') }}<span class="settings-row-tag">{{ t('settings.navBadgeNew') }}</span></div>
                     <div class="setting-desc">{{ t('settingsPanels.notifications.successDesc') }}</div>
                   </div>
                   <button
@@ -1216,8 +1224,9 @@
                     <div class="setting-label">{{ t('settingsPanels.notifications.languageLabel') }}</div>
                     <div class="setting-desc">{{ t('settingsPanels.notifications.languageDesc') }}</div>
                   </div>
+                  <span class="settings-lang-chip">{{ t('settingsPanels.notifications.languageFollow') }}</span>
                 </div>
-              </el-card>
+              </section>
             </div>
           </div>
 

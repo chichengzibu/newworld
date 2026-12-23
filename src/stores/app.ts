@@ -27,7 +27,9 @@ export const useAppStore = defineStore('app', () => {
   const platform = ref<string>('win32');
 
   /** 主题模式(用户设置) */
-  const themeMode = ref<ThemeMode>('system');
+  // inc-435: 默认主题取浅色纸墨 —— 与已批准效果图美术方向对齐(纸墨底 + 赤陶强调);
+  // 'system'/'dark' 仍可在基础设置选择, 已存配置优先于默认值。
+  const themeMode = ref<ThemeMode>('light');
 
   /** 显示思维链(inc-169):ThinkingBlock 渲染门;持久化于 config 'app.showThinking',与 Chat.vue 共享 */
   const showThinking = ref<boolean>(true);
@@ -92,7 +94,7 @@ export const useAppStore = defineStore('app', () => {
 
         // 读取用户保存的主题
         // P1-7 bugfix: key 必须是 'app.theme' 匹配 ConfigStore 默认 schema (v4.2 重构遗留)
-        // 之前用 'theme' 会写到顶层,而 schema 默认 'dark' 在 app.theme,导致读取永远 undefined
+        // 之前用 'theme' 会写到顶层,与 ConfigStore 默认键不在同一层级,导致读取永远 undefined
         let savedThemeResult = await window.electronAPI.config.get('app.theme');
         // 兼容旧版顶层 'theme' key(v4.2 之前),自动迁移到 'app.theme'
         if (!savedThemeResult?.success || !savedThemeResult.data) {

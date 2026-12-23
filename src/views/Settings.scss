@@ -24,6 +24,14 @@
   letter-spacing: -0.01em;
 }
 
+/* inc-435: 页头 desc 层(对齐效果图 panel-head 两行) */
+.page-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--fg-tertiary);
+  line-height: 1.65;
+}
+
 /* v4.4 重做: 2 列 grid layout (180px 左侧 nav + 1fr 内容), Linear 风格 */
 .settings-layout {
   flex: 1;
@@ -148,6 +156,18 @@
     color: white;
     border-color: transparent;
   }
+
+  /* inc-435: 「新」徽章(赤陶软底小标签, 对齐效果图 .tag.acc) */
+  &__tag {
+    flex: 0 0 auto;
+    font-size: 10px;
+    line-height: 14px;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent-base);
+    font-weight: var(--font-weight-medium);
+  }
 }
 
 .settings-panels {
@@ -160,11 +180,13 @@
   outline: none;
 }
 
+/* inc-435: 内容区放宽到效果图比例 —— 640px 窄卡在 1280/1600 下右侧空荡,
+   效果图为全宽细边卡; 1240px 上限避免超宽屏行过长。 */
 .tab-content {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  max-width: 640px;
+  max-width: 1240px;
 }
 
 /* inc-413: 同页签内第二功能块(插件页签下的生命周期 hooks)——分隔线 + 上间距 */
@@ -198,6 +220,31 @@
   border: 1px solid var(--border-base);
   border-radius: var(--radius-md);
   padding: 0 var(--space-4);
+}
+
+/* inc-435: 行内「新」徽章与语言行指示 chip */
+.settings-row-tag {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-base);
+  font-weight: var(--font-weight-medium);
+  vertical-align: 1px;
+}
+
+.settings-lang-chip {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 2px 10px;
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-base);
+  border-radius: var(--radius-pill);
 }
 
 .setting-row--column {

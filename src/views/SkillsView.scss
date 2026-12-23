@@ -115,8 +115,9 @@
 
 .skills-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
-  gap: var(--space-lg);
+  /* inc-435: 密度对齐效果图(272-300px 紧凑三列), 原 420px+大间距过疏 */
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-3);
 }
 
 .empty-state {
