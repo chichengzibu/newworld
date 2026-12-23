@@ -115,4 +115,78 @@ test.describe('AppContainer crash residue cleanup', () => {
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
+
+  test('reports verified deletion, missing and stale states from the runner', () => {
+    // inc-434 报告契约三态。容器自身视图(Children 子树)内创建/删除 profile
+    // 真实生效 → deleted 必须带 verified=1;不存在的名字 → missing;
+    // 「仅 reg add 的注册表键、userenv 不认」的删除是 no-op →
+    // stale/verified=0 且 ok=false(fail-closed),不计入删除成功。
+    // (容器化 no-op 无法直接构造真实删除位置,这里用同型的「仅注册表键」
+    // 位置等价覆盖:DeleteAppContainerProfile 同样动不了它。)
+    test.setTimeout(120_000)
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-appcontainer-states-e2e-'))
+    const workspace = path.join(root, 'workspace')
+    const cachePath = path.join(root, 'appcontainer-grants-v1.txt')
+    fs.mkdirSync(workspace, { recursive: true })
+
+    const runner = resolveWindowsJobRunnerPath().path
+    if (!runner) throw new Error('win-job-runner.exe is unavailable')
+    const freshName = deriveAppContainerName('MCP', `verified-e2e-${process.pid}-${Date.now()}`)
+    const missingName = deriveAppContainerName('MCP', `missing-e2e-${process.pid}-${Date.now()}`)
+    // 段数 <5 → 启动孤儿回收器只会 kept 它,不干扰其他用例;
+    // ≤50 字符避免 DeleteAppContainerProfile 的 E_INVALIDARG 噪声(inc-433 上限)。
+    const staleName = `NewWorld.MCP.stale-fake-e2e.${process.pid}`
+
+    const previousCache = process.env.NW_APPCONTAINER_CACHE
+    process.env.NW_APPCONTAINER_CACHE = cachePath
+    try {
+      // 1) deleted + verified=1:Children 子树创建真实生效,删除后键消失。
+      runContainerProfile(freshName, workspace, cachePath)
+      expect(registryHasProfile(freshName)).toBe(true)
+      const deleted = cleanupWindowsAppContainer(freshName, runner)
+      expect(deleted).toMatchObject({
+        ok: true,
+        name: freshName,
+        profile: 'deleted',
+        verified: 1,
+      })
+      expect(registryHasProfile(freshName)).toBe(false)
+
+      // 2) missing:注册表里本来就没有,如实上报而非错误。
+      expect(registryHasProfile(missingName)).toBe(false)
+      const missing = cleanupWindowsAppContainer(missingName, runner)
+      expect(missing).toMatchObject({ ok: true, name: missingName, profile: 'missing' })
+      expect(missing.verified).toBeUndefined()
+
+      // 3) stale:伪造「仅注册表键」位置,Delete 调用动不了它。
+      expect(registryHasProfile(staleName)).toBe(false)
+      const added = spawnSync('reg.exe', ['add', `${storageRoot}\\${staleName}`, '/f'], {
+        encoding: 'utf8',
+        windowsHide: true,
+      })
+      expect(added.status, added.stderr).toBe(0)
+      try {
+        expect(registryHasProfile(staleName)).toBe(true)
+        const stale = cleanupWindowsAppContainer(staleName, runner)
+        expect(stale).toMatchObject({
+          ok: false,
+          name: staleName,
+          profile: 'stale',
+          verified: 0,
+        })
+        // 键确实还在 —— stale 是如实反映,不是解析错误。
+        expect(registryHasProfile(staleName)).toBe(true)
+      } finally {
+        const removed = spawnSync('reg.exe', ['delete', `${storageRoot}\\${staleName}`, '/f'], {
+          encoding: 'utf8',
+          windowsHide: true,
+        })
+        expect(removed.status, removed.stderr).toBe(0)
+      }
+    } finally {
+      if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
+      else process.env.NW_APPCONTAINER_CACHE = previousCache
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 })

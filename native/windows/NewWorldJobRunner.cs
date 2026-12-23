@@ -1499,46 +1499,57 @@ internal static class NewWorldJobRunner
 
     private static int CleanupAppContainer(Options options)
     {
+        // inc-434: trust the registry, not userenv return codes. On containerized
+        // agent hosts DeleteAppContainerProfile is a no-op for some registration
+        // locations (it returns S_OK but the Storage key survives), so a delete
+        // result is only meaningful after re-checking the registry. The pre-check
+        // below uses the same enumeration shape as CollectNewWorldProfileNames.
+        bool registered = IsNewWorldProfileKeyRegistered(options.AppContainerName);
+
+        // SID derivation only feeds ACL revocation. Failing to derive (container
+        // view differences, a Storage key without Mappings) must not block the
+        // delete path; revoked then honestly stays 0.
+        string sidString = null;
         IntPtr sid;
         int deriveHr = DeriveAppContainerSidFromAppContainerName(
             options.AppContainerName,
             out sid);
         if (deriveHr == HRESULT_NOT_FOUND)
         {
-            Console.Out.WriteLine(
-                "NW_APP_CONTAINER_CLEANUP v=1 name=" +
-                options.AppContainerName +
-                " profile=missing revoked=0");
-            return 0;
+            // No SID to revoke; continue to delete + registry re-check.
         }
-        if (deriveHr < 0)
+        else if (deriveHr < 0)
         {
             throw Marshal.GetExceptionForHR(deriveHr);
         }
+        else
+        {
+            try
+            {
+                sidString = SidToString(sid);
+            }
+            finally
+            {
+                FreeSid(sid);
+            }
+        }
 
-        string sidString;
-        try
+        RevokeResult revoke = new RevokeResult();
+        if (sidString != null)
         {
-            sidString = SidToString(sid);
-        }
-        finally
-        {
-            FreeSid(sid);
-        }
-
-        RevokeResult revoke;
-        Mutex grantCacheMutex = AcquireGrantCacheMutex();
-        try
-        {
-            HashSet<string> targetSids = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase);
-            targetSids.Add(sidString);
-            revoke = RevokeGrantCacheEntries(targetSids, false);
-        }
-        finally
-        {
-            grantCacheMutex.ReleaseMutex();
-            grantCacheMutex.Dispose();
+            Mutex grantCacheMutex = AcquireGrantCacheMutex();
+            try
+            {
+                HashSet<string> targetSids = new HashSet<string>(
+                    StringComparer.OrdinalIgnoreCase);
+                targetSids.Add(sidString);
+                revoke = RevokeGrantCacheEntries(targetSids, false);
+            }
+            finally
+            {
+                grantCacheMutex.ReleaseMutex();
+                grantCacheMutex.Dispose();
+            }
         }
 
         if (revoke.Failed > 0)
@@ -1553,15 +1564,36 @@ internal static class NewWorldJobRunner
             return 0;
         }
 
+        if (!registered)
+        {
+            // The key was never registered (or is already gone): report missing,
+            // which is neither deleted nor an error.
+            Console.Out.WriteLine(
+                "NW_APP_CONTAINER_CLEANUP v=1 name=" +
+                options.AppContainerName +
+                " profile=missing revoked=" +
+                revoke.Revoked.ToString(CultureInfo.InvariantCulture) +
+                " failed=0");
+            return 0;
+        }
+
         int deleteHr = DeleteAppContainerProfile(options.AppContainerName);
         if (deleteHr < 0 && deleteHr != HRESULT_NOT_FOUND)
         {
             throw Marshal.GetExceptionForHR(deleteHr);
         }
+
+        // Post-delete verify: only a vanished key counts as deleted (verified=1).
+        // A key that survives the delete call is a silent failure (the container
+        // no-op and friends) and is reported as stale (verified=0); the TS parser
+        // must never count verified=0 as a deletion.
+        bool stillRegistered =
+            IsNewWorldProfileKeyRegistered(options.AppContainerName);
         Console.Out.WriteLine(
             "NW_APP_CONTAINER_CLEANUP v=1 name=" +
             options.AppContainerName +
-            " profile=" + (deleteHr == HRESULT_NOT_FOUND ? "missing" : "deleted") +
+            " profile=" + (stillRegistered ? "stale" : "deleted") +
+            " verified=" + (stillRegistered ? "0" : "1") +
             " revoked=" + revoke.Revoked.ToString(CultureInfo.InvariantCulture) +
             " failed=0");
         return 0;
@@ -1679,12 +1711,33 @@ internal static class NewWorldJobRunner
         }
 
         int deleted = 0;
+        int missing = 0;
+        int stale = 0;
         if (revoke.Failed == 0)
         {
             foreach (string name in staleProfiles)
             {
-                int deleteHr = DeleteAppContainerProfile(name);
-                if (deleteHr >= 0 || deleteHr == HRESULT_NOT_FOUND)
+                // Pre-check against the registry truth (same shape as
+                // CollectNewWorldProfileNames). Candidates come from the Storage
+                // walk plus Mappings DisplayNames, and races can move between
+                // the two, so a key may already be gone: report missing instead
+                // of pretending a delete happened.
+                if (!IsNewWorldProfileKeyRegistered(name))
+                {
+                    missing++;
+                    continue;
+                }
+
+                DeleteAppContainerProfile(name);
+
+                // Post-delete verify: the key must be gone for this to count as
+                // deleted. On containerized hosts the delete call can return
+                // success without touching the key; that outcome is stale.
+                if (IsNewWorldProfileKeyRegistered(name))
+                {
+                    stale++;
+                }
+                else
                 {
                     deleted++;
                 }
@@ -1695,9 +1748,18 @@ internal static class NewWorldJobRunner
             kept += staleProfiles.Count;
         }
 
+        // profiles= stays the verified-deleted count so parsers that only read
+        // it keep seeing honest numbers; deleted/missing/stale make the three
+        // outcomes explicit for the TS side.
         Console.Out.WriteLine(
             "NW_APP_CONTAINER_ORPHAN_CLEANUP v=1 profiles=" +
             deleted.ToString(CultureInfo.InvariantCulture) +
+            " deleted=" +
+            deleted.ToString(CultureInfo.InvariantCulture) +
+            " missing=" +
+            missing.ToString(CultureInfo.InvariantCulture) +
+            " stale=" +
+            stale.ToString(CultureInfo.InvariantCulture) +
             " revoked=" +
             revoke.Revoked.ToString(CultureInfo.InvariantCulture) +
             " kept=" +
@@ -1807,6 +1869,95 @@ internal static class NewWorldJobRunner
                 // Unreadable sibling containers never block the sweep.
             }
         }
+    }
+
+    // inc-434: registry truth check shared by the cleanup pre-check and the
+    // post-delete verify. Enumeration shape matches CollectNewWorldProfileNames
+    // exactly: both Storage roots, direct subkeys plus bounded-depth Children
+    // nesting. Why not trust userenv return codes: on containerized agent hosts
+    // DeleteAppContainerProfile is a no-op for some registration locations
+    // (S_OK but the key survives) and even reports success for garbage names,
+    // so only the registry can separate "really deleted" from "silently failed".
+    private static bool IsNewWorldProfileKeyRegistered(string name)
+    {
+        if (String.IsNullOrEmpty(name)) return false;
+        string[] storageKeys =
+        {
+            @"Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage",
+            @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage",
+        };
+        foreach (string storageKey in storageKeys)
+        {
+            using (Microsoft.Win32.RegistryKey key =
+                Microsoft.Win32.Registry.CurrentUser.OpenSubKey(storageKey))
+            {
+                if (key == null) continue;
+                if (ContainsNewWorldProfileKey(key, name, 0)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool ContainsNewWorldProfileKey(
+        Microsoft.Win32.RegistryKey parent,
+        string name,
+        int depth)
+    {
+        try
+        {
+            using (Microsoft.Win32.RegistryKey direct = parent.OpenSubKey(name))
+            {
+                if (direct != null) return true;
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // An unreadable level proves neither presence nor absence; keep walking.
+        }
+        catch (System.Security.SecurityException)
+        {
+        }
+        if (depth >= MaxContainerScanDepth) return false;
+        string[] subKeyNames;
+        try
+        {
+            subKeyNames = parent.GetSubKeyNames();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (System.Security.SecurityException)
+        {
+            return false;
+        }
+        foreach (string sub in subKeyNames)
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey subKey = parent.OpenSubKey(sub))
+                {
+                    if (subKey == null) continue;
+                    using (Microsoft.Win32.RegistryKey children = subKey.OpenSubKey("Children"))
+                    {
+                        if (children == null) continue;
+                        if (ContainsNewWorldProfileKey(children, name, depth + 1))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Unreadable sibling containers never block the sweep.
+            }
+            catch (System.Security.SecurityException)
+            {
+                // Unreadable sibling containers never block the sweep.
+            }
+        }
+        return false;
     }
 
     private static bool TryParseOwnerToken(string name, out int ownerPid, out long ownerStartedAt)

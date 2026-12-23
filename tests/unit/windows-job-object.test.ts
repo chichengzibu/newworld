@@ -11,6 +11,8 @@ import {
   APP_CONTAINER_OWNER_TOKEN,
   cleanupWindowsAppContainer,
   cleanupOrphanWindowsAppContainers,
+  parseAppContainerCleanupLine,
+  parseAppContainerOrphanCleanupLine,
   prewarmWindowsAppContainer,
   probeWindowsAppContainer,
   probeWindowsJobObject,
@@ -67,6 +69,41 @@ function aclRuleCount(target: string): number {
     throw new Error(`unexpected icacls output for ${target}: ${result.stdout}`)
   }
   return count
+}
+
+// inc-434 报告契约测试用的注册表工具。直接层级键的 reg add/delete 在容器内
+// 实测有效(与 userenv DeleteAppContainerProfile 的 no-op 是两回事),用来
+// 构造「仅注册表键、userenv 不认」的 stale 场景。
+const STORAGE_ROOT =
+  'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage'
+
+function registryKeyExists(name: string): boolean {
+  const result = spawnSync(
+    'reg.exe',
+    ['query', STORAGE_ROOT, '/f', name, '/s'],
+    { encoding: 'utf8', windowsHide: true },
+  )
+  return result.status === 0
+}
+
+function addRegistryKey(name: string): void {
+  const result = spawnSync('reg.exe', ['add', `${STORAGE_ROOT}\\${name}`, '/f'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+  if (result.status !== 0) {
+    throw new Error(`reg add failed for ${name}: ${result.stderr || result.stdout}`)
+  }
+}
+
+function removeRegistryKey(name: string): void {
+  const result = spawnSync('reg.exe', ['delete', `${STORAGE_ROOT}\\${name}`, '/f'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+  if (result.status !== 0) {
+    throw new Error(`reg delete failed for ${name}: ${result.stderr || result.stdout}`)
+  }
 }
 
 describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () => {
@@ -307,6 +344,7 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
         name,
         profile: 'deleted',
         revoked: 1,
+        verified: 1,
       })
       expect(fs.existsSync(cachePath)).toBe(false)
       const acl = spawnSync('icacls.exe', [workspace], {
@@ -363,6 +401,7 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
         name,
         profile: 'deleted',
         revoked: 1,
+        verified: 1,
       })
       expect(fs.existsSync(cachePath)).toBe(false)
     } finally {
@@ -540,6 +579,12 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
       expect(cleanup.ok).toBe(true)
       expect(cleanup.profiles).toBeGreaterThanOrEqual(1)
       expect(cleanup.kept).toBeGreaterThanOrEqual(1)
+      // inc-434 三态口径:profiles/deleted 只数注册表复核消失的删除;
+      // missing/stale 单列。本环境 Children 子树删除真实生效 → 两者应为 0。
+      expect(cleanup.deleted).toBeGreaterThanOrEqual(1)
+      expect(cleanup.deleted).toBe(cleanup.profiles)
+      expect(cleanup.missing).toBe(0)
+      expect(cleanup.stale).toBe(0)
       const storageRoot =
         'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage'
       const staleRegistry = spawnSync(
@@ -571,6 +616,117 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
       fs.rmSync(root, { recursive: true, force: true })
     }
   }, 90_000)
+
+  it('reports missing for a profile name that was never registered', () => {
+    // inc-434:「本来就不存在」如实报 missing —— 不是 deleted,也不是错误。
+    const name = `NewWorld.Test.Missing434.${process.pid}`
+    expect(registryKeyExists(name)).toBe(false)
+
+    const cleanup = cleanupWindowsAppContainer(name, runnerPath)
+    expect(cleanup).toMatchObject({ ok: true, name, profile: 'missing' })
+    // missing 行不发 verified —— 没有发生删除,无从复核。
+    expect(cleanup.verified).toBeUndefined()
+  }, 30_000)
+
+  it('reports a delete whose registry key survives as stale with verified=0', () => {
+    // 构造 no-op:直接向 Storage 根写「仅注册表键」(无 userenv 注册、无
+    // Mappings)。DeleteAppContainerProfile 动不了它(容器化宿主里对这类
+    // 位置本就是 no-op),删除后复核必须如实报 stale/verified=0,绝不计入
+    // deleted。名字段数 <5 → 孤儿回收器只会 kept,不干扰其他用例。
+    const name = `NewWorld.Test.Stale434.${process.pid}`
+    expect(registryKeyExists(name)).toBe(false)
+    addRegistryKey(name)
+    try {
+      expect(registryKeyExists(name)).toBe(true)
+
+      const cleanup = cleanupWindowsAppContainer(name, runnerPath)
+      expect(cleanup).toMatchObject({
+        ok: false,
+        name,
+        profile: 'stale',
+        verified: 0,
+      })
+      // 键确实还在 —— stale 是如实反映,不是解析错误。
+      expect(registryKeyExists(name)).toBe(true)
+    } finally {
+      removeRegistryKey(name)
+      expect(registryKeyExists(name)).toBe(false)
+    }
+  }, 30_000)
+
+  it('parses the cleanup report three-state contract without a runner', () => {
+    // 报告行契约(纯解析,不需要真 runner):verified=0 一律不得计入 deleted。
+    expect(parseAppContainerCleanupLine(
+      'NW_APP_CONTAINER_CLEANUP v=1 name=N profile=deleted verified=1 revoked=1 failed=0',
+      'N',
+    )).toEqual({ ok: true, name: 'N', profile: 'deleted', revoked: 1, failed: 0, verified: 1 })
+
+    expect(parseAppContainerCleanupLine(
+      'NW_APP_CONTAINER_CLEANUP v=1 name=N profile=deleted verified=0 revoked=1 failed=0',
+      'N',
+    )).toEqual({ ok: false, name: 'N', profile: 'stale', revoked: 1, failed: 0, verified: 0 })
+
+    // 旧版 runner 行(无 verified 字段)维持旧契约:信任 profile=deleted。
+    expect(parseAppContainerCleanupLine(
+      'NW_APP_CONTAINER_CLEANUP v=1 name=N profile=deleted revoked=1 failed=0',
+      'N',
+    )).toEqual({ ok: true, name: 'N', profile: 'deleted', revoked: 1, failed: 0 })
+
+    expect(parseAppContainerCleanupLine(
+      'NW_APP_CONTAINER_CLEANUP v=1 name=N profile=missing revoked=0 failed=0',
+      'N',
+    )).toEqual({ ok: true, name: 'N', profile: 'missing', revoked: 0, failed: 0 })
+
+    expect(parseAppContainerCleanupLine(
+      'NW_APP_CONTAINER_CLEANUP v=1 name=N profile=stale verified=0 revoked=0 failed=0',
+      'N',
+    )).toEqual({ ok: false, name: 'N', profile: 'stale', revoked: 0, failed: 0, verified: 0 })
+
+    // 未知 profile 值 → partial + ok=false(fail-closed)。
+    expect(parseAppContainerCleanupLine(
+      'NW_APP_CONTAINER_CLEANUP v=1 name=N profile=weird revoked=0 failed=0',
+      'N',
+    )).toMatchObject({ ok: false, profile: 'partial' })
+  })
+
+  it('parses the orphan cleanup summary with honest three-state counts', () => {
+    expect(parseAppContainerOrphanCleanupLine(
+      'NW_APP_CONTAINER_ORPHAN_CLEANUP v=1 profiles=2 deleted=2 missing=1 stale=0 revoked=3 kept=1 failed=0',
+    )).toEqual({
+      ok: true,
+      profiles: 2,
+      revoked: 3,
+      kept: 1,
+      failed: 0,
+      deleted: 2,
+      missing: 1,
+      stale: 0,
+    })
+
+    // stale>0 → fail-closed:ok=false,且 profiles/deleted 不含 stale。
+    expect(parseAppContainerOrphanCleanupLine(
+      'NW_APP_CONTAINER_ORPHAN_CLEANUP v=1 profiles=1 deleted=1 missing=0 stale=1 revoked=2 kept=0 failed=0',
+    )).toMatchObject({ ok: false, profiles: 1, deleted: 1, missing: 0, stale: 1 })
+
+    // missing 不是错误:不影响 ok。
+    expect(parseAppContainerOrphanCleanupLine(
+      'NW_APP_CONTAINER_ORPHAN_CLEANUP v=1 profiles=0 deleted=0 missing=3 stale=0 revoked=0 kept=0 failed=0',
+    )).toMatchObject({ ok: true, profiles: 0, missing: 3, stale: 0 })
+
+    // 旧版汇总行(无 deleted/missing/stale 字段):deleted 回落到 profiles。
+    expect(parseAppContainerOrphanCleanupLine(
+      'NW_APP_CONTAINER_ORPHAN_CLEANUP v=1 profiles=2 revoked=1 kept=0 failed=0',
+    )).toEqual({
+      ok: true,
+      profiles: 2,
+      revoked: 1,
+      kept: 0,
+      failed: 0,
+      deleted: 2,
+      missing: 0,
+      stale: 0,
+    })
+  })
 
   it('derives stable, distinct AppContainer names for independent owners', () => {
     const first = deriveAppContainerName('MCP', 'server-a')
@@ -808,9 +964,15 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
       const acl = spawnSync('icacls.exe', [workspace], { encoding: 'utf8', windowsHide: true })
       expect(acl.status).toBe(0)
       expect(acl.stdout).not.toMatch(/\*?S-1-15-2-\d+(?:-\d+)+/)
-      // The profile still exists and stays cleanly deletable.
+      // inc-434 correction: the failed prepare exits during argument parsing
+      // (--grant-path validation runs before profile creation), so the profile
+      // never existed and the registry truth is `missing`. The previous
+      // `deleted` expectation was a containerized-context false positive:
+      // userenv Derive/Delete return S_OK for unknown names here and the
+      // pre-inc-434 cleanup trusted those return codes (verified against the
+      // HEAD runner: it printed profile=deleted for this never-created name).
       const cleanup = cleanupWindowsAppContainer(name, runnerPath)
-      expect(cleanup).toMatchObject({ ok: true, profile: 'deleted', revoked: 0 })
+      expect(cleanup).toMatchObject({ ok: true, profile: 'missing', revoked: 0 })
     } finally {
       if (previousCache === undefined) delete process.env.NW_APPCONTAINER_CACHE
       else process.env.NW_APPCONTAINER_CACHE = previousCache

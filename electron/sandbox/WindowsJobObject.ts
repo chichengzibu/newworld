@@ -42,9 +42,15 @@ export interface WindowsAppContainerProbe {
 export interface WindowsAppContainerCleanupResult {
   ok: boolean
   name?: string
-  profile: 'deleted' | 'missing' | 'partial'
+  profile: 'deleted' | 'missing' | 'stale' | 'partial'
   revoked: number
   failed?: number
+  /**
+   * inc-434: 1 = 删除后注册表复核确认键已消失;0 = 键仍在(删除调用被静默
+   * 吞掉,如容器化宿主的 DeleteAppContainerProfile no-op),该行语义为
+   * stale。missing 行不发此字段;旧版 runner 行解析结果也没有此字段。
+   */
+  verified?: number
   reason?: string
 }
 
@@ -58,11 +64,18 @@ export interface WindowsAppContainerPurgeResult {
 
 export interface WindowsAppContainerOrphanCleanupResult {
   ok: boolean
+  /** 仅统计注册表复核确认消失(verified=1)的删除 —— 与 deleted 同值。 */
   profiles: number
   revoked: number
   kept: number
   failed?: number
   reason?: string
+  /** inc-434: profiles 的显式镜像(verified 删除数),便于断言。 */
+  deleted?: number
+  /** inc-434: 预检即不在注册表的候选(本来就不存在,不是错误)。 */
+  missing?: number
+  /** inc-434: 删除调用后键仍在(静默失败)。>0 时 ok=false(fail-closed)。 */
+  stale?: number
 }
 
 export interface WindowsAppContainerOptions {
@@ -324,7 +337,9 @@ export function probeWindowsAppContainer(
 
 /**
  * Remove the ACLs recorded for one AppContainer profile and delete the
- * profile itself. Missing profiles are treated as already clean.
+ * profile itself. Missing profiles are treated as already clean. inc-434: a
+ * delete whose registry key survives (containerized no-op) is reported as
+ * `stale` (verified=0, ok=false) instead of silently counting as deleted.
  */
 export function cleanupWindowsAppContainer(
   name: string,
@@ -356,16 +371,39 @@ export function cleanupWindowsAppContainer(
   }
 }
 
-function parseAppContainerCleanupLine(line: string, fallbackName: string): WindowsAppContainerCleanupResult {
+/**
+ * Parse one NW_APP_CONTAINER_CLEANUP report row.
+ *
+ * inc-434 三态契约:`deleted` 只有带 verified=1 才成立 —— 容器化宿主里
+ * DeleteAppContainerProfile 可能返回成功却不删键,verified=0 一律归一为
+ * `stale` 且 ok=false,任何调用方都不能把它计成删除成功。verified 字段
+ * 缺失视为旧版 runner 行,维持旧契约(信任 profile 字段)。
+ */
+export function parseAppContainerCleanupLine(line: string, fallbackName: string): WindowsAppContainerCleanupResult {
   const fields = parseProbeFields(line)
-  const profile = fields.get('profile')
+  const rawProfile = fields.get('profile')
   const failed = Number(fields.get('failed') ?? 0)
+  const verifiedField = fields.get('verified')
+  const verified = verifiedField === undefined ? undefined : Number(verifiedField)
+
+  let profile: WindowsAppContainerCleanupResult['profile']
+  if (rawProfile === 'missing') {
+    profile = 'missing'
+  } else if (rawProfile === 'stale') {
+    profile = 'stale'
+  } else if (rawProfile === 'deleted') {
+    profile = verifiedField === undefined || verified === 1 ? 'deleted' : 'stale'
+  } else {
+    profile = 'partial'
+  }
+
   return {
     ok: (profile === 'deleted' || profile === 'missing') && failed === 0,
     name: fields.get('name') || fallbackName,
-    profile: profile === 'deleted' || profile === 'missing' ? profile : 'partial',
+    profile,
     revoked: Number(fields.get('revoked') ?? 0),
     failed,
+    ...(verified === undefined ? {} : { verified }),
   }
 }
 
@@ -468,6 +506,10 @@ export function purgeWindowsAppContainers(
  * Remove AppContainer profiles whose owning application process is gone.
  * Profiles belonging to live processes are preserved by matching both PID and
  * process start time encoded in the profile name.
+ *
+ * inc-434: 聚合结果如实区分三类 —— deleted/profiles 只数注册表复核确认
+ * 消失的删除,missing 是本来就不存在的候选,stale 是删除调用没动键的静默
+ * 失败(stale>0 时 ok=false,fail-closed)。
  */
 export async function cleanupOrphanWindowsAppContainers(
   runnerPath = resolveWindowsJobRunnerPath().path,
@@ -510,15 +552,7 @@ export async function cleanupOrphanWindowsAppContainers(
         })
         return
       }
-      const fields = parseProbeFields(line)
-      const failed = Number(fields.get('failed') ?? 0)
-      finish({
-        ok: failed === 0,
-        profiles: Number(fields.get('profiles') ?? 0),
-        revoked: Number(fields.get('revoked') ?? 0),
-        kept: Number(fields.get('kept') ?? 0),
-        failed,
-      })
+      finish(parseAppContainerOrphanCleanupLine(line))
     })
     timer = setTimeout(() => {
       try { child.kill() } catch { /* already exited */ }
@@ -526,6 +560,33 @@ export async function cleanupOrphanWindowsAppContainers(
     }, 180_000)
     timer.unref?.()
   })
+}
+
+/**
+ * Parse one NW_APP_CONTAINER_ORPHAN_CLEANUP summary row.
+ *
+ * inc-434: `profiles`(及镜像 `deleted`)只会是 runner 复核过的删除数;
+ * `stale`>0 时 ok=false(有 profile 没真删掉,不得报成功),`missing` 不是
+ * 错误、不影响 ok。旧版汇总行没有新字段时退化为 missing=0/stale=0、
+ * deleted=profiles,保持向后兼容。
+ */
+export function parseAppContainerOrphanCleanupLine(line: string): WindowsAppContainerOrphanCleanupResult {
+  const fields = parseProbeFields(line)
+  const failed = Number(fields.get('failed') ?? 0)
+  const profiles = Number(fields.get('profiles') ?? 0)
+  const missing = Number(fields.get('missing') ?? 0)
+  const stale = Number(fields.get('stale') ?? 0)
+  const deletedField = fields.get('deleted')
+  return {
+    ok: failed === 0 && stale === 0,
+    profiles,
+    revoked: Number(fields.get('revoked') ?? 0),
+    kept: Number(fields.get('kept') ?? 0),
+    failed,
+    deleted: deletedField === undefined ? profiles : Number(deletedField),
+    missing,
+    stale,
+  }
 }
 
 function parseProbeFields(line: string): Map<string, string> {
