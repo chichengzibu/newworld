@@ -51,18 +51,19 @@ test.describe('AppContainer crash residue cleanup', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
   test.skip(process.platform !== 'win32', 'Windows AppContainer only')
 
-  // inc-434 说明:此处刻意没有 PurgeAppContainers 的 e2e。原因:
-  // 1) purge 是机器级全量删除(EnumerateNewWorldProfiles 枚举所有
-  //    NewWorld profile 逐个删,无 scope 参数),运行它会删掉 inc-433
-  //    明确保留待批准的 ~8 枚 notoken 残留 profile —— 需另行显式批准,
-  //    不能顺手在测试里执行。
-  // 2) 共享机器上无法精确计数:DeleteAppContainerProfile 对 Storage
-  //    直接层级键是 no-op,既有 stale 污染会让 deleted/missing 的精确
-  //    断言失真。
-  // 三态解析契约由单测覆盖(parseAppContainerPurgeLine,见
-  // tests/unit/windows-job-object.test.ts);其依赖的预检/复核原语已由
-  // 本文件与上述单测的真 runner 测试等价覆盖(C# 删除循环与
-  // CleanupOrphanAppContainers 同构,且已被验证)。
+  // inc-434 批2 残余更新:purge 现已有 e2e(tests/e2e/appcontainer-purge.spec.ts,
+  // NW_E2E_PURGE=1 门 + 活体进程联锁)。原「刻意不覆盖」的两理由已消解,入账:
+  // 1) 曾挂账待批准的 ~8 枚 notoken 残留已在「残余清零二期」全部删除(见
+  //    docs/release/competitive-gap-plan-2026-12-19.md L80-88,终态
+  //    NewWorld profile=0);当前注册表的 24 枚嵌套孤儿(newworld.cli.*×21、
+  //    newworld.mcp.*×2、newworld.agent.sandbox×1)是 e2e/巡览运行新产生的,
+  //    2026-12-23 清点:dead-owner×23 + notoken×1,live=0 —— 正是 purge 应清理
+  //    的对象,purge e2e 运行即顺带清零。
+  // 2) 「直接层级键 no-op」只影响 Storage 直接层级;这 24 枚全在
+  //    openai.codex_*/Children 嵌套子树,inc-433 取证确认容器内对自身
+  //    Children 子树删除有效,精确计数成立。
+  // 三态解析契约仍由单测覆盖(parseAppContainerPurgeLine,见
+  // tests/unit/windows-job-object.test.ts)。
 
   test('startup removes dead-owner profiles and preserves a live concurrent owner', async () => {
     test.setTimeout(90_000)
