@@ -424,3 +424,55 @@ export function latestRecoverableRun(
   const runs = listRecoverableRuns(events, conversationId)
   return runs.length > 0 ? runs[runs.length - 1] : null
 }
+
+/**
+ * 【inc-430】暴露给渲染端的检查点摘要(会话回退 UX 的可见面)。
+ * 只派生「可见可操作」的事实:runId、落盘时间、待提交工具名、迭代序号、run 状态;
+ * 不携带 messages/toolState 载荷(体积控制,脱敏面不变 —— 事件读取侧已 redact)。
+ * id 稳定 = runId + 事件流内序号(append-only 顺序,跨重启同序)。
+ */
+export interface CheckpointSummary {
+  id: string
+  runId: string
+  conversationId: string
+  /** appendEvent 写入时落的 ts;极旧事件可能缺失,届时为 0,UI 降级为只展示序号 */
+  ts: number
+  iteration: number
+  /** 即将提交的工具名(pendingToolGroup.calls);空数组 = 无待提交工具的快照 */
+  pendingTools: string[]
+  /** 是否含 sideEffect 待提交调用 —— 只有这类检查点才守护真实副作用 */
+  guardsSideEffect: boolean
+  status: RunSnapshotPayload['status']
+  /** 【inc-430】锚点消息 id(ts <= 检查点 ts 的最后一条 assistant 消息)。
+   *  listCheckpointSummaries 纯函数看不到会话真源,置空;由 ChatManager.listCheckpoints 回填;空串 = 无法定位锚点,UI 隐藏回退入口。 */
+  anchorMessageId: string
+}
+
+/** 从事件流派生某会话的检查点摘要列表(按事件流顺序,即时间顺序)。 */
+export function listCheckpointSummaries(
+  events: RunCheckpointEvent[],
+  conversationId: string,
+): CheckpointSummary[] {
+  const out: CheckpointSummary[] = []
+  const seqByRun = new Map<string, number>()
+  for (const ev of events) {
+    if (ev.type !== 'run.snapshot') continue
+    if (ev.conversationId !== conversationId) continue
+    const seq = (seqByRun.get(ev.runId) ?? 0) + 1
+    seqByRun.set(ev.runId, seq)
+    const calls = ev.pendingToolGroup?.calls ?? []
+    out.push({
+      id: `${ev.runId}#${seq}`,
+      runId: ev.runId,
+      conversationId: ev.conversationId,
+      ts: (ev as RunCheckpointEvent & { ts?: number }).ts ?? 0,
+      iteration: ev.iteration,
+      pendingTools: calls.map((call) => call.name).filter((name) => Boolean(name)),
+      guardsSideEffect: calls.some((call) => call.sideEffect),
+      status: ev.status,
+      // 【inc-430】锚点由 ChatManager.listCheckpoints 从会话真源回填,纯函数置空
+      anchorMessageId: '',
+    })
+  }
+  return out
+}

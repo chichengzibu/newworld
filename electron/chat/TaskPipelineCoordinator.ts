@@ -103,7 +103,11 @@ export class TaskPipelineCoordinator {
       //   userMessage 已在 L235 addMessage 落真源 → 用 userMessage.id 排除, 防当前轮被重复拼
       //   HistoryAssembler: 窗口 10 轮 + 16000 字符, system 恒首位/当前 user 恒末位 (生成器侧拼装)
       const _conv = this.deps.getConfig().getConversation(conversationId);
-      const _history = HistoryAssembler.buildHistory(_conv?.messages ?? [], userMessageId);
+      // 【inc-430】会话带回退标记时历史段按锚点切片(折叠轮次不进 LLM 上下文)
+      const _history = HistoryAssembler.buildHistory(
+        HistoryAssembler.sliceForRewind(_conv?.messages ?? [], _conv?.rewindTo),
+        userMessageId,
+      );
 
       const steps = await instructionGenerator.generateTaskSteps(content, providerId, modelId, _history);
 

@@ -6,7 +6,7 @@ import { ipcRenderer } from 'electron';
 
 import { IpcChannels } from '../channels';
 
-import type { IpcCallback, ChatMessage, RecoverableRun, Conversation, ConversationSearchHit, ChatSettings, IpcResponse } from '../types';
+import type { IpcCallback, ChatMessage, RecoverableRun, CheckpointSummary, Conversation, ConversationSearchHit, ChatSettings, IpcResponse } from '../types';
 
 // ========== 聊天管理 ==========
 export const chat = {
@@ -64,6 +64,10 @@ export const chat = {
 
     listRecoverableRuns: (conversationId?: string): Promise<IpcResponse<RecoverableRun[]>> =>
       ipcRenderer.invoke(IpcChannels.CHAT_CHECKPOINT_LIST, conversationId),
+
+    // 【inc-430】会话检查点摘要列表(回退/分叉 UX 数据源)
+    checkpointsList: (conversationId: string): Promise<IpcResponse<CheckpointSummary[]>> =>
+      ipcRenderer.invoke(IpcChannels.CHAT_CHECKPOINTS_LIST, conversationId),
 
     abandonRecoverableRun: (conversationId: string, runId: string): Promise<IpcResponse<boolean>> =>
       ipcRenderer.invoke(IpcChannels.CHAT_CHECKPOINT_ABANDON, conversationId, runId),

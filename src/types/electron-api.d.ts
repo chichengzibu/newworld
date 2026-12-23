@@ -109,6 +109,21 @@ export interface SkillHistoryEntry {
   at: number
 }
 
+/** 【inc-430】回退标记:anchor 之后 ts <= at 的消息折叠出历史上下文;置空 = 恢复 */
+export interface RewindMarker {
+  checkpointId: string
+  runId: string
+  anchorMessageId: string
+  at: number
+}
+
+/** 【inc-430】分叉标记:记录本会话由哪个父会话的哪个分叉点派生 */
+export interface ForkMarker {
+  parentId: string
+  checkpointId: string
+  at: number
+}
+
 export interface Conversation {
   id: string
   title: string
@@ -118,6 +133,10 @@ export interface Conversation {
   archived?: boolean
   createdAt?: number
   updatedAt?: number
+  /** 【inc-430】回退标记:写入后 anchor 之后 ts <= at 的消息折叠出历史上下文 */
+  rewindTo?: RewindMarker
+  /** 【inc-430】分叉标记:本会话由父会话哪个分叉点派生 */
+  forkInfo?: ForkMarker
 }
 
 /** 会话全文检索命中（main 侧排序/摘要后的单会话最佳命中） */
@@ -194,6 +213,23 @@ export interface RecoverableRun {
   messageCount: number
   status: 'running' | 'interrupted'
   requiresReconciliation: boolean
+}
+
+/** 【inc-430】会话检查点摘要(回退/分叉 UX 的可见面;与主进程 RunCheckpointManager.CheckpointSummary 同构) */
+export interface CheckpointSummary {
+  id: string
+  runId: string
+  conversationId: string
+  /** appendEvent 写入时落的 ts;缺失为 0(UI 降级为只展示序号) */
+  ts: number
+  iteration: number
+  /** 即将提交的工具名;空数组 = 无待提交工具的快照 */
+  pendingTools: string[]
+  /** 是否含 sideEffect 待提交调用 */
+  guardsSideEffect: boolean
+  status: 'running' | 'interrupted' | 'finalized' | 'abandoned'
+  /** 该检查点所属 assistant 消息 id;空串 = 无法定位锚点,UI 隐藏回退入口 */
+  anchorMessageId: string
 }
 
 export interface ChatSettings {

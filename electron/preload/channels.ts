@@ -157,6 +157,7 @@ export const IpcChannels = {
   CHAT_MESSAGE_CONTINUE: 'chat:message:continue',
   CHAT_CHECKPOINT_LIST: 'chat:checkpoint:list',
   CHAT_CHECKPOINT_ABANDON: 'chat:checkpoint:abandon',
+  CHAT_CHECKPOINTS_LIST: 'chat:checkpoints:list',
   CHAT_LAST_MODEL_GET: 'chat:lastModel:get',
   CHAT_SETTINGS_GET: 'chat:settings:get',
   CHAT_SETTINGS_UPDATE: 'chat:settings:update',

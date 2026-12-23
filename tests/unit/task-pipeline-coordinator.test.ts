@@ -28,7 +28,8 @@ vi.mock('../../electron/learning/SkillEffectivenessTracker', () => ({
   SkillEffectivenessTracker: { getInstance: () => ({ record: trackerFake.record }) },
 }));
 vi.mock('../../electron/chat/HistoryAssembler', () => ({
-  HistoryAssembler: { buildHistory: historyFake.buildHistory },
+  // inc-430: coordinator 现在先调 sliceForRewind 再 buildHistory; 本组用例无回退标记, 恒等即可
+  HistoryAssembler: { buildHistory: historyFake.buildHistory, sliceForRewind: (msgs: any[]) => msgs },
 }));
 
 import { TaskPipelineCoordinator, type TaskPipelineDeps } from '../../electron/chat/TaskPipelineCoordinator';

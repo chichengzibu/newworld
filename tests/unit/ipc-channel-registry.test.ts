@@ -346,14 +346,14 @@ const domains = [
     eventChannels: ['mcp:elicit-request', 'mcp:elicit-reply'],
   },
   {
-    // chat 域:会话与消息(electron/ipc/chat.ts,18 个请求通道);
+    // chat 域:会话与消息(electron/ipc/chat.ts,19 个请求通道;inc-430 增 chat:checkpoints:list);
     // chat:screenshot:captured / chat:streamUpdate / chat:usage 是
     // main→渲染端事件推送且不遵循 :on* 约定,经 eventChannels 显式排除
     // (chat:on* 命名的按约定自动排除)
     name: 'chat',
     mapName: 'chatChannels',
     channels: chatChannels,
-    expectedCount: 18,
+    expectedCount: 19,
     src: readFileSync(join(root, 'electron/ipc/chat.ts'), 'utf8'),
     eventChannels: ['chat:screenshot:captured', 'chat:streamUpdate', 'chat:usage'],
   },

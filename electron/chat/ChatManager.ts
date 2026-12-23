@@ -18,7 +18,10 @@ import { extractTitle, estimateTokens } from '../hermes/HermesMemory';
 import { HermesAdapter, RECALL_CHAT_MIN_SCORE } from '../hermes/HermesAdapter';
 import {
   removeCheckpointConversation,
+  readEvents,
+  listCheckpointSummaries,
   type RecoverableRun,
+  type CheckpointSummary,
 } from '../agent/RunCheckpointManager';
 import { RunRecoveryCoordinator } from './RunRecoveryCoordinator';
 import { LearningSignalCoordinator } from './LearningSignalCoordinator';
@@ -297,6 +300,30 @@ export class ChatManager {
 
   public abandonRecoverableRun(conversationId: string, runId: string): boolean {
     return this.recovery.abandonRecoverableRun(conversationId, runId);
+  }
+
+  /**
+   * 【inc-430】会话检查点摘要列表(回退/分叉 UX 的可见面)。
+   * 派生 = listCheckpointSummaries(事件流) + 锚点回填(会话真源):
+   * 锚点 = timestamp <= 检查点 ts 的最后一条 assistant 消息 —— agent 占位消息在 run 前落盘、
+   * 完成后 updateMessage 不更新 timestamp,故该映射稳定;会话不存在或锚点不可定位时留空串,由 UI 降级。
+   */
+  public listCheckpoints(conversationId: string): CheckpointSummary[] {
+    const dir = this.recovery.getCheckpointDir();
+    if (!dir) return [];
+    const { events } = readEvents(dir);
+    const summaries = listCheckpointSummaries(events, conversationId);
+    const conv = this.config.getConversation(conversationId);
+    if (!conv || summaries.length === 0) return summaries;
+    const messages = conv.messages ?? [];
+    for (const s of summaries) {
+      let anchor = '';
+      for (const m of messages) {
+        if (m.role === 'assistant' && typeof m.timestamp === 'number' && m.timestamp <= s.ts) anchor = m.id;
+      }
+      s.anchorMessageId = anchor;
+    }
+    return summaries;
   }
 
   /**

@@ -15,7 +15,7 @@ import { classifyAcceptance } from '@/utils/acceptanceSignal';
 import { useBrowserStore } from '@/stores/browser';
 import { useModelRouterStore, isModelRoutingFailure } from '@/stores/modelRouter';
 import type { RoutingAttachment, RoutingExclusion } from '@/utils/modelRouting';
-import type { ProducedArtifact, RecoverableRun, ConversationSearchHit } from '@/types/electron-api';
+import type { ProducedArtifact, RecoverableRun, ConversationSearchHit, CheckpointSummary, RewindMarker, ForkMarker } from '@/types/electron-api';
 
 /** 故障转移最大重试次数（不含首次尝试）：端点失败后最多换 2 次模型重试。 */
 const MAX_FAILOVER_RETRIES = 2;
@@ -148,6 +148,10 @@ export interface Conversation {
   updatedAt: number;
   status: ConversationStatus;
   pinned: boolean;
+  /** 【inc-430】回退标记:写入后 anchor 之后 ts <= at 的消息折叠出历史上下文 */
+  rewindTo?: RewindMarker;
+  /** 【inc-430】分叉标记:本会话由父会话哪个分叉点派生 */
+  forkInfo?: ForkMarker;
 }
 
 export interface ChatSettings {
@@ -156,6 +160,10 @@ export interface ChatSettings {
   topP: number;
   frequencyPenalty: number;
   presencePenalty: number;
+  /** 【inc-430】回退后撤销窗秒数;缺省视为 10 */
+  rewindUndoSeconds?: number;
+  /** 【inc-430】回退前是否弹确认框;缺省视为 true */
+  rewindConfirm?: boolean;
 }
 
 // ========== 类型断言 ==========
@@ -171,6 +179,8 @@ export const useChatStore = defineStore('chat', () => {
   const conversations = ref<Conversation[]>([]);
   const currentConversationId = ref<string | null>(null);
   const recoverableRuns = ref<RecoverableRun[]>([]);
+  // 【inc-430】当前会话的检查点摘要(回退/分叉 UX 数据源;刷新时机 = 会话切换 + run 收口)
+  const checkpoints = ref<CheckpointSummary[]>([]);
 
   // 全局模型选择：记录最后使用的模型，用于新建会话时继承
   const lastProviderId = ref<string | null>(null);
@@ -268,9 +278,29 @@ export const useChatStore = defineStore('chat', () => {
       .slice(-1)[0] ?? null
   );
 
+  /**
+   * 【inc-430】检查点按锚点消息分组(UI 在锚点 assistant 消息上挂检查点链条带)。
+   * anchorMessageId 为空的摘要(锚点不可定位)不进分组 —— UI 对其不提供回退入口。
+   */
+  const checkpointsByAnchor = computed(() => {
+    const map = new Map<string, CheckpointSummary[]>();
+    for (const ck of checkpoints.value) {
+      if (!ck.anchorMessageId) continue;
+      const list = map.get(ck.anchorMessageId);
+      if (list) list.push(ck);
+      else map.set(ck.anchorMessageId, [ck]);
+    }
+    return map;
+  });
+
   watch(currentConversationId, (id) => {
-    if (id) void fetchRecoverableRuns(id);
-    else recoverableRuns.value = [];
+    if (id) {
+      void fetchRecoverableRuns(id);
+      void fetchCheckpoints(id);
+    } else {
+      recoverableRuns.value = [];
+      checkpoints.value = [];
+    }
   });
 
   /**
@@ -370,6 +400,98 @@ export const useChatStore = defineStore('chat', () => {
       ElMessage.error(err?.message || i18n.global.t('chat.abandonRecoveryFailed'));
       return false;
     }
+  }
+
+  /**
+   * 【inc-430】拉取当前会话的检查点摘要(回退/分叉 UX 数据源)。
+   * 刷新时机 = 会话切换 + run 收口(assistant 终态落盘);run 进行中不逐工具刷新(避免事件文件读放大)。
+   */
+  async function fetchCheckpoints(conversationId = currentConversationId.value): Promise<void> {
+    if (!conversationId) {
+      checkpoints.value = [];
+      return;
+    }
+    try {
+      const result = await electronAPI?.chat?.checkpointsList?.(conversationId);
+      checkpoints.value = result?.success && Array.isArray(result.data) ? result.data : [];
+    } catch (err) {
+      console.warn('[ChatStore] 获取会话检查点失败:', err);
+      checkpoints.value = [];
+    }
+  }
+
+  /**
+   * 【inc-430】回退到检查点:写入 rewindTo 标记(main 侧持久化)。
+   * 折叠的消息不删除 —— 只是不进 LLM 历史并在 UI 幽灵显示;撤销窗内可 undoRewind() 恢复。
+   * 已写盘的文件不会被自动回滚(确认框如实告知,见 UI 层)。
+   */
+  async function rewindToCheckpoint(checkpoint: CheckpointSummary): Promise<boolean> {
+    const conv = currentConversation.value;
+    const conversationId = currentConversationId.value;
+    if (!conv || !conversationId) return false;
+    if (!checkpoint.anchorMessageId) {
+      ElMessage.warning(i18n.global.t('chat.rewindNoAnchor'));
+      return false;
+    }
+    if (!conv.messages.some((m) => m.id === checkpoint.anchorMessageId)) {
+      ElMessage.warning(i18n.global.t('chat.rewindAnchorMissing'));
+      return false;
+    }
+    const ok = await updateConversation(conversationId, {
+      rewindTo: {
+        checkpointId: checkpoint.id,
+        runId: checkpoint.runId,
+        anchorMessageId: checkpoint.anchorMessageId,
+        at: Date.now(),
+      },
+    });
+    if (ok) ElMessage.success(i18n.global.t('chat.rewindDone'));
+    return ok;
+  }
+
+  /** 【inc-430】撤销回退:清标记,折叠的消息恢复进历史与 UI */
+  async function undoRewind(): Promise<boolean> {
+    const conversationId = currentConversationId.value;
+    if (!conversationId) return false;
+    const ok = await updateConversation(conversationId, { rewindTo: undefined });
+    if (ok) ElMessage.info(i18n.global.t('chat.rewindUndone'));
+    return ok;
+  }
+
+  /**
+   * 【inc-430】从检查点分叉:新建会话并复制锚点(含)之前的消息,写入 forkInfo;原会话不动。
+   * 分叉出的新会话不带 rewindTo —— 从分叉点干净出发。
+   */
+  async function forkFromCheckpoint(checkpoint: CheckpointSummary): Promise<Conversation | null> {
+    const conv = currentConversation.value;
+    if (!conv) return null;
+    if (!checkpoint.anchorMessageId) {
+      ElMessage.warning(i18n.global.t('chat.rewindNoAnchor'));
+      return null;
+    }
+    const anchorIdx = conv.messages.findIndex((m) => m.id === checkpoint.anchorMessageId);
+    if (anchorIdx < 0) {
+      ElMessage.warning(i18n.global.t('chat.rewindAnchorMissing'));
+      return null;
+    }
+    const copied = conv.messages.slice(0, anchorIdx + 1);
+    const created = await createConversation({
+      title: i18n.global.t('chat.forkTitle', { title: conv.title }),
+      providerId: conv.providerId,
+      modelId: conv.modelId,
+    });
+    if (!created) return null;
+    const ok = await updateConversation(created.id, {
+      messages: copied,
+      forkInfo: {
+        parentId: conv.id,
+        checkpointId: checkpoint.id,
+        at: Date.now(),
+      },
+    });
+    if (ok) ElMessage.success(i18n.global.t('chat.forkDone'));
+    // 返回更新后的本地会话镜像(带 messages + forkInfo),而非 createConversation 时的旧对象
+    return ok ? (conversations.value.find((c) => c.id === created.id) ?? created) : null;
   }
 
   /**
@@ -1482,6 +1604,15 @@ export const useChatStore = defineStore('chat', () => {
       console.log('[ChatStore] 消息状态结束:', message.status);
       sending.value = false;
     }
+
+    // 【inc-430】run 收口(assistant 终态落盘)后刷新检查点摘要 —— 链条带随新检查点出现
+    if (
+      message.role === 'assistant' &&
+      message.status !== 'streaming' &&
+      data.conversationId === currentConversationId.value
+    ) {
+      void fetchCheckpoints(data.conversationId);
+    }
   }
 
   /**
@@ -1865,6 +1996,14 @@ export const useChatStore = defineStore('chat', () => {
     fetchConversations,
     fetchRecoverableRuns,
     abandonRecoverableRun,
+
+    // 【inc-430】检查点回退与分叉
+    checkpoints,
+    checkpointsByAnchor,
+    fetchCheckpoints,
+    rewindToCheckpoint,
+    undoRewind,
+    forkFromCheckpoint,
     getConversation,
     createConversation,
     updateConversation,

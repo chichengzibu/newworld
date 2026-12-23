@@ -1076,6 +1076,13 @@ export default {
     fetchListFailedDetail: '获取会话列表失败: {error}',
     fetchListFailed: '获取会话列表失败，请重启应用',
     abandonRecoveryFailed: '放弃恢复失败',
+    // ===== inc-430 回退与分叉 =====
+    rewindNoAnchor: '该检查点无法定位到具体消息，不能回退',
+    rewindAnchorMissing: '回退锚点消息已不在会话中，无法回退',
+    rewindDone: '已回退到此步，之后的消息已折叠（不进上下文）',
+    rewindUndone: '已撤销回退，折叠的消息恢复',
+    forkDone: '已从检查点分叉出新会话',
+    forkTitle: '{title} · 分叉',
     createConvFailedDetail: '创建会话失败: {error}',
     createConvFailed: '创建会话失败，请重试',
     sendFailed: '发送失败',

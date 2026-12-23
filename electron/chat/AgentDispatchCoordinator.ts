@@ -114,7 +114,11 @@ export class AgentDispatchCoordinator {
     }
 
     const conv = this.deps.getConfig().getConversation(conversationId);
-    const history = HistoryAssembler.buildHistory(conv?.messages ?? [], '');
+    // 【inc-430】会话带回退标记时历史段按锚点切片(折叠轮次不进 LLM 上下文)
+    const history = HistoryAssembler.buildHistory(
+      HistoryAssembler.sliceForRewind(conv?.messages ?? [], conv?.rewindTo),
+      '',
+    );
 
     /**
      * 【M4-L】把会话选中的 provider 解析成 agent 可用的配置。

@@ -1063,6 +1063,13 @@ export default {
     fetchListFailedDetail: 'Failed to load conversations: {error}',
     fetchListFailed: 'Failed to load conversations. Please restart the app',
     abandonRecoveryFailed: 'Failed to abandon recovery',
+    // ===== inc-430 rewind & fork =====
+    rewindNoAnchor: 'This checkpoint cannot be anchored to a message; rewind unavailable',
+    rewindAnchorMissing: 'The anchor message no longer exists in this conversation; rewind unavailable',
+    rewindDone: 'Rewound to this step; later messages are folded out of context',
+    rewindUndone: 'Rewind undone; folded messages restored',
+    forkDone: 'Forked a new conversation from this checkpoint',
+    forkTitle: '{title} · Fork',
     createConvFailedDetail: 'Failed to create conversation: {error}',
     createConvFailed: 'Failed to create conversation. Please try again',
     sendFailed: 'Send failed',

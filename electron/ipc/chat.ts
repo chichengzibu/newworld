@@ -180,6 +180,17 @@ export function registerChatIpc(ctx: IpcContext): void {
       }
     });
 
+    // 【inc-430】会话检查点摘要列表(回退/分叉 UX 数据源;含锚点回填)
+    ipcMain.handle(chatChannels.checkpointsList, (_, conversationId: string) => {
+      try {
+        const summaries = ChatManager.getInstance().listCheckpoints(conversationId);
+        return { success: true, data: summaries };
+      } catch (error) {
+        ctx.log.error('chat:checkpoints:list 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
     ipcMain.handle(chatChannels.checkpointAbandon, (_, conversationId: string, runId: string) => {
       try {
         const abandoned = ChatManager.getInstance().abandonRecoverableRun(conversationId, runId);

@@ -83,7 +83,11 @@ export class GoalModeCoordinator {
     }
 
     const conv = this.deps.getConfig().getConversation(conversationId);
-    const history = HistoryAssembler.buildHistory(conv?.messages ?? [], userMessage.id);
+    // 【inc-430】会话带回退标记时历史段按锚点切片(折叠轮次不进 LLM 上下文)
+    const history = HistoryAssembler.buildHistory(
+      HistoryAssembler.sliceForRewind(conv?.messages ?? [], conv?.rewindTo),
+      userMessage.id,
+    );
     const mp = providerId ? this.deps.getModelManager().getProvider(providerId) : (conv?.providerId ? this.deps.getModelManager().getProvider(conv.providerId) : undefined);
     const inlineProvider = mp ? toLlmProviderConfig(mp, modelId) : undefined;
 

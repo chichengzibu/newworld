@@ -31,6 +31,8 @@ export interface HistoryMsg {
   /** 用于调用方排除当前轮 (sendMessage 先落当前 user 再拉历史, 防重复拼) */
   id?: string
   status?: string
+  /** 【inc-430】消息落盘时间;sliceForRewind 用来区分「回退时刻之后追加的新轮」与「被折叠的旧轮」 */
+  timestamp?: number
 }
 
 export const HISTORY_WINDOW_TURNS = 10
@@ -50,6 +52,28 @@ export interface AssembledMessage {
  * @returns 历史段 (user/assistant 交替, 从最老到最新; 助手轮次在场, 非 user 单声道)
  */
 export class HistoryAssembler {
+  /**
+   * 【inc-430】回退态历史切片: 只保留 anchorMessageId(含)之前的消息,
+   * 加上回退时刻之后追加的消息 (timestamp > rewindTo.at) —— 那些是回退后的新轮, 正常入上下文。
+   * anchor 之后 ts <= at 的消息 = 被回退折叠的轮次 (UI 幽灵显示, 不进 LLM 上下文)。
+   * 无回退标记 / 锚点缺失(消息已删)时原样返回全量 (fail-open, 宁多勿缺)。
+   */
+  static sliceForRewind(
+    messages: HistoryMsg[],
+    rewindTo: { anchorMessageId: string; at: number } | undefined,
+  ): HistoryMsg[] {
+    if (!rewindTo || !rewindTo.anchorMessageId) return messages
+    if (!Array.isArray(messages)) return messages
+    const idx = messages.findIndex((m) => m?.id === rewindTo.anchorMessageId)
+    if (idx < 0) return messages
+    const kept = messages.slice(0, idx + 1)
+    for (let i = idx + 1; i < messages.length; i++) {
+      const m = messages[i]
+      if (typeof m?.timestamp === 'number' && m.timestamp > rewindTo.at) kept.push(m)
+    }
+    return kept
+  }
+
   static buildHistory(
     messages: HistoryMsg[],
     currentUserId?: string,

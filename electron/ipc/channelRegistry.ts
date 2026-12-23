@@ -123,7 +123,7 @@ import type {
   McpResourceReadResult, McpOperationResult,
 } from '../mcp/types'
 import type { ConversationSearchHit, ConversationSearchOptions } from '../chat/ConversationSearch'
-import type { RecoverableRun } from '../agent/RunCheckpointManager'
+import type { RecoverableRun, CheckpointSummary } from '../agent/RunCheckpointManager'
 import type { BrowserActionResult, BrowserPanelRect } from '../browser/BrowserSession'
 import type { BrowserSessionRouter } from '../browser/BrowserSessionRouter'
 
@@ -3235,6 +3235,7 @@ export const chatChannels = {
   messageContinue: 'chat:message:continue',
   checkpointList: 'chat:checkpoint:list',
   checkpointAbandon: 'chat:checkpoint:abandon',
+  checkpointsList: 'chat:checkpoints:list',
   lastModelGet: 'chat:lastModel:get',
   settingsGet: 'chat:settings:get',
   settingsUpdate: 'chat:settings:update',
@@ -3318,6 +3319,11 @@ export interface ChatChannelSchemas {
   checkpointAbandon: {
     request: [conversationId: string, runId: string]
     response: boolean
+  }
+  /** 【inc-430】会话检查点摘要列表(回退/分叉 UX 数据源) */
+  checkpointsList: {
+    request: string
+    response: CheckpointSummary[]
   }
   lastModelGet: {
     request: never

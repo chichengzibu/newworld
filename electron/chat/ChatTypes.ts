@@ -33,6 +33,21 @@ export interface ChatMessage {
   metadata?: Record<string, any>;
 }
 
+/** 【inc-430】回退标记:anchorMessageId = 回退点所属 assistant 消息;at = 回退发生时刻(anchor 之后 ts <= at 的消息折叠出历史上下文,置空 = 恢复) */
+export interface RewindMarker {
+  checkpointId: string;
+  runId: string;
+  anchorMessageId: string;
+  at: number;
+}
+
+/** 【inc-430】分叉标记:本会话由 parentId 的 checkpointId 分叉点派生 */
+export interface ForkMarker {
+  parentId: string;
+  checkpointId: string;
+  at: number;
+}
+
 export interface Conversation {
   id: string;
   title: string;
@@ -44,6 +59,10 @@ export interface Conversation {
   updatedAt: number;
   status: ConversationStatus;
   pinned: boolean;
+  /** 【inc-430】回退标记:写入后 anchor 之后 ts <= at 的消息折叠出历史上下文 */
+  rewindTo?: RewindMarker;
+  /** 【inc-430】分叉标记:本会话由父会话哪个分叉点派生 */
+  forkInfo?: ForkMarker;
 }
 
 export interface ChatRequest {
@@ -107,6 +126,10 @@ export interface ChatSettings {
   topP: number;
   frequencyPenalty: number;
   presencePenalty: number;
+  /** 【inc-430】回退后撤销窗秒数(0 = 不显示撤销 toast);缺省视为 10 */
+  rewindUndoSeconds?: number;
+  /** 【inc-430】回退前是否弹确认框;缺省视为 true */
+  rewindConfirm?: boolean;
 }
 
 export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
@@ -114,7 +137,10 @@ export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
   maxTokens: 4096,
   topP: 1.0,
   frequencyPenalty: 0.0,
-  presencePenalty: 0.0
+  presencePenalty: 0.0,
+  // 【inc-430】回退与分叉缺省值(老配置无此键,UI 侧缺省同值兜底)
+  rewindUndoSeconds: 10,
+  rewindConfirm: true
 };
 
 export interface ChatSession {
