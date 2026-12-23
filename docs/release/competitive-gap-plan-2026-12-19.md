@@ -47,7 +47,7 @@
 
 G12 成本硬闸门（现状只提醒不阻断，grep 复核）；G14 Computer Use 广度（多显示器/无人值守）；G15 企业能力（SSO/租户/管理后台）。
 
-## 2. 仓内批次计划（沿用 inc-NNN 纪律：取证→实现→测试→推送；UI 批先出效果图呈审）
+## 2. 仓内批次计划（沿用 inc-NNN 纪律：取证→实现→测试→推送；UI 批先出效果图呈审；12-23 起常设：效果图须覆盖全部受影响导航模块，不允许只展示单一模块）
 
 | 批次 | 范围 | 验证 | 备注 |
 | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ G12 成本硬闸门（现状只提醒不阻断，grep 复核）；G14 Computer U
 | inc-431 | G3③ 自身 MCP server 暴露：默认关 + 令牌鉴权 + operation 白名单（filesystem-server.mjs 同模式） | e2e 握手 + 鉴权拒绝路径；攻击面目录同步更新 | 暴露面扩张需守卫测试 |
 | inc-432 | G7 子代理深度：独立上下文 + token 预算 + 结构化回报；聊天流父子轨迹折叠 | 单测 + e2e 并发/预算断言 | 并发上限可配置 |
 | inc-433 ✅已交付 | 安全修复批：AppContainer 命名 50 字符上限治理（容器化宿主上下文 E_INVALIDARG）+ 孤儿回收器嵌套注册盲区 + 失败语义 fail-closed 取证 | 单测长度不变量矩阵 + wrap tripwire + e2e 启动清理链 + 全量 vitest | inc-428 全量 3 项环境归因失败的立案处置（inc-429~432 已被 G 轨占用，事件批取独立编号 433）。取证：容器化宿主上下文（agent 宿主 shell）内 CreateAppContainerProfile 实测 >50 字符被拒（≤50 通过，P/Invoke 扫描确定性）；且容器内创建的 profile 注册于 Storage\<父容器>\Children 子树而非 Storage 根部——本机实测 openai.codex_* 下嵌套 51 条、直接层级 475 条 owner-ts 全部 ≤12/21 13:23，时间分界与「inc-427 全绿（53 字符名创建成功）→ inc-428 三红」吻合，归因两批运行之间宿主 shell 进入 Codex AppContainer 上下文（非 OS 更新、同启动；具体触发未单独验证，如实入账）；旧枚举只扫 Storage/Mappings 直接子键 → 嵌套 profile 不可见 → 孤儿清理 profiles=0 kept=485（复现脚本 .tmp-build-logs/inc433-orphan-repro.cjs / inc433-reg-probe.cjs）。失败语义取证钉死三条全 fail-closed：commandDecide（runner exit 125 → ok:false 拒绝，命令绝不未沙箱执行）/ MCP stdio（prewarm 失败 → crashed → start reject）/ 主进程 prewarm（仅告警，实际执行仍被拒）——无静默失去沙箱面；inc-428 挂账的「pid≥46656 产 >50 字符名破坏生产 Bash」疑虑降级（生产 NW 主进程为非容器化上下文直接层级创建，50 字符上限为嵌套上下文约束）。实现：deriveAppContainerName 长度预算化（新增 buildAppContainerName 纯函数：digest 吸收剩余预算[8..24 hex]、namespace 超长先裁剪、总长构造性 ≤50=APP_CONTAINER_NAME_MAX_LENGTH，owner token 尾段不变式保住 C# TryParseOwnerToken 末两段解析契约，digest 无点段数不变）+ wrapWithWindowsJobObject 名字长 tripwire（超长 applied:false fail-closed，连 runner 都不 spawn）+ runner EnsureAppContainerSid >50 前置检查（含长度与名字的可操作错误替换本地化 E_INVALIDARG）+ EnumerateNewWorldProfiles 有界深度（8 层）Children 递归（CollectNewWorldProfileNames，不可读兄弟容器逐一 catch 跳过；回收/purge 在直接+嵌套两种注册上下文生效，生产直接层级枚举结果不变；扫描成本实测可忽略：602 直接键/仅 1 键含 Children/54 嵌套键）+ 测试端手工构造名 digest 填充 24→16 hex（45/43 字符，语义由 owner token 尾段承载）与 {24} 正则 → {8,24}。代价如实记录：存量孤儿 profile（475 直接层级 + 51 嵌套）不做一次性批量删除——cache-scoped 回收器按设计保守保留未记录 SID（批量删除有 ERROR_NONE_MAPPED 1340 中毒风险，破坏性注册表操作需用户显式批准）；直接层级（非容器化上下文）上限本机不可复验（所有 shell 均在容器内），以 53 字符历史通过为间接证据，预算化命名对两种上下文同时设防；Mappings 递归未做（Storage Children 枚举已覆盖名称来源，删除/SID 派生均基于名字）。测试：typecheck（vue-tsc）/eslint（变更 3 文件）/build（含 win-job-runner.exe 重建 + 性能预算门禁）全绿；windows-job-object 23/23（3 旧环境归因失败转绿 + 新增 2 例：50 字符长度不变量矩阵 4 token × 7 namespace × 3 identity 共 84 组合 + wrap tripwire）；integration mcp-job-object/command-compat/network/mcp-stdio-cleanup 16 passed 4 skipped（skip 为既有平台/功能门，与基线 36 skipped 同谱）；e2e appcontainer-orphan-cleanup 1/1 passed（真实 Electron 启动清理链：死主与 PID 复用移除、活主保留）；目录守卫 5/5；全量 vitest 8683 passed｜0 failed｜36 skipped（594 文件，645s）——零失败恢复（前基线 8678｜3｜36，净增 +5 = 3 转绿 + 2 新增）。诚实残余：无——inc-428 挂账 3 失败本批解决，机制谜团升级为「宿主容器上下文变化」并有注册嵌套时间分界证据链；上下文变化的具体触发（Codex 应用更新/重启）未单独验证，记观察项 |
-| inc-434（候选·待批准） | 工具层诚实加固：runner cleanup/purge 删除后注册表复核（verified/unverified 如实上报，容器化上下文 no-op 不再报「deleted」）+ TS 解析与 e2e 口径对齐 | 单测（报告契约）+ e2e 口径断言 | 小批；源自 12-23 残余执行取证（见下方执行记录），消除「报成功但未删」静默失败面 |
+| inc-434（进行中） | 工具层诚实加固：runner cleanup/purge 删除后注册表复核（verified/unverified 如实上报，容器化上下文 no-op 不再报「deleted」）+ TS 解析与 e2e 口径对齐 | 单测（报告契约）+ e2e 口径断言 | 小批；源自 12-23 残余执行取证（见下方执行记录），消除「报成功但未删」静默失败面。12-23 用户「解决残余」批准开工：子代理实施 runner 删除前预检（missing 三态）+ 删除后注册表复核（verified 计数）+ TS 解析对齐 + 单测/e2e + build + 全量 vitest |
 
 > **残余执行记录（2026-12-23，用户「解决残余」批准）**：inc-433 挂账的存量孤儿 profile 批量清理已执行并注册表复核。
 > 取证：容器化宿主上下文（agent shell，openai.codex_2p2nqsd0c76g0）内 userenv `DeleteAppContainerProfile` 为 no-op——
@@ -76,6 +76,16 @@ G12 成本硬闸门（现状只提醒不阻断，grep 复核）；G14 Computer U
 > 保留 8 枚 notoken（回收器设计注释：无可验证 owner 保守保留）：`newworld.agent.sandbox`（直接+嵌套各 1，显式命名型）
 > + `newworld.timing.cold{a,c}.*` ×6（代码零引用，旧实验遗留）——如需删除须另行批准（与 1340 中毒警告同口径）。
 > 新挂账观察项 → inc-434 候选行：runner 清理报告未复核注册表存在性，容器化上下文「deleted」为假阳性。
+>
+> **残余清零二期（2026-12-23，用户「解决残余」再次批准）**：上述保留的 8 枚 notoken profile 已全部删除。
+> 归属取证：全代码树 rg 零引用（`agent.sandbox` 唯一命中为 ApprovalGate 配置键 `agent.sandbox-tier`，与 profile 名无关；
+> `git log -S 'agent.sandbox'` / `-S 'timing.cold'` 全历史仅命中配置键与本记录，无任何产品代码创建过这些名字）——
+> 确认均为旧实验遗留孤儿。执行：7 个唯一名（agent.sandbox 直接+嵌套共用一名 + timing ×6）经同一 WMI 非容器化通道
+> 批处理清理，runner 报告 7/7 profile=deleted failed=0（agent.sandbox revoked=28 条 grant 缓存，证明其真实存在过）；
+> 嵌套 Children 键由容器内 P/Invoke DeleteAppContainerProfile 补删（deleteHr=0，键消失——与 inc-433「容器对自身
+> Children 子树删除有效」取证一致）。注册表终态复核：Storage 直接层级 + 全部嵌套 Children 子树 NewWorld profile = 0，
+> Mappings SID 子键 614→139（消差 475 = 两轮删除的唯一 profile 数，agent.sandbox 直接/嵌套共用一个 SID）。
+> inc-433 挂账的存量孤儿清理至此全部清零，无保留项。
 
 > 批次重排说明（第一次，12-19）：复核实测可见中文体量后，i18n 二期/三期插入为 inc-424/425，
 > 原排程（hooks/调度/回退/MCP server/子代理）顺延为 inc-426~430；模型 chip「能力后缀」
