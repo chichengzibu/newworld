@@ -56,10 +56,17 @@ export interface WindowsAppContainerCleanupResult {
 
 export interface WindowsAppContainerPurgeResult {
   ok: boolean
+  /** 仅统计注册表复核确认消失(verified)的删除 —— 与 deleted 同值。 */
   profiles: number
   revoked: number
   failed?: number
   reason?: string
+  /** inc-434: profiles 的显式镜像(verified 删除数),便于断言。 */
+  deleted?: number
+  /** inc-434: 预检即不在注册表的候选(本来就不存在,不是错误)。 */
+  missing?: number
+  /** inc-434: 删除调用后键仍在(静默失败)。>0 时 ok=false(fail-closed)。 */
+  stale?: number
 }
 
 export interface WindowsAppContainerOrphanCleanupResult {
@@ -465,6 +472,10 @@ export function cleanupWindowsAppContainerAsync(
 /**
  * Remove every ACL recorded in the active grant cache and delete all New
  * World AppContainer profiles. Intended for uninstall, never for updates.
+ *
+ * inc-434: 聚合结果如实区分三类 —— deleted/profiles 只数注册表复核确认
+ * 消失的删除,missing 是本来就不存在的候选,stale 是删除调用没动键的静默
+ * 失败(stale>0 时 ok=false,fail-closed)。
  */
 export function purgeWindowsAppContainers(
   runnerPath = resolveWindowsJobRunnerPath().path,
@@ -484,14 +495,7 @@ export function purgeWindowsAppContainers(
     if (!line) {
       return { ok: false, profiles: 0, revoked: 0, reason: 'purge result missing' }
     }
-    const fields = parseProbeFields(line)
-    const failed = Number(fields.get('failed') ?? 0)
-    return {
-      ok: failed === 0,
-      profiles: Number(fields.get('profiles') ?? 0),
-      revoked: Number(fields.get('revoked') ?? 0),
-      failed,
-    }
+    return parseAppContainerPurgeLine(line)
   } catch (error) {
     return {
       ok: false,
@@ -499,6 +503,32 @@ export function purgeWindowsAppContainers(
       revoked: 0,
       reason: error instanceof Error ? error.message : String(error),
     }
+  }
+}
+
+/**
+ * Parse one NW_APP_CONTAINER_PURGE summary row.
+ *
+ * inc-434: `profiles`(及镜像 `deleted`)只会是 runner 复核过的删除数;
+ * `stale`>0 时 ok=false(有 profile 没真删掉,不得报成功),`missing` 不是
+ * 错误、不影响 ok。旧版汇总行没有新字段时退化为 missing=0/stale=0、
+ * deleted=profiles,保持向后兼容。
+ */
+export function parseAppContainerPurgeLine(line: string): WindowsAppContainerPurgeResult {
+  const fields = parseProbeFields(line)
+  const failed = Number(fields.get('failed') ?? 0)
+  const profiles = Number(fields.get('profiles') ?? 0)
+  const missing = Number(fields.get('missing') ?? 0)
+  const stale = Number(fields.get('stale') ?? 0)
+  const deletedField = fields.get('deleted')
+  return {
+    ok: failed === 0 && stale === 0,
+    profiles,
+    revoked: Number(fields.get('revoked') ?? 0),
+    failed,
+    deleted: deletedField === undefined ? profiles : Number(deletedField),
+    missing,
+    stale,
   }
 }
 

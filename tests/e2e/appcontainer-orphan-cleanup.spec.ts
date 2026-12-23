@@ -51,6 +51,19 @@ test.describe('AppContainer crash residue cleanup', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
   test.skip(process.platform !== 'win32', 'Windows AppContainer only')
 
+  // inc-434 说明:此处刻意没有 PurgeAppContainers 的 e2e。原因:
+  // 1) purge 是机器级全量删除(EnumerateNewWorldProfiles 枚举所有
+  //    NewWorld profile 逐个删,无 scope 参数),运行它会删掉 inc-433
+  //    明确保留待批准的 ~8 枚 notoken 残留 profile —— 需另行显式批准,
+  //    不能顺手在测试里执行。
+  // 2) 共享机器上无法精确计数:DeleteAppContainerProfile 对 Storage
+  //    直接层级键是 no-op,既有 stale 污染会让 deleted/missing 的精确
+  //    断言失真。
+  // 三态解析契约由单测覆盖(parseAppContainerPurgeLine,见
+  // tests/unit/windows-job-object.test.ts);其依赖的预检/复核原语已由
+  // 本文件与上述单测的真 runner 测试等价覆盖(C# 删除循环与
+  // CleanupOrphanAppContainers 同构,且已被验证)。
+
   test('startup removes dead-owner profiles and preserves a live concurrent owner', async () => {
     test.setTimeout(90_000)
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'newworld-appcontainer-orphan-e2e-'))

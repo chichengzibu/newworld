@@ -1617,24 +1617,60 @@ internal static class NewWorldJobRunner
 
         if (revoke.Failed > 0)
         {
+            // Same row shape as the success path so parsers see one format;
+            // failed>0 already makes the TS side fail-closed.
             Console.Out.WriteLine(
-                "NW_APP_CONTAINER_PURGE v=1 profiles=0 revoked=" +
+                "NW_APP_CONTAINER_PURGE v=1 profiles=0 deleted=0 missing=0 stale=0 revoked=" +
                 revoke.Revoked.ToString(CultureInfo.InvariantCulture) +
                 " failed=" +
                 revoke.Failed.ToString(CultureInfo.InvariantCulture));
             return 0;
         }
 
-        int profiles = 0;
+        int deleted = 0;
+        int missing = 0;
+        int stale = 0;
         foreach (string name in EnumerateNewWorldProfiles())
         {
+            // Pre-check against the registry truth (same shape as
+            // CollectNewWorldProfileNames). Candidates come from the Storage
+            // walk plus Mappings DisplayNames, and races can move between
+            // the two, so a key may already be gone: report missing instead
+            // of pretending a delete happened.
+            if (!IsNewWorldProfileKeyRegistered(name))
+            {
+                missing++;
+                continue;
+            }
+
             DeleteAppContainerProfile(name);
-            profiles++;
+
+            // Post-delete verify: the key must be gone for this to count as
+            // deleted. On containerized hosts the delete call can return
+            // success without touching the key; that outcome is stale.
+            if (IsNewWorldProfileKeyRegistered(name))
+            {
+                stale++;
+            }
+            else
+            {
+                deleted++;
+            }
         }
 
+        // profiles= stays the verified-deleted count so parsers that only read
+        // it keep seeing honest numbers; deleted/missing/stale make the three
+        // outcomes explicit for the TS side (same contract as the orphan
+        // cleanup summary).
         Console.Out.WriteLine(
             "NW_APP_CONTAINER_PURGE v=1 profiles=" +
-            profiles.ToString(CultureInfo.InvariantCulture) +
+            deleted.ToString(CultureInfo.InvariantCulture) +
+            " deleted=" +
+            deleted.ToString(CultureInfo.InvariantCulture) +
+            " missing=" +
+            missing.ToString(CultureInfo.InvariantCulture) +
+            " stale=" +
+            stale.ToString(CultureInfo.InvariantCulture) +
             " revoked=" +
             revoke.Revoked.ToString(CultureInfo.InvariantCulture) +
             " failed=0");

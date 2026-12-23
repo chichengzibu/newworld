@@ -13,6 +13,7 @@ import {
   cleanupOrphanWindowsAppContainers,
   parseAppContainerCleanupLine,
   parseAppContainerOrphanCleanupLine,
+  parseAppContainerPurgeLine,
   prewarmWindowsAppContainer,
   probeWindowsAppContainer,
   probeWindowsJobObject,
@@ -721,6 +722,53 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
       profiles: 2,
       revoked: 1,
       kept: 0,
+      failed: 0,
+      deleted: 2,
+      missing: 0,
+      stale: 0,
+    })
+  })
+
+  it('parses the purge summary with honest three-state counts', () => {
+    // 不在本文件里跑真实 purge:purge 是机器级全量删除(会删掉 inc-433
+    // 明确保留待批准的 notoken 残留 profile),共享机器上也无法精确计数
+    // (Storage 直接层级键的删除是 no-op,既有 stale 污染会让断言失真)。
+    // 三态契约用合成行覆盖;C# 删除循环与已被真 runner 测试验证过的
+    // CleanupOrphanAppContainers 循环同构(预检/复核同一对原语)。
+    expect(parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=2 deleted=2 missing=1 stale=0 revoked=5 failed=0',
+    )).toEqual({
+      ok: true,
+      profiles: 2,
+      revoked: 5,
+      failed: 0,
+      deleted: 2,
+      missing: 1,
+      stale: 0,
+    })
+
+    // stale>0 → fail-closed:ok=false,且 profiles/deleted 不含 stale。
+    expect(parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=1 deleted=1 missing=0 stale=1 revoked=5 failed=0',
+    )).toMatchObject({ ok: false, profiles: 1, deleted: 1, missing: 0, stale: 1 })
+
+    // missing 不是错误:不影响 ok。
+    expect(parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=0 deleted=0 missing=3 stale=0 revoked=5 failed=0',
+    )).toMatchObject({ ok: true, profiles: 0, missing: 3, stale: 0 })
+
+    // revoke 失败的早退行(C# 早退路径):failed>0 同样 fail-closed。
+    expect(parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=0 deleted=0 missing=0 stale=0 revoked=0 failed=3',
+    )).toMatchObject({ ok: false, profiles: 0, deleted: 0, missing: 0, stale: 0, failed: 3 })
+
+    // 旧版汇总行(无 deleted/missing/stale 字段):deleted 回落到 profiles。
+    expect(parseAppContainerPurgeLine(
+      'NW_APP_CONTAINER_PURGE v=1 profiles=2 revoked=1 failed=0',
+    )).toEqual({
+      ok: true,
+      profiles: 2,
+      revoked: 1,
       failed: 0,
       deleted: 2,
       missing: 0,
