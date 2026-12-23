@@ -473,6 +473,11 @@ export const IpcChannels = {
   SCHEDULE_REMOVE: 'schedule:remove',
   SCHEDULE_SET_ENABLED: 'schedule:setEnabled',
   SCHEDULE_HISTORY: 'schedule:history',
+  // 【inc-429】通知意图:环形缓冲读取(invoke)+ 主进程广播事件(on)
+  SCHEDULE_NOTIFICATIONS_LIST: 'schedule:notifications:list',
+  SCHEDULE_NOTIFICATION: 'schedule:notification',
+  // 【inc-429 保真修正】持久失败计数广播(角标/横幅同源,独立于推送开关;渲染端 store.setFailCount 消费)
+  SCHEDULE_FAIL_COUNT: 'schedule:fail-count',
 
   // ========== 全局快捷键事件(inc-142: 托盘「新建会话」与 Ctrl+Alt+N 默认加速键,此前渲染端无消费者,零效果) ==========
   SHORTCUT_NEW_CONVERSATION: 'shortcut:newConversation',

@@ -85,6 +85,7 @@ import type { PersistenceHealth } from '../core/persistedJson'
 import type { PluginRecord } from '../plugin/PluginTypes'
 import type { HookOutcome, HookRuleInput, HookSnapshot } from '../hooks/HookTypes'
 import type { ScheduleTask, TaskExecutionHistory } from '../task/ScheduleTask'
+import type { ScheduleNotificationIntent } from '../task/ScheduleNotifier'
 import type { IMWebhookIngressView, IMWebhookServerSettings, RotatedIMWebhookKey } from '../channel/IMWebhookConfigStore'
 import type { IMWebhookServerStatus } from '../channel/IMWebhookServer'
 import type { ModelRating, ModelStats } from '../models/ModelRatingManager'
@@ -995,6 +996,8 @@ export const scheduleChannels = {
   remove: 'schedule:remove',
   setEnabled: 'schedule:setEnabled',
   history: 'schedule:history',
+  // 【inc-429】通知意图环形缓冲读取(e2e 探针 + 渲染端角标/横幅/浮面同源)
+  notificationsList: 'schedule:notifications:list',
 } as const
 
 export type ScheduleChannelKey = keyof typeof scheduleChannels
@@ -1016,6 +1019,8 @@ export interface ScheduleTaskPayload {
   timezone?: string
   enabled?: boolean
   retryCount?: number
+  /** 【inc-429】有效期(缺省 = never 永久);渲染端创建/编辑对话框提交。 */
+  expires?: ScheduleTask['expires']
 }
 
 export interface ScheduleUpdatePayload extends ScheduleTaskPayload {
@@ -1040,6 +1045,7 @@ export interface ScheduleHistoryView {
  * updateTask 返回值(任务不存在时为 null,此时 success:false);
  * remove/setEnabled 成功响应无 data 字段,按口径建模为 void;
  * history 请求为裸可选 taskId(省略即全量历史)。
+ * 【inc-429】notificationsList 无请求参数,响应为最近发射意图的副本(新→旧,上限 50)。
  */
 export interface ScheduleChannelSchemas {
   list: {
@@ -1065,6 +1071,10 @@ export interface ScheduleChannelSchemas {
   history: {
     request: string | undefined
     response: ScheduleHistoryView[]
+  }
+  notificationsList: {
+    request: never
+    response: ScheduleNotificationIntent[]
   }
 }
 

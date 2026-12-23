@@ -31,6 +31,11 @@
         :title="t(item.titleKey)"
       >
         <el-icon :size="18"><component :is="item.icon" /></el-icon>
+        <span
+          v-if="badgeCount(item) > 0"
+          class="nav-badge"
+          :aria-label="t('schedule.notify.badge', { count: badgeCount(item) })"
+        >{{ badgeLabel(badgeCount(item)) }}</span>
       </router-link>
 
       <div class="nav-divider" role="separator" aria-orientation="horizontal" />
@@ -45,6 +50,11 @@
         :title="t(item.titleKey)"
       >
         <el-icon :size="18"><component :is="item.icon" /></el-icon>
+        <span
+          v-if="badgeCount(item) > 0"
+          class="nav-badge"
+          :aria-label="t('schedule.notify.badge', { count: badgeCount(item) })"
+        >{{ badgeLabel(badgeCount(item)) }}</span>
       </router-link>
     </div>
 
@@ -80,9 +90,12 @@ import { Setting } from '@element-plus/icons-vue'
 import {
   PRIMARY_NAV, PRIMARY_DIVIDER_AFTER, BROWSE_NAV, SETTINGS_PATH,
 } from './nav-config'
+import type { PrimaryNavItem } from './nav-config'
+import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications'
 
 const { t } = useI18n()
 const route = useRoute()
+const scheduleNotifications = useScheduleNotificationsStore()
 
 const primaryFirst = PRIMARY_NAV.slice(0, PRIMARY_DIVIDER_AFTER)
 const primarySecond = PRIMARY_NAV.slice(PRIMARY_DIVIDER_AFTER)
@@ -92,6 +105,20 @@ const isActive = (path: string): boolean =>
 
 /** 精确匹配:/settings/im-accounts 不应把底部「设置」也点亮 */
 const isExactActive = (path: string): boolean => route.path === path
+
+/**
+ * 【inc-429】导航角标计数:按 nav item 的 badge 类型取同源计数。目前仅 scheduleFail
+ * (定时任务近 24h 失败,与 Schedule.vue 顶部横幅读同一 store 字段,保证「同源」)。
+ */
+function badgeCount(item: PrimaryNavItem): number {
+  if (item.badge === 'scheduleFail') return scheduleNotifications.failCount24h
+  return 0
+}
+
+/** 角标文案:超过 99 收敛为 99+(rail 宽度有限,完整数字进 aria-label)。 */
+function badgeLabel(count: number): string {
+  return count > 99 ? '99+' : String(count)
+}
 </script>
 
 <style lang="scss" scoped>
@@ -178,6 +205,25 @@ const isExactActive = (path: string): boolean => route.path === path
     color: var(--accent-base);
     background: var(--accent-soft);
   }
+}
+
+/* 【inc-429】失败角标:rail 图标右上角红点计数,与顶部横幅同源(failCount24h,
+   持久运行历史派生,独立于推送开关)。 */
+.nav-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: var(--font-weight-semibold);
+  text-align: center;
+  pointer-events: none;
 }
 
 </style>

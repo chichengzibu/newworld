@@ -35,6 +35,11 @@ export interface PrimaryNavItem {
   path: string
   titleKey: string
   icon: Component
+  /**
+   * 【inc-429】可选角标类型。目前仅 'scheduleFail'(定时任务近 24h 失败计数,与顶部
+   * 横幅同源);由 SideNav 读 scheduleNotifications store 渲染,无计数时不显示。
+   */
+  badge?: 'scheduleFail'
 }
 
 export interface NavLinkItem {
@@ -65,7 +70,7 @@ export const PRODUCTION_ROUTES = [
 export const PRIMARY_NAV: PrimaryNavItem[] = [
   { path: '/chat', titleKey: 'nav.chat', icon: ChatDotRound },
   { path: '/skills', titleKey: 'nav.skills', icon: Box },
-  { path: '/schedule', titleKey: 'nav.schedule', icon: Calendar },
+  { path: '/schedule', titleKey: 'nav.schedule', icon: Calendar, badge: 'scheduleFail' },
 ]
 
 /** 「对话」是主入口，与「技能 / 定时任务」之间渲染一条细分隔线 */

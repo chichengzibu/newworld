@@ -59,7 +59,7 @@ export default {
     },
   },
   catalog: {
-    tab: { basic: 'Basic', models: 'Models', mcp: 'MCP', git: 'Git Credentials', calendar: 'Calendar', email: 'Email', webdav: 'WebDAV Storage', github: 'GitHub', memory: 'Memory', insight: 'Insights', plugins: 'Plugins', officeTemplates: 'Office Templates', data: 'Backup & Restore', about: 'About' },
+    tab: { basic: 'Basic', notifications: 'Notifications', models: 'Models', mcp: 'MCP', git: 'Git Credentials', calendar: 'Calendar', email: 'Email', webdav: 'WebDAV Storage', github: 'GitHub', memory: 'Memory', insight: 'Insights', plugins: 'Plugins', officeTemplates: 'Office Templates', data: 'Backup & Restore', about: 'About' },
     group: { general: 'General', models: 'Models & Outputs', connect: 'Connectors', extend: 'Extensions & Security', data: 'Data & Insights' },
     section: { general: 'General', security: 'Execution Security', budget: 'Budget', shortcuts: 'Shortcuts' },
     row: { autostart: 'Launch at login', 'safe-mode': 'Safe Mode', 'show-thinking': 'Show Thinking', theme: 'Appearance', 'default-model': 'Default Model', language: 'Language', 'always-on-top': 'Always on Top', 'edge-hide': 'Edge Hide', 'gateway-token': 'Gateway Access Token', 'sandbox-tier': 'Sandbox Tier', 'auto-review': 'Auto-review Low-risk Actions', 'network-attribution': 'Network Request Log', 'web-fetch-private': 'Allow web_fetch to Private Addresses', 'workspace-dirs': 'Workspace Dirs', 'budget-limit': 'Daily Budget Limit (USD)', 'budget-status': "Today's Status", 'global-shortcut': 'Global Hotkey', feedback: 'Feedback & Help' },
@@ -188,6 +188,7 @@ export default {
     configNavTitle: 'Configuration',
     configNavDesc: 'Models, channels and permissions in one place',
     basicTab: 'General',
+    notificationsTab: 'Notifications',
     modelsTab: 'Models',
     mcpTab: 'MCP',
     gitTab: 'Git credentials',
@@ -542,6 +543,18 @@ export default {
   },
   settingsPanels: {
     shortcut: { record: 'Click to record shortcut' },
+    // 【inc-429】Notifications tab: schedule notify switches (ConfigStore schedule.notify.*) + language note.
+    notifications: {
+      title: 'Schedule notifications',
+      failLabel: 'Failure notifications',
+      failDesc: 'Push a system notification when a scheduled task fails and show a failure banner on the Schedule page; run history is always recorded regardless of this switch.',
+      expireLabel: 'Expiry notifications',
+      expireDesc: 'Push a one-time notification when a task reaches its expiry (by date or run count) and is disabled automatically.',
+      successLabel: 'Success notifications',
+      successDesc: 'Push a notification every time a task run succeeds; off by default to avoid noise.',
+      languageLabel: 'Notification language',
+      languageDesc: 'Notification text follows the interface language, switched on the General settings tab; no separate setting needed.',
+    },
     plugin: {
       title: 'Plugins',
       count: '{count} plugins · {active} enabled',
@@ -1580,7 +1593,29 @@ export default {
     deleteConfirm: 'Delete task "{name}"?',
     importDeveloping: 'Skill Market import is under development...',
     pleaseFillNameAndInstruction: 'Please fill in the task name and instruction',
-    intro: 'Schedule automated tasks to run on a recurring basis, such as daily reports and periodic backups'
+      intro: 'Schedule automated tasks to run on a recurring basis, such as daily reports and periodic backups',
+      // 【inc-429】Schedule notifications & expiry: push switches live on the Settings
+      // "Notifications" tab (ConfigStore schedule.notify.*); this block is renderer copy for
+      // the expiry column / edit dialog / failure banner / rail badge / failure toast.
+      notify: {
+        viewDetail: 'View details',
+        retryNow: 'Retry now',
+        retrySuccess: 'Retry initiated',
+        retryFailed: 'Retry failed',
+        retryUnavailable: 'This record cannot be retried right now',
+        failBanner: '{count} scheduled task failures in the last 24 hours',
+        viewFailures: 'View failure details',
+        badge: '{count} schedule failures',
+        expiryColumn: 'Expiry',
+        expiryNever: 'Never',
+        expiryByDate: 'By date',
+        expiryByRuns: 'By runs',
+        expiryUntilDate: 'Until {date}',
+        expiryUntilRuns: 'Until {count} runs',
+        expiryDatePlaceholder: 'Pick an expiry date',
+        expiryRunsPlaceholder: 'Enter the maximum run count',
+        expiryHint: 'The task is disabled and notified once when it expires; the remaining bar turns orange below 30%.',
+      },
   },
 
   taskHistory: {
@@ -1590,6 +1625,7 @@ export default {
     statsFailed: 'Failed',
     statsCancelled: 'Cancelled',
     statusAll: 'All Statuses',
+    taskAll: 'All tasks',
     statusCancelled: 'Cancelled',
     keywordPlaceholder: 'Filter by instruction/summary/error',
     emptyText: 'No execution records yet',

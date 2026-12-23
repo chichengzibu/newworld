@@ -430,7 +430,8 @@ describe('IpcServer 拆分完整性', () => {
    */
   it('第六轮七域 channel 数守恒', () => {
     const expectCount: Record<string, number> = {
-      'schedule.ts': 6, 'hermes.ts': 8, 'model-usage.ts': 6, 'crash.ts': 4,
+      // inc-429 新增 schedule:notifications:list(通知意图环形缓冲读取面,e2e 探针 + 渲染端同源消费): schedule 6->7。
+      'schedule.ts': 7, 'hermes.ts': 8, 'model-usage.ts': 6, 'crash.ts': 4,
       'routing.ts': 3, 'channel-config.ts': 4, 'execution.ts': 2,
     }
     for (const [file, n] of Object.entries(expectCount)) {

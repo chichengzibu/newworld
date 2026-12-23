@@ -280,7 +280,8 @@ describe('IPC 事件面桥接守卫', () => {
     // inc-374 新增 config:clearDialogMemory, 对话框记忆清除面(设置页清除按钮, MRU 专用清除入口), 有真实渲染端消费者: 314->315。
     // inc-413 新增 hooks:list/hooks:setEnabled/hooks:add/hooks:update/hooks:remove/hooks:test, 用户级生命周期 hooks 管理面(设置页 Hook 面板, 规则增删改查/总开关与逐条启用/试运行), 有真实渲染端消费者: 315->321。
     // inc-416 新增 mcpExposure:status/mcpExposure:setEnabled, MCP 暴露开关管理面(默认关闭,设置页 MCP 页签面板消费), 321->323。
-    expect(registryWires.size).toBe(323)
+    // inc-429 新增 schedule:notifications:list, 调度通知意图环形缓冲读取面(e2e 探针 + 渲染端角标/横幅/浮面同源), 有真实渲染端消费者: 323->324。
+    expect(registryWires.size).toBe(324)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

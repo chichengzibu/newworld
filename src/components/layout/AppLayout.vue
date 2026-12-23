@@ -21,6 +21,9 @@
     </div>
 
 
+    <!-- 【inc-429】调度失败浮面:全局壳层常驻,fail 意图驱动右下角双按钮卡片 -->
+    <ScheduleFailToast />
+
     <!-- 全局命令面板 (Cmd+K) -->
     <CommandPalette />
   </div>
@@ -37,13 +40,54 @@ import SideNav from './SideNav.vue';
 import CommandPalette from '@/components/common/CommandPalette.vue';
 import UpdateBanner from '@/components/common/UpdateBanner.vue';
 import RecoveryBanner from '@/components/common/RecoveryBanner.vue';
+import ScheduleFailToast from '@/components/common/ScheduleFailToast.vue';
 import { useBrowserStore } from '@/stores/browser';
+import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications';
 
 const BrowserPanel = defineAsyncComponent(() => import('@/components/browser/BrowserPanel.vue'));
 
 const appStore = useAppStore();
 const gatewayStore = useGatewayStore();
 const browser = useBrowserStore();
+const scheduleNotifications = useScheduleNotificationsStore();
+
+/** 【inc-429】调度通知订阅退订句柄(onUnmounted 调用,防重复订阅/泄漏)。 */
+let unsubscribeScheduleNotification: (() => void) | null = null;
+/** 【inc-429 保真修正】持久失败计数广播订阅的退订句柄(onUnmounted 调用,防重复订阅/泄漏)。 */
+let unsubscribeScheduleFailCount: (() => void) | null = null;
+
+/**
+ * 【inc-429】调度通知接入:实时订阅主进程广播的意图 → store.ingest(fail 驱动浮面);
+ * 启动时回放环形缓冲 + 失败计数快照 → store.seed。【保真修正】另订阅
+ * schedule:fail-count 广播 → store.setFailCount:角标/横幅计数独立于推送开关,
+ * 随失败实时增长。
+ * API 缺失(非 Electron/降级环境)静默跳过,不阻塞壳层其余初始化。
+ */
+function initScheduleNotifications(): void {
+  const schedule = (window as unknown as { electronAPI?: { schedule?: Record<string, any> } }).electronAPI?.schedule;
+  if (!schedule) return;
+  if (typeof schedule.onNotification === 'function') {
+    unsubscribeScheduleNotification = schedule.onNotification((intent: unknown) => {
+      scheduleNotifications.ingest(intent as never);
+    });
+  }
+  if (typeof schedule.onFailCount === 'function') {
+    unsubscribeScheduleFailCount = schedule.onFailCount((payload: unknown) => {
+      scheduleNotifications.setFailCount((payload as { count?: unknown })?.count);
+    });
+  }
+  if (typeof schedule.notificationsList === 'function') {
+    schedule.notificationsList()
+      .then((res: { success?: boolean; data?: unknown; failCount24h?: unknown }) => {
+        if (res?.success && Array.isArray(res.data)) {
+          scheduleNotifications.seed(res.data as never, typeof res.failCount24h === 'number' ? res.failCount24h : undefined);
+        }
+      })
+      .catch(() => {
+        // 回放失败不阻塞:实时订阅仍工作,角标/横幅从下一次计数广播起恢复。
+      });
+  }
+}
 
 function openPalette(): void {
   window.dispatchEvent(new CustomEvent('cmd:open-palette'));
@@ -73,11 +117,16 @@ onMounted(() => {
   browser.initBridge(); // 应用内浏览器面板：常驻订阅，先于 v-if 面板挂载
   window.addEventListener('cmd:toast', onToast);
   window.addEventListener('keydown', onGlobalKeydown);
+  initScheduleNotifications();
 });
 
 onUnmounted(() => {
   window.removeEventListener('cmd:toast', onToast);
   window.removeEventListener('keydown', onGlobalKeydown);
+  unsubscribeScheduleNotification?.();
+  unsubscribeScheduleNotification = null;
+  unsubscribeScheduleFailCount?.();
+  unsubscribeScheduleFailCount = null;
 });
 
 function onGlobalKeydown(e: KeyboardEvent): void {

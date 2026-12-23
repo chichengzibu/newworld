@@ -9,12 +9,15 @@
  *           —— 正确取 scope.row
  *
  * 本测试 stub el-table + el-table-column, 用 fixture 作为 "当前行" 传入 scope,
- * 断言 3 个 handler 实际收到那条 fixture (行为级证据: remove(ROW.id), history(ROW.id),
+ * 断言 3 个 handler 实际收到那条 fixture (行为级证据: remove(ROW.id),
+ * 历史 → store 下钻标记 taskId=ROW.id【inc-429 起替代旧 schedule.history 对话框】,
  * edit → form 被填为 ROW.name 等)。反证: handler 绝不应收到 undefined (修复前 bug 的签名)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { useScheduleNotificationsStore } from '../../../src/stores/scheduleNotifications'
 
 // Mock element-plus 静态方法 (Schedule.vue 从子路径取用)
 const { ElMessageMock, ElMessageBoxMock } = vi.hoisted(() => ({
@@ -122,6 +125,8 @@ function makeStubs(rowFixture: any): Record<string, any> {
 describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // inc-429: Schedule.vue 接入 scheduleNotifications store(顶部横幅/下钻标记),挂载需 pinia 上下文
+    setActivePinia(createPinia())
     api.schedule.list.mockResolvedValue({ success: true, data: [ROW] })
     api.schedule.update.mockResolvedValue({ success: true })
     api.schedule.history.mockResolvedValue({ success: true, data: [] })
@@ -168,16 +173,19 @@ describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
     expect(received).not.toBe(undefined)
   })
 
-  it('点击"历史" → schedule.history 收到 ROW.id (非 undefined)', async () => {
+  it('点击"历史" → store 下钻标记收到 ROW.id (inc-429: 替代旧 schedule.history 对话框)', async () => {
+    const store = useScheduleNotificationsStore()
+    const drillSpy = vi.spyOn(store, 'requestDrill')
     const wrapper = await mountWithRow(ROW)
     const actionCol = wrapper.findAll('.el-col-stub').find(c => c.findAll('.el-button-stub').length === 3)!
     const buttons = actionCol.findAll('.el-button-stub')
     await buttons[1].trigger('click')   // 历史
     await flushPromises()
-    expect(api.schedule.history).toHaveBeenCalledTimes(1)
-    expect(api.schedule.history).toHaveBeenCalledWith(ROW.id)
-    const received = api.schedule.history.mock.calls[0]?.[0]
-    expect(received).not.toBe(undefined)
+    // inc-429: 旧独立历史对话框退役;「历史」经 store 下钻标记由同页 TaskHistoryPanel 消费。
+    // 标记会被面板 watch 即刻消费清空,事后读 store 状态不可靠 → 钉调用契约。
+    expect(drillSpy).toHaveBeenCalledWith({ taskId: ROW.id })
+    expect(api.schedule.history).not.toHaveBeenCalled()
+    drillSpy.mockRestore()
   })
 
   it('点击"编辑" → openEditDialog 用该 ROW 填充表单 (form.name === ROW.name)', async () => {

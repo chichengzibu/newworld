@@ -2,8 +2,8 @@
  * New World - 定时任务管理器
  */
 
-import { Notification } from 'electron';
 import { LogManager } from '../core/LogManager';
+import { ScheduleNotifier } from './ScheduleNotifier';
 import { TaskExecutor } from './TaskExecutor';
 import { TaskLog } from './TaskLog';
 import { PermissionManager } from '../permissions/PermissionManager';
@@ -32,6 +32,29 @@ export interface ScheduleTask {
   nextRunTime?: number;
   lastRunTime?: number;
   lastStatus?: TaskExecutionHistory['status'];
+  /**
+   * 【inc-429】有效期。缺省 / 旧数据无此字段 = 'never'(永久),向后兼容:
+   * 旧 tasks 加载时该字段为 undefined,过期判定直接放行,行为与改动前一致。
+   *   · never —— 永久,不做过期判定
+   *   · date  —— at(毫秒时间戳)之后到期;now > at 即停用
+   *   · runs  —— 执行满 maxRuns 次后到期;runCount >= maxRuns 即停用
+   */
+  expires?: {
+    kind: 'never' | 'date' | 'runs';
+    at?: number;
+    maxRuns?: number;
+  };
+  /**
+   * 【inc-429】已执行次数。每次 executeTask 触发 +1(成功/失败/取消都计 —— 计的是
+   * 「被调度执行了几次」,而非「重试了几次」;重试是单次执行内部的循环,不重复计数)。
+   * 供 expires.kind='runs' 的到期判定与渲染端「至 N 次」剩余比例条消费。
+   */
+  runCount?: number;
+  /**
+   * 【inc-429】到期通知一次性标记(持久化)。置位后重启不再重发 expire 通知;
+   * 任务被 updateTask 改动 expires 配置时重置,使新有效期可再次提醒。
+   */
+  expireNotifiedAt?: number;
 }
 
 export interface TaskExecutionHistory {
@@ -54,12 +77,17 @@ export class ScheduleTaskManager {
   private taskExecutor = TaskExecutor.getInstance();
   private taskLog = TaskLog.getInstance();
   private permissionManager = PermissionManager.getInstance();
+  /** 【inc-429】调度通知出口(四语义/开关/三路发射),替换原硬编码 showNotification。 */
+  private notifier = ScheduleNotifier.getInstance();
   private tasks: ScheduleTask[] = [];
   private executionHistory: TaskExecutionHistory[] = [];
   private schedulerTimer: NodeJS.Timeout | null = null;
   private runningTasks = new Set<string>();
 
   private constructor() {
+    // 【inc-429 保真修正】把持久运行历史注入通知器作角标/横幅计数源:运行历史
+    // 始终写入、与推送开关解耦,fail 推送关闭(及重启后)计数仍在。
+    this.notifier.setHistoryProvider(() => this.executionHistory);
     this.loadTasks();
     void this.startAllEnabledTasks();
   }
@@ -124,6 +152,14 @@ export class ScheduleTaskManager {
       ...updates,
       updatedAt: Date.now(),
     }
+    // 【inc-429】有效期配置变更时重置一次性到期通知标记 —— 新有效期(如把到期日推后、
+    // 把次数上限调高)应可再次提醒;未携带 expires 的更新(改名/改指令等)不动标记。
+    if (updates.expires !== undefined) {
+      const previous = this.tasks[index].expires
+      if (JSON.stringify(previous ?? null) !== JSON.stringify(updates.expires ?? null)) {
+        candidate.expireNotifiedAt = undefined
+      }
+    }
     const validationError = validateSchedule(candidate)
     if (validationError) throw new Error(`定时规则无效: ${validationError}`)
     if (candidate.scheduleType === 'once' && new Date(candidate.scheduleValue).getTime() <= Date.now()) {
@@ -169,6 +205,49 @@ export class ScheduleTaskManager {
     return [...this.tasks];
   }
 
+  /**
+   * 【inc-429】有效期是否已达成。缺省/never 恒 false;date 型 now > at;
+   * runs 型 runCount >= maxRuns。非法/缺失的 at/maxRuns 一律不放行(fail-closed 到
+   * 「不过期」,即维持现状,避免坏配置误停任务)。
+   */
+  private isExpired(task: ScheduleTask, now: number): boolean {
+    const exp = task.expires;
+    if (!exp || exp.kind === 'never') return false;
+    if (exp.kind === 'date') {
+      return typeof exp.at === 'number' && Number.isFinite(exp.at) && now > exp.at;
+    }
+    if (exp.kind === 'runs') {
+      const maxRuns = exp.maxRuns;
+      if (typeof maxRuns !== 'number' || !Number.isFinite(maxRuns) || maxRuns <= 0) return false;
+      return (task.runCount ?? 0) >= maxRuns;
+    }
+    return false;
+  }
+
+  /**
+   * 【inc-429】对单个任务做到期判定与停用。只对「启用中」的任务生效(已停用的无需
+   * 再处理);命中则 enabled=false、nextRunTime=undefined,并经通知器发一次 expire
+   * (expireNotifiedAt 持久化标记保证每任务一次性、重启不重发)。返回是否发生了停用。
+   */
+  private applyExpiry(task: ScheduleTask, now: number): boolean {
+    if (!task.enabled) return false;
+    if (!this.isExpired(task, now)) return false;
+    task.enabled = false;
+    task.nextRunTime = undefined;
+    task.updatedAt = now;
+    if (!task.expireNotifiedAt) {
+      task.expireNotifiedAt = now;
+      this.notifier.notify('expire', task);
+    }
+    this.log.info('[ScheduleTaskManager] 任务到期停用', {
+      id: task.id,
+      name: task.name,
+      expires: task.expires,
+      runCount: task.runCount ?? 0,
+    });
+    return true;
+  }
+
   public getHistory(taskId?: string): TaskExecutionHistory[] {
     if (taskId) {
       return this.executionHistory.filter(h => h.taskId === taskId);
@@ -181,6 +260,12 @@ export class ScheduleTaskManager {
     let changed = false
 
     for (const task of this.tasks.filter(t => t.enabled)) {
+      // 【inc-429】到期任务先停用,不参与错过补跑 —— 否则已到期(date 已过 / runs 已满)
+      // 的任务会在启动时被「补跑」一次,违背有效期语义。
+      if (this.applyExpiry(task, now)) {
+        changed = true
+        continue
+      }
       const validationError = validateSchedule(task)
       if (validationError) {
         task.enabled = false
@@ -227,6 +312,13 @@ export class ScheduleTaskManager {
     if (this.schedulerTimer) return
     this.schedulerTimer = setInterval(() => {
       const now = Date.now()
+      // 【inc-429】每 tick 先做到期判定(date 型随时间推移到期;runs 型在最后一次
+      // 执行后由 executeTask 末尾判定,此处兜底)。停用即落盘,避免重启后重复处理。
+      let expiredChanged = false
+      for (const task of this.tasks) {
+        if (this.applyExpiry(task, now)) expiredChanged = true
+      }
+      if (expiredChanged) this.saveTasks()
       for (const task of this.tasks) {
         if (
           task.enabled &&
@@ -390,9 +482,10 @@ export class ScheduleTaskManager {
         });
 
         if (missed) {
-          this.showNotification(task.name, '已补执行错过的计划')
+          // 【inc-429】补执行归 success 语义的文案变体(missed 标记),走通知器统一出口。
+          this.notifier.notify('success', task, { missed: true })
         } else {
-          this.showNotification(task.name, '执行成功');
+          this.notifier.notify('success', task)
         }
 
       } catch (error: any) {
@@ -414,6 +507,8 @@ export class ScheduleTaskManager {
     }
 
     task.lastRunTime = Date.now()
+    // 【inc-429】每次执行触发 +1(成功/失败/取消都计);供 runs 型有效期判定与剩余比例条。
+    task.runCount = (task.runCount ?? 0) + 1
     task.lastStatus = cancelledByUser ? 'cancelled' : success ? 'success' : 'failed'
     task.updatedAt = task.lastRunTime
 
@@ -425,24 +520,20 @@ export class ScheduleTaskManager {
     }
 
     if (cancelledByUser) {
-      this.showNotification(task.name, '已取消');
+      // 【inc-429】取消归 cancel 语义(灰,最低优先级,仅确认用户意志)。
+      this.notifier.notify('cancel', task);
     } else if (!success) {
-      this.showNotification(task.name, `执行失败: ${lastError}`);
+      // 【inc-429】失败归 fail 语义(红,唯一必达);reason 交通知器人话化;
+      // logId 带本次运行的 TaskLog 条目 id,供渲染端「立即重试」走既有 task:log:retry 通道。
+      this.notifier.notify('fail', task, { reason: lastError, logId });
     }
+
+    // 【inc-429】执行结束后做到期判定:runs 型可能在本次执行后满额而停用。
+    this.applyExpiry(task, Date.now());
 
     this.saveTasks();
     } finally {
       this.runningTasks.delete(id)
-    }
-  }
-
-  private showNotification(title: string, body: string): void {
-    try {
-      if (Notification.isSupported()) {
-        new Notification({ title, body }).show();
-      }
-    } catch (e) {
-      this.log.error('[ScheduleTaskManager] 通知发送失败:', e);
     }
   }
 

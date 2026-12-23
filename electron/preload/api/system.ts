@@ -100,7 +100,23 @@ export const schedule = {
     remove: (id: string): Promise<IpcResponse<boolean>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_REMOVE, id),
     setEnabled: (id: string, enabled: boolean): Promise<IpcResponse<boolean>> =>
       ipcRenderer.invoke(IpcChannels.SCHEDULE_SET_ENABLED, { id, enabled }),
-    history: (taskId?: string): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_HISTORY, taskId)
+    history: (taskId?: string): Promise<IpcResponse<any[]>> => ipcRenderer.invoke(IpcChannels.SCHEDULE_HISTORY, taskId),
+    // 【inc-429】通知意图环形缓冲读取(e2e 探针 + 渲染端浮面/回放同源);
+    // 响应附带 failCount24h(角标/横幅计数源 = 持久运行历史派生,独立于推送开关)
+    notificationsList: (): Promise<IpcResponse<any[]> & { failCount24h?: number }> =>
+      ipcRenderer.invoke(IpcChannels.SCHEDULE_NOTIFICATIONS_LIST),
+    // 【inc-429】订阅主进程广播的调度通知意图;返回退订函数(autoUpdater.on* 同款口径)
+    onNotification: (callback: (intent: any) => void) => {
+      const handler: IpcCallback = (_, intent) => callback(intent);
+      ipcRenderer.on(IpcChannels.SCHEDULE_NOTIFICATION, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.SCHEDULE_NOTIFICATION, handler);
+    },
+    // 【inc-429 保真修正】订阅主进程广播的持久失败计数(角标/横幅同源,独立于推送开关);返回退订函数
+    onFailCount: (callback: (payload: { count: number }) => void) => {
+      const handler: IpcCallback = (_, payload) => callback(payload);
+      ipcRenderer.on(IpcChannels.SCHEDULE_FAIL_COUNT, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.SCHEDULE_FAIL_COUNT, handler);
+    }
 };
 
 // ========== 应用内浏览器面板 (v4.16) ==========

@@ -142,7 +142,11 @@ const domains = [
     name: 'schedule',
     mapName: 'scheduleChannels',
     channels: scheduleChannels,
-    expectedCount: 6,
+      // inc-429 新增 schedule:notifications:list(调度通知意图环形缓冲读取面,e2e 探针 + 渲染端浮面/回放同源): 6->7。
+      // schedule:notification / schedule:fail-count 事件通道(主进程 webContents.send 广播)不遵循 :on* 约定,
+      // 不入 registry,经 eventChannels 显式登记(fail-count 为保真修正的角标/横幅计数广播,独立于推送开关)。
+      expectedCount: 7,
+      eventChannels: ['schedule:notification', 'schedule:fail-count'],
     src: readFileSync(join(root, 'electron/ipc/schedule.ts'), 'utf8'),
   },
   {

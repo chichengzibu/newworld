@@ -33,9 +33,9 @@ export interface SettingsSectionEntry {
   keywords: string[]
 }
 
-/** 设置页页签键(与 navTabs 顺序一致;契约: 14 项) */
+/** 设置页页签键(与 navTabs 顺序一致;契约: 15 项) */
 export const SETTINGS_TAB_KEYS: readonly string[] = [
-  'basic', 'models', 'mcp', 'git', 'calendar', 'email',
+  'basic', 'notifications', 'models', 'mcp', 'git', 'calendar', 'email',
   'webdav', 'github', 'memory', 'insight', 'plugins',
   'officeTemplates', 'data', 'about',
 ]
@@ -43,6 +43,8 @@ export const SETTINGS_TAB_KEYS: readonly string[] = [
 /** 设置页签目录(标题与 zh-CN.ts 的 *Tab 文案一致) */
 export const SETTINGS_TABS: readonly SettingsTabEntry[] = [
   { key: 'basic', titleKey: 'catalog.tab.basic', title: '基础设置', icon: 'Setting', keywords: ['设置', '通用', 'general', 'settings', 'preferences'] },
+  // 【inc-429】通知页签:调度通知三开关(ConfigStore schedule.notify.*)+ 通知语言说明。
+  { key: 'notifications', titleKey: 'catalog.tab.notifications', title: '通知', icon: 'Bell', keywords: ['通知', '提醒', '推送', '失败', '到期', '调度', 'notification', 'notify', 'schedule', 'push'] },
   { key: 'models', titleKey: 'catalog.tab.models', title: '模型管理', icon: 'MagicStick', keywords: ['模型', 'llm', 'provider', 'api', '密钥', 'model'] },
   { key: 'mcp', titleKey: 'catalog.tab.mcp', title: 'MCP 配置', icon: 'Connection', keywords: ['mcp', 'server', '工具', '协议'] },
   { key: 'git', titleKey: 'catalog.tab.git', title: 'Git 凭据', icon: 'Key', keywords: ['git', '凭据', 'token', '仓库', 'credentials'] },
@@ -61,7 +63,7 @@ export const SETTINGS_TABS: readonly SettingsTabEntry[] = [
 /**
  * 设置导航分组 (纸墨方向 IA · 变体1「分组」): 侧栏按用户心智分簇,
  * 组内顺序即渲染顺序, 键盘上下键遍历同样遵循此顺序(focusSiblingTab)。
- * 契约: 各组 keys 的并集 = SETTINGS_TAB_KEYS(14 项, 不重不漏), 由导航测试锁定。
+ * 契约: 各组 keys 的并集 = SETTINGS_TAB_KEYS(15 项, 不重不漏), 由导航测试锁定。
  * SETTINGS_TAB_KEYS 本身不因 IA 重排 —— 深链/命令面板目录与视觉分组解耦。
  */
 export interface SettingsGroupEntry {
@@ -73,7 +75,7 @@ export interface SettingsGroupEntry {
 }
 
 export const SETTINGS_GROUPS: readonly SettingsGroupEntry[] = [
-  { id: 'general', titleKey: 'catalog.group.general', title: '通用', keys: ['basic', 'about'] },
+  { id: 'general', titleKey: 'catalog.group.general', title: '通用', keys: ['basic', 'notifications', 'about'] },
   { id: 'models', titleKey: 'catalog.group.models', title: '模型与产出', keys: ['models', 'officeTemplates'] },
   { id: 'connect', titleKey: 'catalog.group.connect', title: '连接器', keys: ['git', 'calendar', 'email', 'webdav', 'github'] },
   { id: 'extend', titleKey: 'catalog.group.extend', title: '扩展与安全', keys: ['mcp', 'plugins'] },

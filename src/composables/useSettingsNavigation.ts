@@ -2,7 +2,7 @@
  * New World - 设置导航簇(自 Settings.vue 抽出)
  *
  * activeTab(初始值受 initialConfigPath 深链约束,仅采纳 SETTINGS_LINKS 内的路径)/
- * 侧栏 navTabs(14 项,models/mcp 计数经注入 t 与 modelsStore/mcpServers 动态生成)/
+ * 侧栏 navTabs(15 项,models/mcp 计数经注入 t 与 modelsStore/mcpServers 动态生成)/
  * 配置中心内嵌面板映射(CONFIG_PAGE_COMPONENTS markRaw)/ embeddedConfigPath 与
  * embeddedConfigComponent / selectConfig(页内切换 + router.replace 保持深链与 e2e
  * waitForURL 成立)/ 路由变化同步选中态 watch / focusSiblingTab(上下键焦点切换)。
@@ -102,6 +102,8 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
 
   const navTabs = computed(() => [
     { key: 'basic', label: t('settings.basicTab'), icon: 'Setting' },
+    // 【inc-429】通知页签:调度通知三开关面板(settings-panel-notifications)。
+    { key: 'notifications', label: t('settings.notificationsTab'), icon: 'Bell' },
     {
       key: 'models',
       label: t('settings.modelsTab'),

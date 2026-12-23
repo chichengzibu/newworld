@@ -72,7 +72,7 @@ export default {
     },
   },
   catalog: {
-    tab: { basic: '基础设置', models: '模型管理', mcp: 'MCP 配置', git: 'Git 凭据', calendar: '日历订阅', email: '邮箱账号', webdav: '云盘', github: 'GitHub', memory: '记忆管理', insight: '观测看板', plugins: '插件', officeTemplates: 'Office 模板', data: '数据备份', about: '关于' },
+    tab: { basic: '基础设置', notifications: '通知', models: '模型管理', mcp: 'MCP 配置', git: 'Git 凭据', calendar: '日历订阅', email: '邮箱账号', webdav: '云盘', github: 'GitHub', memory: '记忆管理', insight: '观测看板', plugins: '插件', officeTemplates: 'Office 模板', data: '数据备份', about: '关于' },
     group: { general: '通用', models: '模型与产出', connect: '连接器', extend: '扩展与安全', data: '数据与观测' },
     section: { general: '通用设置', security: '执行安全', budget: '成本预算', shortcuts: '快捷键设置' },
     row: { autostart: '开机自启', 'safe-mode': '安全模式', 'show-thinking': '显示思维链', theme: '主题', 'default-model': '默认模型', language: '界面语言', 'always-on-top': '窗口置顶', 'edge-hide': '贴边隐藏', 'gateway-token': '网关访问令牌', 'sandbox-tier': '沙箱档位', 'auto-review': '自动审查低风险操作', 'network-attribution': '网络请求记录', 'web-fetch-private': '允许 web_fetch 访问内网地址', 'workspace-dirs': '工作目录', 'budget-limit': '日预算上限（美元）', 'budget-status': '今日状态', 'global-shortcut': '全局唤起快捷键', feedback: '反馈与帮助' },
@@ -201,6 +201,7 @@ export default {
     configNavTitle: '配置中心',
     configNavDesc: '模型、通道与权限等设置都在这里',
     basicTab: '基础设置',
+    notificationsTab: '通知',
     modelsTab: '模型管理',
     mcpTab: 'MCP 配置',
     gitTab: 'Git 凭据',
@@ -555,6 +556,18 @@ export default {
   },
   settingsPanels: {
     shortcut: { record: '点击录制快捷键' },
+    // 【inc-429】通知页签:调度通知三语义开关(写 ConfigStore schedule.notify.*)+ 通知语言说明。
+    notifications: {
+      title: '调度通知',
+      failLabel: '任务失败通知',
+      failDesc: '定时任务执行失败时推送系统通知，并在调度页顶部显示失败横幅；运行历史始终记录，不受开关影响。',
+      expireLabel: '任务到期通知',
+      expireDesc: '任务到达有效期（按日期或按次数）自动停用时，推送一次通知。',
+      successLabel: '任务成功通知',
+      successDesc: '任务每次执行成功时推送通知；默认关闭，避免频繁打扰。',
+      languageLabel: '通知语言',
+      languageDesc: '通知文案跟随界面语言，可在基础设置页签中切换；无需单独设置。',
+    },
     plugin: {
       title: '插件',
       count: '共 {count} 个 · 已启用 {active} 个',
@@ -1593,7 +1606,28 @@ export default {
     deleteConfirm: '确定要删除任务「{name}」吗？',
     importDeveloping: '从技能市场导入功能开发中...',
     pleaseFillNameAndInstruction: '请填写任务名称和执行指令',
-    intro: '设置按周期自动执行的自动化任务，实现无人值守的重复操作，比如每日报表生成、定时文件备份'
+      intro: '设置按周期自动执行的自动化任务，实现无人值守的重复操作，比如每日报表生成、定时文件备份',
+      // 【inc-429】调度通知与有效期:推送开关由设置「通知」页签三开关控制(ConfigStore
+      // schedule.notify.*);本块为有效期列/编辑对话框/失败横幅/rail 角标/失败浮面的渲染端文案。
+      notify: {
+        viewDetail: '查看详情',
+        retryNow: '立即重试',
+        retrySuccess: '已发起重试',
+        retryFailed: '重试失败',
+        retryUnavailable: '当前记录暂不支持重试',
+        failBanner: '近 24 小时有 {count} 次调度任务失败',
+        viewFailures: '查看失败详情',
+        badge: '{count} 次调度失败',
+        expiryColumn: '有效期',
+        expiryNever: '永久',
+        expiryByDate: '按日期',
+        expiryByRuns: '按次数',
+        expiryUntilDate: '至 {date}',
+        expiryUntilRuns: '至 {count} 次',
+        expiryDatePlaceholder: '选择到期日期',
+        expiryRunsPlaceholder: '输入最大执行次数',
+        expiryHint: '到期后任务自动停用并通知一次；剩余不足 30% 时橙色提醒。',
+      },
   },
 
   taskHistory: {
@@ -1603,6 +1637,7 @@ export default {
     statsFailed: '失败',
     statsCancelled: '已取消',
     statusAll: '全部状态',
+    taskAll: '全部任务',
     statusCancelled: '已取消',
     keywordPlaceholder: '按指令/摘要/错误过滤',
     emptyText: '暂无执行记录',

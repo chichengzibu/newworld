@@ -11,7 +11,8 @@
  */
 
 import { ipcMain } from 'electron'
-import { ScheduleTaskManager } from '../task/ScheduleTask'
+import { ScheduleTaskManager, type ScheduleTask } from '../task/ScheduleTask'
+import { ScheduleNotifier } from '../task/ScheduleNotifier'
 import { scheduleChannels } from './channelRegistry'
 import type { IpcContext } from './types'
 
@@ -20,6 +21,28 @@ function normalizeTimezone(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   return trimmed ? trimmed : undefined
+}
+
+/**
+ * 【inc-429】有效期归一:只接受 { kind: 'never'|'date'|'runs', at?, maxRuns? } 形状,
+ * 非法/缺失 → undefined(= 永久,向后兼容旧载荷)。date 型要求有限 at;runs 型要求
+ * 正整数 maxRuns;不满足则降级为 undefined,避免坏配置误停任务(fail-closed 到永久)。
+ */
+function normalizeExpires(value: unknown): ScheduleTask['expires'] | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as { kind?: unknown; at?: unknown; maxRuns?: unknown }
+  if (raw.kind === 'never') return { kind: 'never' }
+  if (raw.kind === 'date') {
+    const at = raw.at
+    if (typeof at !== 'number' || !Number.isFinite(at)) return undefined
+    return { kind: 'date', at }
+  }
+  if (raw.kind === 'runs') {
+    const maxRuns = raw.maxRuns
+    if (typeof maxRuns !== 'number' || !Number.isFinite(maxRuns) || maxRuns <= 0) return undefined
+    return { kind: 'runs', maxRuns: Math.floor(maxRuns) }
+  }
+  return undefined
 }
 
 export function registerScheduleIpc(ctx: IpcContext): void {
@@ -47,7 +70,8 @@ export function registerScheduleIpc(ctx: IpcContext): void {
           scheduleValue: payload.cron ?? payload.scheduleValue ?? '',
           timezone: normalizeTimezone(payload.timezone),
           enabled: payload.enabled ?? true,
-          maxRetries: payload.retryCount ?? 0
+          maxRetries: payload.retryCount ?? 0,
+          expires: normalizeExpires(payload.expires)
         });
         return { success: true, data: task };
       } catch (error) {
@@ -67,7 +91,10 @@ export function registerScheduleIpc(ctx: IpcContext): void {
           scheduleValue: payload.cron ?? payload.scheduleValue ?? '',
           timezone: normalizeTimezone(payload.timezone),
           enabled: payload.enabled ?? true,
-          maxRetries: payload.retryCount ?? 0
+          maxRetries: payload.retryCount ?? 0,
+          // 显式携带 expires 才更新(updateTask 据「是否携带」决定是否重置一次性通知标记);
+          // 旧渲染端不传该字段时维持任务原有效期。
+          ...(payload.expires !== undefined ? { expires: normalizeExpires(payload.expires) } : {})
         });
         return { success: !!updated, data: updated };
       } catch (error) {
@@ -111,6 +138,24 @@ export function registerScheduleIpc(ctx: IpcContext): void {
         return { success: true, data };
       } catch (error) {
         ctx.log.error('schedule:history 失败', error);
+        return { success: false, error: String(error) };
+      }
+    });
+
+    // 【inc-429】通知意图环形缓冲读取:e2e 探针断言四类 intent 发射与深链参数,
+    // 渲染端浮面/回放同源读取。无请求参数;通知器内部已 fail-closed,此处只读。
+    // 【inc-429 保真修正】响应附带 failCount24h:角标/横幅计数源 = 持久运行历史派生
+    // (独立于推送开关),与 'schedule:fail-count' 广播同源,启动 seed 读此值。
+    ipcMain.handle(scheduleChannels.notificationsList, () => {
+      try {
+        const notifier = ScheduleNotifier.getInstance();
+        return {
+          success: true,
+          data: notifier.listIntents(),
+          failCount24h: notifier.failCount24h(),
+        };
+      } catch (error) {
+        ctx.log.error('schedule:notifications:list 失败', error);
         return { success: false, error: String(error) };
       }
     });

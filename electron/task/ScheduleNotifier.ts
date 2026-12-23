@@ -1,0 +1,330 @@
+/**
+ * New World - 调度通知器（主进程单例 · inc-429「调度产品化三件套」之二）
+ *
+ * 【要解决的缺口】此前 ScheduleTask 用四处硬编码中文 showNotification 直接弹
+ * Electron 系统通知:成功/补执行/取消/失败各一句中文,无开关、无国际化、无渲染端
+ * 消费面、无运行历史同源。本通知器把「调度结果 → 用户可感知信号」收拢成单一出口:
+ *
+ *   四语义 kind(对齐已批准效果图④):
+ *     · fail    红,唯一必达 —— 带「查看详情 / 立即重试」双按钮语义(按钮在渲染端
+ *               toast 承载,系统通知本身只有标题+正文)
+ *     · expire  橙,一次性 —— 语义是「去管理」而非「重试」(任务已停用)
+ *     · success 绿,静默降级 —— 默认关(只写运行历史),开启后才发
+ *     · cancel  灰,最低优先级 —— 仅确认用户意志;无用户开关,意图恒发但**不弹系统
+ *               通知**(用户刚亲手取消,再弹系统是噪音)
+ *
+ *   发射三路(任一路失败都 fail-closed,catch + 日志,绝不抛崩调度循环):
+ *     (a) Electron Notification —— 受各 kind 开关约束(cancel 恒不发)
+ *     (b) webContents.send('schedule:notification', intent) 广播全部窗口
+ *     (c) 进程内 lastIntents 环形数组(上限 50)+ ipc 'schedule:notifications:list'
+ *         供 e2e 探针与渲染端浮面/回放同源读取
+ * 另有独立于开关的计数路:fail 时 webContents.send('schedule:fail-count', { count })
+ * 广播近 24h 持久失败计数(rail 角标与顶部横幅同源,见【计数源】)。
+ *
+ * 【开关】ConfigStore 键(默认值在 ConfigStore.getDefaultConfig 与 DEFAULT_SWITCH 双处
+ * 声明,读取时以 ConfigStore 为准、缺键回退 DEFAULT_SWITCH):
+ *     schedule.notify.fail    = true
+ *     schedule.notify.expire  = true
+ *     schedule.notify.success = false(成功默认静默 = 只写运行历史)
+ * 关闭某语义开关时该 kind 的意图**不发射**(e2e 钉「开关关时不发对应 intent」);
+ * 运行历史与 TaskLog 由 ScheduleTask 始终写入,与本开关解耦。
+ *
+ * 【计数源 · 保真修正】rail 角标/顶部横幅的「近 24h 失败」计数(failCount24h)由
+ * 持久运行历史派生(ScheduleTaskManager 注入 provider),与推送开关解耦:fail 开关
+ * 关闭只抑制推送/浮面,计数路照走 —— 对齐已批准效果图「关闭后仅 rail 角标与失败
+ * 横幅可见」。计数不再取自意图环形缓冲(缓冲受开关约束,会让开关关时角标/横幅归零)。
+ *
+ * 【文案语言】主进程读不到 vue-i18n 打包 AST,故自带 zh/en 消息小字典(有意例外,
+ * 见 humanizeScheduleError.ts 头注)。locale 真源 = ConfigStore 键 app.locale,由渲染
+ * 进程 setLocale/initializeLocale 经既有 config:set 通道同步写入。intent 携带主进程
+ * 已格式化的 title/text,渲染端直接显示,避免双份字典。
+ */
+
+import { Notification, BrowserWindow } from 'electron'
+import { LogManager } from '../core/LogManager'
+import { ConfigStore } from '../core/ConfigStore'
+import { humanizeScheduleError } from './humanizeScheduleError'
+import type { ScheduleTask } from './ScheduleTask'
+
+/** 四种通知语义(对齐效果图④;cancel 为意图级,不弹系统通知)。 */
+export type ScheduleNotificationKind = 'fail' | 'expire' | 'success' | 'cancel'
+
+/**
+ * 通知意图 —— 主进程与渲染端/e2e 的唯一数据契约。
+ * title/text 已由主进程按 app.locale 格式化好,渲染端直接显示(避免双份字典)。
+ * 注:规格里提到过 titleKey?,此处有意不落 titleKey —— 既然文案已在主进程格式化
+ * 完毕,再带 key 会诱导渲染端二次查表形成双份字典,与「避免双份字典」相悖。
+ */
+export interface ScheduleNotificationIntent {
+  id: string
+  kind: ScheduleNotificationKind
+  taskId: string
+  taskName: string
+  /** 已格式化标题 = 任务名 + 状态词(如「竞品动态跟踪 · 执行失败」)。 */
+  title: string
+  /** 已格式化正文(人性化,≤2 行预算)。 */
+  text: string
+  /** 原始参数(fail 携带 reason/logId;success 携带 missed;保留供扩展与测试断言)。 */
+  params: Record<string, unknown>
+  at: number
+}
+
+/** 各 kind 的开关 ConfigStore 键(cancel 无开关,见 kindSwitchEnabled)。 */
+const SWITCH_KEYS: Partial<Record<ScheduleNotificationKind, string>> = {
+  fail: 'schedule.notify.fail',
+  expire: 'schedule.notify.expire',
+  success: 'schedule.notify.success',
+}
+
+/** 开关缺键回退默认(与 ConfigStore.getDefaultConfig 的 schedule.notify 一致)。 */
+const DEFAULT_SWITCH: Record<ScheduleNotificationKind, boolean> = {
+  fail: true,
+  expire: true,
+  success: false,
+  cancel: true,
+}
+
+/** 「近 24h 失败」窗口:角标(SideNav)与顶部横幅(Schedule)共用口径。 */
+const FAIL_WINDOW_MS = 24 * 60 * 60 * 1000
+
+/**
+ * 计数派生所需的运行历史条目形态(与 ScheduleTask.TaskExecutionHistory 结构兼容)。
+ * 用结构类型而非直接 import:ScheduleTask 已值依赖本模块,反向 import 会成环,
+ * 结构类型在编译期归零,代价为零。
+ */
+interface FailCountHistoryEntry {
+  status: string
+  startTime?: number
+}
+
+/** 主进程侧 zh/en 消息小字典(有意独立于 vue-i18n bundle,见头注)。 */
+const MESSAGES: Record<'zh-CN' | 'en-US', Record<string, string>> = {
+  'zh-CN': {
+    failTitle: '{name} · 执行失败',
+    failBody: '{reason}',
+    failBodyEmpty: '执行失败，详情见运行记录',
+    expireTitle: '{name} · 已到期停用',
+    expireBody: '任务已达有效期，自动停止调度。可在定时任务中查看或调整。',
+    successTitle: '{name} · 执行成功',
+    successBody: '本次执行已成功完成。',
+    successMissedBody: '已补执行错过的计划，本次执行成功。',
+    cancelTitle: '{name} · 已取消',
+    cancelBody: '已按你的操作取消本次执行。',
+  },
+  'en-US': {
+    failTitle: '{name} · Failed',
+    failBody: '{reason}',
+    failBodyEmpty: 'Execution failed; see the run history for details',
+    expireTitle: '{name} · Expired',
+    expireBody: 'This task reached its expiry and stopped scheduling. Review or adjust it in Scheduled Tasks.',
+    successTitle: '{name} · Succeeded',
+    successBody: 'This run completed successfully.',
+    successMissedBody: 'A missed run was caught up and completed successfully.',
+    cancelTitle: '{name} · Cancelled',
+    cancelBody: 'Cancelled as requested.',
+  },
+}
+
+function titleKeyFor(kind: ScheduleNotificationKind): string {
+  if (kind === 'fail') return 'failTitle'
+  if (kind === 'expire') return 'expireTitle'
+  if (kind === 'success') return 'successTitle'
+  return 'cancelTitle'
+}
+
+/** {name}/{reason} 占位符替换(只认这两个,其余原样保留)。 */
+function format(template: string, params: Record<string, string>): string {
+  return template.replace(/\{(name|reason)\}/g, (_m, key: string) => params[key] ?? '')
+}
+
+export class ScheduleNotifier {
+  private static instance: ScheduleNotifier
+  private log = LogManager.getInstance()
+  private configStore = ConfigStore.getInstance()
+  /** 环形缓冲:最近发射的意图(新→旧),上限 50;ipc 'schedule:notifications:list' 暴露。 */
+  private lastIntents: ScheduleNotificationIntent[] = []
+  private static readonly MAX_INTENTS = 50
+  /**
+   * 持久运行历史 provider(ScheduleTaskManager 构造时注入,见 setHistoryProvider)。
+   * 角标/横幅计数的唯一来源:始终写入、独立于推送开关、重启后仍在。
+   */
+  private historyProvider: (() => FailCountHistoryEntry[]) | null = null
+
+  private constructor() {}
+
+  public static getInstance(): ScheduleNotifier {
+    if (!ScheduleNotifier.instance) {
+      ScheduleNotifier.instance = new ScheduleNotifier()
+    }
+    return ScheduleNotifier.instance
+  }
+
+  /** 当前文案语言:只认 'en-US',其余(含缺键/非法值)一律落 zh-CN 兜底。 */
+  private resolveLocale(): 'zh-CN' | 'en-US' {
+    const value = this.configStore.get('app.locale')
+    return value === 'en-US' ? 'en-US' : 'zh-CN'
+  }
+
+  /**
+   * 该 kind 的意图是否应发射(开关门)。fail/expire/success 读各自开关;
+   * cancel 无用户开关,意图恒发(它只是确认用户意志的数据记录,系统通知另在
+   * showOsNotification 处对 cancel 恒跳过)。
+   */
+  private kindSwitchEnabled(kind: ScheduleNotificationKind): boolean {
+    if (kind === 'cancel') return true
+    const key = SWITCH_KEYS[kind]
+    if (!key) return DEFAULT_SWITCH[kind]
+    const value = this.configStore.get(key)
+    return typeof value === 'boolean' ? value : DEFAULT_SWITCH[kind]
+  }
+
+  /**
+   * 发射一条通知意图。fail-closed:整个流程包在 try/catch 内,任一路(开关读取/
+   * 格式化/广播/系统通知)失败都只记日志,绝不向调度循环抛出。
+   */
+  public notify(
+    kind: ScheduleNotificationKind,
+    task: Pick<ScheduleTask, 'id' | 'name'>,
+    params: Record<string, unknown> = {},
+  ): void {
+    try {
+      // 【保真修正】计数路先于开关门:fail 时先广播持久失败计数(角标/横幅开关关也
+      // 可见);意图发射仍受下方开关约束(e2e 钉「开关关时不发意图」)。
+      if (kind === 'fail') this.broadcastFailCount()
+      if (!this.kindSwitchEnabled(kind)) return
+      const intent = this.buildIntent(kind, task, params)
+      this.recordIntent(intent)
+      this.broadcast(intent)
+      // cancel 恒不弹系统通知(用户刚亲手取消);其余 kind 受开关约束(此处开关已开)。
+      if (kind !== 'cancel') this.showOsNotification(intent)
+    } catch (error) {
+      this.log.error('[ScheduleNotifier] 通知发射失败', error)
+    }
+  }
+
+  private buildIntent(
+    kind: ScheduleNotificationKind,
+    task: Pick<ScheduleTask, 'id' | 'name'>,
+    params: Record<string, unknown>,
+  ): ScheduleNotificationIntent {
+    const locale = this.resolveLocale()
+    const table = MESSAGES[locale]
+    const title = format(table[titleKeyFor(kind)], { name: task.name })
+    const text = this.buildBody(kind, params, locale, table)
+    return {
+      id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      kind,
+      taskId: task.id,
+      taskName: task.name,
+      title,
+      text,
+      params,
+      at: Date.now(),
+    }
+  }
+
+  private buildBody(
+    kind: ScheduleNotificationKind,
+    params: Record<string, unknown>,
+    locale: 'zh-CN' | 'en-US',
+    table: Record<string, string>,
+  ): string {
+    if (kind === 'fail') {
+      // 失败原因走人话化口径(与渲染端 humanizeError 同签名分类);空原因给兜底句。
+      const raw = typeof params.reason === 'string' ? params.reason : ''
+      const reason = raw ? humanizeScheduleError(raw, locale) : ''
+      return format(table.failBody, { reason }) || table.failBodyEmpty
+    }
+    if (kind === 'success') {
+      return params.missed ? table.successMissedBody : table.successBody
+    }
+    if (kind === 'expire') return table.expireBody
+    return table.cancelBody
+  }
+
+  private recordIntent(intent: ScheduleNotificationIntent): void {
+    this.lastIntents.unshift(intent)
+    if (this.lastIntents.length > ScheduleNotifier.MAX_INTENTS) {
+      this.lastIntents.length = ScheduleNotifier.MAX_INTENTS
+    }
+  }
+
+  /** (b) 广播到全部存活窗口;单窗口失败不影响其余窗口(fail-closed 逐窗 try)。 */
+  private broadcast(intent: ScheduleNotificationIntent): void {
+    try {
+      for (const win of BrowserWindow.getAllWindows()) {
+        try {
+          if (!win.isDestroyed()) win.webContents.send('schedule:notification', intent)
+        } catch (error) {
+          this.log.warn('[ScheduleNotifier] 单窗口广播失败', error)
+        }
+      }
+    } catch (error) {
+      this.log.error('[ScheduleNotifier] 广播失败', error)
+    }
+  }
+
+  /** (a) 系统通知;不支持/异常静默降级(只记日志),不抛崩调用方。 */
+  private showOsNotification(intent: ScheduleNotificationIntent): void {
+    try {
+      if (typeof Notification?.isSupported !== 'function' || !Notification.isSupported()) return
+      new Notification({ title: intent.title, body: intent.text }).show()
+    } catch (error) {
+      this.log.error('[ScheduleNotifier] 系统通知发送失败', error)
+    }
+  }
+
+  /** (c) 暴露环形缓冲副本给 ipc handler(e2e 探针 + 渲染端浮面/回放同源)。 */
+  public listIntents(): ScheduleNotificationIntent[] {
+    return [...this.lastIntents]
+  }
+
+  /** 清空环形缓冲(测试复位用;幂等)。 */
+  public clearIntents(): void {
+    this.lastIntents = []
+  }
+
+  /**
+   * 注入持久运行历史 provider(ScheduleTaskManager 构造时调用一次)。
+   * 传 null 卸载(单测回退:无 provider 时计数派生返回 0)。
+   */
+  public setHistoryProvider(provider: (() => FailCountHistoryEntry[]) | null): void {
+    this.historyProvider = provider
+  }
+
+  /**
+   * 「近 24h 失败」计数 —— 角标(SideNav)与顶部横幅(Schedule)的唯一计数源。
+   * 由持久运行历史派生(始终写入、独立于推送开关、重启后仍在),与历史面板的
+   * 失败行数同源。运行历史按 100 条截断:极端高频调度(24h 内 >100 次运行)时
+   * 计数会偏低,如实记为边界。provider 异常 fail-closed 到 0。
+   */
+  public failCount24h(): number {
+    try {
+      if (!this.historyProvider) return 0
+      const cutoff = Date.now() - FAIL_WINDOW_MS
+      return this.historyProvider().filter((h) => h.status === 'failed' && (h.startTime ?? 0) >= cutoff).length
+    } catch (error) {
+      this.log.warn('[ScheduleNotifier] 失败计数派生失败', error)
+      return 0
+    }
+  }
+
+  /**
+   * 广播持久失败计数到全部窗口('schedule:fail-count',渲染端 store.setFailCount 消费)。
+   * 仅 fail 触发:只有失败会改变该计数。逐窗 fail-closed,与意图广播同口径。
+   */
+  private broadcastFailCount(): void {
+    try {
+      const count = this.failCount24h()
+      for (const win of BrowserWindow.getAllWindows()) {
+        try {
+          if (!win.isDestroyed()) win.webContents.send('schedule:fail-count', { count })
+        } catch (error) {
+          this.log.warn('[ScheduleNotifier] 单窗口计数广播失败', error)
+        }
+      }
+    } catch (error) {
+      this.log.error('[ScheduleNotifier] 计数广播失败', error)
+    }
+  }
+}

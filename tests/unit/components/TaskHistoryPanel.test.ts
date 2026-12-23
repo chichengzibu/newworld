@@ -12,6 +12,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 const { ElMessageMock, ElMessageBoxMock } = vi.hoisted(() => ({
   ElMessageMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -38,6 +39,7 @@ const { taskApi } = vi.hoisted(() => {
 })
 
 import TaskHistoryPanel from '../../../src/components/schedule/TaskHistoryPanel.vue'
+import { useScheduleNotificationsStore } from '../../../src/stores/scheduleNotifications'
 
 const FAILED_ENTRY = {
   id: 'task-1', conversationId: 'system_schedule', instruction: 'do cleanup', mode: 'safe',
@@ -55,7 +57,10 @@ function makeStubs(rowFixture: any) {
   return {
     'el-table': {
       props: { data: Array, stripe: Boolean, size: String },
-      render(this: any) { return h('div', { class: 'el-table-stub' }, this.$slots?.default?.()) },
+      render(this: any) {
+        // data-count 暴露过滤后行数(inc-429 任务过滤为客户端过滤,经此断言)
+        return h('div', { class: 'el-table-stub', 'data-count': String(this.data?.length ?? 0) }, this.$slots?.default?.())
+      },
     },
     'el-table-column': {
       props: { label: String, prop: String, width: [String, Number], minWidth: [String, Number], fixed: [Boolean, String] },
@@ -104,6 +109,8 @@ function buttonsByText(wrapper: any, text: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // inc-429: 面板接入 scheduleNotifications store(下钻标记),挂载需 pinia 上下文
+  setActivePinia(createPinia())
   ;(globalThis as any).window.electronAPI = { task: taskApi }
   taskApi.queryLogs.mockResolvedValue({ success: true, data: [FAILED_ENTRY] })
   taskApi.getStats.mockResolvedValue({ success: true, data: STATS })
@@ -293,5 +300,77 @@ describe('TaskHistoryPanel: 取消入口(inc-181)', () => {
     await buttonsByText(wrapper, '取消')[0].trigger('click')
     await flushPromises()
     expect(taskApi.cancel).toHaveBeenCalledWith('task-3')
+  })
+})
+
+describe('TaskHistoryPanel: 任务过滤与下钻 (inc-429)', () => {
+  const SCHEDULE_ENTRY_A1 = { ...FAILED_ENTRY, id: 'schedule_task-a_1700000000000' }
+  const SCHEDULE_ENTRY_A2 = { ...FAILED_ENTRY, id: 'schedule_task-a_1700000001000' }
+  const SCHEDULE_ENTRY_B1 = { ...FAILED_ENTRY, id: 'schedule_task-b_1700000002000' }
+  const CHAT_ENTRY = { ...FAILED_ENTRY, id: 'chat_xyz_1' }
+
+  /** 注入 electronAPI:schedule 命名空间可选(缺省 = 任务过滤不呈)。 */
+  function mockSchedule(tasks: Array<{ id: string; name: string }> | null): void {
+    const api: any = { task: taskApi }
+    if (tasks) api.schedule = { list: vi.fn().mockResolvedValue({ success: true, data: tasks }) }
+    ;(globalThis as any).window.electronAPI = api
+  }
+
+  it('调度命名空间在 → 任务下拉呈「全部 + 各任务」', async () => {
+    mockSchedule([{ id: 'task-a', name: '日报' }, { id: 'task-b', name: '备份' }])
+    taskApi.queryLogs.mockResolvedValue({ success: true, data: [SCHEDULE_ENTRY_A1] })
+    const wrapper = mount(TaskHistoryPanel, { global: { stubs: makeStubs(FAILED_ENTRY) } })
+    await flushPromises()
+    const taskFilter = wrapper.find('[data-testid="task-history-task-filter"]')
+    expect(taskFilter.exists()).toBe(true)
+    expect(taskFilter.findAll('.el-option-stub').length).toBe(3)
+  })
+
+  it('调度命名空间缺失 → 任务过滤不呈,表格照常', async () => {
+    mockSchedule(null)
+    const wrapper = mount(TaskHistoryPanel, { global: { stubs: makeStubs(FAILED_ENTRY) } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-history-task-filter"]').exists()).toBe(false)
+    expect(wrapper.find('.el-table-stub').exists()).toBe(true)
+  })
+
+  it('taskId 下钻(挂载前登记)→ 挂载即消费,列表按 id 前缀过滤,标记清空', async () => {
+    mockSchedule([{ id: 'task-a', name: '日报' }])
+    taskApi.queryLogs.mockResolvedValue({
+      success: true,
+      data: [SCHEDULE_ENTRY_A1, SCHEDULE_ENTRY_A2, SCHEDULE_ENTRY_B1, CHAT_ENTRY],
+    })
+    const store = useScheduleNotificationsStore()
+    store.requestDrill({ taskId: 'task-a' })
+    const wrapper = mount(TaskHistoryPanel, { global: { stubs: makeStubs(FAILED_ENTRY) } })
+    await flushPromises()
+    expect(wrapper.find('.el-table-stub').attributes('data-count')).toBe('2')
+    expect(store.drillRequest).toBeNull()
+    // taskId 下钻不动状态过滤:queryLogs 收到空查询(任务过滤为客户端行为)
+    expect(taskApi.queryLogs).toHaveBeenCalledWith({})
+  })
+
+  it('status 下钻 → queryLogs 收到状态查询参数(后端过滤)', async () => {
+    mockSchedule(null)
+    taskApi.queryLogs.mockResolvedValue({ success: true, data: [FAILED_ENTRY] })
+    const store = useScheduleNotificationsStore()
+    store.requestDrill({ status: 'failed' })
+    mount(TaskHistoryPanel, { global: { stubs: makeStubs(FAILED_ENTRY) } })
+    await flushPromises()
+    expect(taskApi.queryLogs).toHaveBeenCalledWith({ status: 'failed' })
+    expect(store.drillRequest).toBeNull()
+  })
+
+  it('面板在位时下钻 → watch 消费并重查,行数随过滤更新', async () => {
+    mockSchedule([{ id: 'task-a', name: '日报' }])
+    taskApi.queryLogs.mockResolvedValue({ success: true, data: [SCHEDULE_ENTRY_A1, SCHEDULE_ENTRY_B1] })
+    const wrapper = mount(TaskHistoryPanel, { global: { stubs: makeStubs(FAILED_ENTRY) } })
+    await flushPromises()
+    expect(wrapper.find('.el-table-stub').attributes('data-count')).toBe('2')
+    const store = useScheduleNotificationsStore()
+    store.requestDrill({ taskId: 'task-a' })
+    await flushPromises()
+    expect(wrapper.find('.el-table-stub').attributes('data-count')).toBe('1')
+    expect(store.drillRequest).toBeNull()
   })
 })

@@ -1123,6 +1123,68 @@
           </div>
         </div>
 
+          <!-- 【inc-429】通知:调度通知三语义开关(写 ConfigStore schedule.notify.*,
+               ScheduleNotifier 发射前读取;运行历史与横幅计数源不受开关影响)
+               + 通知语言说明(通知文案跟随界面语言,app.locale 由 i18n 入口同步)。 -->
+          <div
+            v-show="activeTab === 'notifications'"
+            id="settings-panel-notifications"
+            class="settings-panel"
+            role="tabpanel"
+            aria-labelledby="settings-tab-notifications"
+          >
+            <div class="tab-content">
+              <el-card class="settings-card">
+                <template #header><span>{{ t('settingsPanels.notifications.title') }}</span></template>
+                <div class="setting-row" id="settings-row-notify-fail">
+                  <div>
+                    <div class="setting-label">{{ t('settingsPanels.notifications.failLabel') }}</div>
+                    <div class="setting-desc">{{ t('settingsPanels.notifications.failDesc') }}</div>
+                  </div>
+                  <button
+                    class="toggle"
+                    :class="{ on: notifyFail }"
+                    :aria-pressed="notifyFail"
+                    :aria-label="t('settingsPanels.notifications.failLabel')"
+                    @click="handleScheduleNotifyChange('fail', !notifyFail)"
+                  />
+                </div>
+                <div class="setting-row" id="settings-row-notify-expire">
+                  <div>
+                    <div class="setting-label">{{ t('settingsPanels.notifications.expireLabel') }}</div>
+                    <div class="setting-desc">{{ t('settingsPanels.notifications.expireDesc') }}</div>
+                  </div>
+                  <button
+                    class="toggle"
+                    :class="{ on: notifyExpire }"
+                    :aria-pressed="notifyExpire"
+                    :aria-label="t('settingsPanels.notifications.expireLabel')"
+                    @click="handleScheduleNotifyChange('expire', !notifyExpire)"
+                  />
+                </div>
+                <div class="setting-row" id="settings-row-notify-success">
+                  <div>
+                    <div class="setting-label">{{ t('settingsPanels.notifications.successLabel') }}</div>
+                    <div class="setting-desc">{{ t('settingsPanels.notifications.successDesc') }}</div>
+                  </div>
+                  <button
+                    class="toggle"
+                    :class="{ on: notifySuccess }"
+                    :aria-pressed="notifySuccess"
+                    :aria-label="t('settingsPanels.notifications.successLabel')"
+                    @click="handleScheduleNotifyChange('success', !notifySuccess)"
+                  />
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">{{ t('settingsPanels.notifications.languageLabel') }}</div>
+                    <div class="setting-desc">{{ t('settingsPanels.notifications.languageDesc') }}</div>
+                  </div>
+                </div>
+              </el-card>
+            </div>
+          </div>
+
         <div
           v-show="activeTab === 'about'"
           id="settings-panel-about"
@@ -1483,6 +1545,7 @@ import { useAppearanceSettings } from '@/composables/useAppearanceSettings';
 import { useWindowModeSettings } from '@/composables/useWindowModeSettings';
 import { useGatewayToken } from '@/composables/useGatewayToken';
 import { useAutostartSettings } from '@/composables/useAutostartSettings';
+import { useScheduleNotifySettings } from '@/composables/useScheduleNotifySettings';
 import { useWebFetchNetworkPolicy } from '@/composables/useWebFetchNetworkPolicy';
 import { useSettingsNavigation } from '@/composables/useSettingsNavigation';
 
@@ -1564,6 +1627,15 @@ const {
   loadAutostart,
   handleAutostartChange,
 } = useAutostartSettings({ t });
+// 【inc-429】调度通知开关簇:三语义开关(fail/expire/success)写 ConfigStore
+// schedule.notify.*,ScheduleNotifier 发射前读取(开关关 = 该语义不发 intent)。
+const {
+  notifyFail,
+  notifyExpire,
+  notifySuccess,
+  loadScheduleNotifySettings,
+  handleScheduleNotifyChange,
+} = useScheduleNotifySettings();
 // inc-352: 恢复模式路径接线 —— 「重启到安全模式」(requestSafeMode 一次性请求 + relaunch;
 // 请求落盘持久, 下次启动 beginBoot 消费 reason='requested'; 确认框循 settings 子面板 ElMessageBox 惯例)
 const safeModeRestarting = ref(false);
@@ -1861,6 +1933,7 @@ onMounted(async () => {
   loadShortcutConfig();
   void loadWindowMode();
   void loadAutostart();
+  void loadScheduleNotifySettings();
   void loadSafeModeRequestState();
   void loadGatewayToken();
   hermesMemoryStore.fetchMemories();

@@ -6,7 +6,7 @@
  * embeddedConfigPath 与 embeddedConfigComponent 映射(配置项→组件, 非配置项→null)/
  * selectConfig(页内切换 + router.replace 保持深链; 同路径不重复 replace;
  * 无 router 防御式口径不崩)/ 路由变化同步选中态(/settings→basic,
- * 配置路由→选中, 无关路径不动)/ navTabs 14 项与 models/mcp 计数口径/
+ * 配置路由→选中, 无关路径不动)/ navTabs 15 项与 models/mcp 计数口径/
  * focusSiblingTab(相邻切换、边界回绕、未知 tab 不动、DOM 焦点兑现)。
  * vue-router / modelsStore / SETTINGS_LINKS / 四内嵌视图全替身。
  */
@@ -178,11 +178,11 @@ describe('useSettingsNavigation - 路由同步 watch', () => {
 })
 
 describe('useSettingsNavigation - navTabs', () => {
-  it('14 项固定顺序, 标签经注入 t 生成', () => {
+  it('15 项固定顺序, 标签经注入 t 生成', () => {
     const { navTabs } = setup()
-    expect(navTabs.value).toHaveLength(14)
+    expect(navTabs.value).toHaveLength(15)
     expect(navTabs.value.map((x: any) => x.key)).toEqual([
-      'basic', 'models', 'mcp', 'git', 'calendar', 'email', 'webdav',
+      'basic', 'notifications', 'models', 'mcp', 'git', 'calendar', 'email', 'webdav',
       'github', 'memory', 'insight', 'plugins', 'officeTemplates', 'data', 'about',
     ])
     expect(navTabs.value[0].label).toBe('t:settings.basicTab')
@@ -190,27 +190,27 @@ describe('useSettingsNavigation - navTabs', () => {
 
   it('models 计数: providers 为空显示空串, 非空显示 enabled/total', () => {
     const empty = setup({ providers: [] })
-    expect(empty.navTabs.value[1].count).toBe('')
+    expect(empty.navTabs.value[2].count).toBe('')
     const filled = setup({ providers: [{}, {}] })
-    expect(filled.navTabs.value[1].count).toBe('2/5')
+    expect(filled.navTabs.value[2].count).toBe('2/5')
   })
 
   it('mcp 计数跟随注入 ref 动态变化', async () => {
     const { navTabs, mcpServers } = setup({ mcpCount: 0 })
-    expect(navTabs.value[2].count).toBe('')
+    expect(navTabs.value[3].count).toBe('')
     mcpServers.value = [{ id: 0 }, { id: 1 }, { id: 2 }]
     await nextTick()
-    expect(navTabs.value[2].count).toBe('3')
+    expect(navTabs.value[3].count).toBe('3')
   })
 })
 
 describe('useSettingsNavigation - focusSiblingTab', () => {
   // 纸墨方向 IA(变体1「分组」): 遍历顺序 = 分组视觉顺序
-  // general[basic,about] → models[models,officeTemplates] → connect[...] → extend[...] → data[...]
+  // general[basic,notifications,about] → models[models,officeTemplates] → connect[...] → extend[...] → data[...]
   it('向下相邻切换, 末项回绕首项', async () => {
     const { activeTab, focusSiblingTab } = setup()
     focusSiblingTab(1)
-    expect(activeTab.value).toBe('about')
+    expect(activeTab.value).toBe('notifications')
     activeTab.value = 'data'
     focusSiblingTab(1)
     expect(activeTab.value).toBe('basic')
@@ -231,7 +231,7 @@ describe('useSettingsNavigation - focusSiblingTab', () => {
 
   it('兑现后把焦点移到对应 DOM 按钮(存在时)', async () => {
     const btn = document.createElement('button')
-    btn.id = 'settings-tab-about'
+    btn.id = 'settings-tab-notifications'
     document.body.appendChild(btn)
     const { focusSiblingTab } = setup()
     focusSiblingTab(1)

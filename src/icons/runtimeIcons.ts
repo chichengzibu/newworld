@@ -1,6 +1,7 @@
 import type { App, Component } from 'vue';
 import {
   Back,
+  Bell,
   Box,
   Calendar,
   Camera,
@@ -56,6 +57,7 @@ import {
  */
 export const runtimeIcons = {
   Back,
+  Bell,
   Box,
   Calendar,
   Camera,

@@ -60,6 +60,28 @@ const i18n = createI18n({
 let requestedLocale = resolveInitialLocale();
 let englishLoad: Promise<void> | null = null;
 
+/**
+ * 【inc-429】把当前 locale 同步进主进程 ConfigStore 的 app.locale 键,供主进程
+ * ScheduleNotifier 选择 zh/en 通知文案(主进程读不到 vue-i18n 打包 AST,自带消息表,
+ * locale 真源落在此键)。经既有 config:set 通道,fire-and-forget:同步失败不阻塞界面
+ * 语言切换 —— 主进程读不到/非法值时落回 zh-CN 兜底。非 Electron 环境(纯浏览器/测试)
+ * 无 electronAPI,静默跳过。
+ */
+function syncLocaleToMain(locale: SupportedLocale): void {
+  try {
+    const api = (window as unknown as {
+      electronAPI?: { config?: { set?: (key: string, value: unknown) => Promise<unknown> } };
+    }).electronAPI;
+    const setConfig = api?.config?.set;
+    if (typeof setConfig !== 'function') return;
+    Promise.resolve(setConfig('app.locale', locale)).catch(() => {
+      // 主进程写入失败不阻塞界面语言;通知器会落回 zh-CN。
+    });
+  } catch {
+    // window 不可用(非浏览器/测试环境)静默跳过。
+  }
+}
+
 async function loadEnglishMessages(): Promise<void> {
   if (!englishLoad) {
     englishLoad = (async () => {
@@ -91,6 +113,9 @@ export async function initializeLocale(): Promise<void> {
     await loadEnglishMessages();
   }
   i18n.global.locale.value = requestedLocale;
+  // 【inc-429】启动即同步:用户上次选的 locale(存 localStorage)写进主进程,
+  // 避免主进程通知文案在用户改语言前一直停在默认 zh-CN。
+  syncLocaleToMain(requestedLocale);
 }
 
 export async function setLocale(locale: SupportedLocale): Promise<void> {
@@ -106,6 +131,8 @@ export async function setLocale(locale: SupportedLocale): Promise<void> {
   if (requestedLocale === locale) {
     i18n.global.locale.value = locale;
   }
+  // 【inc-429】用户切换语言时同步主进程,通知文案随应用语言走。
+  syncLocaleToMain(locale);
 }
 
 export default i18n;

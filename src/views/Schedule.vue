@@ -16,6 +16,18 @@
       <el-alert :title="t('schedule.intro')" type="info" :closable="false" show-icon />
     </div>
 
+    <!-- 【inc-429】近 24h 失败横幅:与 rail 角标同源(scheduleNotifications.failCount24h,
+         主进程持久运行历史派生,独立于推送开关 —— 推送关时横幅仍可见);
+         「查看失败详情」就地驱动历史面板过滤到失败运行并滚动定位。 -->
+    <div v-if="failCount24h > 0" class="schedule-fail-banner" role="status" data-testid="schedule-fail-banner">
+      <el-icon class="schedule-fail-banner__icon"><WarningFilled /></el-icon>
+      <span class="schedule-fail-banner__text">{{ t('schedule.notify.failBanner', { count: failCount24h }) }}</span>
+      <button class="schedule-fail-banner__link" type="button" @click="viewFailures">
+        {{ t('schedule.notify.viewFailures') }}
+        <el-icon :size="12"><ArrowRight /></el-icon>
+      </button>
+    </div>
+
     <div class="schedule-content">
       <!-- 视觉打磨: 空态不再只重复页面标题, 给引导文案 + 直接可点的主操作 -->
       <EmptyState v-if="tasks.length === 0" glyph="calendar" :title="t('schedule.emptyText')">
@@ -43,6 +55,24 @@
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
+        <!-- 【inc-429】有效期列:永久 / 至 YYYY-MM-DD / 至 N 次 + 剩余比例条;
+             剩余 ≤30% 橙色预警,已到期置灰。 -->
+        <el-table-column :label="t('schedule.notify.expiryColumn')" width="150">
+          <template #default="scope">
+            <div v-if="scope?.row" class="expiry-cell">
+              <span class="expiry-cell__label" :class="`expiry-cell__label--${expiryView(scope.row).state}`">
+                {{ expiryView(scope.row).label }}
+              </span>
+              <div v-if="expiryView(scope.row).ratio !== null" class="expiry-cell__track">
+                <div
+                  class="expiry-cell__fill"
+                  :class="`expiry-cell__fill--${expiryView(scope.row).state}`"
+                  :style="{ width: `${expiryPercent(scope.row)}%` }"
+                />
+              </div>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column :label="t('common.status')" prop="enabled" width="120">
           <template #default="scope">
 <template v-if="scope?.row">
@@ -58,7 +88,7 @@
           <template #default="scope">
 <template v-if="scope?.row">
             <el-button size="small" @click="openEditDialog(scope.row)">{{ t('common.edit') }}</el-button>
-            <el-button size="small" @click="viewHistory(scope.row)">{{ t('schedule.history') }}</el-button>
+            <el-button size="small" @click="drillHistory(scope.row)">{{ t('schedule.history') }}</el-button>
             <el-button size="small" type="danger" text @click="handleDelete(scope.row)">
               {{ t('common.delete') }}
             </el-button>
@@ -144,6 +174,31 @@
         <el-form-item :label="t('schedule.retryCount')">
           <el-input-number v-model="form.retryCount" :min="0" :max="10" />
         </el-form-item>
+        <!-- 【inc-429】有效期编辑:三档 radio(永久/按日期/按次数)+ 对应输入(效果图②) -->
+        <el-form-item :label="t('schedule.notify.expiryColumn')">
+          <div class="expiry-edit">
+            <el-radio-group v-model="form.expiresKind">
+              <el-radio value="never">{{ t('schedule.notify.expiryNever') }}</el-radio>
+              <el-radio value="date">{{ t('schedule.notify.expiryByDate') }}</el-radio>
+              <el-radio value="runs">{{ t('schedule.notify.expiryByRuns') }}</el-radio>
+            </el-radio-group>
+            <el-date-picker
+              v-if="form.expiresKind === 'date'"
+              v-model="form.expiresDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              :placeholder="t('schedule.notify.expiryDatePlaceholder')"
+            />
+            <el-input-number
+              v-if="form.expiresKind === 'runs'"
+              v-model="form.expiresRuns"
+              :min="1"
+              :max="9999"
+              :placeholder="t('schedule.notify.expiryRunsPlaceholder')"
+            />
+          </div>
+          <div class="expiry-edit__hint">{{ t('schedule.notify.expiryHint') }}</div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
@@ -156,21 +211,8 @@
       </template>
     </el-dialog>
 
-    <!-- 历史记录对话框 -->
-    <el-dialog v-model="historyVisible" :title="t('schedule.history')" width="700px">
-      <el-table :data="history" stripe>
-        <el-table-column :label="t('schedule.execTime')" prop="executedAt" width="180" />
-        <el-table-column :label="t('common.status')" prop="status" width="100">
-          <template #default="scope">
-<template v-if="scope?.row">
-            <el-tag :type="getStatusTagType(scope.row?.status)">{{ getStatusLabel(scope.row?.status) }}</el-tag>
-          </template>
-</template>
-        </el-table-column>
-        <el-table-column :label="t('schedule.duration')" prop="duration" width="100" />
-        <el-table-column :label="t('common.description')" prop="errorMessage" show-overflow-tooltip />
-      </el-table>
-    </el-dialog>
+    <!-- 【inc-429】旧 simple history dialog 退役:执行历史统一走下方 TaskHistoryPanel
+         (task:log:* 域,含步骤/权限检查下钻);行内「历史」按钮经下钻标记定位到该任务。 -->
   </div>
 </template>
 
@@ -179,11 +221,16 @@ import { ref, reactive, onMounted, computed } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useI18n } from 'vue-i18n';
-import { Plus } from '@element-plus/icons-vue';
+import { Plus, WarningFilled, ArrowRight } from '@element-plus/icons-vue';
 import TaskHistoryPanel from '@/components/schedule/TaskHistoryPanel.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
+import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications';
 
 const { t } = useI18n();
+const scheduleNotifications = useScheduleNotificationsStore();
+
+/** 【inc-429】近 24h 失败计数:与 rail 角标同源(store.failCount24h),驱动顶部横幅。 */
+const failCount24h = computed(() => scheduleNotifications.failCount24h);
 
 interface ScheduleTask {
   id: string;
@@ -200,12 +247,21 @@ interface ScheduleTask {
   nextRunTime?: number;
   lastRunTime?: number;
   lastStatus?: string;
+  /** 【inc-429】有效期(缺省/旧数据 = 永久);与主进程 ScheduleTask.expires 同形。 */
+  expires?: { kind: 'never' | 'date' | 'runs'; at?: number; maxRuns?: number };
+  /** 【inc-429】已执行次数(runs 型有效期判定与剩余比例条消费)。 */
+  runCount?: number;
+}
+
+/** 【inc-429】表单态:ScheduleTask 字段 + 有效期编辑态(提交时归一为 expires)。 */
+interface ScheduleFormState extends ScheduleTask {
+  expiresKind: 'never' | 'date' | 'runs';
+  expiresDate: string;
+  expiresRuns: number;
 }
 
 const tasks = ref<ScheduleTask[]>([]);
-const history = ref<any[]>([]);
 const dialogVisible = ref(false);
-const historyVisible = ref(false);
 const submitting = ref(false);
 const isEditing = ref(false);
 const formRef = ref();
@@ -245,7 +301,7 @@ const timezoneOptions = [
   'Pacific/Auckland',
 ];
 
-const form = reactive<ScheduleTask>({
+const form = reactive<ScheduleFormState>({
   id: '',
   name: '',
   description: '',
@@ -255,29 +311,16 @@ const form = reactive<ScheduleTask>({
   timezone: '',
   retryCount: 0,
   enabled: true,
-  createdAt: ''
+  createdAt: '',
+  expiresKind: 'never',
+  expiresDate: '',
+  expiresRuns: 1
 });
 
 const rules = computed(() => ({
   name: [{ required: true, message: t('schedule.taskNamePlaceholder'), trigger: 'blur' }],
   instruction: [{ required: true, message: t('schedule.pleaseFillNameAndInstruction'), trigger: 'blur' }],
 }));
-
-const statusTagType: Record<string, string> = {
-  success: 'success',
-  failed: 'danger',
-  running: 'warning',
-  pending: 'info',
-  cancelled: 'info'
-};
-
-const statusKey: Record<string, string> = {
-  success: 'schedule.statusSuccess',
-  failed: 'schedule.statusFailed',
-  running: 'schedule.statusRunning',
-  pending: 'schedule.statusPending',
-  cancelled: 'taskHistory.statusCancelled'
-};
 
 function getScheduleTypeLabel(type: string): string {
   const map: Record<string, string> = {
@@ -290,17 +333,79 @@ function getScheduleTypeLabel(type: string): string {
   return map[type] || type;
 }
 
-function getStatusLabel(status: string): string {
-  return t(statusKey[status] || 'common.loading');
-}
-
-function getStatusTagType(status: string): string {
-  return statusTagType[status] || 'info';
-}
-
 function formatTimestamp(timestamp?: number): string {
   if (!timestamp) return '-';
   return new Date(timestamp).toLocaleString();
+}
+
+/** 【inc-429】夹到 [0,1](有效期剩余比例条)。 */
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** 【inc-429】时间戳 → YYYY-MM-DD(本地时区,与 date-picker value-format 对齐)。 */
+function formatDate(timestamp: number): string {
+  const d = new Date(timestamp);
+  const month = `${d.getMonth() + 1}`.padStart(2, '0');
+  const day = `${d.getDate()}`.padStart(2, '0');
+  return `${d.getFullYear()}-${month}-${day}`;
+}
+
+/** 【inc-429】createdAt 防御:主进程下发 number(epoch ms),旧数据可能为 ISO 串;不可解析 → null(不画比例条)。 */
+function parseCreatedAt(task: ScheduleTask): number | null {
+  const raw = task.createdAt as unknown;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string' && raw) {
+    const parsed = new Date(raw).getTime();
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/** 【inc-429】有效期列视图模型:label + 剩余比例(null = 不画条)+ 状态(驱动配色/置灰)。 */
+interface ExpiryView {
+  label: string;
+  ratio: number | null;
+  state: 'normal' | 'low' | 'expired' | 'none';
+}
+
+function expiryView(task: ScheduleTask): ExpiryView {
+  const expires = task.expires;
+  if (!expires || expires.kind === 'never') {
+    return { label: t('schedule.notify.expiryNever'), ratio: null, state: 'none' };
+  }
+  if (expires.kind === 'date') {
+    const at = typeof expires.at === 'number' && Number.isFinite(expires.at) ? expires.at : null;
+    if (at === null) {
+      return { label: t('schedule.notify.expiryNever'), ratio: null, state: 'none' };
+    }
+    const label = t('schedule.notify.expiryUntilDate', { date: formatDate(at) });
+    const now = Date.now();
+    if (now > at) return { label, ratio: 0, state: 'expired' };
+    // 剩余比例:以 [createdAt, at] 为窗口估算进度;起点缺失/非法则不画条。
+    const start = parseCreatedAt(task);
+    if (start === null || at <= start) {
+      return { label, ratio: null, state: 'normal' };
+    }
+    const ratio = clamp01((at - now) / (at - start));
+    return { label, ratio, state: ratio <= 0.3 ? 'low' : 'normal' };
+  }
+  const maxRuns =
+    typeof expires.maxRuns === 'number' && Number.isFinite(expires.maxRuns) && expires.maxRuns > 0
+      ? Math.floor(expires.maxRuns)
+      : null;
+  if (maxRuns === null) {
+    return { label: t('schedule.notify.expiryNever'), ratio: null, state: 'none' };
+  }
+  const label = t('schedule.notify.expiryUntilRuns', { count: maxRuns });
+  const runCount = typeof task.runCount === 'number' && Number.isFinite(task.runCount) ? task.runCount : 0;
+  if (runCount >= maxRuns) return { label, ratio: 0, state: 'expired' };
+  const ratio = clamp01((maxRuns - runCount) / maxRuns);
+  return { label, ratio, state: ratio <= 0.3 ? 'low' : 'normal' };
+}
+
+function expiryPercent(task: ScheduleTask): number {
+  return Math.round((expiryView(task).ratio ?? 0) * 100);
 }
 
 function handleTypeChange(type: ScheduleTask['scheduleType']): void {
@@ -313,6 +418,43 @@ function scheduleValueForSubmit(): string {
   if (form.scheduleType === 'weekly') return `${weeklyDay.value},${timeOfDay.value}`;
   if (form.scheduleType === 'monthly') return `${monthDay.value},${timeOfDay.value}`;
   return form.scheduleValue;
+}
+
+/** 【inc-429】任务 expires → 表单编辑态;缺失/非法回落「永久」(与主进程归一口径一致)。 */
+function applyExpiresToForm(expires: ScheduleTask['expires']): void {
+  if (expires?.kind === 'date' && typeof expires.at === 'number' && Number.isFinite(expires.at)) {
+    form.expiresKind = 'date';
+    form.expiresDate = formatDate(expires.at);
+    form.expiresRuns = 1;
+    return;
+  }
+  if (
+    expires?.kind === 'runs' &&
+    typeof expires.maxRuns === 'number' &&
+    Number.isFinite(expires.maxRuns) &&
+    expires.maxRuns > 0
+  ) {
+    form.expiresKind = 'runs';
+    form.expiresDate = '';
+    form.expiresRuns = Math.max(1, Math.floor(expires.maxRuns));
+    return;
+  }
+  form.expiresKind = 'never';
+  form.expiresDate = '';
+  form.expiresRuns = 1;
+}
+
+/** 【inc-429】表单编辑态 → 提交 expires:date 取所选日 23:59:59(本地);未选日期回落永久;runs 取正整数。 */
+function buildExpiresPayload(): { kind: 'never' | 'date' | 'runs'; at?: number; maxRuns?: number } {
+  if (form.expiresKind === 'date') {
+    if (!form.expiresDate) return { kind: 'never' };
+    const at = new Date(`${form.expiresDate}T23:59:59`).getTime();
+    return Number.isFinite(at) ? { kind: 'date', at } : { kind: 'never' };
+  }
+  if (form.expiresKind === 'runs') {
+    return { kind: 'runs', maxRuns: Math.max(1, Math.floor(form.expiresRuns || 1)) };
+  }
+  return { kind: 'never' };
 }
 
 async function loadTasks(): Promise<void> {
@@ -338,7 +480,10 @@ function openCreateDialog(): void {
     timezone: '',
     retryCount: 0,
     enabled: true,
-    createdAt: ''
+      createdAt: '',
+      expiresKind: 'never',
+      expiresDate: '',
+      expiresRuns: 1
   });
   dialogVisible.value = true;
 }
@@ -357,6 +502,7 @@ function openEditDialog(task: ScheduleTask): void {
   } else if (task.scheduleType === 'daily') {
     timeOfDay.value = task.scheduleValue || '09:00';
   }
+    applyExpiresToForm(task.expires);
   dialogVisible.value = true;
 }
 
@@ -373,7 +519,20 @@ async function handleSubmit(): Promise<void> {
     try {
       const api = (window as any).electronAPI?.schedule;
       // once 为绝对时间：时区字段不提交（后端对 once 同样忽略）。
-      const payload = { ...form, scheduleValue, timezone: form.scheduleType === 'once' ? '' : form.timezone };
+        // 有效期三编辑字段(expiresKind/Date/Runs)是渲染端表单态,不进上游契约;
+        // 显式按 ScheduleTaskPayload 形状提交,expires 由 buildExpiresPayload 归一。
+        const payload = {
+          id: form.id,
+          name: form.name,
+          description: form.description,
+          instruction: form.instruction,
+          scheduleType: form.scheduleType,
+          scheduleValue,
+          timezone: form.scheduleType === 'once' ? '' : form.timezone,
+          enabled: form.enabled,
+          retryCount: form.retryCount,
+          expires: buildExpiresPayload()
+        };
       let result;
       if (isEditing.value) {
         result = await api?.update?.(payload);
@@ -425,12 +584,14 @@ async function handleToggle(id: string, enabled: boolean): Promise<void> {
   }
 }
 
-async function viewHistory(task: ScheduleTask): Promise<void> {
-  const result = await (window as any).electronAPI?.schedule?.history?.(task.id);
-  if (result?.success && Array.isArray(result.data)) {
-    history.value = result.data;
-    historyVisible.value = true;
-  }
+/** 【inc-429】行内「历史」:不再弹独立对话框,经 store 下钻标记由同页 TaskHistoryPanel 消费过滤到该任务。 */
+function drillHistory(task: ScheduleTask): void {
+  scheduleNotifications.requestDrill({ taskId: task.id });
+}
+
+/** 【inc-429】失败横幅「查看失败详情」:下钻到失败运行(status 过滤,与 rail 角标同源)。 */
+function viewFailures(): void {
+  scheduleNotifications.requestDrill({ status: 'failed' });
 }
 
 function handleImportFromMarket(): void {
@@ -490,5 +651,103 @@ onMounted(loadTasks);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* 【inc-429】近 24h 失败横幅:与 rail 角标同源计数,纸墨 token 不新造颜色 */
+.schedule-fail-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: var(--content-padding);
+  padding: 10px 14px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-base);
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+
+.schedule-fail-banner__icon {
+  color: var(--danger);
+  flex-shrink: 0;
+}
+
+.schedule-fail-banner__text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-callout);
+  color: var(--fg-primary);
+}
+
+.schedule-fail-banner__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--font-size-callout);
+  color: var(--accent-base);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.schedule-fail-banner__link:hover {
+  text-decoration: underline;
+}
+
+/* 【inc-429】有效期列:标签 + 剩余比例条;low 橙警,expired/none 置灰 */
+.expiry-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.expiry-cell__label {
+  font-size: var(--font-size-callout);
+  color: var(--fg-secondary);
+}
+
+.expiry-cell__label--none,
+.expiry-cell__label--expired {
+  color: var(--fg-quaternary);
+}
+
+.expiry-cell__label--low {
+  color: var(--warning);
+}
+
+.expiry-cell__track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-quaternary);
+  overflow: hidden;
+}
+
+.expiry-cell__fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-base);
+}
+
+.expiry-cell__fill--low {
+  background: var(--warning);
+}
+
+.expiry-cell__fill--expired {
+  background: var(--fg-quaternary);
+}
+
+/* 【inc-429】有效期编辑:三档 radio + 对应输入 + 说明 */
+.expiry-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.expiry-edit__hint {
+  margin-top: 4px;
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-tertiary);
 }
 </style>

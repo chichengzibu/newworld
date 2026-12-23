@@ -1,6 +1,6 @@
 /**
  * inc-410: 设置页检索目录纯函数测试
- * 覆盖: 目录契约(14 页签/4 分区/18 行级) / 空查询缺席 / 页签命中 / 分区命中带 sec /
+ * 覆盖: 目录契约(15 页签/4 分区/18 行级) / 空查询缺席 / 页签命中 / 分区命中带 sec /
  * 行级命中带 row+sec 回退(inc-411) / 关键词命中 / 数量帽 / 相关性排序 / 图标全部已注册
  */
 import { describe, it, expect } from 'vitest'
@@ -16,8 +16,8 @@ import {
 import { runtimeIcons } from '../../src/icons/runtimeIcons'
 
 describe('settingsCatalog 契约', () => {
-  it('页签 14 项且键与 navTabs 口径一致', () => {
-    expect(SETTINGS_TAB_KEYS).toHaveLength(14)
+  it('页签 15 项且键与 navTabs 口径一致', () => {
+    expect(SETTINGS_TAB_KEYS).toHaveLength(15)
     expect(SETTINGS_TABS.map((t) => t.key)).toEqual([...SETTINGS_TAB_KEYS])
   })
 

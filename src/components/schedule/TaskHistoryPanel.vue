@@ -1,5 +1,5 @@
 <template>
-  <section class="task-history">
+  <section ref="panelRef" class="task-history">
     <header class="task-history__header">
       <h2 class="task-history__title">{{ t('taskHistory.title') }}</h2>
       <div v-if="stats" class="task-history__stats">
@@ -18,6 +18,18 @@
 
     <template v-else>
       <div class="task-history__filters">
+        <!-- 【inc-429】任务过滤(下钻第一层落点):调度日志 id 形如 schedule_<taskId>_<ts>,
+             客户端按前缀过滤,不改后端 query 契约;任务命名空间缺失时静默不呈。 -->
+        <el-select
+          v-if="scheduleTaskOptions.length > 0 || filterTaskId"
+          v-model="filterTaskId"
+          size="small"
+          class="task-history__task-filter"
+          data-testid="task-history-task-filter"
+        >
+          <el-option :label="t('taskHistory.taskAll')" value="" />
+          <el-option v-for="option in scheduleTaskOptions" :key="option.id" :label="option.name" :value="option.id" />
+        </el-select>
         <el-select v-model="filterStatus" size="small" class="task-history__status-filter" @change="loadLogs">
           <el-option :label="t('taskHistory.statusAll')" value="" />
           <el-option :label="t('schedule.statusPending')" value="pending" />
@@ -38,7 +50,15 @@
         <el-button size="small" @click="loadLogs">{{ t('common.search') }}</el-button>
       </div>
 
-      <el-table :data="logs" stripe size="small" class="task-history__table">
+        <el-table :data="filteredLogs" stripe size="small" class="task-history__table">
+          <!-- 【inc-429】第二层下钻:行内展开步骤列表(与详情对话框共用组件,含权限检查/skipped) -->
+          <el-table-column type="expand">
+            <template #default="scope">
+              <div v-if="scope?.row" class="task-history__expand">
+                <TaskHistorySteps :steps="scope.row.steps ?? []" />
+              </div>
+            </template>
+          </el-table-column>
         <el-table-column :label="t('taskHistory.colTime')" width="170">
           <template #default="scope">
             <span v-if="scope?.row">{{ formatTime(scope.row.createdAt) }}</span>
@@ -116,28 +136,7 @@
           <div v-if="detail.error" class="task-history__error"><span class="task-history__detail-label">{{ t('common.error') }}:</span> {{ detail.error }}</div>
         </div>
         <h3 class="task-history__steps-title">{{ t('taskHistory.steps') }}</h3>
-        <p v-if="!detail.steps?.length" class="task-history__muted">{{ t('taskHistory.noSteps') }}</p>
-        <ul v-else class="task-history__steps">
-          <li v-for="step in detail.steps" :key="step.order" class="task-history__step">
-            <div class="task-history__step-head">
-              <span class="task-history__step-order">#{{ step.order }}</span>
-              <span class="task-history__step-op">{{ step.operation }}</span>
-              <el-tag size="small" :type="stepTagType(step.status)">{{ step.status }}</el-tag>
-            </div>
-            <div class="task-history__step-desc">{{ step.description }}</div>
-            <div
-              v-if="step.permissionCheck"
-              class="task-history__step-perm"
-              :class="{ 'task-history__step-perm--denied': !step.permissionCheck.allowed }"
-            >
-              {{ step.permissionCheck.allowed ? t('taskHistory.permissionAllowed') : t('taskHistory.permissionDenied') }}
-              ({{ step.permissionCheck.category }}/{{ step.permissionCheck.action }})
-              <span v-if="step.permissionCheck.reason">- {{ step.permissionCheck.reason }}</span>
-            </div>
-            <div v-if="step.result" class="task-history__step-result">{{ step.result }}</div>
-            <div v-if="step.error" class="task-history__error">{{ step.error }}</div>
-          </li>
-        </ul>
+          <TaskHistorySteps :steps="detail.steps ?? []" />
       </div>
       <template #footer>
         <el-button @click="closeDetail">{{ t('common.close') }}</el-button>
@@ -175,12 +174,15 @@
  * 本面板为全局记录浏览:统计 + 状态/关键字过滤 + 列表 + 详情(步骤/权限检查)+ 导出预览。
  * task 命名空间缺失时呈「不支持」态(不臆造数据);重试/删除/取消均确认门先行。
  */
-import { onMounted } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Refresh } from '@element-plus/icons-vue';
+import TaskHistorySteps from './TaskHistorySteps.vue';
 import { useTaskLogs, type TaskLogEntryMirror } from '@/composables/useTaskLogs';
+import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications';
 
 const { t } = useI18n();
+const scheduleNotifications = useScheduleNotificationsStore();
 const {
   logs, stats, filterStatus, keyword, loading, supported,
   detail, detailVisible, actionPending,
@@ -189,8 +191,69 @@ const {
   handleRetry, handleDelete, handleCancel, openExport, setExportFormat, closeExport, copyExport,
 } = useTaskLogs({ t });
 
+/** 【inc-429】面板锚点:下钻消费后 scrollIntoView 定位(jsdom 无此方法,守卫防误触)。 */
+const panelRef = ref<HTMLElement | null>(null);
+/** 【inc-429】任务过滤('' = 全部):客户端按日志 id 前缀过滤,不动后端查询契约,旧数据兼容。 */
+const filterTaskId = ref('');
+/** 【inc-429】任务下拉选项(schedule.list;命名空间缺失/失败静默,不臆造)。 */
+const scheduleTaskOptions = ref<Array<{ id: string; name: string }>>([]);
+
+const filteredLogs = computed(() => {
+  if (!filterTaskId.value) return logs.value;
+  const prefix = `schedule_${filterTaskId.value}_`;
+  return logs.value.filter((entry) => typeof entry.id === 'string' && entry.id.startsWith(prefix));
+});
+
+async function loadScheduleTaskOptions(): Promise<void> {
+  try {
+    const result = await (window as any).electronAPI?.schedule?.list?.();
+    if (result?.success && Array.isArray(result.data)) {
+      scheduleTaskOptions.value = result.data
+        .map((task: any) => ({
+          id: String(task?.id ?? ''),
+          name: String(task?.name ?? task?.id ?? ''),
+        }))
+        .filter((option: { id: string }) => option.id);
+    }
+  } catch {
+    // 调度命名空间缺失或拉取失败:任务过滤不呈现,状态/关键字过滤不受影响。
+  }
+}
+
+/** 消费下钻标记(读后清除,只定位一次):按请求置任务/状态过滤;返回是否消费到请求。 */
+function consumeDrillRequest(): boolean {
+  const request = scheduleNotifications.consumeDrill();
+  if (!request) return false;
+  if (typeof request.taskId === 'string' && request.taskId) filterTaskId.value = request.taskId;
+  if (typeof request.status === 'string' && request.status) filterStatus.value = request.status;
+  return true;
+}
+
+function scrollToPanel(): void {
+  nextTick(() => {
+    const el = panelRef.value;
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+}
+
 onMounted(() => {
+  // 挂载先消费未处理的下钻标记(如浮面「查看详情」路由跳来),再按新过滤刷新。
+  const appliedOnMount = consumeDrillRequest();
   void refresh();
+  void loadScheduleTaskOptions();
+  if (appliedOnMount) scrollToPanel();
+  // 面板在位时横幅/行内「历史」下钻:置过滤并重查(status 为后端查询参数),随后定位。
+  watch(
+    () => scheduleNotifications.drillRequest,
+    (request) => {
+      if (!request) return;
+      consumeDrillRequest();
+      void loadLogs();
+      scrollToPanel();
+    }
+  );
 });
 
 // 状态 → 标签类型/文案键(未知状态值原样呈现,防御不臆造)
@@ -202,10 +265,6 @@ const statusKeyMap: Record<string, string> = {
   success: 'schedule.statusSuccess', failed: 'schedule.statusFailed',
   cancelled: 'taskHistory.statusCancelled',
 };
-const stepTagMap: Record<string, string> = {
-  pending: 'info', running: 'warning', success: 'success', failed: 'danger',
-  skipped: 'info', blocked: 'danger',
-};
 
 function statusTagType(status: string): string {
   return statusTagMap[status] || 'info';
@@ -213,9 +272,6 @@ function statusTagType(status: string): string {
 function statusLabel(status: string): string {
   const key = statusKeyMap[status];
   return key ? t(key) : status;
-}
-function stepTagType(status: string): string {
-  return stepTagMap[status] || 'info';
 }
 function modeLabel(mode: string): string {
   if (mode === 'safe') return t('executionMode.safe');
@@ -318,6 +374,14 @@ function formatDuration(ms?: number): string {
   width: 220px;
 }
 
+.task-history__task-filter {
+  width: 160px;
+}
+
+.task-history__expand {
+  padding: 4px 12px 8px;
+}
+
 .task-history__error {
   color: var(--el-color-danger);
 }
@@ -343,60 +407,6 @@ function formatDuration(ms?: number): string {
   font-size: var(--font-size-callout);
   font-weight: var(--font-weight-semibold);
   margin: 0 0 8px;
-}
-
-.task-history__steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-.task-history__step {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  padding: 8px 10px;
-}
-
-.task-history__step-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.task-history__step-order {
-  color: var(--el-text-color-secondary);
-  font-size: var(--font-size-caption-1);
-}
-
-.task-history__step-op {
-  font-weight: var(--font-weight-medium);
-  font-size: var(--font-size-callout);
-}
-
-.task-history__step-desc {
-  font-size: var(--font-size-callout);
-  margin-bottom: 4px;
-}
-
-.task-history__step-perm {
-  font-size: var(--font-size-caption-1);
-  color: var(--el-color-success);
-}
-
-.task-history__step-perm--denied {
-  color: var(--el-color-danger);
-}
-
-.task-history__step-result {
-  font-size: var(--font-size-caption-1);
-  color: var(--el-text-color-secondary);
-  margin-top: 4px;
 }
 
 .task-history__export-formats {
