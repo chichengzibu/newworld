@@ -79,10 +79,16 @@ function makeStubs(rowFixture: any): Record<string, any> {
   })
   return {
     'el-table': {
-      props: { data: Array, stripe: Boolean },
+      props: { data: Array, stripe: Boolean, rowClassName: Function },
       render(this: any) {
-        // 不逐行迭代, 只透传 default slot (el-table-column 们)
-        return h('div', { class: 'el-table-stub' }, this.$slots?.default?.())
+        // 不逐行迭代, 只透传 default slot (el-table-column 们);
+        // inc-437: row-class-name 按单行函数调用透传, 使「过期整行置灰」等行级契约类可被单测钉扎;
+        // 真实 el-table 对不存在的行不会调用 row-class-name, stub 同纪律(fixture 为空则不调)
+        const rowCls =
+          typeof this.rowClassName === 'function' && rowFixture != null
+            ? this.rowClassName({ row: rowFixture, rowIndex: 0, $index: 0 })
+            : ''
+        return h('div', { class: ['el-table-stub', rowCls] }, this.$slots?.default?.())
       },
     },
     'el-table-column': {
@@ -122,6 +128,15 @@ function makeStubs(rowFixture: any): Record<string, any> {
   }
 }
 
+/** inc-437: 挂载助手提升到模块级, 供「行操作契约」与「行状态渲染契约」两个 describe 共享。 */
+async function mountWithRow(rowFixture: any) {
+  // stub 里用 fixture 作为 scope.row (模拟真实 el-table 渲染某一行)
+  const wrapper = mount(Schedule, { global: { stubs: makeStubs(rowFixture) } })
+  await flushPromises()
+  await wrapper.vm.$nextTick()
+  return wrapper
+}
+
 describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -133,14 +148,6 @@ describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
     api.schedule.remove.mockResolvedValue({ success: true })
     ElMessageBoxMock.confirm.mockResolvedValue('confirm')
   })
-
-  async function mountWithRow(rowFixture: any) {
-    // stub 里用 fixture 作为 scope.row (模拟真实 el-table 渲染某一行)
-    const wrapper = mount(Schedule, { global: { stubs: makeStubs(rowFixture) } })
-    await flushPromises()
-    await wrapper.vm.$nextTick()
-    return wrapper
-  }
 
   it('action 列渲染出 3 个图标操作按钮 (编辑/历史/删除)', async () => {
     const wrapper = await mountWithRow(ROW)
@@ -207,5 +214,61 @@ describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
     // (旧启发式在 undefined 场景恒真空通过, 此处改为非真空断言)。
     expect(wrapper.findAll('[data-testid="schedule-row-actions"]').length).toBe(0)
     expect(wrapper.findAll('.sched-act').length).toBe(0)
+  })
+})
+
+/**
+ * 【inc-437】任务行状态渲染契约(残余收口: 圆点/剩余条/置灰此前仅种子截图验证)。
+ * 用单行 fixture 挂载, 钉死 taskDotClass / expiryView / taskRowClass 的渲染语义:
+ * 红点=上次失败、绿点=上次成功、灰点=停用或过期、过期整行置灰、剩余 ≤30% 橙条。
+ * 断言全走 class 契约, 不依赖 i18n 文案。
+ */
+describe('Schedule 任务行状态渲染契约 (inc-437)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setActivePinia(createPinia())
+    api.schedule.list.mockResolvedValue({ success: true, data: [ROW] })
+    api.schedule.update.mockResolvedValue({ success: true })
+    api.schedule.history.mockResolvedValue({ success: true, data: [] })
+    api.schedule.remove.mockResolvedValue({ success: true })
+  })
+
+  it('失败行: 红点 + 上次失败徽章', async () => {
+    const wrapper = await mountWithRow({ ...ROW, lastStatus: 'failed' })
+    expect(wrapper.find('.task-dot--bad').exists()).toBe(true)
+    expect(wrapper.find('.task-cell__tag--bad').exists()).toBe(true)
+  })
+
+  it('成功行: 绿点且无徽章', async () => {
+    const wrapper = await mountWithRow({ ...ROW, lastStatus: 'success' })
+    expect(wrapper.find('.task-dot--ok').exists()).toBe(true)
+    expect(wrapper.find('.task-cell__tag').exists()).toBe(false)
+  })
+
+  it('停用过行: 灰点(停用语义优先于结果语义)', async () => {
+    const wrapper = await mountWithRow({ ...ROW, enabled: false, lastStatus: 'success' })
+    expect(wrapper.find('.task-dot--off').exists()).toBe(true)
+    expect(wrapper.find('.task-dot--ok').exists()).toBe(false)
+  })
+
+  it('过期行: 整行置灰 + 已过期徽章 + 灰点', async () => {
+    const now = Date.now()
+    const wrapper = await mountWithRow({
+      ...ROW,
+      enabled: true,
+      createdAt: now - 86400000,
+      expires: { kind: 'date', at: now - 1000 },
+    })
+    expect(wrapper.find('.schedule-row-expired').exists()).toBe(true)
+    expect(wrapper.find('.task-cell__tag--mut').exists()).toBe(true)
+    expect(wrapper.find('.task-dot--off').exists()).toBe(true)
+  })
+
+  it('runs 型剩余比例: ≤30% 橙条, 正常剩余不橙', async () => {
+    const low = await mountWithRow({ ...ROW, expires: { kind: 'runs', maxRuns: 10 }, runCount: 8 })
+    expect(low.find('.expiry-cell__fill--low').exists()).toBe(true)
+    const normal = await mountWithRow({ ...ROW, expires: { kind: 'runs', maxRuns: 10 }, runCount: 2 })
+    expect(normal.find('.expiry-cell__fill--low').exists()).toBe(false)
+    expect(normal.find('.expiry-cell__fill--normal').exists()).toBe(true)
   })
 })
