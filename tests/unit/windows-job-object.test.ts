@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { compileWindowsJobRunner } from '../../scripts/build-win-job-runner.mjs'
 import {
   deriveAppContainerName,
+  buildAppContainerName,
+  APP_CONTAINER_OWNER_TOKEN,
   cleanupWindowsAppContainer,
   cleanupOrphanWindowsAppContainers,
   prewarmWindowsAppContainer,
@@ -500,11 +502,15 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
     const liveName = deriveAppContainerName('MCP', `orphan-cleanup-live-${process.pid}`)
     const stalePid = 2147483646
     const staleStartedAt = Date.now() - 86_400_000
+    // Hand-built names must respect the 50-char CreateAppContainerProfile
+    // limit (inc-433). The digest slot is fake filler here — only the
+    // owner-token tail (dead pid / reused pid + stale start time) carries
+    // test meaning, so it shrinks from 24 to 16 hex chars.
     const staleName =
-      `NewWorld.MCP.${'a'.repeat(24)}.` +
+      `NewWorld.MCP.${'a'.repeat(16)}.` +
       `${stalePid.toString(36)}.${staleStartedAt.toString(36)}`
     const reusedPidName =
-      `NewWorld.MCP.${'c'.repeat(24)}.` +
+      `NewWorld.MCP.${'c'.repeat(16)}.` +
       `${process.pid.toString(36)}.${(Date.now() - 86_400_000).toString(36)}`
     fs.mkdirSync(workspace, { recursive: true })
     const previousCache = process.env.NW_APPCONTAINER_CACHE
@@ -572,7 +578,53 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
     const second = deriveAppContainerName('MCP', 'server-b')
     expect(first).toBe(firstAgain)
     expect(first).not.toBe(second)
-    expect(first).toMatch(/^NewWorld\.MCP\.[a-f0-9]{24}\.[a-z0-9]+\.[a-z0-9]+$/)
+    // Digest length adapts to the owner-token budget (8..24 hex chars).
+    expect(first).toMatch(/^NewWorld\.MCP\.[a-f0-9]{8,24}\.[a-z0-9]+\.[a-z0-9]+$/)
+    expect(first.length).toBeLessThanOrEqual(50)
+  })
+
+  it('keeps generated AppContainer names within the 50-character Windows limit', () => {
+    // inc-433: CreateAppContainerProfile rejects >50 chars with E_INVALIDARG
+    // (0x80070057, measured Win10 22H2). The name budget must hold for
+    // adversarial namespaces/identities and for owner tokens of every
+    // realistic width (pid36 <= 7 chars + timestamp36 <= 10 chars), not
+    // just the current process values.
+    const tokens = [
+      APP_CONTAINER_OWNER_TOKEN,
+      'zik0zi.1q2abcy4',      // dead-owner style token (15 chars)
+      '2jkhs7f.1e2abcy4z',    // pathological realistic max (17 chars)
+      '0.1',                  // degenerate short token
+    ]
+    const namespaces = ['CLI', 'MCP', 'Test', 'x'.repeat(100), '中文命名.空间', '', 'a.b.c.d']
+    const identities = ['small', 'x'.repeat(10_000), 'path/with\\dots and 中文']
+    for (const token of tokens) {
+      for (const namespace of namespaces) {
+        for (const identity of identities) {
+          const name = buildAppContainerName(namespace, identity, token)
+          expect(name.length, `token=${token.length} ns=${namespace.length}`)
+            .toBeLessThanOrEqual(50)
+          expect(name.startsWith('NewWorld.')).toBe(true)
+          // The owner token must remain the trailing segments so the C#
+          // orphan reaper (TryParseOwnerToken) can still parse it.
+          expect(name.endsWith(`.${token}`)).toBe(true)
+        }
+      }
+    }
+    // Production call-site namespaces stay within the limit.
+    expect(deriveAppContainerName('CLI', process.cwd()).length).toBeLessThanOrEqual(50)
+    expect(deriveAppContainerName('MCP', 'server').length).toBeLessThanOrEqual(50)
+  })
+
+  it('refuses to wrap commands when the AppContainer name exceeds the Windows limit', () => {
+    const wrapped = wrapWithWindowsJobObject(
+      process.execPath,
+      ['-e', ''],
+      {},
+      runnerPath,
+      { workspace: process.cwd(), name: `NewWorld.Test.${'f'.repeat(60)}` },
+    )
+    expect(wrapped.applied).toBe(false)
+    expect(wrapped.fallbackReason).toContain('50-character')
   })
 
   it('blocks filesystem reads outside the granted workspace', async () => {
@@ -774,8 +826,11 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object runner', () =>
     const recordCache = path.join(root, 'record-cache.txt')
     const stalePid = 2147483646
     const staleStartedAt = Date.now() - 86_400_000
+    // 16-hex-char digest filler keeps the hand-built name within the
+    // 50-char CreateAppContainerProfile limit (inc-433); semantics ride
+    // on the dead-owner token tail only.
     const staleName =
-      `NewWorld.MCP.${'e'.repeat(24)}.` +
+      `NewWorld.MCP.${'e'.repeat(16)}.` +
       `${stalePid.toString(36)}.${staleStartedAt.toString(36)}`
     fs.mkdirSync(workspace, { recursive: true })
     const previousCache = process.env.NW_APPCONTAINER_CACHE

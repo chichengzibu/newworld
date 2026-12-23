@@ -673,6 +673,18 @@ internal static class NewWorldJobRunner
 
     private static IntPtr EnsureAppContainerSid(string name)
     {
+        if (name.Length > 50)
+        {
+            // userenv only reports a localized E_INVALIDARG (0x80070057) with
+            // no context. Fail with an actionable message instead. Limit
+            // measured on Win10 22H2: 50 chars passes, 51+ fails. The TS side
+            // (deriveAppContainerName) caps generated names by construction;
+            // this guard covers explicitly passed --app-container values.
+            throw new InvalidOperationException(
+                "AppContainer name exceeds the 50-character Windows limit (length=" +
+                name.Length + "): " + name);
+        }
+
         IntPtr createdSid;
         int hr = CreateAppContainerProfile(name, name, "New World isolated command execution", IntPtr.Zero, 0, out createdSid);
         if (hr == HRESULT_ERROR_ALREADY_EXISTS)
@@ -1709,13 +1721,7 @@ internal static class NewWorldJobRunner
                 Microsoft.Win32.Registry.CurrentUser.OpenSubKey(storageKey))
             {
                 if (key == null) continue;
-                foreach (string name in key.GetSubKeyNames())
-                {
-                    if (name.StartsWith("newworld.", StringComparison.OrdinalIgnoreCase))
-                    {
-                        names.Add(name);
-                    }
-                }
+                CollectNewWorldProfileNames(key, names, 0);
             }
         }
 
@@ -1742,6 +1748,65 @@ internal static class NewWorldJobRunner
             }
         }
         return names;
+    }
+
+    // Profiles created by a process that itself runs inside an AppContainer
+    // register under Storage\<parent>\Children\<name> instead of the Storage
+    // root (observed on containerized agent hosts, e.g. openai.codex_*).
+    // A bounded-depth walk keeps the orphan reaper effective in those
+    // contexts; production creates profiles at the direct level, where the
+    // scan result is unchanged.
+    private const int MaxContainerScanDepth = 8;
+
+    private static void CollectNewWorldProfileNames(
+        Microsoft.Win32.RegistryKey parent,
+        HashSet<string> names,
+        int depth)
+    {
+        string[] subKeyNames;
+        try
+        {
+            subKeyNames = parent.GetSubKeyNames();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return;
+        }
+        catch (System.Security.SecurityException)
+        {
+            return;
+        }
+        foreach (string name in subKeyNames)
+        {
+            if (name.StartsWith("newworld.", StringComparison.OrdinalIgnoreCase))
+            {
+                names.Add(name);
+            }
+        }
+        if (depth >= MaxContainerScanDepth) return;
+        foreach (string sub in subKeyNames)
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey subKey = parent.OpenSubKey(sub))
+                {
+                    if (subKey == null) continue;
+                    using (Microsoft.Win32.RegistryKey children = subKey.OpenSubKey("Children"))
+                    {
+                        if (children == null) continue;
+                        CollectNewWorldProfileNames(children, names, depth + 1);
+                    }
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Unreadable sibling containers never block the sweep.
+            }
+            catch (System.Security.SecurityException)
+            {
+                // Unreadable sibling containers never block the sweep.
+            }
+        }
     }
 
     private static bool TryParseOwnerToken(string name, out int ownerPid, out long ownerStartedAt)

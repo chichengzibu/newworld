@@ -63,11 +63,14 @@ test.describe('AppContainer crash residue cleanup', () => {
     const liveName = deriveAppContainerName('MCP', `live-e2e-owner-${process.pid}`)
     const deadPid = 2147483646
     const deadStartedAt = Date.now() - 86_400_000
+    // Hand-built names respect the 50-char CreateAppContainerProfile limit
+    // (inc-433): digest filler shrinks 24 -> 16 hex chars; only the
+    // owner-token tail (dead pid / reused pid + stale start) carries meaning.
     const deadName =
-      `NewWorld.MCP.${'b'.repeat(24)}.` +
+      `NewWorld.MCP.${'b'.repeat(16)}.` +
       `${deadPid.toString(36)}.${deadStartedAt.toString(36)}`
     const reusedPidName =
-      `NewWorld.MCP.${'d'.repeat(24)}.` +
+      `NewWorld.MCP.${'d'.repeat(16)}.` +
       `${process.pid.toString(36)}.${deadStartedAt.toString(36)}`
 
     let app: ElectronApplication | null = null

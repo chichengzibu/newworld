@@ -94,6 +94,13 @@ export const DEFAULT_WINDOWS_JOB_LIMITS: WindowsJobLimits = {
 
 export const DEFAULT_APP_CONTAINER_NAME = 'NewWorld.Agent.Sandbox'
 
+/**
+ * Hard limit measured on Windows 10 22H2 (userenv CreateAppContainerProfile):
+ * names of 50 characters or fewer succeed; 51+ fail with E_INVALIDARG
+ * (0x80070057). Every generated or forwarded profile name must respect it.
+ */
+export const APP_CONTAINER_NAME_MAX_LENGTH = 50
+
 const APP_CONTAINER_STARTED_AT = Math.floor(Date.now() - process.uptime() * 1000)
 export const APP_CONTAINER_OWNER_TOKEN =
   `${process.pid.toString(36)}.${APP_CONTAINER_STARTED_AT.toString(36)}`
@@ -101,15 +108,38 @@ export const APP_CONTAINER_OWNER_TOKEN =
 /**
  * Build a stable AppContainer identity from a logical namespace and owner.
  * Hashing avoids user-controlled profile names while keeping one SID per
- * command scope or MCP server. The final owner token lets startup cleanup
+ * command scope or MCP server. The trailing owner token lets startup cleanup
  * distinguish a dead application instance from a concurrent live one.
+ *
+ * Layout `NewWorld.<ns>.<digest>.<ownerToken>` must stay within
+ * APP_CONTAINER_NAME_MAX_LENGTH or Windows rejects the profile with
+ * E_INVALIDARG. The digest absorbs the leftover budget (floor of 8 hex chars
+ * = 32 bits; the per-instance owner token already separates instances, and
+ * the namespace is trimmed first when the token is long), so the total
+ * length is capped by construction. ownerToken is generated from process
+ * values (pid + start timestamp, <= 17 chars in practice); tokens longer
+ * than 30 chars cannot fit and are the caller's responsibility.
  */
+export function buildAppContainerName(
+  namespace: string,
+  identity: string,
+  ownerToken: string,
+): string {
+  const sanitized = namespace.replace(/[^a-zA-Z0-9._-]/g, '_') || 'Sandbox'
+  // Overhead = 'NewWorld.' + ns + '.' + digest + '.' + ownerToken.
+  const overhead = 'NewWorld.'.length + 2 + ownerToken.length
+  const maxNamespace = Math.max(1, Math.min(24, APP_CONTAINER_NAME_MAX_LENGTH - overhead - 8))
+  const safeNamespace = sanitized.slice(0, maxNamespace)
+  const digestLength = Math.max(
+    8,
+    Math.min(24, APP_CONTAINER_NAME_MAX_LENGTH - overhead - safeNamespace.length),
+  )
+  const digest = createHash('sha256').update(identity).digest('hex').slice(0, digestLength)
+  return `NewWorld.${safeNamespace}.${digest}.${ownerToken}`
+}
+
 export function deriveAppContainerName(namespace: string, identity: string): string {
-  const safeNamespace = namespace
-    .replace(/[^a-zA-Z0-9._-]/g, '_')
-    .slice(0, 24) || 'Sandbox'
-  const digest = createHash('sha256').update(identity).digest('hex').slice(0, 24)
-  return `NewWorld.${safeNamespace}.${digest}.${APP_CONTAINER_OWNER_TOKEN}`
+  return buildAppContainerName(namespace, identity, APP_CONTAINER_OWNER_TOKEN)
 }
 
 function existingFile(candidate: string | undefined): string | null {
@@ -154,6 +184,19 @@ export function wrapWithWindowsJobObject(
 ): WindowsJobWrapResult {
   if (process.platform !== 'win32') {
     return { command, args, applied: false, fallbackReason: 'non-Windows platform' }
+  }
+  if (appContainer?.name && appContainer.name.length > APP_CONTAINER_NAME_MAX_LENGTH) {
+    // Tripwire: deriveAppContainerName caps by construction, so this only
+    // fires on hand-built names. Refuse before spawning — callers treat
+    // applied:false as fail-closed ("隔离不可用，已拒绝执行").
+    return {
+      command,
+      args,
+      applied: false,
+      fallbackReason:
+        `AppContainer name exceeds the ${APP_CONTAINER_NAME_MAX_LENGTH}-character Windows limit ` +
+        `(length=${appContainer.name.length})`,
+    }
   }
   const status = runnerPath
     ? existingFile(runnerPath)
