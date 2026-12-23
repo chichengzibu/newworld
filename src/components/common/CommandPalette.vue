@@ -231,6 +231,71 @@ const settingsCommands = computed<CommandItem[]>(() => {
   }))
 })
 
+/** 【inc-430】回退/分叉命令组: 仅搜索命中时出现(不进默认视图,防默认面板拥挤)。
+ *  回退统一走 store.requestRewind(确认框由 Chat.vue 层渲染);面板条目先路由到 /chat
+ *  再调用,保证确认框/toast 有挂载面(store 侧注释约定)。
+ *  防御读取: checkpoints / currentConversation 在单测 store mock 中可能缺席。 */
+const rewindCommands = computed<CommandItem[]>(() => {
+  const cps = (chatStore.checkpoints ?? []).filter((c) => !!c.anchorMessageId)
+  const kw = ['回退', '分叉', '检查点', '撤销', '折叠', 'rewind', 'fork', 'checkpoint', 'undo']
+  const toast = (text: string): void => {
+    window.dispatchEvent(new CustomEvent('cmd:toast', { detail: { type: 'info', text } }))
+  }
+  if (cps.length === 0) {
+    return [{
+      id: 'action-rewind-none', kind: 'action',
+      title: t('palette.rewind.noCheckpoints'),
+      icon: 'Memo',
+      keywords: kw,
+      action: () => toast(t('palette.rewind.noCheckpoints')),
+    }]
+  }
+  const last = cps[cps.length - 1]
+  if (!last) return []
+  // 已在 /chat 时直接 resolve —— router.push 到当前路由会 reject NavigationDuplicated,
+  // 后续 .then() 不执行(commitItem 虽兜底关面板,但回退动作会丢)
+  const goChat = (): Promise<unknown> => {
+    const path = router.currentRoute?.value?.path ?? ''
+    return path === '/chat' ? Promise.resolve() : router.push('/chat')
+  }
+  const isRewound = !!chatStore.currentConversation?.rewindTo
+  return [
+    {
+      id: 'action-rewind-prev', kind: 'action',
+      title: t('palette.rewind.prevTitle'), subtitle: t('palette.rewind.prevSub'), icon: 'Refresh',
+      keywords: kw,
+      action: () => goChat().then(() => chatStore.requestRewind(last)),
+    },
+    {
+      id: 'action-rewind-fork', kind: 'action',
+      title: t('palette.rewind.forkTitle'), subtitle: t('palette.rewind.forkSub'), icon: 'Connection',
+      keywords: kw,
+      action: () => goChat().then(() => chatStore.forkFromCheckpoint(last)),
+    },
+    {
+      id: 'action-rewind-history', kind: 'action',
+      title: t('palette.rewind.historyTitle'), subtitle: t('palette.rewind.historySub'), icon: 'Memo',
+      keywords: [...kw, '历史', 'history'],
+      action: () => goChat().then(() => chatStore.openCheckpointHistory()),
+    },
+    {
+      id: 'action-rewind-restore', kind: 'action',
+      title: t('palette.rewind.restoreTitle'),
+      subtitle: isRewound ? t('palette.rewind.restoreSub') : t('palette.rewind.restoreDisabled'),
+      icon: 'Back',
+      keywords: [...kw, '恢复', 'restore'],
+      action: () => {
+        // CommandItem 无 disabled 字段 —— 未回退时降级为提示,不执行空操作
+        if (!isRewound) {
+          toast(t('palette.rewind.restoreDisabled'))
+          return
+        }
+        return goChat().then(() => chatStore.undoRewind())
+      },
+    },
+  ]
+})
+
 const navigationCommands = computed<CommandItem[]>(() => {
   const items: CommandItem[] = [
     {
@@ -355,6 +420,7 @@ const allCommands = computed<CommandItem[]>(() => [
   ...conversationCommands.value,
   ...skillCommands.value,
   ...settingsCommands.value,
+  ...rewindCommands.value,
   ...navigationCommands.value,
   ...recentConversations.value,
 ])

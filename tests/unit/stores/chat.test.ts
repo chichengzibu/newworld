@@ -41,6 +41,8 @@ const { api } = vi.hoisted(() => {
     continueGeneration: vi.fn(),
     listRecoverableRuns: vi.fn(),
     abandonRecoverableRun: vi.fn(),
+    // 【inc-430】检查点摘要读取面(回退/分叉 UX 数据源)
+    checkpointsList: vi.fn(() => ({ success: true, data: [] })),
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
     getLastModel: vi.fn(),

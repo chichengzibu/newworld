@@ -154,9 +154,12 @@
                   class="message-outer"
                   :style="{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${row.start}px)` }"
                 >
+                  <!-- 【inc-430】折叠收拢:折叠行内容 v-if 摘除(行外壳保留供虚拟滚动测量,
+                       ResizeObserver 自动重测高度);展开后以幽灵样式内联呈现 -->
                   <div
+                    v-if="!isRowCollapsed(row.message)"
                     class="message"
-                    :class="[row.message.role, { streaming: row.message.status === 'streaming' }]"
+                    :class="[row.message.role, { streaming: row.message.status === 'streaming', ghost: isRowFolded(row.message) }]"
                   >
                 <div class="message-content">
                   <!-- P1-4: thinking 可视化改用 ThinkingBlock (替代原 inline 实现) -->
@@ -214,7 +217,7 @@
                   <div class="message-error" v-if="row.message.error && !row.message.content">
                     {{ row.message.error }}
                   </div>
-                  <div class="message-actions" v-if="row.message.role === 'assistant' && row.message.content">
+                  <div class="message-actions" v-if="row.message.role === 'assistant' && row.message.content && !isRowFolded(row.message)">
                     <el-tooltip :content="row.message.thinking ? t('chat.copyAllWithThinking') : t('common.copy')">
                       <el-button size="small" text @click="handleCopy(row.message)">
                         <el-icon><CopyDocument /></el-icon>
@@ -230,9 +233,15 @@
                         <el-icon><DArrowRight /></el-icon>
                       </el-button>
                     </el-tooltip>
+                    <!-- 【inc-430】消息动作「从此分叉」:仅挂在有检查点的助手消息上 -->
+                    <el-tooltip v-if="anchorCheckpoints(row.message.id).length > 0" :content="t('chat.forkFromHere')">
+                      <el-button size="small" text :disabled="chatStore.sending" @click="handleForkMessage(row.message.id)">
+                        <el-icon><Share /></el-icon>
+                      </el-button>
+                    </el-tooltip>
                   </div>
                   <!-- 用户消息操作按钮 -->
-                  <div class="message-actions" v-if="row.message.role === 'user' && row.message.content">
+                  <div class="message-actions" v-if="row.message.role === 'user' && row.message.content && !isRowFolded(row.message)">
                     <el-tooltip :content="t('common.copy')">
                       <el-button size="small" text @click="handleCopy(row.message)">
                         <el-icon><CopyDocument /></el-icon>
@@ -269,6 +278,28 @@
                         :title="row.message.error"
                       >{{ t('common.fail') }}</span>
                     </span>
+                    <!-- 【inc-430】折叠消息标记(幽灵样式行) -->
+                    <span v-if="isRowFolded(row.message)" class="ghost-tag">{{ t('chat.ghostTag') }}</span>
+                  </div>
+                  <!-- 【inc-430】检查点链条带:助手消息上的安全点可见面(运行中禁用回退入口) -->
+                  <CheckpointChainStrip
+                    v-if="row.message.role === 'assistant'"
+                    :checkpoints="anchorCheckpoints(row.message.id)"
+                    :disabled="rewindRunning"
+                    :disabled-hint="t('chat.rewindDisabledRunning')"
+                    :current-checkpoint-id="rewindMarker ? rewindMarker.checkpointId : ''"
+                    @rewind="chatStore.requestRewind($event)"
+                    @fork="chatStore.forkFromCheckpoint($event)"
+                  />
+                  <!-- 【inc-430】回退折叠分割线(仅锚点行):展开查看 = 幽灵内联展开,不删除 -->
+                  <div v-if="isRewindAnchor(row.message.id)" class="rewind-divider">
+                    <span class="rewind-divider-line" aria-hidden="true"></span>
+                    <span class="rewind-divider-text">
+                      {{ t('chat.rewindDivider', { time: rewindTimeText, n: foldedCount }) }}
+                    </span>
+                    <button class="rewind-divider-toggle" type="button" @click="foldedExpanded = !foldedExpanded">
+                      {{ foldedExpanded ? t('chat.collapseView') : t('chat.expandView') }}
+                    </button>
                   </div>
                 </div>
                 </div>
@@ -290,6 +321,16 @@
               </span>
               <span v-else>{{ t('recovery.savedHint') }}</span>
             </div>
+            <!-- 【inc-430】横幅回退选项:回退到该 run 的最后一个可定位检查点(无检查点则禁用) -->
+            <el-button
+              size="small"
+              :disabled="!bannerCheckpoint || rewindRunning"
+              :title="bannerCheckpoint ? t('recovery.rewindBtn') : t('recovery.rewindBtnDisabled')"
+              @click="handleBannerRewind"
+            >
+              <el-icon><RefreshLeft /></el-icon>
+              {{ t('recovery.rewindBtn') }}
+            </el-button>
             <el-button
               v-if="chatStore.currentRecoverableRun.requiresReconciliation"
               size="small"
@@ -304,6 +345,9 @@
               {{ t('recovery.resumeBtn') }}
             </el-button>
           </div>
+
+          <!-- 【inc-430】回退 UX 三合一(确认对话框 / 撤销 toast / 检查点历史,全部 store 驱动) -->
+          <RewindUX />
 
           <!-- 输入区已抽到 src/components/chat/ChatInput.vue -->
           <ChatInput
@@ -550,7 +594,7 @@ import { ref, computed, reactive, onMounted, watch, nextTick, onUnmounted } from
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from "element-plus/es/components/message/index"
-import { CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, CircleCheck, Cpu } from '@element-plus/icons-vue';
+import { CopyDocument, RefreshRight, DArrowRight, Close, Loading, WarningFilled, Memo, EditPen, MagicStick, ChatDotRound, Lightning, CircleCheck, Cpu, RefreshLeft, Share } from '@element-plus/icons-vue';
 // P1-6: marked + highlight.js 改动态导入,避免 vendor-text 988KB 进首屏
 // (用户进入 Chat 页才会触发首条消息渲染,延迟加载 ≈0 感知)
 
@@ -565,6 +609,8 @@ import ChatInput from '@/components/chat/ChatInput.vue';
 import NovaOrb from '@/components/nova/NovaOrb.vue';
 import PixelGlobe from '@/components/common/PixelGlobe.vue';
 import ContextMeter from '@/components/chat/ContextMeter.vue';
+import CheckpointChainStrip from '@/components/chat/CheckpointChainStrip.vue';
+import RewindUX from '@/components/chat/RewindUX.vue';
 import { useChatStore } from '@/stores/chat';
 import { useModelsStore } from '@/stores/models';
 import { useExecutionModeStore } from '@/stores/executionMode';
@@ -643,6 +689,86 @@ const messagesContainer = ref<HTMLElement | null>(null);
 const recoveryBannerVisible = computed(
   () => !!chatStore.currentRecoverableRun && !chatStore.isGenerating
 );
+
+// ===== 【inc-430】回退/分叉消息流接线面 =====
+// 锚点 → 检查点分组(store.checkpointsByAnchor 已过滤无锚摘要;链条带只挂有锚点的消息)
+function anchorCheckpoints(messageId: string) {
+  return chatStore.checkpointsByAnchor.get(messageId) ?? [];
+}
+
+// 当前回退态(rewindTo 有可定位锚点才成立)
+const rewindMarker = computed(() => {
+  const m = chatStore.currentConversation?.rewindTo;
+  return m && m.anchorMessageId ? m : null;
+});
+
+// 该行是否回退锚点(锚点行底部分割线)
+function isRewindAnchor(messageId: string): boolean {
+  return !!rewindMarker.value && rewindMarker.value.anchorMessageId === messageId;
+}
+
+// 锚点消息下标(-1 = 未回退或锚点缺失;缺失时一切折叠判定退化为不折叠,fail-open)
+const anchorIndex = computed(() => {
+  const m = rewindMarker.value;
+  if (!m) return -1;
+  return (chatStore.currentConversation?.messages ?? []).findIndex((msg) => msg.id === m.anchorMessageId);
+});
+
+// 折叠消息 id 集:锚点之后且落盘早于回退时刻 —— 与后端 HistoryAssembler.sliceForRewind 同口径;
+// 回退后新追加的消息(ts > at)不折叠。单遍计算,避免逐行 findIndex 的 O(n²)。
+const foldedIds = computed(() => {
+  const m = rewindMarker.value;
+  const msgs = chatStore.currentConversation?.messages ?? [];
+  const set = new Set<string>();
+  if (!m || anchorIndex.value < 0) return set;
+  for (let i = anchorIndex.value + 1; i < msgs.length; i++) {
+    if (msgs[i].timestamp <= m.at) set.add(msgs[i].id);
+  }
+  return set;
+});
+
+function isRowFolded(message: { id: string }): boolean {
+  return foldedIds.value.has(message.id);
+}
+
+// 折叠行缺省收拢(分割线「展开查看」以幽灵样式内联展开)
+const foldedExpanded = ref(false);
+function isRowCollapsed(message: { id: string }): boolean {
+  return isRowFolded(message) && !foldedExpanded.value;
+}
+
+const foldedCount = computed(() => foldedIds.value.size);
+
+// 回退标记变化(新回退/撤销/会话切换)时折叠态复位为收拢
+watch(
+  () => chatStore.currentConversation?.rewindTo,
+  () => { foldedExpanded.value = false; },
+);
+
+// 分割线文案时间(回退发生时刻)
+const rewindTimeText = computed(() => (rewindMarker.value ? formatTime(rewindMarker.value.at) : ''));
+
+// 运行中禁用回退入口(副作用提交期间不可回退)
+const rewindRunning = computed(() => chatStore.sending || chatStore.isGenerating);
+
+// 横幅回退选项:该 run 的最后一个可定位检查点
+const bannerCheckpoint = computed(() => {
+  const run = chatStore.currentRecoverableRun;
+  if (!run) return null;
+  const list = chatStore.checkpoints.filter((c) => c.runId === run.runId && c.anchorMessageId);
+  return list.length > 0 ? list[list.length - 1] : null;
+});
+
+function handleBannerRewind(): void {
+  if (bannerCheckpoint.value) chatStore.requestRewind(bannerCheckpoint.value);
+}
+
+// 消息动作「从此分叉」:该消息的最后一个检查点(无检查点的消息不显示此动作)
+function handleForkMessage(messageId: string): void {
+  const list = anchorCheckpoints(messageId);
+  if (list.length === 0) return;
+  void chatStore.forkFromCheckpoint(list[list.length - 1]);
+}
 
 // 滚动簇(useChatScroll):虚拟滚动与智能跟随 —— 模板绑定(handleScroll/virtualRows/measureRow/virtualizer)
 // 与 messagesContainer 模板 ref 口径不变;M4-K 等知识注释随代码迁入 composable。

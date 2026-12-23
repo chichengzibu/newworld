@@ -1381,3 +1381,65 @@
   .chat-top-dot.is-running,
   .chat-top-dot.is-starting { opacity: 1; }
 }
+
+/* ===== 【inc-430】回退与分叉:链条带宿行 / 折叠分割线 / 幽灵消息 ===== */
+.message.ghost {
+  opacity: 0.55;
+
+  .message-text,
+  .thinking-block {
+    filter: saturate(0.6);
+  }
+}
+
+.ghost-tag {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border-base);
+  border-radius: var(--radius-pill, 9999px);
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--fg-tertiary);
+  background: var(--bg-secondary);
+}
+
+.rewind-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-3, 12px);
+  padding-top: var(--space-2, 8px);
+}
+
+.rewind-divider-line {
+  flex: 1;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.rewind-divider-text {
+  flex: none;
+  font-size: 11px;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rewind-divider-toggle {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--accent-base);
+  cursor: pointer;
+  border-radius: var(--radius-xs, 4px);
+
+  &:hover {
+    background: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rewind-divider-toggle {
+    transition: none;
+  }
+}

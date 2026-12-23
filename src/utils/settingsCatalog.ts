@@ -82,12 +82,14 @@ export const SETTINGS_GROUPS: readonly SettingsGroupEntry[] = [
   { id: 'data', titleKey: 'catalog.group.data', title: '数据与观测', keys: ['memory', 'insight', 'data'] },
 ]
 
-/** 基础设置页内分区锚点(与 Settings.vue settings-sec-* id 对应;契约: 4 项) */
+/** 基础设置页内分区锚点(与 Settings.vue settings-sec-* id 对应;契约: 5 项) */
 export const BASIC_SECTIONS: readonly SettingsSectionEntry[] = [
   { id: 'general', titleKey: 'catalog.section.general', title: '通用设置', icon: 'Setting', keywords: ['主题', '深色', '浅色', '语言', '开机自启', '置顶', '贴边', '令牌', 'theme', 'language', 'general'] },
   { id: 'security', titleKey: 'catalog.section.security', title: '执行安全', icon: 'Lock', keywords: ['沙箱', '审批', '安全', '工作目录', '网络', 'sandbox', 'security', 'approval'] },
   { id: 'budget', titleKey: 'catalog.section.budget', title: '成本预算', icon: 'TrendCharts', keywords: ['成本', '预算', '花费', '限额', 'budget', 'cost'] },
   { id: 'shortcuts', titleKey: 'catalog.section.shortcuts', title: '快捷键设置', icon: 'Operation', keywords: ['快捷键', '热键', '快捷', 'shortcut', 'hotkey', 'ctrl'] },
+  // 【inc-430】回退与分叉分区:检查点回退的两项行为设置(撤销窗口 + 二次确认)
+  { id: 'rewind', titleKey: 'catalog.section.rewind', title: '回退与分叉', icon: 'Connection', keywords: ['回退', '分叉', '撤销', '检查点', '折叠', 'rewind', 'fork', 'undo', 'checkpoint'] },
 ]
 
 /** 基础设置行级条目(inc-411): 与 Settings.vue 的 settings-row-* 锚点一一对应(契约测试钉住) */
@@ -106,7 +108,7 @@ export interface SettingsRowEntry {
 /**
  * 基础设置行级索引(inc-411) —— VS Code Settings 搜索「直达具体设置行」粒度的采纳:
  * 搜「开机自启」「沙箱」「预算上限」直接落到那一行并高亮,而不是分区概览。
- * 覆盖基础设置 4 分区全部 18 条静态行;动态状态行(安全模式挂起请求)不索引。
+ * 覆盖基础设置 5 分区全部 20 条静态行;动态状态行(安全模式挂起请求)不索引。
  * 其余页签多为动态数据管理(模型/凭据/记忆),行级索引记入 Backlog。
  */
 export const BASIC_ROWS: readonly SettingsRowEntry[] = [
@@ -128,6 +130,9 @@ export const BASIC_ROWS: readonly SettingsRowEntry[] = [
   { key: 'budget-status', section: 'budget', titleKey: 'catalog.row.budget-status', title: '今日状态', icon: 'TrendCharts', keywords: ['今日', '花费', '用量', '状态', 'budget', '今天花了'] },
   { key: 'global-shortcut', section: 'shortcuts', titleKey: 'catalog.row.global-shortcut', title: '全局唤起快捷键', icon: 'Operation', keywords: ['快捷键', '热键', '唤起', 'shortcut', 'hotkey', 'ctrl'] },
   { key: 'feedback', section: 'shortcuts', titleKey: 'catalog.row.feedback', title: '反馈与帮助', icon: 'EditPen', keywords: ['反馈', '帮助', 'feedback', '建议', '问题上报'] },
+  // 【inc-430】回退与分叉两行
+  { key: 'rewind-undo-seconds', section: 'rewind', titleKey: 'catalog.row.rewind-undo-seconds', title: '回退撤销窗口', icon: 'Clock', keywords: ['撤销', '窗口', 'undo', '回退时限', '秒'] },
+  { key: 'rewind-confirm', section: 'rewind', titleKey: 'catalog.row.rewind-confirm', title: '回退前二次确认', icon: 'Lock', keywords: ['确认', '二次确认', 'confirm', '回退弹窗'] },
 ]
 
 export interface SettingsSourceItem extends Omit<PaletteSourceItem, 'kind' | 'refId'> {

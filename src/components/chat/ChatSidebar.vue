@@ -82,6 +82,7 @@
           :key="conv.id"
           class="conversation-item"
           :class="{ active: conv.id === chatStore.currentConversationId }"
+          :title="forkChildTitle(conv)"
           @click="emit('select', conv.id)"
         >
           <el-checkbox
@@ -90,7 +91,15 @@
             @change="chatStore.toggleConversationSelection(conv.id)"
           />
           <el-icon class="conversation-icon" :size="14"><Star /></el-icon>
-          <span class="conversation-title">{{ conv.title }}</span>
+          <!-- 【inc-430】分叉血缘: fork 出的会话常驻「来自 · 步 N」子行(hover 插入会引发布局抖动) -->
+          <div v-if="conv.forkInfo" class="conversation-body">
+            <span class="conversation-title">{{ conv.title }}</span>
+            <span class="conversation-fork-hint">
+              <el-icon class="fork-hint-icon" :size="11"><Share /></el-icon>
+              <span class="fork-hint-text">{{ forkHint(conv) }}</span>
+            </span>
+          </div>
+          <span v-else class="conversation-title">{{ conv.title }}</span>
           <el-dropdown trigger="click" @command="(cmd: string) => emit('action', cmd, conv)">
             <el-icon class="more-icon"><MoreFilled /></el-icon>
             <template #dropdown>
@@ -114,6 +123,7 @@
           :key="conv.id"
           class="conversation-item"
           :class="{ active: conv.id === chatStore.currentConversationId }"
+          :title="forkChildTitle(conv)"
           @click="emit('select', conv.id)"
         >
           <el-checkbox
@@ -122,7 +132,14 @@
             @change="chatStore.toggleConversationSelection(conv.id)"
           />
           <el-icon class="conversation-icon" :size="14"><ChatDotRound /></el-icon>
-          <span class="conversation-title">{{ conv.title }}</span>
+          <div v-if="conv.forkInfo" class="conversation-body">
+            <span class="conversation-title">{{ conv.title }}</span>
+            <span class="conversation-fork-hint">
+              <el-icon class="fork-hint-icon" :size="11"><Share /></el-icon>
+              <span class="fork-hint-text">{{ forkHint(conv) }}</span>
+            </span>
+          </div>
+          <span v-else class="conversation-title">{{ conv.title }}</span>
           <el-dropdown trigger="click" @command="(cmd: string) => emit('action', cmd, conv)">
             <el-icon class="more-icon"><MoreFilled /></el-icon>
             <template #dropdown>
@@ -169,7 +186,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { Plus, Search, MoreFilled, Star, ChatDotRound, Box } from '@element-plus/icons-vue';
+import { Plus, Search, MoreFilled, Star, ChatDotRound, Box, Share } from '@element-plus/icons-vue';
 import type { Conversation } from '@/stores/chat';
 import { useChatStore } from '@/stores/chat';
 import { useI18n } from 'vue-i18n';
@@ -213,6 +230,26 @@ const displayedConversations = computed(() => {
   if (searchKeyword.value) return [];
   return chatStore.conversations.filter(c => !c.pinned && c.status !== 'archived');
 });
+
+// 【inc-430】分叉血缘: 子会话显示「来自 · 步 N」子行;父会话悬浮 title 提示子分叉数
+const forkChildCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const c of chatStore.conversations) {
+    const pid = c.forkInfo?.parentId;
+    if (pid) counts.set(pid, (counts.get(pid) ?? 0) + 1);
+  }
+  return counts;
+});
+
+function forkChildTitle(conv: Conversation): string | undefined {
+  const n = forkChildCounts.value.get(conv.id);
+  return n ? t('chat.forkedChildren', { n }) : undefined;
+}
+
+function forkHint(conv: Conversation): string {
+  const it = conv.forkInfo?.iteration;
+  return it != null ? t('chat.forkedFrom', { n: it }) : t('chat.forkedFromFallback');
+}
 </script>
 
 <style lang="scss" scoped>
@@ -334,6 +371,34 @@ const displayedConversations = computed(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  // 【inc-430】分叉血缘子行: 标题+子行两列布局,标题保持 ellipsis,子行 tertiary 小字号
+  .conversation-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 1px;
+
+    .conversation-title { flex: none; }
+  }
+
+  .conversation-fork-hint {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    font-size: var(--font-size-caption-2);
+    color: var(--fg-tertiary);
+
+    .fork-hint-icon { flex-shrink: 0; }
+
+    .fork-hint-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 
   .more-icon {

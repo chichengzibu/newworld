@@ -445,8 +445,56 @@ export const useChatStore = defineStore('chat', () => {
         at: Date.now(),
       },
     });
-    if (ok) ElMessage.success(i18n.global.t('chat.rewindDone'));
+    if (ok) {
+      // 折叠计数 = 回退时刻锚点之后的消息数(undo toast 消费;不含回退后新追加的消息)
+      const anchorIdx = conv.messages.findIndex((m) => m.id === checkpoint.anchorMessageId);
+      lastRewindInfo.value = {
+        checkpointId: checkpoint.id,
+        foldedCount: Math.max(0, conv.messages.length - anchorIdx - 1),
+        at: Date.now(),
+        undoSeconds: settings.value.rewindUndoSeconds ?? 10,
+      };
+      ElMessage.success(i18n.global.t('chat.rewindDone'));
+    }
     return ok;
+  }
+
+  // ===== 【inc-430】回退中介面:确认门 / 历史对话框 / 撤销信息 =====
+  // 链条带、命令面板、恢复横幅的回退统一走 requestRewind ——
+  // 需要确认时先置 pendingRewind(确认框由 Chat.vue 层渲染),否则直接执行;
+  // 面板条目先路由到 /chat 再调用,保证确认框/toast 有挂载面。
+  const pendingRewind = ref<CheckpointSummary | null>(null);
+  const showCheckpointHistory = ref(false);
+  const lastRewindInfo = ref<{ checkpointId: string; foldedCount: number; at: number; undoSeconds: number } | null>(null);
+
+  function requestRewind(checkpoint: CheckpointSummary): void {
+    if (settings.value.rewindConfirm === false) {
+      void rewindToCheckpoint(checkpoint);
+    } else {
+      pendingRewind.value = checkpoint;
+    }
+  }
+
+  async function confirmPendingRewind(): Promise<void> {
+    const cp = pendingRewind.value;
+    pendingRewind.value = null;
+    if (cp) await rewindToCheckpoint(cp);
+  }
+
+  function cancelPendingRewind(): void {
+    pendingRewind.value = null;
+  }
+
+  function openCheckpointHistory(): void {
+    showCheckpointHistory.value = true;
+  }
+
+  function closeCheckpointHistory(): void {
+    showCheckpointHistory.value = false;
+  }
+
+  function clearLastRewindInfo(): void {
+    lastRewindInfo.value = null;
   }
 
   /** 【inc-430】撤销回退:清标记,折叠的消息恢复进历史与 UI */
@@ -487,6 +535,7 @@ export const useChatStore = defineStore('chat', () => {
         parentId: conv.id,
         checkpointId: checkpoint.id,
         at: Date.now(),
+        iteration: checkpoint.iteration,
       },
     });
     if (ok) ElMessage.success(i18n.global.t('chat.forkDone'));
@@ -2004,6 +2053,15 @@ export const useChatStore = defineStore('chat', () => {
     rewindToCheckpoint,
     undoRewind,
     forkFromCheckpoint,
+    pendingRewind,
+    showCheckpointHistory,
+    lastRewindInfo,
+    requestRewind,
+    confirmPendingRewind,
+    cancelPendingRewind,
+    openCheckpointHistory,
+    closeCheckpointHistory,
+    clearLastRewindInfo,
     getConversation,
     createConversation,
     updateConversation,

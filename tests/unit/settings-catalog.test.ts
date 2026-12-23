@@ -1,6 +1,6 @@
 /**
  * inc-410: 设置页检索目录纯函数测试
- * 覆盖: 目录契约(15 页签/4 分区/18 行级) / 空查询缺席 / 页签命中 / 分区命中带 sec /
+ * 覆盖: 目录契约(15 页签/5 分区/20 行级) / 空查询缺席 / 页签命中 / 分区命中带 sec /
  * 行级命中带 row+sec 回退(inc-411) / 关键词命中 / 数量帽 / 相关性排序 / 图标全部已注册
  */
 import { describe, it, expect } from 'vitest'
@@ -31,8 +31,8 @@ describe('settingsCatalog 契约', () => {
     expect(SETTINGS_GROUPS.map((g) => g.id)).toEqual(['general', 'models', 'connect', 'extend', 'data'])
   })
 
-  it('基础设置分区 4 项, id 与 Settings.vue 锚点对应', () => {
-    expect(BASIC_SECTIONS.map((s) => s.id)).toEqual(['general', 'security', 'budget', 'shortcuts'])
+  it('基础设置分区 5 项, id 与 Settings.vue 锚点对应', () => {
+    expect(BASIC_SECTIONS.map((s) => s.id)).toEqual(['general', 'security', 'budget', 'shortcuts', 'rewind'])
   })
 
   it('所有图标都是 runtimeIcons 已注册名(runtime-icon-registry 门禁同源)', () => {
@@ -99,8 +99,8 @@ describe('buildSettingsItems', () => {
 })
 
 describe('BASIC_ROWS 行级注册表契约 (inc-411)', () => {
-  it('18 行, key 唯一, 所属分区都存在于 BASIC_SECTIONS', () => {
-    expect(BASIC_ROWS).toHaveLength(18)
+  it('20 行, key 唯一, 所属分区都存在于 BASIC_SECTIONS', () => {
+    expect(BASIC_ROWS).toHaveLength(20)
     const keys = BASIC_ROWS.map((r) => r.key)
     expect(new Set(keys).size, 'row key 应唯一').toBe(keys.length)
     const secIds = new Set(BASIC_SECTIONS.map((sec) => sec.id))

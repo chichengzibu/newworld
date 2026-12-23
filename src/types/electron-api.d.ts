@@ -122,6 +122,8 @@ export interface ForkMarker {
   parentId: string
   checkpointId: string
   at: number
+  /** 【inc-430】分叉点检查点的迭代序号(侧栏血缘子行消费;缺失时降级为「来自父会话」) */
+  iteration?: number
 }
 
 export interface Conversation {

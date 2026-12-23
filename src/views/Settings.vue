@@ -467,6 +467,42 @@
                 </button>
               </div>
             </section>
+
+            <!-- 【inc-430】回退与分叉: 撤销窗口 + 回退前二次确认(行级锚点供 settingsCatalog 深链检索) -->
+            <div class="settings-h" style="margin-top: var(--space-4)">
+              <h2>{{ t('catalog.section.rewind') }}</h2>
+              <div class="settings-h__desc">{{ t('settings.rewindSectionDesc') }}</div>
+            </div>
+
+            <section class="settings-section" id="settings-sec-rewind">
+              <div class="setting-row" id="settings-row-rewind-undo-seconds">
+                <div>
+                  <div class="setting-label">{{ t('catalog.row.rewind-undo-seconds') }}</div>
+                  <div class="setting-desc">{{ t('settings.rewindUndoSecondsDesc') }}</div>
+                </div>
+                <el-input-number
+                  :model-value="chatStore.settings.rewindUndoSeconds ?? 10"
+                  :min="0"
+                  :max="60"
+                  :step="5"
+                  controls-position="right"
+                  @change="(v: unknown) => handleRewindUndoSecondsChange(v)"
+                />
+              </div>
+              <div class="setting-row" id="settings-row-rewind-confirm">
+                <div>
+                  <div class="setting-label">{{ t('catalog.row.rewind-confirm') }}</div>
+                  <div class="setting-desc">{{ t('settings.rewindConfirmDesc') }}</div>
+                </div>
+                <button
+                  class="toggle"
+                  :class="{ on: rewindConfirmOn }"
+                  :aria-pressed="rewindConfirmOn"
+                  :aria-label="t('catalog.row.rewind-confirm')"
+                  @click="handleRewindConfirmChange(!rewindConfirmOn)"
+                />
+              </div>
+            </section>
           </div>
         </div>
 
@@ -1525,6 +1561,7 @@ import EmptyState from '@/components/common/EmptyState.vue';
 import { useAppStore } from '@/stores/app';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useModelsStore } from '@/stores/models';
+import { useChatStore } from '@/stores/chat';
 import { Plus, Refresh, Cpu, Box, Connection } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -1636,6 +1673,17 @@ const {
   loadScheduleNotifySettings,
   handleScheduleNotifyChange,
 } = useScheduleNotifySettings();
+// 【inc-430】回退与分叉设置簇:chatStore 为单一真源(rewindUndoSeconds/rewindConfirm 主进程侧持久化)
+const chatStore = useChatStore();
+const rewindConfirmOn = computed(() => chatStore.settings.rewindConfirm ?? true);
+function handleRewindUndoSecondsChange(v: unknown): void {
+  const num = Number(v);
+  const next = Number.isFinite(num) && num >= 0 ? Math.min(60, Math.round(num)) : 10;
+  void chatStore.updateSettings({ rewindUndoSeconds: next });
+}
+function handleRewindConfirmChange(next: boolean): void {
+  void chatStore.updateSettings({ rewindConfirm: next });
+}
 // inc-352: 恢复模式路径接线 —— 「重启到安全模式」(requestSafeMode 一次性请求 + relaunch;
 // 请求落盘持久, 下次启动 beginBoot 消费 reason='requested'; 确认框循 settings 子面板 ElMessageBox 惯例)
 const safeModeRestarting = ref(false);
@@ -1930,6 +1978,9 @@ watch(() => [route.query.sec, route.query.row], () => {
 });
 
 onMounted(async () => {
+  // 【inc-430】设置页可被深链直达 —— chatStore.initialize 仅 Chat.vue 调用,
+  // 此处补拉一次聊天设置,保证回退分区展示的是持久值而非缺省
+  void chatStore.fetchSettings();
   loadShortcutConfig();
   void loadWindowMode();
   void loadAutostart();
