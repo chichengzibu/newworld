@@ -14,16 +14,20 @@ import { spawnMockLlm } from './helpers/mock-llm-spawn'
  *   · 执行失败 → fail intent 携带 reason/logId(日志 id 前缀契约)+ 右下角浮面
  *     双按钮(查看详情/立即重试)+ 点「立即重试」浮面即 dismiss
  *   · schedule.notify.fail 开关关 → 任务照跑照落账,但 fail intent 与浮面都不发射
- *   · success 语义(残余1):开关关(默认)→ 任务真成功但零意图发射、失败计数不受
- *     影响;开关开 → success intent 入环形缓冲(mock LLM marker 驱动)
+ *   · success 语义(残余1+B):开关关(默认)→ 任务真成功但零意图发射、失败计数不受
+ *     影响;开关开 → success intent 入环形缓冲(mock LLM marker 驱动)+ 日志钉
+ *     OS 通知决策行
  *   · 浮面「查看详情」→ 路由 /schedule + 任务过滤下钻:历史面板只剩被钻任务的日志
  *
  * 【成功触发的确定性】(残余1,取代旧「有意不覆盖 success」缺口):自启专用 mock
  * LLM(端口 9977,与 mock-llm.spec 的 9974 / learning-loop 的 9975/9976 错开)并
  * 注入为启用 provider;指令含 [NW_E2E_SUCCESS] marker 时 mock 回 clipboard_read
  * 步骤链(无 params、无 resource,safe 模板放行,gateway 直达 clipboard.readText(),
- * 零 fs/网络依赖)。OS 真弹窗有意不断言(宿主环境不可控);missed 补执行文案变体
- * 由 schedule-notifier.test.ts 单测钉死。
+ * 零 fs/网络依赖)。OS 弹窗断言采用【日志证据路】(残余B):showOsNotification 在
+ * 主进程日志文件留决策行(「系统通知已发出 task=... kind=...」或「跳过」,taskId
+ * 嵌消息串保单行),本 spec 轮询 userData/logs/*.log 正/负钉「调用点被到达」;
+ * 视觉弹窗渲染本身仍不做像素断言(OS 级、CI 不可控,人工巡览覆盖)。missed
+ * 补执行文案变体由 schedule-notifier.test.ts 单测钉死。
  *
  * 跑法(须先 npm run build 生成 dist-electron/main.js):
  *   $env:E2E_ELECTRON='1'; npx playwright test tests/e2e/schedule-notify.spec.ts
@@ -102,6 +106,21 @@ async function listTasks(window: Page): Promise<any[]> {
     const result = await (window as any).electronAPI.schedule.list()
     return result?.data ?? []
   })
+}
+
+/** 读主进程日志文件(electron-log 写 userData/logs/*.log);目录不存在返回 ''。
+ *  【残余B】OS 通知断言的日志证据路:showOsNotification 决策行落此文件。 */
+function readMainLogs(userDataDir: string): string {
+  const logsDir = path.join(userDataDir, 'logs')
+  try {
+    return fs
+      .readdirSync(logsDir)
+      .filter((name) => name.endsWith('.log'))
+      .map((name) => fs.readFileSync(path.join(logsDir, name), 'utf-8'))
+      .join('\n')
+  } catch {
+    return ''
+  }
 }
 
 test.describe('schedule notifications (inc-429)', () => {
@@ -332,6 +351,13 @@ test.describe('schedule notifications (inc-429)', () => {
       })
       expect(quietFailCount).toBe(0)
 
+      // 【残余B】OS 通知负钉:开关关 → 零意图 → showOsNotification 恒不被到达;
+      // 此刻任务二尚未创建,日志文件里不该有该任务的任何系统通知决策行(无干扰源)
+      const quietLogHit = readMainLogs(userDataDir)
+        .split(/\r?\n/)
+        .some((line) => line.includes('[ScheduleNotifier] 系统通知') && line.includes(taskQuiet.id))
+      expect(quietLogHit).toBe(false)
+
       // 任务二:打开 success 开关 → success intent 入环形缓冲(浮面只承载 fail,无 toast)
       const setOk = await window.evaluate(async () => {
         const result = await (window as any).electronAPI.config.set('schedule.notify.success', true)
@@ -372,6 +398,22 @@ test.describe('schedule notifications (inc-429)', () => {
       expect(loudFailCount).toBe(0)
       // success 永不产浮面(浮面只承载 fail)
       await expect(window.locator('[data-testid="schedule-fail-toast"]')).toHaveCount(0)
+
+      // 【残余B】OS 通知正钉(日志证据路):主进程必须到达 showOsNotification 调用点
+      // 并在日志文件留决策行(已发出=真调 Notification.show;跳过=系统不支持静默降级)。
+      // 轮询重试容纳 electron-log 异步落盘;视觉弹窗渲染本身仍不做像素断言。
+      const osLineDeadline = Date.now() + 15_000
+      let osLine = ''
+      while (Date.now() < osLineDeadline && !osLine) {
+        osLine = readMainLogs(userDataDir)
+          .split(/\r?\n/)
+          .find(
+            (line) => line.includes('[ScheduleNotifier] 系统通知') && line.includes(taskLoud.id),
+          ) ?? ''
+        if (!osLine) await window.waitForTimeout(500)
+      }
+      expect(osLine, '日志文件未见系统通知决策行(showOsNotification 未被到达?)').not.toBe('')
+      expect(osLine).toMatch(/已发出|跳过/)
     } finally {
       mock.kill()
       if (app) await app.close().catch(() => {})

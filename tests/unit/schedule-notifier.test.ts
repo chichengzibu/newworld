@@ -12,8 +12,11 @@
  *     (单窗失败不影响其余)+ 系统通知(isSupported=false 静默降级)。
  *   · fail-closed:任一路抛异常(如 ConfigStore 读取失败)→ notify 不抛、无意图、只记日志。
  *   · 计数路(残余修正):failCount24h 由专用持久失败日志派生(schedule.failLog:
- *     fail 时追加+即时持久化,独立于推送开关,免疫 schedule.history 的 100 条截断),
+ *     fail 时追加+即时持久化,独立于推送开关,免疫 schedule.history 的 100 条截断;
+ *     键缺失时一次性从旧 history 派生种子迁移,见【迁移】组),
  *     fail 时先广播 'schedule:fail-count'(开关关也广播,角标/横幅仍可见)。
+ *   · OS 通知可观测(残余B):showOsNotification 的已发出/跳过决策落 info 日志
+ *     (带 kind/taskId/title),是 e2e 日志证据路断言面。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -110,6 +113,11 @@ describe('ScheduleNotifier: 开关矩阵', () => {
     expect(notifySends).toHaveLength(1)
     expect(state.osShown).toHaveLength(1)
     expect(state.osShown[0].title).toContain('任务A')
+    // 【残余B】OS 通知调用点落 info 日志(日志文件是 e2e/线上排查的可观测面)
+    expect(state.logs.info).toHaveBeenCalledWith(
+      expect.stringContaining('[ScheduleNotifier] 系统通知已发出'),
+      expect.objectContaining({ title: expect.any(String) }),
+    )
   })
 
   it('fail 开关关 → 意图不发射、系统通知不弹;但计数广播仍发(角标/横幅可见)', () => {
@@ -237,6 +245,11 @@ describe('ScheduleNotifier: 环形缓冲与三路发射', () => {
     n.notify('fail', TASK, { reason: 'x' })
     expect(n.listIntents()).toHaveLength(1)
     expect(state.osShown).toHaveLength(0)
+    // 【残余B】跳过决策同样落日志(e2e 按 sent|skipped 任一决策行钉「调用点被到达」)
+    expect(state.logs.info).toHaveBeenCalledWith(
+      expect.stringContaining('[ScheduleNotifier] 系统通知跳过'),
+      expect.objectContaining({ title: expect.any(String) }),
+    )
   })
 })
 
@@ -328,6 +341,63 @@ describe('ScheduleNotifier: 持久失败计数(角标/横幅计数源)', () => {
     expect(persisted[0]).toBeGreaterThan(stale)
     expect(persisted[persisted.length - 1]).toBeGreaterThanOrEqual(now)
     expect(n.failCount24h()).toBe(5000) // 余下 5000 条全在 24h 计数窗内
+  })
+
+  it('【迁移A】缺键+有 history → 从 history 派生种子,计数含种子并落盘', () => {
+    const now = Date.now()
+    state.config['schedule.history'] = [
+      { status: 'failed', startTime: now - 60_000 }, // 保留窗+计数窗内 → 种子
+      { status: 'failed', startTime: now - 27 * 60 * 60 * 1000 }, // 超 24h+2h 保留窗 → 不种子
+      { status: 'failed' }, // 缺 startTime → 不种子
+      { status: 'success', startTime: now - 1_000 }, // 非 failed → 不种子
+    ]
+    const n = freshNotifier()
+    // 只有 1 条落在 24h 计数窗内 → 计数含种子
+    expect(n.failCount24h()).toBe(1)
+    // 种子已落盘(键从此存在):「重启」重建后仍计 1,不再重复迁移
+    expect(state.config['schedule.failLog']).toEqual([now - 60_000])
+    ;(ScheduleNotifier as any).instance = undefined
+    expect(ScheduleNotifier.getInstance().failCount24h()).toBe(1)
+    // 迁移后新失败走正常追加路:计数 +1,种子不丢
+    n.notify('fail', TASK, { reason: 'x' })
+    expect(n.failCount24h()).toBe(2)
+    expect(state.config['schedule.failLog']).toHaveLength(2)
+  })
+
+  it('【迁移A】键存在(含空数组)→ 不迁移,history 不参与计数', () => {
+    const now = Date.now()
+    state.config['schedule.history'] = [
+      { status: 'failed', startTime: now - 60_000 },
+      { status: 'failed', startTime: now - 2 * 60_000 },
+    ]
+    // 空数组 = 合法空日志(非「缺失」):不得迁移,history 不得渗入
+    state.config['schedule.failLog'] = []
+    const n = freshNotifier()
+    expect(n.failCount24h()).toBe(0)
+    expect(state.config['schedule.failLog']).toEqual([])
+    // 键存在且非空:计数只来自 failLog
+    state.config['schedule.failLog'] = [now - 30_000]
+    ;(ScheduleNotifier as any).instance = undefined
+    expect(ScheduleNotifier.getInstance().failCount24h()).toBe(1)
+  })
+
+  it('【迁移A】缺键且 history 缺失 → 空日志不炸,空种子仍落盘保幂等', () => {
+    const n = freshNotifier()
+    expect(n.failCount24h()).toBe(0)
+    // 空种子也落盘(键存在 → 下次启动不再迁移,幂等标记)
+    expect(state.config['schedule.failLog']).toEqual([])
+    // 后续 fail 路不受影响:追加 → 计数 1
+    n.notify('fail', TASK, { reason: 'x' })
+    expect(n.failCount24h()).toBe(1)
+  })
+
+  it('【迁移A】损坏存储(非数组且非缺失)→ 视空日志,不迁移不覆写', () => {
+    state.config['schedule.failLog'] = { garbage: true }
+    state.config['schedule.history'] = [{ status: 'failed', startTime: Date.now() }]
+    const n = freshNotifier()
+    expect(n.failCount24h()).toBe(0)
+    // 损坏形态 ≠ 缺失:不迁移、不覆写(防迁移把损坏数据「洗白」成合法状态)
+    expect(state.config['schedule.failLog']).toEqual({ garbage: true })
   })
 
   it('非 fail kind 不广播计数;fail 才广播', () => {

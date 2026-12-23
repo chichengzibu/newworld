@@ -35,6 +35,9 @@
  * 角标与失败横幅可见」。不再取自 schedule.history:该历史在内存与持久化两端都按
  * 100 条截断,24h 内运行 >100 次时计数会偏低;failLog 独立按「24h 窗口 + 2h 余量」
  * 与 5000 条上限修剪,免疫历史面板截断。
+ * 旧版本升级迁移:failLog 键缺失(注意:ConfigStore 默认值有意不含该键,「缺失」
+ * 即迁移触发信号)时,首用路径一次性从旧 schedule.history 的 failed 条目派生
+ * 时间戳种子(保留窗/上限同 recordFailure 口径)并落盘,迁移只发生一次。
  *
  * 【文案语言】主进程读不到 vue-i18n 打包 AST,故自带 zh/en 消息小字典(有意例外,
  * 见 humanizeScheduleError.ts 头注)。locale 真源 = ConfigStore 键 app.locale,由渲染
@@ -269,11 +272,27 @@ export class ScheduleNotifier {
     }
   }
 
-  /** (a) 系统通知;不支持/异常静默降级(只记日志),不抛崩调用方。 */
-  private showOsNotification(intent: ScheduleNotificationIntent): void {
-    try {
-      if (typeof Notification?.isSupported !== 'function' || !Notification.isSupported()) return
-      new Notification({ title: intent.title, body: intent.text }).show()
+  /**
+   * (a) 系统通知;不支持/异常静默降级(只记日志),不抛崩调用方。
+   * 【残余B】发出/跳过两种决策都落 info 日志(带 kind/taskId/title):主进程日志
+   * 文件是 e2e 与线上排查证明「OS 通知调用点被到达」的唯一可观测面,零行为变化。
+   */
+private showOsNotification(intent: ScheduleNotificationIntent): void {
+  try {
+      if (typeof Notification?.isSupported !== 'function' || !Notification.isSupported()) {
+        // taskId/kind 嵌在消息串里(electron-log 对大对象参数会折行渲染,消息串
+        // 恒单行 —— e2e 日志证据路按行 grep 依赖这一点);对象 meta 供结构化排查。
+        this.log.info(
+          `[ScheduleNotifier] 系统通知跳过 task=${intent.taskId} kind=${intent.kind}(Notification 不受支持)`,
+          { title: intent.title },
+        )
+        return
+      }
+    new Notification({ title: intent.title, body: intent.text }).show()
+      this.log.info(
+        `[ScheduleNotifier] 系统通知已发出 task=${intent.taskId} kind=${intent.kind}`,
+        { title: intent.title },
+      )
     } catch (error) {
       this.log.error('[ScheduleNotifier] 系统通知发送失败', error)
     }
@@ -290,18 +309,66 @@ export class ScheduleNotifier {
   }
 
   /**
-   * 懒加载失败日志:首用时读 schedule.failLog 并清洗(只留正有限数;存储损坏视
-   * 为空日志)。读异常直接上抛给调用方 fail-closed —— 读失败时**不写缓存**,
+   * 懒加载失败日志:首用时读 schedule.failLog 并清洗(只留正有限数)。
+   * 读异常直接上抛给调用方 fail-closed —— 读失败时**不写缓存**,
    * 避免后续追加用「看似为空」的日志覆盖掉持久化的旧数据。
+   *
+   * 【残余A 迁移】键缺失(undefined/null = 旧版本升级,尚无 failLog)且不是
+   * 损坏形态时,一次性从旧 schedule.history 派生种子并落盘(含空种子也写 [],
+   * 使键从此存在 → 迁移幂等只发生一次)。其他非数组(损坏存储)视空日志、
+   * **不迁移** —— 无法区分损坏与缺失,也不让派生数据覆盖可疑现状。
    */
   private loadFailLog(): number[] {
     if (this.failLog) return this.failLog
     const stored = this.configStore.get(FAIL_LOG_KEY)
-    const cleaned = Array.isArray(stored)
-      ? stored.filter((t): t is number => typeof t === 'number' && Number.isFinite(t) && t > 0)
-      : []
-    this.failLog = cleaned
-    return cleaned
+    if (Array.isArray(stored)) {
+      const cleaned = stored.filter((t): t is number => typeof t === 'number' && Number.isFinite(t) && t > 0)
+      this.failLog = cleaned
+      return cleaned
+    }
+    if (stored === undefined || stored === null) {
+      const seeds = this.migrateFailLogSeeds()
+      this.failLog = seeds
+      // 种子立即落盘保证幂等;写失败只告警:内存种子本会话可用,下次启动键仍
+      // 缺失会重新迁移(派生只读 history,幂等无副作用)。
+      try {
+        this.configStore.set(FAIL_LOG_KEY, seeds)
+      } catch (error) {
+        this.log.warn('[ScheduleNotifier] failLog 迁移种子写入失败', error)
+      }
+      return seeds
+    }
+    this.failLog = []
+    return []
+  }
+
+  /**
+   * 【残余A 迁移】从旧 schedule.history 派生失败时间戳种子:只取 status==='failed'
+   * 且 startTime 为合法正数的条目,按 recordFailure 同口径过滤保留窗(24h+2h)
+   * 与上限(5000 条,升序后裁旧留新)。history 自身按 100 条截断,种子可能偏低
+   * —— 但优于「升级后计数从零重累」;迁移后新失败走 failLog 正常追加路,不再
+   * 受 history 截断影响。fail-closed:任何异常(读取失败/条目损坏)落空种子。
+   */
+  private migrateFailLogSeeds(): number[] {
+    try {
+      const history = this.configStore.get('schedule.history')
+      if (!Array.isArray(history)) return []
+      const cutoff = Date.now() - FAIL_LOG_KEEP_MS
+      const seeds = history
+        .filter(
+          (h: any) =>
+            h && typeof h === 'object' &&
+            h.status === 'failed' &&
+            typeof h.startTime === 'number' && Number.isFinite(h.startTime) && h.startTime > 0 &&
+            h.startTime >= cutoff,
+        )
+        .map((h: any) => h.startTime as number)
+        .sort((a, b) => a - b)
+      return seeds.length > MAX_FAIL_LOG_ENTRIES ? seeds.slice(-MAX_FAIL_LOG_ENTRIES) : seeds
+    } catch (error) {
+      this.log.warn('[ScheduleNotifier] failLog 迁移派生失败', error)
+      return []
+    }
   }
 
   /**
