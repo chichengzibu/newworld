@@ -356,6 +356,14 @@
   color-scheme: dark;
 }
 
+/* inc-436: el-switch on 态统一成功绿(效果图开关语义; 赤陶仍为品牌动作唯一强调)。
+   EP 在 .el-switch 组件自身声明 --el-switch-on-color, :root 级继承会被组件自声明覆盖,
+   故覆盖必须抬到组件选择器: :root .el-switch (0,2,0) 稳定胜过 EP 的 .el-switch (0,1,0),
+   与 EP css 导入顺序无关; --success 随主题切换(light #34c759 / dark #4ade80)。 */
+:root .el-switch {
+  --el-switch-on-color: var(--success);
+}
+
 /* 跟随系统(未显式设置 data-theme 时) — 与 v4.9 中性石墨深色一致 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {

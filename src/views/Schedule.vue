@@ -39,9 +39,21 @@
         </template>
       </EmptyState>
 
-      <el-table v-else :data="tasks" stripe>
-        <el-table-column :label="t('common.name')" prop="name" min-width="160" />
-        <el-table-column :label="t('schedule.instruction')" prop="instruction" min-width="240" show-overflow-tooltip />
+      <!-- inc-436: 任务表质感对标效果图(行首状态圆点 + 名称 + 子行指令 + 图标按钮 + 过期整行置灰) -->
+      <el-table v-else :data="tasks" stripe :row-class-name="taskRowClass">
+        <el-table-column :label="t('common.name')" min-width="240">
+          <template #default="scope">
+            <div v-if="scope?.row" class="task-cell">
+              <div class="task-cell__name">
+                <span class="task-dot" :class="taskDotClass(scope.row)" aria-hidden="true" />
+                <span class="task-cell__nm">{{ scope.row?.name }}</span>
+                <span v-if="expiryView(scope.row).state === 'expired'" class="task-cell__tag task-cell__tag--mut">{{ t('schedule.notify.rowTagExpired') }}</span>
+                <span v-else-if="scope.row?.lastStatus === 'failed'" class="task-cell__tag task-cell__tag--bad">{{ t('schedule.notify.rowTagFailed') }}</span>
+              </div>
+              <div class="task-cell__sub">{{ scope.row?.instruction }}</div>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column :label="t('schedule.scheduleType')" prop="scheduleType" width="120">
           <template #default="scope">
 <template v-if="scope?.row">
@@ -84,19 +96,46 @@
           </template>
 </template>
         </el-table-column>
-        <el-table-column :label="t('common.createTime')" prop="createdAt" width="180" />
-        <el-table-column :label="t('common.actions')" width="200" fixed="right">
+        <el-table-column :label="t('common.actions')" width="120" fixed="right">
           <template #default="scope">
-<template v-if="scope?.row">
-            <el-button size="small" @click="openEditDialog(scope.row)">{{ t('common.edit') }}</el-button>
-            <el-button size="small" @click="drillHistory(scope.row)">{{ t('schedule.history') }}</el-button>
-            <el-button size="small" type="danger" text @click="handleDelete(scope.row)">
-              {{ t('common.delete') }}
-            </el-button>
-          </template>
+            <div v-if="scope?.row" class="sched-acts" data-testid="schedule-row-actions">
+              <button
+                class="sched-act"
+                type="button"
+                :title="t('common.edit')"
+                :aria-label="t('common.edit')"
+                @click="openEditDialog(scope.row)"
+              >
+                <el-icon :size="14"><EditPen /></el-icon>
+              </button>
+              <button
+                class="sched-act"
+                type="button"
+                :title="t('schedule.history')"
+                :aria-label="t('schedule.history')"
+                @click="drillHistory(scope.row)"
+              >
+                <el-icon :size="14"><RefreshLeft /></el-icon>
+              </button>
+              <button
+                class="sched-act sched-act--danger"
+                type="button"
+                :title="t('common.delete')"
+                :aria-label="t('common.delete')"
+                @click="handleDelete(scope.row)"
+              >
+                <el-icon :size="14"><Delete /></el-icon>
+              </button>
+            </div>
 </template>
         </el-table-column>
       </el-table>
+
+      <!-- inc-436: 状态语义注记块(效果图 .note 语言) -->
+      <div class="schedule-note">
+        <span class="schedule-note__key">{{ t('schedule.notify.tableNoteKey') }}</span>
+        <span class="schedule-note__text">{{ t('schedule.notify.tableNoteText') }}</span>
+      </div>
 
       <!-- inc-175: 任务执行历史面板(task:log:* 域渲染端入口,cancel/deleteBatch 延后) -->
       <TaskHistoryPanel />
@@ -222,7 +261,7 @@ import { ref, reactive, onMounted, computed } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useI18n } from 'vue-i18n';
-import { Plus, WarningFilled, ArrowRight } from '@element-plus/icons-vue';
+import { Plus, WarningFilled, ArrowRight, EditPen, RefreshLeft, Delete } from '@element-plus/icons-vue';
 import TaskHistoryPanel from '@/components/schedule/TaskHistoryPanel.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications';
@@ -407,6 +446,19 @@ function expiryView(task: ScheduleTask): ExpiryView {
 
 function expiryPercent(task: ScheduleTask): number {
   return Math.round((expiryView(task).ratio ?? 0) * 100);
+}
+
+/** inc-436: 行首圆点 = 上次运行结果(效果图状态语义); 停用/过期 = 灰点。 */
+function taskDotClass(task: ScheduleTask): string {
+  if (!task.enabled || expiryView(task).state === 'expired') return 'task-dot--off';
+  if (task.lastStatus === 'failed') return 'task-dot--bad';
+  if (task.lastStatus === 'success') return 'task-dot--ok';
+  return 'task-dot--idle';
+}
+
+/** inc-436: 过期整行置灰(效果图 .tt-row.expired)。 */
+function taskRowClass({ row }: { row: ScheduleTask }): string {
+  return expiryView(row).state === 'expired' ? 'schedule-row-expired' : '';
 }
 
 function handleTypeChange(type: ScheduleTask['scheduleType']): void {
@@ -653,6 +705,135 @@ onMounted(loadTasks);
   font-size: 12px;
   color: var(--fg-tertiary);
   line-height: 1.65;
+}
+
+/* inc-436: 任务表质感同步(效果图 .task-table / .note 语言) */
+.task-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  &__name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  &__nm {
+    font-weight: var(--font-weight-medium);
+    color: var(--fg-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__tag {
+    flex: 0 0 auto;
+    font-size: 10px;
+    line-height: 14px;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+
+    &--bad {
+      background: var(--el-color-danger-light-9, rgba(255, 59, 48, 0.08));
+      color: var(--danger);
+    }
+
+    &--mut {
+      background: var(--bg-elevated);
+      color: var(--fg-tertiary);
+      border: 1px solid var(--border-base);
+    }
+  }
+
+  &__sub {
+    font-size: 12px;
+    color: var(--fg-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.task-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-strong, var(--border-base));
+
+  &--ok {
+    background: var(--success);
+  }
+
+  &--bad {
+    background: var(--danger);
+  }
+}
+
+:deep(.schedule-row-expired) {
+  opacity: 0.62;
+}
+
+.sched-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sched-act {
+  appearance: none;
+  border: 0;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
+
+  &:hover {
+    background: var(--bg-elevated);
+    color: var(--fg-primary);
+  }
+
+  &--danger:hover {
+    color: var(--danger);
+    background: var(--el-color-danger-light-9, rgba(255, 59, 48, 0.08));
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-base);
+    outline-offset: 1px;
+  }
+}
+
+.schedule-note {
+  display: flex;
+  gap: 8px;
+  margin-top: var(--space-3);
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--fg-tertiary);
+
+  &__key {
+    flex: 0 0 auto;
+    color: var(--fg-secondary);
+    font-weight: var(--font-weight-medium);
+  }
+
+  &__text {
+    min-width: 0;
+  }
 }
 
 .schedule-content {

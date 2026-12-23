@@ -27,9 +27,6 @@
           @keydown.up.prevent="focusSiblingTab(-1)"
           @keydown.down.prevent="focusSiblingTab(1)"
         >
-          <el-icon class="settings-nav__icon" aria-hidden="true" :size="16">
-            <component :is="tab.icon" />
-          </el-icon>
           <span class="settings-nav__label">{{ tab.label }}</span>
           <span v-if="tab.count" class="settings-nav__count">{{ tab.count }}</span>
             <span v-if="tab.badge" class="settings-nav__tag">{{ tab.badge }}</span>

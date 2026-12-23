@@ -142,25 +142,21 @@ describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
     return wrapper
   }
 
-  it('action 列渲染出 3 个按钮 (编辑/历史/删除)', async () => {
+  it('action 列渲染出 3 个图标操作按钮 (编辑/历史/删除)', async () => {
     const wrapper = await mountWithRow(ROW)
-    const actionCols = wrapper.findAll('.el-col-stub')
-    // 4 个 el-table-column: name/instruction/scheduleType/enabled/createTime/actions
-    // 其中 actions 列才有 3 个 el-button
-    const actionButtons = wrapper.findAll('.el-button-stub')
-    // 页面顶部 "创建任务" 也是 el-button, 排除它
-    const headerBtns = wrapper.findAll('.page-header .el-button-stub').length
-    expect(actionButtons.length).toBeGreaterThan(headerBtns)
-    // actions 列 3 个
-    expect(wrapper.findAll('.el-col-stub').some(col => col.findAll('.el-button-stub').length === 3)).toBe(true)
+    // inc-436: 操作列由 el-button 文本按钮收敛为 .sched-act 图标按钮(title/aria-label 契约),
+    // 测试识别锚点改为 data-testid 容器, 不再靠「某列恰有 3 个 el-button」启发式。
+    const actionCols = wrapper.findAll('[data-testid="schedule-row-actions"]')
+    expect(actionCols.length).toBe(1)
+    expect(actionCols[0].findAll('.sched-act').length).toBe(3)
   })
 
   it('点击"删除" → schedule.remove 收到 ROW.id (非 undefined)', async () => {
     const wrapper = await mountWithRow(ROW)
-    // 找到 actions 列 (有 3 按钮的那列)
-    const actionCol = wrapper.findAll('.el-col-stub').find(c => c.findAll('.el-button-stub').length === 3)
-    if (!actionCol) throw new Error('未找到 actions 列')
-    const buttons = actionCol.findAll('.el-button-stub')
+    // inc-436: 操作容器带 data-testid, 直接定位图标按钮
+    const container = wrapper.find('[data-testid="schedule-row-actions"]')
+    expect(container.exists()).toBe(true)
+    const buttons = container.findAll('.sched-act')
     await buttons[2].trigger('click')   // 删除
     await flushPromises()
     // ElMessageBox.confirm 被调用 (handleDelete 第一步)
@@ -177,8 +173,9 @@ describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
     const store = useScheduleNotificationsStore()
     const drillSpy = vi.spyOn(store, 'requestDrill')
     const wrapper = await mountWithRow(ROW)
-    const actionCol = wrapper.findAll('.el-col-stub').find(c => c.findAll('.el-button-stub').length === 3)!
-    const buttons = actionCol.findAll('.el-button-stub')
+    const container = wrapper.find('[data-testid="schedule-row-actions"]')
+    expect(container.exists()).toBe(true)
+    const buttons = container.findAll('.sched-act')
     await buttons[1].trigger('click')   // 历史
     await flushPromises()
     // inc-429: 旧独立历史对话框退役;「历史」经 store 下钻标记由同页 TaskHistoryPanel 消费。
@@ -190,8 +187,9 @@ describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
 
   it('点击"编辑" → openEditDialog 用该 ROW 填充表单 (form.name === ROW.name)', async () => {
     const wrapper = await mountWithRow(ROW)
-    const actionCol = wrapper.findAll('.el-col-stub').find(c => c.findAll('.el-button-stub').length === 3)!
-    const buttons = actionCol.findAll('.el-button-stub')
+    const container = wrapper.find('[data-testid="schedule-row-actions"]')
+    expect(container.exists()).toBe(true)
+    const buttons = container.findAll('.sched-act')
     await buttons[0].trigger('click')   // 编辑
     await flushPromises()
     // openEditDialog 执行后: form 被赋值为 ROW, isEditing=true
@@ -205,13 +203,9 @@ describe('Schedule 行操作列 scope.row 修复 (行为级证据)', () => {
   it('反证: 若 handler 收到 undefined (修复前 bug), remove 会崩 (id 为 undefined)', async () => {
     // 模拟 bug 场景: stub 传 undefined 作为 scope.row
     const wrapper = await mountWithRow(undefined)
-    const actionCol = wrapper.findAll('.el-col-stub').find(c => c.findAll('.el-button-stub').length === 3)
-    if (actionCol) {
-      const buttons = actionCol.findAll('.el-button-stub')
-      // v-if="scope?.row" 为 false → 3 个按钮不渲染 (模板里 <template v-if="scope?.row"> 守卫)
-      expect(actionCol.findAll('.el-button-stub').length).toBe(0)
-      // 这证明修复前 "row undefined" 不会让按钮消失而是静默空对象;
-      // 修复后 (scope.row 存在) 按钮正常渲染
-    }
+    // inc-436: 操作容器自身带 v-if + data-testid, row 为 undefined 时整容器不渲染
+    // (旧启发式在 undefined 场景恒真空通过, 此处改为非真空断言)。
+    expect(wrapper.findAll('[data-testid="schedule-row-actions"]').length).toBe(0)
+    expect(wrapper.findAll('.sched-act').length).toBe(0)
   })
 })
