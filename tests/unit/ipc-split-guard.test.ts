@@ -465,13 +465,16 @@ describe('IpcServer 拆分完整性', () => {
    * 实际核查发现：两个域都零方法级局部状态，状态全在单例里。
    * 所以它们和普通域一样能整块搬。这个担心是多余的。
    */
-  it('终轮四域 channel 数守恒（chat18 / mcp20 / openclaw1 / demo6）', () => {
+  it('终轮四域 channel 数守恒（chat19 / mcp20 / openclaw1 / demo6）', () => {
     const expectCount: Record<string, number> = {
       // chat 新增 conversation:search 会话全文检索通道（17→18）。
+      // inc-430 会话回退数据面新增 checkpoints:list 检查点摘要通道（18→19）。
+      // 本守卫是第三处计数钉扎点（另两处:channel-registry / event-channel-guard,
+      // a0392b0 已更新）,全量 vitest 暴露漏更,随 inc-430 e2e 批补注。
       // MCP resources / prompts 新增 6 个接口：list/read resources + list/get prompts。
       // inc-162 零消费者审计:openclaw 域移除 batch-execute/check-permission/get-audit-logs/
       // health-check 四个渲染端桥,5→1(execute 保留为 P0 安全 e2e 入口)。
-      'chat.ts': 18, 'mcp.ts': 20, 'openclaw.ts': 1, 'demo.ts': 6,
+      'chat.ts': 19, 'mcp.ts': 20, 'openclaw.ts': 1, 'demo.ts': 6,
     }
     for (const [file, n] of Object.entries(expectCount)) {
       const got = channelsIn(readFileSync(join(ipcDir, file), 'utf8'))
