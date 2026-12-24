@@ -85,7 +85,7 @@
                          :key="mem.id"
                          class="memory-item"
                        >
-                         <div class="memory-item-time">{{ new Date(mem.timestamp).toLocaleString('zh-CN') }}</div>
+                         <div class="memory-item-time">{{ formatDateTime(mem.timestamp) }}</div>
                          <div class="memory-item-content">{{ mem.content }}</div>
                        </div>
                      </div>
@@ -621,6 +621,7 @@ import { useAppStore } from '@/stores/app';
 import { usePermissionsStore } from '@/stores/permissions';
 import { useOrbStore } from '@/stores/orb';
 import { ensureMarkdownLoaded, renderMarkdown } from '@/utils/markdownRenderer';
+import { formatDateTime } from '@/utils/localeFormat';
 import { useConversationActions } from '@/composables/useConversationActions';
 import { useChatAttachments } from '@/composables/useChatAttachments';
 import { useModelSelection } from '@/composables/useModelSelection';

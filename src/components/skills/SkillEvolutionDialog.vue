@@ -98,6 +98,7 @@ import { computed, ref, watch } from 'vue'
 import { Plus, Refresh, RefreshLeft } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+import { formatDateTimeMedium } from '@/utils/localeFormat'
 import type { SkillHistoryEntry } from '@/types/electron-api'
 
 interface SkillTarget {
@@ -133,10 +134,7 @@ const canRevise = computed(() =>
 )
 
 function formatTime(timestamp: number): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(timestamp))
+  return formatDateTimeMedium(timestamp)
 }
 
 async function loadHistory(): Promise<void> {

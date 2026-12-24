@@ -190,6 +190,7 @@ import { Plus, Search, MoreFilled, Star, ChatDotRound, Box, Share } from '@eleme
 import type { Conversation } from '@/stores/chat';
 import { useChatStore } from '@/stores/chat';
 import { useI18n } from 'vue-i18n';
+import { formatClockTime, formatMonthDay } from '@/utils/localeFormat';
 
 defineProps<{
   /** 侧栏宽度 (px) — 由 parent 控制拖拽 */
@@ -220,9 +221,9 @@ function formatHitTime(timestamp: number): string {
   const date = new Date(timestamp);
   const now = new Date();
   if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    return formatClockTime(date);
   }
-  return date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+  return formatMonthDay(date);
 }
 
 // 显示的最近会话: 排除置顶 + 归档 (置顶和归档各自独立分组)

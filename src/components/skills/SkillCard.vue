@@ -114,6 +114,7 @@ const { t } = useI18n();
 import { ref, computed } from 'vue';
 import { View, CircleCheck, Document, Box, Clock, Warning, Delete } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
+import { listSeparator, clauseSeparator } from '@/utils/localeFormat';
 
 interface SkillProps {
   skill: {
@@ -165,12 +166,12 @@ const qualityIssues = computed(() => {
 
 const hasQualityErrors = computed(() => Boolean(props.skill.quality && !props.skill.quality.valid));
 
-const qualityIssueText = computed(() => qualityIssues.value.map(i => i.message).join('；'));
+const qualityIssueText = computed(() => qualityIssues.value.map(i => i.message).join(clauseSeparator()));
 
 // inc-82: 安全扫描徽标数据 —— danger = 安全风险(红),仅 warn = 安全提示(黄)
 const securityFindings = computed(() => props.skill.security?.findings ?? []);
 const hasSecurityDanger = computed(() => securityFindings.value.some(f => f.severity === 'danger'));
-const securityIssueText = computed(() => securityFindings.value.map(f => f.message || f.code).join('；'));
+const securityIssueText = computed(() => securityFindings.value.map(f => f.message || f.code).join(clauseSeparator()));
 
 // inc-83: 高风险门 —— 未允许的 danger 技能不进 agent 可用清单,load_skill 拒绝加载
 const isSecurityGated = computed(() => hasSecurityDanger.value && !props.skill.securityApproved);
@@ -186,7 +187,7 @@ emit('approve-security', props.skill.id, isSecurityGated.value);
 // inc-82: 权限预览 —— allowed-tools 声明进 title,不占额外布局
 const allowedToolsText = computed(() => {
   const tools = props.skill.allowedTools;
-  return tools && tools.length > 0 ? t('skillsView.toolsRestrictedNote', { tools: tools.join('、') }) : '';
+  return tools && tools.length > 0 ? t('skillsView.toolsRestrictedNote', { tools: tools.join(listSeparator()) }) : '';
 });
 
 const handleToggle = (value: boolean) => {

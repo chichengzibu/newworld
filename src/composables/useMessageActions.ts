@@ -12,14 +12,14 @@ import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useChatStore } from '@/stores/chat';
 import { useGatewayStore } from '@/stores/gateway';
 import i18n from '@/locales';
+import { formatClockTime } from '@/utils/localeFormat';
 
 export function useMessageActions() {
   const chatStore = useChatStore();
   const gatewayStore = useGatewayStore();
 
   function formatTime(timestamp: number): string {
-    const date = new Date(timestamp);
-    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    return formatClockTime(timestamp);
   }
 
   async function handleCopy(message: any): Promise<void> {

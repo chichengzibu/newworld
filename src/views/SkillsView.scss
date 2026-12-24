@@ -456,6 +456,6 @@
   width: 72px;
   height: 72px;
   border-radius: 18px;
-  background: rgba(16, 185, 129, 0.10);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
   margin-bottom: var(--space-md);
 }

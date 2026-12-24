@@ -774,13 +774,10 @@ async function handleDelete(id: string, name: string): Promise<void> {
 }
 
 /* v4.4: provider-card 4 档形状 (跟 mockup 一致) */
-.shape-circle .provider-icon { border-radius: 50%; background: rgba(16, 185, 129, 0.10); color: #065f46; }
-.shape-square .provider-icon { border-radius: 4px; background: rgba(168, 85, 247, 0.10); color: #6b21a8; }
-.shape-hex .provider-icon { border-radius: 6px; background: rgba(245, 158, 11, 0.10); color: #92400e; }
+.shape-circle .provider-icon { border-radius: 50%; background: var(--provider-tile-emerald-bg); color: var(--provider-tile-emerald-fg); }
+.shape-square .provider-icon { border-radius: 4px; background: var(--provider-tile-violet-bg); color: var(--provider-tile-violet-fg); }
+.shape-hex .provider-icon { border-radius: 6px; background: var(--provider-tile-amber-bg); color: var(--provider-tile-amber-fg); }
 .shape-rounded .provider-icon { border-radius: var(--radius-md); }
-[data-theme="dark"] .shape-circle .provider-icon { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
-[data-theme="dark"] .shape-square .provider-icon { background: rgba(192, 132, 252, 0.18); color: #d8b4fe; }
-[data-theme="dark"] .shape-hex .provider-icon { background: rgba(251, 191, 36, 0.18); color: #fcd34d; }
 [data-theme="dark"] .shape-rounded .provider-icon { background: var(--accent-subtle); }
 
 .provider-title {

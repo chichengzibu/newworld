@@ -129,7 +129,7 @@ function fmt(n: number): string {
 .ctx-meter-fill {
   height: 100%;
   border-radius: 2px;
-  background: var(--accent-base, #7c8db5);
+  background: var(--accent-base);
   transition: width 0.3s ease, background-color 0.3s ease;
 }
 
@@ -141,28 +141,28 @@ function fmt(n: number): string {
 
 /* 接近上限：橙 */
 .ctx-meter.is-warn {
-  border-color: #bfa07a;
-  .ctx-meter-fill { background: #bfa07a; }
-  .ctx-meter-label { color: #bfa07a; }
+  border-color: var(--warning);
+  .ctx-meter-fill { background: var(--warning); }
+  .ctx-meter-label { color: var(--warning); }
 }
 
 /* 满格：红 + 给重置入口 */
 .ctx-meter.is-full {
-  border-color: #c25d5d;
-  .ctx-meter-fill { background: #c25d5d; }
-  .ctx-meter-label { color: #c25d5d; }
+  border-color: var(--danger);
+  .ctx-meter-fill { background: var(--danger); }
+  .ctx-meter-label { color: var(--danger); }
 }
 
 .ctx-meter-reset {
   padding: 0 6px;
   font-size: 10px;
-  color: #c25d5d;
+  color: var(--danger);
   background: transparent;
-  border: 1px solid #c25d5d;
+  border: 1px solid var(--danger);
   border-radius: 9999px;
   cursor: pointer;
   line-height: 16px;
 
-  &:hover { background: rgba(194, 93, 93, 0.12); }
+  &:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 }
 </style>

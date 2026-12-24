@@ -212,8 +212,8 @@
           · {{ t('skillsView.hub.updatedAt') }} {{ formatHubTime(hubIndex.fetchedAt) }}
         </template>
         <template v-if="hubIndex.sources?.some((s: any) => !s.ok)">
-          · <span style="color: var(--danger-color, #f56c6c);">
-            {{ t('skillsView.hub.sourcesDown') }}{{ hubIndex.sources.filter((s: any) => !s.ok).map((s: any) => s.name).join('、') }}
+          · <span style="color: var(--danger);">
+            {{ t('skillsView.hub.sourcesDown') }}{{ hubIndex.sources.filter((s: any) => !s.ok).map((s: any) => s.name).join(listSeparator()) }}
           </span>
         </template>
       </p>
@@ -549,7 +549,7 @@
                (一次错 1 个工具 vs 一次错 5 个,二元都是"失败") -->
           <el-table-column :label="t('skillsView.trial.colScoreDelta')" width="100">
             <template #default="{ row }">
-              <span :style="{ color: row.scoreDelta > 0.001 ? 'var(--success-color, #67c23a)' : row.scoreDelta < -0.001 ? 'var(--danger-color, #f56c6c)' : 'inherit' }">
+              <span :style="{ color: row.scoreDelta > 0.001 ? 'var(--success)' : row.scoreDelta < -0.001 ? 'var(--danger)' : 'inherit' }">
                 {{ row.scoreDelta > 0 ? '+' : '' }}{{ (row.scoreDelta * 100).toFixed(0) }}%
               </span>
             </template>
@@ -656,7 +656,7 @@
               </el-tag>
             </div>
             <div v-if="pendingProposal.evidence.toolsUsed?.length" class="evidence-sub">
-              {{ t('skillsView.proposal.toolsUsed', { tools: pendingProposal.evidence.toolsUsed.join('、') }) }}
+              {{ t('skillsView.proposal.toolsUsed', { tools: pendingProposal.evidence.toolsUsed.join(listSeparator()) }) }}
             </div>
             <div class="evidence-sub">
               {{ t('skillsView.proposal.sampleInstruction', { instruction: pendingProposal.evidence.sampleInstruction }) }}
@@ -746,15 +746,15 @@ import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useI18n } from 'vue-i18n';
 
 // inc-424 i18n 二期: 视图文案全量走语言包; 索引更新时间跟随界面语言
-const { t, locale } = useI18n();
-const formatHubTime = (v: string | number | Date): string =>
-  new Date(v).toLocaleString(locale.value === 'en-US' ? 'en-US' : 'zh-CN');
+const { t } = useI18n();
+const formatHubTime = (v: string | number | Date): string => formatDateTime(v);
 
 import SkillCard from '@/components/skills/SkillCard.vue';
 import SkillImportDialog from '@/components/skills/SkillImportDialog.vue';
 import SkillEvolutionDialog from '@/components/skills/SkillEvolutionDialog.vue';
 import { useSkillHub } from '@/composables/useSkillHub';
 import { describeSkillQualityIssues, describeSecurityIssues } from '@/utils/skillQuality';
+import { listSeparator, clauseSeparator, formatDateTime } from '@/utils/localeFormat';
 
 interface Skill {
   id: string;
@@ -855,7 +855,7 @@ const storageInfo = ref<any>(null);
 const dirPreview = ref<any>(null);
 /** 【inc-81/82】预览问题文本 —— 结构健康检查 + 安全扫描发现,与技能卡/导入对话框共享同一格式化口径 */
 const previewIssueText = (s: any): string =>
-  [describeSkillQualityIssues(s?.quality), describeSecurityIssues(s?.security)].filter(Boolean).join('；');
+  [describeSkillQualityIssues(s?.quality), describeSecurityIssues(s?.security)].filter(Boolean).join(clauseSeparator());
 
 const loadStorageInfo = async (): Promise<void> => {
   try {

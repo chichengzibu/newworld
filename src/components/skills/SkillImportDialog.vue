@@ -92,6 +92,7 @@ import i18n from '@/locales';
 import { Upload, Document, Close, Link, InfoFilled, Folder } from '@element-plus/icons-vue';
 import { ElMessage } from "element-plus/es/components/message/index";
 import { describeSkillQualityIssues, describeSecurityIssues } from '@/utils/skillQuality';
+import { clauseSeparator } from '@/utils/localeFormat';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -212,7 +213,7 @@ const handleImport = async () => {
         : undefined;
       const qualityText = describeSkillQualityIssues(imported?.quality);
       const securityText = describeSecurityIssues(imported?.security);
-      const issueText = [qualityText, securityText].filter(Boolean).join('；');
+      const issueText = [qualityText, securityText].filter(Boolean).join(clauseSeparator());
       if (issueText) {
         ElMessage.warning({
           message: t('skillsView.issueMessage', { name: imported?.name ?? result.skillId, issues: issueText }),

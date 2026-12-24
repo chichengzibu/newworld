@@ -85,7 +85,7 @@
 
   &__group-label {
     margin: var(--space-3) var(--space-2) 4px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     font-weight: var(--font-weight-semibold);
     letter-spacing: 0.02em;
     color: var(--fg-tertiary);
@@ -903,7 +903,7 @@
 
   &__title {
     padding: 0 var(--space-3) 2px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     font-weight: var(--font-weight-semibold);
     letter-spacing: 0.04em;
     color: var(--fg-tertiary);
@@ -911,7 +911,7 @@
 
   &__desc {
     padding: 0 var(--space-3) var(--space-2);
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     line-height: 1.45;
     color: var(--fg-tertiary);
   }
@@ -971,7 +971,7 @@
   }
 
   &__desc {
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
     white-space: nowrap;
     overflow: hidden;

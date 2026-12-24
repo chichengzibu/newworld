@@ -28,6 +28,7 @@
     <div class="orb-core" aria-hidden="true"></div>
 
     <svg class="orb-svg" :width="size" :height="size" viewBox="0 0 100 100" aria-hidden="true">
+      <!-- 固定色标/未点亮描边与填充 (inc-445A): SVG 属性绑定不走 CSS 变量, orb 为固定深色面, 保留硬编码 -->
       <defs>
         <linearGradient id="nwOrbGrad" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" :stop-color="c1" />
@@ -137,9 +138,11 @@ const orbStyle = computed(() => ({
 
 /* 状态配色（v4.9 中性化）: 静息/聆听中性银灰, 思考冷灰, 生成柔和琥珀。
    保留「状态可区分」的语义，但去掉高饱和霓虹撞色与蓝调。 */
+/* 保留硬编码 (inc-445A 走查结论): 状态色板经 SVG 属性绑定逐帧渲染, 改读 CSS 变量需运行时 getComputedStyle 且破坏响应式; orb 为固定深色面, 不随主题变色是设计意图。 */
 const c1 = computed(() => props.state === 'speaking' ? '#bfa07a' : props.state === 'thinking' ? '#9a9fab' : '#a8aebb');
 const c2 = computed(() => props.state === 'thinking' ? '#7d8290' : props.state === 'speaking' ? '#a89480' : '#8b9199');
 
+/* 同 c1: SVG 绑定的上下文压力色板, 保留硬编码 (inc-445A)。 */
 const contextColor = computed(() =>
   props.contextUsage > 0.8 ? '#bfa07a' : props.contextUsage > 0.5 ? '#9a9fab' : '#a8aebb');
 
@@ -223,6 +226,7 @@ onBeforeUnmount(() => { if (neuralTimer) clearInterval(neuralTimer); });
   position: absolute;
   inset: -4%;
   border-radius: 50%;
+  /* 环轨白 6% 与下方 mask 的 #000 为深色面常量/遮罩语义, 非主题色, 保留硬编码 (inc-445A)。 */
   background: conic-gradient(var(--ctx) var(--ctx-fill), rgba(255,255,255,0.06) 0);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
           mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
@@ -239,8 +243,8 @@ onBeforeUnmount(() => { if (neuralTimer) clearInterval(neuralTimer); });
   inset: 8%;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 50%,
-    rgba(160, 168, 186, 0.16) 0%, rgba(160, 168, 186, 0.06) 45%, transparent 72%);
-  box-shadow: 0 0 8px rgba(160, 168, 186, 0.22);
+    color-mix(in srgb, var(--nova-violet) 16%, transparent) 0%, color-mix(in srgb, var(--nova-violet) 6%, transparent) 45%, transparent 72%);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--nova-violet) 22%, transparent);
   z-index: 0;
   animation: nw-glow var(--breath, 3s) ease-in-out infinite;
   will-change: transform, opacity;
@@ -249,8 +253,8 @@ onBeforeUnmount(() => { if (neuralTimer) clearInterval(neuralTimer); });
   0%, 100% { transform: scale(0.92); opacity: 0.62; }
   50%      { transform: scale(1.06); opacity: 0.9; }
 }
-/* 状态差异靠灰度与极轻色偏表达，不外发光 */
-.state-thinking .orb-core { box-shadow: 0 0 8px rgba(150, 155, 175, 0.26); }
+/* 状态差异靠灰度与极轻色偏表达; speaking/listening 的暖/冷色偏无对应语义 token 且 orb 为固定深色面, 保留硬编码 (inc-445A) */
+.state-thinking .orb-core { box-shadow: 0 0 8px color-mix(in srgb, var(--nova-violet) 26%, transparent); }
 .state-speaking .orb-core { box-shadow: 0 0 9px rgba(190, 165, 130, 0.26); }
 .state-listening .orb-core { box-shadow: 0 0 9px rgba(150, 165, 195, 0.28); }
 
@@ -294,6 +298,7 @@ onBeforeUnmount(() => { if (neuralTimer) clearInterval(neuralTimer); });
 .token-particle {
   transform-box: view-box;
   transform-origin: 50% 50%;
+  /* token 粒子琥珀色及其光晕为 token 消耗可视化的装饰色, 与 --warning 语义无关, 不映射以免误用; 保留硬编码 (inc-445A)。 */
   fill: #ffb454;
   animation: nw-token var(--dur, 900ms) ease-out forwards;
   filter: drop-shadow(0 0 3px rgba(255,180,84,0.9));

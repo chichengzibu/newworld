@@ -293,7 +293,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
 }
 
 .rw-confirm-li .dot.warn { background: var(--accent-base); }
-.rw-confirm-li .dot.ok { background: rgba(31, 30, 27, 0.35); }
+.rw-confirm-li .dot.ok { background: var(--fg-quaternary); }
 
 .rw-li-role {
   flex: none;

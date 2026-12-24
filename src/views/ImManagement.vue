@@ -3303,7 +3303,7 @@ onUnmounted(() => {
 }
 .config-meta,
 .rules-meta {
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
   font-size: 13px;
 }
 .permissions-policy-tip {
@@ -3312,13 +3312,13 @@ onUnmounted(() => {
   border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
   border-radius: 8px;
   background: color-mix(in srgb, var(--warning) 8%, transparent);
-  color: var(--text-secondary, #666);
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.6;
 }
 .perm-dialog-tip {
   margin-top: 10px;
-  color: var(--text-secondary, #666);
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -3333,27 +3333,27 @@ onUnmounted(() => {
 }
 .channel-card {
   position: relative;
-  background: var(--card-bg, #fff);
-  border: 1px solid var(--border-color, #e4e7ed);
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 16px;
   transition: box-shadow 0.2s;
   &:hover {
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+    box-shadow: var(--shadow-md);
   }
   &.is-disabled {
     opacity: 0.6;
   }
   &.is-error {
-    border-color: #f56c6c;
+    border-color: var(--danger);
   }
   .card-status {
     position: absolute;
     top: 8px;
     right: 8px;
     font-size: 11px;
-    &.on { color: #67c23a; }
-    &.off { color: #909399; }
+    &.on { color: var(--success); }
+    &.off { color: var(--fg-tertiary); }
   }
   .card-icon {
     display: inline-flex;
@@ -3372,18 +3372,18 @@ onUnmounted(() => {
   }
   .card-kind {
     font-size: 11px;
-    color: var(--text-secondary, #999);
+    color: var(--text-secondary);
     margin-bottom: 8px;
   }
   .card-summary {
     font-size: 12px;
-    color: var(--text-secondary, #666);
+    color: var(--text-secondary);
     margin-bottom: 8px;
-    .muted { color: #c0c4cc; font-style: italic; }
+    .muted { color: var(--fg-quaternary); font-style: italic; }
   }
   .card-error {
     font-size: 11px;
-    color: #f56c6c;
+    color: var(--danger);
     display: flex;
     align-items: center;
     gap: 4px;
@@ -3396,7 +3396,7 @@ onUnmounted(() => {
 }
 .status-summary {
   :deep(.el-statistic) {
-    background: var(--card-bg, #f8f9fa);
+    background: var(--card-bg);
     padding: 12px 16px;
     border-radius: 8px;
     flex: 1;
@@ -3408,8 +3408,8 @@ onUnmounted(() => {
   margin-bottom: 20px;
   padding: 16px;
   border-radius: 10px;
-  background: var(--card-bg, #fff);
-  border: 1px solid var(--border-color, #e4e7ed);
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
 }
 /* inc-239: 发送失败台账面板 —— 与入站连通性同族形态(监控/健康面) */
 .attach-retry-controls {
@@ -3423,37 +3423,37 @@ onUnmounted(() => {
   margin-bottom: 20px;
   padding: 16px;
   border-radius: 10px;
-  background: var(--card-bg, #fff);
-  border: 1px solid var(--border-color, #e4e7ed);
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
 }
 .deadletter-no-payload {
   font-size: 12px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 /* inc-240: 失败冷却态面板 —— 与入站连通性/死信面板同族形态(监控/健康面) */
 .cooldown-panel {
   margin-bottom: 20px;
   padding: 16px;
   border-radius: 10px;
-  background: var(--card-bg, #fff);
-  border: 1px solid var(--border-color, #e4e7ed);
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
 }
 /* inc-287: bot 线程所有权展示面面板 —— 与死信/冷却面板同族形态(监控/健康面) */
 .ownership-panel {
   margin-bottom: 20px;
   padding: 16px;
   border-radius: 10px;
-  background: var(--card-bg, #fff);
-  border: 1px solid var(--border-color, #e4e7ed);
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
 }
 .ownership-count {
   margin: 0 0 8px;
   font-size: 12px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .cooldown-empty {
   font-size: 13px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .cooldown-row {
   display: flex;
@@ -3463,7 +3463,7 @@ onUnmounted(() => {
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid var(--border-color, #e4e7ed);
+  border: 1px solid var(--border-color);
 }
 .cooldown-row-armed {
   border-color: var(--el-color-danger-light-5, #fcd3d3);
@@ -3475,7 +3475,7 @@ onUnmounted(() => {
 }
 .cooldown-row-id {
   font-size: 12px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .inbound-head {
   display: flex;
@@ -3495,7 +3495,7 @@ onUnmounted(() => {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
   max-width: 640px;
 }
 .inbound-grid {
@@ -3506,7 +3506,7 @@ onUnmounted(() => {
 .inbound-card {
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid var(--border-color, #e4e7ed);
+  border: 1px solid var(--border-color);
   background: var(--bg-secondary, #fafafa);
 
   &.is-running {
@@ -3553,7 +3553,7 @@ onUnmounted(() => {
 }
 .inbound-mech {
   font-size: 11px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .inbound-card-meta {
   display: flex;
@@ -3563,20 +3563,20 @@ onUnmounted(() => {
 }
 .inbound-msgs {
   font-size: 11px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .inbound-detail {
   margin: 0;
   font-size: 11px;
   line-height: 1.55;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .inbound-outbound {
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px dashed var(--border-color, #e4e7ed);
+  border-top: 1px dashed var(--border-color);
   font-size: 11px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .inbound-outbound-label {
   font-weight: 600;
@@ -3588,7 +3588,7 @@ onUnmounted(() => {
   background: var(--accent-soft, rgba(64, 158, 255, 0.08));
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-secondary, #666);
+  color: var(--text-secondary);
 }
 .status-list-head {
   display: flex;
@@ -3612,7 +3612,7 @@ onUnmounted(() => {
 .quick-reply-panel {
   margin-top: 20px;
   padding: 16px;
-  background: var(--card-bg, #f8f9fa);
+  background: var(--card-bg);
   border: 1px solid var(--border-color, #ebeef5);
   border-radius: 8px;
 }
@@ -3711,12 +3711,12 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 .receipt-none {
-  color: var(--text-secondary, #c0c4cc);
+  color: var(--text-secondary);
 }
 .receipt-detail-panel {
   margin-top: 20px;
   padding: 16px;
-  background: var(--card-bg, #f8f9fa);
+  background: var(--card-bg);
   border: 1px solid var(--border-color, #ebeef5);
   border-radius: 8px;
 }
@@ -3731,7 +3731,7 @@ onUnmounted(() => {
   gap: 8px;
   margin-bottom: 12px;
   font-size: 13px;
-  color: var(--text-secondary, #666);
+  color: var(--text-secondary);
 }
 .receipt-id-list {
   list-style: none;
@@ -3752,7 +3752,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   width: 28px;
   font-size: 12px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .receipt-id-value {
   flex: 1;
@@ -3769,12 +3769,12 @@ onUnmounted(() => {
 }
 /* inc-323: 入站媒体展示面(内容列摘要 + chip 面板 + 预览图, 与回执面板同族形态) */
 .media-summary-cell {
-  color: var(--text-secondary, #909399);
+  color: var(--text-secondary);
 }
 .inbound-media-panel {
   margin-top: 20px;
   padding: 16px;
-  background: var(--card-bg, #f8f9fa);
+  background: var(--card-bg);
   border: 1px solid var(--border-color, #ebeef5);
   border-radius: 8px;
 }
@@ -3806,7 +3806,7 @@ onUnmounted(() => {
 }
 .inbound-media-state {
   font-size: 12px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
 }
 .media-preview-body {
   display: flex;
@@ -3823,7 +3823,7 @@ onUnmounted(() => {
   gap: 8px;
   margin-bottom: 12px;
   font-size: 13px;
-  color: var(--text-secondary, #666);
+  color: var(--text-secondary);
 }
 .reply-content {
   flex: 1;
@@ -3840,7 +3840,7 @@ onUnmounted(() => {
 }
 .reply-templates-label {
   font-size: 12px;
-  color: var(--text-secondary, #999);
+  color: var(--text-secondary);
   margin-right: 4px;
 }
 .reply-template-tag {

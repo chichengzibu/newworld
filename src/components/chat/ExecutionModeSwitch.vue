@@ -158,9 +158,9 @@ onMounted(() => { void store.fetchMode() })
 .mode-badge:hover { border-color: var(--accent-base, var(--el-color-primary, #7c8db5)); }
 
 .mode-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
-.mode-safe .mode-dot  { background: #67c23a; }  /* 绿:不执行 */
-.mode-plan  .mode-dot  { background: #e6a23c; }  /* 橙:确认后执行 */
-.mode-craft .mode-dot  { background: #f56c6c; }  /* 红:自动执行 */
+.mode-safe .mode-dot  { background: var(--success); }  /* 绿:不执行 */
+.mode-plan  .mode-dot  { background: var(--warning); }  /* 橙:确认后执行 */
+.mode-craft .mode-dot  { background: var(--danger); }  /* 红:自动执行 */
 
 /* v4.9：高危模式的提示保留（安全语义），但降低饱和度 —— 不再是刺眼的高饱和红 */
 .mode-craft.is-high-risk {

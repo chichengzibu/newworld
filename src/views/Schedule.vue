@@ -742,6 +742,7 @@ onMounted(loadTasks);
   height: 100%;
   display: flex;
   flex-direction: column;
+  padding: var(--space-lg) var(--space-xl);
 }
 
 .schedule-fields {
@@ -1059,7 +1060,7 @@ onMounted(loadTasks);
   align-items: center;
   gap: 8px;
   margin: 4px 0 10px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   font-weight: 700;
   color: var(--fg-tertiary);
   letter-spacing: 0.05em;
