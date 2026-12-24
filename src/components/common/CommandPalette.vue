@@ -659,7 +659,9 @@ watch([activeGroupIdx, activeItemIdx], () => {
 .palette-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal);
+  /* inc-460: 面板遮罩走专用层级令牌, 旧值 --z-modal(1000) 低于 EP 弹层族 2000+,
+     导致模型箱等 popper 浮于面板遮罩之上(用户实测截图复现) */
+  z-index: var(--z-command-palette);
   background: var(--el-overlay-color);
   backdrop-filter: blur(4px);
   display: flex;
