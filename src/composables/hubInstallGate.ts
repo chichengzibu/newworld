@@ -17,6 +17,7 @@
  */
 
 import i18n from '@/locales'
+import { clauseSeparator, listSeparator } from '@/utils/localeFormat'
 
 export interface HubSecurityFinding {
   code: string
@@ -64,7 +65,7 @@ export function buildHubInstallGate(data: HubPreviewData | null | undefined): Hu
 
   if (findings.length > 0) {
     const shown = findings.slice(0, MAX_FINDINGS_SHOWN)
-    const list = shown.map(f => `[${f.severity === 'danger' ? i18n.global.t('hubInstallGate.findingDanger') : i18n.global.t('hubInstallGate.findingWarning')}] ${f.message}`).join('；')
+    const list = shown.map(f => `[${f.severity === 'danger' ? i18n.global.t('hubInstallGate.findingDanger') : i18n.global.t('hubInstallGate.findingWarning')}] ${f.message}`).join(clauseSeparator())
     const tail = findings.length > MAX_FINDINGS_SHOWN ? i18n.global.t('hubInstallGate.findingsTail', { count: findings.length }) : ''
     sections.push(i18n.global.t('hubInstallGate.scanFound', { count: findings.length, list, tail }))
   } else if (!scanned) {
@@ -72,7 +73,7 @@ export function buildHubInstallGate(data: HubPreviewData | null | undefined): Hu
   }
 
   if (execs.length > 0) {
-    const listText = execs.slice(0, 10).map(f => `· ${f}`).join('、')
+    const listText = execs.slice(0, 10).map(f => `· ${f}`).join(listSeparator())
     const tail = execs.length > 10 ? i18n.global.t('hubInstallGate.execTail', { count: execs.length }) : ''
     sections.push(
       i18n.global.t('hubInstallGate.execNotice', { count: execs.length, list: listText, tail }) +

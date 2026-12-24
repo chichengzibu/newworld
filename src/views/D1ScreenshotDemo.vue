@@ -49,6 +49,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
+import { currentLocale, formatDateTime } from '@/utils/localeFormat'
 
 interface CapturePayload {
   success: boolean
@@ -72,7 +73,7 @@ const qaLog = ref<LogEntry[]>([])
 const question = ref('请描述当前屏幕内容')
 
 function appendLog(content: string, kind: LogEntry['kind'] = 'info') {
-  const now = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+  const now = new Date().toLocaleTimeString(currentLocale())
   qaLog.value.push({ time: now, content, kind })
   if (qaLog.value.length > 50) qaLog.value.shift()
 }
@@ -116,7 +117,7 @@ onMounted(() => {
       width: payload.width ?? 0,
       height: payload.height ?? 0,
       sizeBytes: payload.sizeBytes ?? 0,
-      formattedAt: new Date(payload.ts).toLocaleString('zh-CN'),
+      formattedAt: formatDateTime(payload.ts),
     }
     appendLog(`捕获完整截图: ${payload.sizeBytes ?? 0} bytes`, 'info')
   }
@@ -131,67 +132,67 @@ onUnmounted(() => {
 
 <style lang="scss" scoped>
 .d1-demo {
-  padding: var(--content-padding, 24px);
-  max-width: var(--content-max-width, 960px);
+  padding: var(--content-padding);
+  max-width: var(--content-max-width);
   margin: 0 auto;
 }
 
 .d1-hint {
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-body, 14px);
-  margin-bottom: var(--space-lg, 24px);
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  margin-bottom: var(--space-lg);
 
   kbd {
     display: inline-block;
     padding: 2px 6px;
     margin: 0 2px;
     font-size: var(--font-size-caption-1, 11px);
-    background: var(--card-bg, #fff);
-    border: 1px solid var(--border-color, #ddd);
-    border-radius: var(--radius-sm, 4px);
-    font-family: var(--font-family-mono, monospace);
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-family-mono);
   }
 }
 
 .d1-actions {
-  margin-bottom: var(--space-md, 16px);
+  margin-bottom: var(--space-md);
 }
 
 .d1-question {
-  margin-bottom: var(--space-md, 16px);
+  margin-bottom: var(--space-md);
 }
 
 .d1-card {
-  background: var(--card-bg, #fff);
-  border: 1px solid var(--border-color, #eee);
-  border-radius: var(--radius-md, 8px);
-  padding: var(--space-md, 16px);
-  margin-bottom: var(--space-lg, 24px);
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+  margin-bottom: var(--space-lg);
 }
 
 .d1-meta {
   font-size: var(--font-size-caption-1, 11px);
-  color: var(--text-secondary, #666);
-  margin-top: var(--space-sm, 8px);
+  color: var(--text-secondary);
+  margin-top: var(--space-sm);
 }
 
 .d1-log {
   list-style: none;
-  padding: var(--space-sm, 8px);
+  padding: var(--space-sm);
   margin: 0;
   max-height: 400px;
   overflow-y: auto;
-  background: var(--card-bg, #fafafa);
-  border-radius: var(--radius-md, 8px);
+  background: var(--card-bg);
+  border-radius: var(--radius-md);
 }
 
 .d1-log-item {
-  padding: var(--space-xs, 4px) var(--space-sm, 8px);
-  border-radius: var(--radius-sm, 4px);
-  margin-bottom: var(--space-xs, 4px);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  margin-bottom: var(--space-xs);
   font-size: var(--font-size-caption-1, 11px);
   display: flex;
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
 }
 
 .d1-info {
@@ -200,7 +201,7 @@ onUnmounted(() => {
 
 .d1-answer {
   background: rgba(16, 185, 129, 0.08);
-  color: var(--text-primary, #111);
+  color: var(--text-primary);
 }
 
 .d1-error {
@@ -209,8 +210,8 @@ onUnmounted(() => {
 }
 
 .d1-log-time {
-  font-family: var(--font-family-mono, monospace);
-  color: var(--text-secondary, #888);
+  font-family: var(--font-family-mono);
+  color: var(--text-secondary);
   font-size: var(--font-size-caption-2, 9px);
   min-width: 60px;
 }

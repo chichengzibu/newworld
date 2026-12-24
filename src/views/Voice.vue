@@ -85,7 +85,7 @@
         <el-select
           :model-value="voices[0]?.name"
           aria-label="tts-voice"
-          style="width: 320px"
+          class="setting-row__select"
           @change="onSetVoice($event as string)"
         >
           <el-option v-for="v in voices" :key="v.name" :label="`${v.name} (${v.lang})`" :value="v.name" />
@@ -328,11 +328,21 @@ onMounted(() => {
   color: var(--fg-primary);
 }
 
-/* el-slider 宿主: 固定宽度, 不吃 flex 拉伸 */
+/* inc-446D: 语音下拉不再内联固定宽 —— 窄窗可收缩, 上限仍 320 保持效果图对齐 */
+.setting-row__select {
+  width: 320px;
+  max-width: 100%;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+/* el-slider 宿主: 不拉伸但窄窗可收缩 (inc-446D; 原 flex:none 固定宽) */
 .setting-row--slider .el-slider {
   width: 320px;
-  margin-left: 16px;
-  flex: none;
+  margin-left: var(--space-md);
+  flex: 0 1 320px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* inc-435: 滑杆对齐效果图细轨 —— 4px 轨 + 14px 圆拇指 */

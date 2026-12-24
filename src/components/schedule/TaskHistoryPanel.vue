@@ -248,6 +248,7 @@ import TaskHistorySteps from './TaskHistorySteps.vue';
 import { useTaskLogs, type TaskLogEntryMirror } from '@/composables/useTaskLogs';
 import { useUnreadFailures } from '@/composables/useUnreadFailures';
 import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications';
+import { formatDateTime } from '@/utils/localeFormat';
 
 const { t } = useI18n();
 const scheduleNotifications = useScheduleNotificationsStore();
@@ -399,7 +400,7 @@ function isPending(action: string, id: string): boolean {
 }
 function formatTime(ts?: number): string {
   if (!ts) return '-';
-  return new Date(ts).toLocaleString();
+  return formatDateTime(ts);
 }
 /** 【inc-438】网格行时间列紧凑格式(MM-DD HH:mm,适配 112px 列宽);详情对话框仍用完整 formatTime。 */
 function formatTimeCompact(ts?: number): string {

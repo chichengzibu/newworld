@@ -22,32 +22,6 @@
   position: relative;
 }
 
-.sidebar-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--space-md);
-  border-bottom: 1px solid var(--el-border-color-light);
-  gap: 8px;
-}
-
-.new-chat-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.new-chat-btn .new-chat-text {
-  font-size: 12px;
-  margin-left: 2px;
-}
-
-.sidebar-title {
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--font-size-body);
-  color: var(--text-color);
-}
-
 .conversations-list {
   flex: 1;
   padding: var(--space-sm);
@@ -801,13 +775,6 @@
   color: var(--text-color);
 }
 
-.setting-value {
-  min-width: 50px;
-  text-align: right;
-  margin-left: var(--space-sm);
-  color: var(--el-text-color-secondary);
-}
-
 /* Hermes记忆面板样式 */
 .memory-panel {
   background: var(--bg-secondary);
@@ -1275,11 +1242,14 @@
   font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
   max-width: 320px;
+  min-width: 0;
+  overflow: hidden;
 
   .el-icon { flex-shrink: 0; }
 }
 
 .chat-top-chip-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

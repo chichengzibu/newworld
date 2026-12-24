@@ -141,7 +141,7 @@
             </div>
 
             <!-- 虚拟滚动列表:长对话只渲染可视区+缓冲,避免全量 DOM (大厂 Chat 体感优化) -->
-            <div class="messages-list" @scroll="handleScroll">
+            <div class="messages-list">
               <div
                 class="messages-virtual-inner"
                 :style="{ height: `${virtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }"
@@ -402,7 +402,7 @@
 
             <div class="empty-tip" v-if="enabledProviders.length === 0">
               <el-icon><WarningFilled /></el-icon>
-              <span>{{ t('chat.noModelsLead') }}<a @click="$router.push('/models')">{{ t('nav.models') }}</a>{{ t('chat.noModelsTail') }}</span>
+              <span>{{ t('chat.noModelsLead') }}<router-link :to="'/models'">{{ t('nav.models') }}</router-link>{{ t('chat.noModelsTail') }}</span>
             </div>
 
             <!-- 空态同屏渲染输入框: 发送时 chatStore.sendMessage 自动创建会话 -->
@@ -434,64 +434,6 @@
         </div>
       </div>
     </div>
-
-    <!-- 设置对话框 -->
-    <el-dialog v-model="showSettings" :title="t('chat.settingsTitle')" width="500px" transition-name="fade-scale">
-      <el-form label-width="100px">
-        <el-form-item :label="t('chat.tempLabel')">
-          <el-slider
-            v-model="localSettings.temperature"
-            :min="0"
-            :max="2"
-            :step="0.1"
-            :format-tooltip="(val: number) => val.toFixed(1)"
-          />
-          <span class="setting-value">{{ localSettings.temperature.toFixed(1) }}</span>
-        </el-form-item>
-        <el-form-item :label="t('chat.maxTokensLabel')">
-          <el-input-number
-            v-model="localSettings.maxTokens"
-            :min="100"
-            :max="8192"
-            :step="100"
-          />
-        </el-form-item>
-        <el-form-item label="Top P">
-          <el-slider
-            v-model="localSettings.topP"
-            :min="0"
-            :max="1"
-            :step="0.05"
-            :format-tooltip="(val: number) => val.toFixed(2)"
-          />
-          <span class="setting-value">{{ localSettings.topP.toFixed(2) }}</span>
-        </el-form-item>
-        <el-form-item :label="t('chat.freqPenalty')">
-          <el-slider
-            v-model="localSettings.frequencyPenalty"
-            :min="-2"
-            :max="2"
-            :step="0.1"
-            :format-tooltip="(val: number) => val.toFixed(1)"
-          />
-          <span class="setting-value">{{ localSettings.frequencyPenalty.toFixed(1) }}</span>
-        </el-form-item>
-        <el-form-item :label="t('chat.presencePenalty')">
-          <el-slider
-            v-model="localSettings.presencePenalty"
-            :min="-2"
-            :max="2"
-            :step="0.1"
-            :format-tooltip="(val: number) => val.toFixed(1)"
-          />
-          <span class="setting-value">{{ localSettings.presencePenalty.toFixed(1) }}</span>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="showSettings = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="handleSaveSettings">{{ t('common.save') }}</el-button>
-      </template>
-     </el-dialog>
 
      <!-- 任务确认对话框 -->
      <el-dialog
@@ -590,7 +532,7 @@
  </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, onMounted, watch, nextTick, onUnmounted } from 'vue';
+import { ref, computed, onMounted, watch, nextTick, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from "element-plus/es/components/message/index"
@@ -684,7 +626,6 @@ const inputMessage = ref('');
 // localStorage 恢复/卸载解绑监听 —— 行为与口径与抽出源完全一致
 const { chatSidebarWidth, startChatSidebarResize, restoreSavedWidth, detachResizeListeners } = useChatSidebarResize();
 
-const showSettings = ref(false);
 const messagesContainer = ref<HTMLElement | null>(null);
 
 const recoveryBannerVisible = computed(
@@ -775,14 +716,6 @@ function handleForkMessage(messageId: string): void {
 // 与 messagesContainer 模板 ref 口径不变;M4-K 等知识注释随代码迁入 composable。
 const { virtualizer, virtualRows, measureRow, handleScroll, scrollToBottom } = useChatScroll({ container: messagesContainer });
 
-const localSettings = reactive({
-  temperature: 0.7,
-  maxTokens: 4096,
-  topP: 1.0,
-  frequencyPenalty: 0.0,
-  presencePenalty: 0.0
-});
-
 // 模型选择簇(useModelSelection):provider/model 联动选择、上下文预算同步、可用性重置与 provider 切换默认模型
 const {
   enabledProviders,
@@ -832,16 +765,6 @@ onMounted(async () => {
   await executionModeStore.fetchMode();
   await hermesMemoryStore.fetchMemories();
   await permissionsStore.fetchPermissionSets();
-
-  if (chatStore.settings) {
-    Object.assign(localSettings, chatStore.settings);
-  }
-
-  // 如果当前会话有模型配置，确保选择器显示正确
-  const currentConv = chatStore.currentConversation;
-  if (currentConv?.providerId) {
-    console.log('[Chat] 初始化模型选择:', currentConv.providerId, currentConv.modelId);
-  }
 
   // 处理从首页跳转过来的示例指令
   if (route.query.prompt) {
@@ -923,7 +846,6 @@ watch(() => chatStore.currentConversationId, (newId, oldId) => {
       // 同步到全局
       chatStore.lastProviderId = conv.providerId;
       chatStore.lastModelId = conv.modelId;
-      console.log('[Chat] 切换会话，同步全局模型:', conv.providerId, conv.modelId);
     }
     // 切换会话时，强制滚动到底部
     scrollToBottom(true);
@@ -953,7 +875,6 @@ const {
 } = useChatAttachments();
 
 async function handleConfirmExecute(): Promise<void> {
-  console.log('[Chat] 用户点击确认执行任务');
   // 执行前校验并启动网关
   await gatewayStore.ensureRunning();
   await chatStore.confirmExecuteTask();
@@ -1005,9 +926,6 @@ async function handleSend(): Promise<void> {
   // NOVA #002: 发送 → Orb 进入 thinking (thinking 优先级 > idle, 允许升级)
   orbStore.setState('thinking', 'nova#002 user sent');
 
-  console.log('[Chat.vue] ========== handleSend 被调用 ==========');
-  console.log('[Chat.vue] 消息内容:', content);
-
   // 不再强制启动网关，本地执行不需要
 
   const imageAttachment = attachedFiles.value.find((file) => file.type === 'image')
@@ -1049,7 +967,6 @@ async function handleSend(): Promise<void> {
   if (hermesMemoryStore.memoryEnabled) {
     injectedMemory = hermesMemoryStore.generateInjectedMemory();
     hermesMemoryStore.setCurrentConversationMemory(injectedMemory);
-    console.log('[Chat] 记忆已注入:', injectedMemory ? injectedMemory.substring(0, 100) + '...' : '无记忆内容');
   }
 
   // 构建包含附件的消息
@@ -1091,12 +1008,6 @@ function handleShiftEnter(): void {}
 // (handleTestDetection unused: 测试入口未使用,功能可通过 dev tools 调用)
 // (handleOpenDevTools unused: 调试用,模板未绑定)
 // (handleStop unused: 模板未引用,功能可通过其他方式触发)
-
-async function handleSaveSettings(): Promise<void> {
-  await chatStore.updateSettings(localSettings);
-  showSettings.value = false;
-  ElMessage.success(t('common.settingsSaved'));
-}
 
 // (handleCoreMemoryChange + memorySaveTimer 已抽出到 HermesMemoryDrawer.vue)
 </script>

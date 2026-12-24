@@ -56,9 +56,9 @@ function formatDuration(ms: number): string {
 .subtask-panel {
   margin: 6px 0;
   padding: 8px 12px;
-  border: 1px solid var(--border-base, #e4e7ed);
+  border: 1px solid var(--border-base);
   border-radius: 10px;
-  background: var(--bg-secondary, transparent);
+  background: var(--bg-secondary);
 }
 
 .subtask-head {
@@ -72,12 +72,12 @@ function formatDuration(ms: number): string {
 .subtask-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--fg-primary, #303133);
+  color: var(--fg-primary);
 }
 
 .subtask-summary {
   font-size: 11px;
-  color: var(--fg-tertiary, #909399);
+  color: var(--fg-tertiary);
 }
 
 .subtask-list {
@@ -92,18 +92,18 @@ function formatDuration(ms: number): string {
   gap: 8px;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--fg-secondary, #606266);
+  color: var(--fg-secondary);
 }
 
 .subtask-index {
   flex: 0 0 18px;
   height: 18px;
-  border: 1px solid var(--border-base, #e4e7ed);
+  border: 1px solid var(--border-base);
   border-radius: 9999px;
   text-align: center;
   line-height: 16px;
   font-size: 10px;
-  color: var(--fg-tertiary, #909399);
+  color: var(--fg-tertiary);
 }
 
 .subtask-body {
@@ -113,26 +113,26 @@ function formatDuration(ms: number): string {
 
 .subtask-instruction {
   word-break: break-word;
-  color: var(--fg-primary, #303133);
+  color: var(--fg-primary);
 }
 
 .subtask-meta {
-  color: var(--fg-tertiary, #909399);
+  color: var(--fg-tertiary);
   font-size: 11px;
 }
 
 .subtask-row--done .subtask-index {
-  border-color: var(--success-color, #67c23a);
-  color: var(--success-color, #67c23a);
+  border-color: var(--success-color);
+  color: var(--success-color);
 }
 
 .subtask-row--failed .subtask-index {
-  border-color: var(--danger-color, #f56c6c);
-  color: var(--danger-color, #f56c6c);
+  border-color: var(--danger-color);
+  color: var(--danger-color);
 }
 
 .subtask-error {
-  color: var(--danger-color, #f56c6c);
+  color: var(--danger-color);
   font-size: 11px;
   word-break: break-word;
 }

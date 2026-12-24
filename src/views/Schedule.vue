@@ -729,7 +729,8 @@ function viewFailures(): void {
 }
 
 function handleImportFromMarket(): void {
-  ElMessage.info(t('schedule.importDeveloping'));
+  // inc-446D: stub toast 退役 —— 按钮真实跳转私有技能市场 (与 Voice 返回键同款 hash 导航)
+  window.location.hash = '#/clawhub';
 }
 
 onMounted(loadTasks);
@@ -813,7 +814,7 @@ onMounted(loadTasks);
 
   &__tag {
     flex: 0 0 auto;
-    font-size: 10px;
+    font-size: var(--font-size-caption-2);
     line-height: 14px;
     padding: 0 5px;
     border-radius: var(--radius-pill);
@@ -1040,7 +1041,7 @@ onMounted(loadTasks);
   font-size: 12px;
   color: var(--fg-secondary);
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 
 .seg-ctrl__btn:hover {
@@ -1050,7 +1051,7 @@ onMounted(loadTasks);
 .seg-ctrl__btn.is-on {
   background: var(--bg-elevated);
   color: var(--fg-primary);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   box-shadow: var(--shadow-xs);
 }
 
@@ -1061,8 +1062,9 @@ onMounted(loadTasks);
   gap: 8px;
   margin: 4px 0 10px;
   font-size: var(--font-size-caption-2);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   color: var(--fg-tertiary);
+  /* inc-446D: tokens 无 letter-spacing 档, 保留原值 (大写小标签字距) */
   letter-spacing: 0.05em;
 }
 
@@ -1072,8 +1074,8 @@ onMounted(loadTasks);
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent-base);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--font-size-caption-2);
+  font-weight: var(--font-weight-bold);
 }
 
 .notify-row {
@@ -1118,8 +1120,8 @@ onMounted(loadTasks);
 }
 
 .notify-prev__title {
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: var(--font-size-caption-1); /* inc-446D: 12.5px 无档, 取 caption-1 12px (-0.5px) */
+  font-weight: var(--font-weight-bold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

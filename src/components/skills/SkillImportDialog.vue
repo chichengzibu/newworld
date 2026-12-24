@@ -252,11 +252,11 @@ const handleClosed = () => {
 
 .upload-drop-zone {
   border: 2px dashed var(--el-border-color-darker);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 40px 20px;
   text-align: center;
   cursor: pointer;
-  transition: all 0.3s;
+  transition: all var(--duration-base) var(--ease-standard);
 
   &:hover {
     border-color: var(--el-color-primary);
@@ -298,7 +298,7 @@ const handleClosed = () => {
   margin-top: 16px;
   padding: 12px;
   background: var(--el-fill-color-light);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .file-name {

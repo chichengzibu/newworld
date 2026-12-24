@@ -120,7 +120,7 @@
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { useI18n } from 'vue-i18n';
-import { clauseSeparator } from '@/utils/localeFormat';
+import { clauseSeparator, formatDateTime } from '@/utils/localeFormat';
 
 // inc-424 i18n 二期: 视图文案全量走语言包
 const { t } = useI18n();
@@ -140,7 +140,7 @@ const revokedTitle = (r: any): string => {
   const parts: string[] = [t('clawhub.revokedTitle')]
   if (r?.revokedReason) parts.push(t('clawhub.revokedReason', { reason: r.revokedReason }))
   if (typeof r?.revokedAt === 'number' && r.revokedAt > 0) {
-    parts.push(t('clawhub.revokedAt', { time: new Date(r.revokedAt).toLocaleString() }))
+    parts.push(t('clawhub.revokedAt', { time: formatDateTime(r.revokedAt) }))
   }
   return parts.join(clauseSeparator())
 }

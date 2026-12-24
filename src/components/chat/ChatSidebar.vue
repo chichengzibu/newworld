@@ -291,6 +291,7 @@ function forkHint(conv: Conversation): string {
 
 .batch-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);

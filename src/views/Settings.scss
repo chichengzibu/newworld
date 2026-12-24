@@ -146,14 +146,14 @@
 
   &__btn.is-active &__count {
     background: var(--accent-base);
-    color: white;
+    color: var(--accent-fg);
     border-color: transparent;
   }
 
   /* inc-435: 「新」徽章(赤陶软底小标签, 对齐效果图 .tag.acc) */
   &__tag {
     flex: 0 0 auto;
-    font-size: 10px;
+    font-size: var(--font-size-caption-2);
     line-height: 14px;
     padding: 0 5px;
     border-radius: var(--radius-pill);
@@ -220,7 +220,7 @@
   display: inline-block;
   margin-left: 7px;
   padding: 0 5px;
-  font-size: 10px;
+  font-size: var(--font-size-caption-2);
   line-height: 14px;
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
@@ -296,7 +296,7 @@
     line-height: 1.7;
 
     code {
-      font-family: var(--font-mono, monospace);
+      font-family: var(--font-mono);
       font-size: 0.92em;
     }
 
@@ -309,7 +309,7 @@
   .network-attr-note__status,
   .network-attr-note__pending {
     margin-top: 8px;
-    font-size: var(--font-size-caption-2, 11px);
+    font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
   }
 
@@ -322,7 +322,7 @@
     color: var(--fg-tertiary);
 
     code {
-      font-family: var(--font-mono, monospace);
+      font-family: var(--font-mono);
       font-size: 0.92em;
       word-break: break-all;
     }
@@ -340,7 +340,7 @@
   }
 
   .workspace-dir-path {
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-mono);
     font-size: var(--font-size-caption-1);
     color: var(--fg-secondary);
     overflow: hidden;
@@ -352,7 +352,7 @@
   .workspace-dir-remove {
     flex: none;
     padding: 2px 8px;
-    font-size: var(--font-size-caption-2, 11px);
+    font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
     background: transparent;
     border: 1px solid var(--border-base);
@@ -361,7 +361,7 @@
 
     &:hover {
       color: var(--fg-primary);
-      border-color: var(--border-strong, var(--border-base));
+      border-color: var(--border-strong);
     }
   }
 
@@ -372,7 +372,7 @@
 
   .workspace-dirs-error {
     font-size: var(--font-size-caption-1);
-    color: var(--danger, #c25d5d);
+    color: var(--danger);
   }
 }
 
@@ -426,7 +426,7 @@
       display: inline-block;
       max-width: 100%;
       padding: 4px 8px;
-      font-family: var(--font-family-mono, monospace);
+      font-family: var(--font-family-mono);
       font-size: var(--font-size-caption-1);
       color: var(--fg-secondary);
       background: var(--bg-elevated);
@@ -437,7 +437,7 @@
   }
 
   .gateway-token-error {
-    color: var(--danger, #c25d5d);
+    color: var(--danger);
   }
 
   .gateway-token-note {
@@ -452,7 +452,7 @@
 .toggle {
   width: 36px;
   height: 20px;
-  background: var(--border-strong, var(--border-base));
+  background: var(--border-strong);
   border-radius: 999px;
   position: relative;
   cursor: pointer;
@@ -621,11 +621,11 @@
 }
 
 .vision-config {
-  border: 0.5px solid var(--color-border-tertiary, var(--border-color));
-  border-radius: var(--border-radius-md, 8px);
+  border: 0.5px solid var(--border-base); /* inc-446D: shadcn 孤儿变量 --color-border-tertiary 从未定义, 渲染值即 fallback --border-color; 映射同值 token */
+  border-radius: var(--radius-md); /* inc-446D: shadcn 孤儿 --border-radius-md → --radius-md (同 8px) */
   padding: var(--space-md);
   margin-bottom: var(--space-lg);
-  background: var(--color-background-secondary, transparent);
+  background: transparent; /* inc-446D: shadcn 孤儿 --color-background-secondary 从未定义, 保持渲染值 transparent */
 }
 .vision-config__head {
   font-size: var(--font-size-body);
@@ -634,7 +634,7 @@
   margin-bottom: var(--space-xs);
 }
 .vision-config__desc {
-  font-size: var(--font-size-small, 12px);
+  font-size: var(--font-size-caption-1); /* inc-446D: shadcn 孤儿 --font-size-small → caption-1 (同 12px) */
   color: var(--text-secondary);
   line-height: 1.6;
   margin-bottom: var(--space-sm);
@@ -813,7 +813,7 @@
 }
 
 .version-text {
-  font-family: monospace;
+  font-family: var(--font-family-mono);
   font-size: var(--font-size-body);
   color: var(--text-primary);
 }
@@ -833,15 +833,15 @@
 
 .backup-note {
   font-size: var(--font-size-caption-1);
-  color: var(--text-tertiary, var(--fg-tertiary, #909399));
+  color: var(--fg-tertiary);
   line-height: 1.6;
 }
 
 .backup-empty {
   padding: 20px;
-  border: 1px dashed var(--border-base, #e4e7ed);
+  border: 1px dashed var(--border-base);
   border-radius: 10px;
-  color: var(--text-tertiary, var(--fg-tertiary, #909399));
+  color: var(--fg-tertiary);
   font-size: var(--font-size-body);
   text-align: center;
 }
@@ -858,9 +858,9 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--border-base, #e4e7ed);
+  border: 1px solid var(--border-base);
   border-radius: 10px;
-  background: var(--bg-secondary, transparent);
+  background: var(--bg-secondary);
 }
 
 .backup-meta {
@@ -879,7 +879,7 @@
 .backup-sub {
   margin-top: 2px;
   font-size: var(--font-size-caption-1);
-  color: var(--text-tertiary, var(--fg-tertiary, #909399));
+  color: var(--fg-tertiary);
 }
 
 .backup-warn {

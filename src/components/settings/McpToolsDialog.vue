@@ -67,7 +67,7 @@
               <div class="mcp-tools__item-head">
                 <code class="mcp-tools__name">{{ tool.name }}</code>
                 <span v-if="requiredOf(tool).length > 0" class="mcp-tools__required">
-                  {{ t('settingsPanels.mcpTools.required', { names: requiredOf(tool).join('、') }) }}
+                  {{ t('settingsPanels.mcpTools.required', { names: requiredOf(tool).join(listSeparator()) }) }}
                 </span>
               </div>
               <p v-if="tool.description" class="mcp-tools__desc">{{ tool.description }}</p>
@@ -83,7 +83,7 @@
               <div class="mcp-tools__item-head">
                 <code class="mcp-tools__name">{{ prompt.name }}</code>
                 <span v-if="promptArgsOf(prompt).length > 0" class="mcp-tools__required">
-                  {{ t('settingsPanels.mcpTools.args', { names: promptArgsOf(prompt).join('、') }) }}
+                  {{ t('settingsPanels.mcpTools.args', { names: promptArgsOf(prompt).join(listSeparator()) }) }}
                 </span>
               </div>
               <p v-if="prompt.description" class="mcp-tools__desc">{{ prompt.description }}</p>
@@ -142,6 +142,7 @@ import type {
   McpPromptDetail,
 } from '@/composables/useMcpServers';
 import { useI18n } from 'vue-i18n';
+import { listSeparator } from '@/utils/localeFormat';
 
 const { t } = useI18n();
 
@@ -199,7 +200,7 @@ function handleGenerate(): void {
   if (!spec) return;
   const missing = spec.arguments.filter((a) => a.required && !(formValues.value[a.name] ?? '').trim());
   if (missing.length > 0) {
-    formError.value = t('settingsPanels.mcpTools.formError', { names: missing.map((m) => m.name).join('、') });
+    formError.value = t('settingsPanels.mcpTools.formError', { names: missing.map((m) => m.name).join(listSeparator()) });
     return;
   }
   formError.value = '';
@@ -281,7 +282,7 @@ function handleVisibleChange(value: boolean): void {
   max-height: 40vh;
   overflow: auto;
   color: var(--fg-secondary);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;

@@ -213,8 +213,8 @@ const handleDelete = () => {
   padding: 20px;
   background: var(--card-bg);
   border: 1px solid var(--border-color);
-  border-radius: 12px;
-  transition: all 0.2s;
+  border-radius: var(--radius-lg);
+  transition: all var(--duration-base) var(--ease-standard);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
 
   &:hover {
@@ -231,7 +231,7 @@ const handleDelete = () => {
 .skill-icon {
   width: 56px;
   height: 56px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   justify-content: center;

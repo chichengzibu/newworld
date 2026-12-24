@@ -144,7 +144,7 @@ onMounted(() => { void store.fetchMode() })
   gap: 6px;
   height: 28px;
   padding: 0 12px;
-  border: 1px solid var(--border-base, var(--el-border-color, #dcdfe6));
+  border: 1px solid var(--border-base);
   border-radius: 9999px;
   background: transparent;
   cursor: pointer;
@@ -152,10 +152,10 @@ onMounted(() => { void store.fetchMode() })
   white-space: nowrap;
   font-size: 12px;
   line-height: 18px;
-  color: var(--fg-tertiary, var(--el-text-color-regular, #606266));
-  transition: border-color var(--duration-fast, 120ms) var(--ease-standard, ease), color .15s;
+  color: var(--fg-tertiary);
+  transition: border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast);
 }
-.mode-badge:hover { border-color: var(--accent-base, var(--el-color-primary, #7c8db5)); }
+.mode-badge:hover { border-color: var(--accent-base); }
 
 .mode-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .mode-safe .mode-dot  { background: var(--success); }  /* 绿:不执行 */
@@ -164,16 +164,16 @@ onMounted(() => { void store.fetchMode() })
 
 /* v4.9：高危模式的提示保留（安全语义），但降低饱和度 —— 不再是刺眼的高饱和红 */
 .mode-craft.is-high-risk {
-  border-color: var(--el-color-danger, #f56c6c);
-  color: var(--el-color-danger, #f56c6c);
+  border-color: var(--el-color-danger);
+  color: var(--el-color-danger);
   opacity: 0.88;
 }
-.mode-caret { font-size: 11px; opacity: .6; }
+.mode-caret { font-size: var(--font-size-caption-2); opacity: .6; }
 
 .mode-option { max-width: 300px; padding: 2px 0; }
 .mode-option-head { display: flex; align-items: center; gap: 6px; }
 .mode-option-name { font-weight: 600; }
-.mode-option-desc { font-size: 11px; color: var(--el-text-color-secondary, #909399); margin-top: 2px; }
-.mode-about { font-size: 11px; opacity: .7; }
+.mode-option-desc { font-size: var(--font-size-caption-2); color: var(--el-text-color-secondary); margin-top: 2px; }
+.mode-about { font-size: var(--font-size-caption-2); opacity: .7; }
 .is-active { font-weight: 600; }
 </style>

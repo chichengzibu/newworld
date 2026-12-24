@@ -1,5 +1,6 @@
 import type { ModelInfo, ProviderConfig } from '@/stores/models';
 import i18n from '@/locales';
+import { listSeparator } from '@/utils/localeFormat';
 import {
   estimateRoutingCost,
   formatRoutingCostEstimate,
@@ -573,7 +574,7 @@ export function routeModel(
   }
   if (evidenceAdjustment.demoted.length > 0) {
     const demotedNames = [...new Set(evidenceAdjustment.demoted.map((candidate) => candidate.providerName))];
-    explanation += ' ' + i18n.global.t('modelRouting.explainEvidence', { names: demotedNames.join('、') });
+    explanation += ' ' + i18n.global.t('modelRouting.explainEvidence', { names: demotedNames.join(listSeparator()) });
   }
   if (estimate) {
     explanation += ` ${formatRoutingCostEstimate(estimate)}`;

@@ -1202,6 +1202,7 @@ import { describeDispatchTerminal } from '@/utils/dispatchTerminalDisplay'
 import { describeOutboundReceipt } from '@/utils/outboundReceiptDisplay'
 import { describeInboundMediaFacts, summarizeInboundMedia, mediaKindLabel } from '@/utils/inboundMediaDisplay'
 import { useI18n } from 'vue-i18n'
+import { formatDateTime, formatClockTime } from '@/utils/localeFormat'
 
 const { t } = useI18n()
 
@@ -1400,7 +1401,7 @@ const pinnedListRows = ref<PinnedListRow[]>([])
 function pinnedListTitle(row: PinnedListRow): string {
   const parts = [row.messageRef]
   if (row.pinnedBy) parts.push(t('imManagement.notes.pinnedBy') + ' ' + row.pinnedBy)
-  if (row.pinnedAtMs !== undefined) parts.push(new Date(row.pinnedAtMs).toLocaleString())
+  if (row.pinnedAtMs !== undefined) parts.push(formatDateTime(row.pinnedAtMs))
   return parts.join(' | ')
 }
 
@@ -1419,7 +1420,7 @@ const reactionEventRows = ref<ReactionEventRow[]>([])
 function reactionEventTitle(row: ReactionEventRow): string {
   const parts = [row.messageRef]
   if (row.operatorId) parts.push(t('imManagement.notes.operator') + ' ' + row.operatorId)
-  if (row.atMs !== undefined) parts.push(new Date(row.atMs).toLocaleString())
+  if (row.atMs !== undefined) parts.push(formatDateTime(row.atMs))
   if (row.added.length) parts.push(t('imManagement.notes.added') + ' ' + row.added.join(' '))
   if (row.removed.length) parts.push(t('imManagement.notes.removed') + ' ' + row.removed.join(' '))
   return parts.join(' | ')
@@ -1472,7 +1473,7 @@ function pinEventTitle(row: PinEventRow): string {
   const parts = [row.messageRef, row.action === 'pinned' ? t('imManagement.notes.actionPin') : t('imManagement.notes.actionUnpin')]
   if (row.operatorId) parts.push(t('imManagement.notes.operator') + ' ' + row.operatorId)
   if (row.itemType) parts.push(t('imManagement.notes.itemType') + ' ' + row.itemType)
-  if (row.atMs !== undefined) parts.push(new Date(row.atMs).toLocaleString())
+  if (row.atMs !== undefined) parts.push(formatDateTime(row.atMs))
   return parts.join(' | ')
 }
 
@@ -2232,7 +2233,7 @@ const attachRetryNextHint = computed(() => {
     .map((s: any) => s?.nextRetryAt)
     .filter((v: unknown): v is number => typeof v === 'number')
   if (times.length === 0) return ''
-  return t('imManagement.toast.nextRetryHint', { time: new Date(Math.min(...times)).toLocaleTimeString() })
+  return t('imManagement.toast.nextRetryHint', { time: formatClockTime(Math.min(...times)) })
 })
 
 /** 【inc-332】读取开关与调度快照(随台账刷新同 fetch; 配置面缺位保持默认启用同主进程语义) */
@@ -2514,7 +2515,7 @@ async function refreshHealth(): Promise<void> {
         healthy: h.healthy,
         healthError: h.healthError,
         testError: h.healthy ? undefined : (h.healthError || 'unhealthy'),
-        lastTested: new Date().toLocaleString(),
+        lastTested: formatDateTime(Date.now()),
         // 【inc-294】实例 id 与反应原语能力随健康检查合并(消息反应面板显隐与锚定依据)
         instanceId: h.id,
         canReact: h.canReact === true,
@@ -2577,7 +2578,7 @@ async function loadChannels(): Promise<void> {
       displayName: ALL_KINDS.value.find((k) => k.value === (c.channelKind || c.kind))?.label || c.channelKind,
       enabled: c.enabled ?? false,
       config: c,
-      updatedAt: c.updatedAt ? new Date(c.updatedAt).toLocaleString() : '—',
+      updatedAt: c.updatedAt ? formatDateTime(c.updatedAt) : '—',
       lastTested: '—',
     }))
   } catch (e) {
@@ -2890,7 +2891,7 @@ async function handleTestChannel(ch: ChannelInfo): Promise<void> {
   try {
     const result = await (window as any).electronAPI.channelConfig.test({ platform: ch.kind, config: ch.config || {} })
     ch.testError = result?.success ? undefined : (result?.message || result?.error || 'unknown')
-    ch.lastTested = new Date().toLocaleString()
+    ch.lastTested = formatDateTime(Date.now())
   } catch (e) {
     ch.testError = String(e)
   } finally {
@@ -3107,7 +3108,7 @@ async function reloadMessages(): Promise<void> {
       const mediaFacts = describeInboundMediaFacts(body.media)
       return {
         ...m,
-        timestamp: new Date(m.ts || Date.now()).toLocaleString(),
+        timestamp: formatDateTime(m.ts || Date.now()),
         channel: m.channelId,
         sender: body.from || body.to || '—',
         content: body.text || body.subject || '',
@@ -3243,7 +3244,7 @@ onUnmounted(() => {
 
 <style lang="scss" scoped>
 .im-management {
-  padding: var(--content-padding, 16px);
+  padding: var(--content-padding);
   max-width: 1200px;
   margin: 0 auto;
 }
@@ -3337,7 +3338,7 @@ onUnmounted(() => {
   border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 16px;
-  transition: box-shadow 0.2s;
+  transition: box-shadow var(--duration-base) var(--ease-standard);
   &:hover {
     box-shadow: var(--shadow-md);
   }
@@ -3507,7 +3508,7 @@ onUnmounted(() => {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
-  background: var(--bg-secondary, #fafafa);
+  background: var(--bg-secondary);
 
   &.is-running {
     border-color: var(--success);
@@ -3529,7 +3530,7 @@ onUnmounted(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--text-secondary, #bbb);
+  background: var(--text-secondary);
   flex-shrink: 0;
 
   .is-running & {
@@ -3548,7 +3549,7 @@ onUnmounted(() => {
   strong {
     font-size: 13px;
     font-weight: 600;
-    color: var(--text-primary, #303133);
+    color: var(--text-primary);
   }
 }
 .inbound-mech {
@@ -3585,7 +3586,7 @@ onUnmounted(() => {
   margin: 10px 0 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: var(--accent-soft, rgba(64, 158, 255, 0.08));
+  background: var(--accent-soft);
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-secondary);
@@ -3613,7 +3614,7 @@ onUnmounted(() => {
   margin-top: 20px;
   padding: 16px;
   background: var(--card-bg);
-  border: 1px solid var(--border-color, #ebeef5);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
 }
 .quick-reply-panel h3 {
@@ -3625,7 +3626,7 @@ onUnmounted(() => {
 .reaction-panel {
   margin-top: 12px;
   padding: 12px;
-  border: 1px solid var(--el-border-color-light, #ebeef5);
+  border: 1px solid var(--el-border-color-light);
   border-radius: 6px;
 
   h3 {
@@ -3636,7 +3637,7 @@ onUnmounted(() => {
   .reaction-target {
     margin-bottom: 8px;
     font-size: 13px;
-    color: var(--el-text-color-secondary, #909399);
+    color: var(--el-text-color-secondary);
   }
 
   .reaction-presets {
@@ -3656,7 +3657,7 @@ onUnmounted(() => {
 
   .reaction-custom-label {
     font-size: 12px;
-    color: var(--el-text-color-secondary, #909399);
+    color: var(--el-text-color-secondary);
   }
 
   .reaction-custom {
@@ -3669,7 +3670,7 @@ onUnmounted(() => {
   .reaction-note {
     margin: 8px 0 0;
     font-size: 12px;
-    color: var(--el-text-color-secondary, #909399);
+    color: var(--el-text-color-secondary);
   }
 
   .reaction-audit {
@@ -3682,13 +3683,13 @@ onUnmounted(() => {
 
   .reaction-audit-note {
     font-size: 12px;
-    color: var(--el-text-color-secondary, #909399);
+    color: var(--el-text-color-secondary);
   }
 
   .reaction-audit-item {
     font-size: 13px;
     padding: 2px 8px;
-    border: 1px solid var(--el-border-color-light, #ebeef5);
+    border: 1px solid var(--el-border-color-light);
     border-radius: 4px;
     cursor: default;
   }
@@ -3705,7 +3706,7 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
 }
 .receipt-count-tag {
   flex-shrink: 0;
@@ -3717,7 +3718,7 @@ onUnmounted(() => {
   margin-top: 20px;
   padding: 16px;
   background: var(--card-bg);
-  border: 1px solid var(--border-color, #ebeef5);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
 }
 .receipt-detail-panel h3 {
@@ -3743,7 +3744,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   padding: 6px 0;
-  border-bottom: 1px dashed var(--border-color, #ebeef5);
+  border-bottom: 1px dashed var(--border-color);
 }
 .receipt-id-item:last-child {
   border-bottom: none;
@@ -3759,9 +3760,9 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--text-primary, #303133);
+  color: var(--text-primary);
 }
 .receipt-detail-actions {
   display: flex;
@@ -3775,7 +3776,7 @@ onUnmounted(() => {
   margin-top: 20px;
   padding: 16px;
   background: var(--card-bg);
-  border: 1px solid var(--border-color, #ebeef5);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
 }
 .inbound-media-panel h3 {
@@ -3793,7 +3794,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--border-color, #ebeef5);
+  border: 1px solid var(--border-color);
   border-radius: 6px;
   background: var(--bg-elevated);
   font-size: 13px;
@@ -3857,8 +3858,9 @@ onUnmounted(() => {
   gap: 8px;
   justify-content: flex-end;
 }
+/* inc-446D: :deep 覆盖 EP 选中行底色, !important 为必需 */
 :deep(.message-row-selected) {
-  background-color: var(--el-color-primary-light-9, rgba(124, 141, 181, 0.18)) !important;
+  background-color: var(--el-color-primary-light-9) !important;
 }
 
 </style>

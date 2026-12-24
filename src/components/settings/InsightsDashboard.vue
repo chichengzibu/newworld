@@ -25,6 +25,7 @@ import type {
   UserProfileView,
 } from '@/types/electron-api'
 import { useI18n } from 'vue-i18n'
+import { formatDateTime, listSeparator } from '@/utils/localeFormat'
 
 const { t } = useI18n()
 
@@ -201,7 +202,7 @@ function fmtMoney(value: number): string {
 function fmtTime(ts: number | undefined): string {
   if (typeof ts !== 'number' || !Number.isFinite(ts)) return '—'
   try {
-    return new Date(ts).toLocaleString()
+    return formatDateTime(ts)
   } catch {
     return String(ts)
   }
@@ -249,11 +250,11 @@ function profilePeriod(stats: UserProfileStatsView): string {
 }
 
 function profileModels(stats: UserProfileStatsView): string {
-  return stats.topModels.map((m) => t('settingsPanels.insights.profileModelRow', { provider: m.provider, model: m.model, uses: m.uses })).join('、')
+  return stats.topModels.map((m) => t('settingsPanels.insights.profileModelRow', { provider: m.provider, model: m.model, uses: m.uses })).join(listSeparator())
 }
 
 function profileSkills(stats: UserProfileStatsView): string {
-  return stats.topSkills.map((s) => t('settingsPanels.insights.profileSkillRow', { name: s.name, uses: s.uses })).join('、')
+  return stats.topSkills.map((s) => t('settingsPanels.insights.profileSkillRow', { name: s.name, uses: s.uses })).join(listSeparator())
 }
 
 function profileHours(stats: UserProfileStatsView): string {
@@ -263,11 +264,11 @@ function profileHours(stats: UserProfileStatsView): string {
 function profileTools(stats: UserProfileStatsView): string {
   return stats.topTools
     .map((tool) => (tool.failures > 0 ? t('settingsPanels.insights.profileToolRowFail', { name: tool.name, calls: tool.calls, fail: tool.failures }) : t('settingsPanels.insights.profileToolRow', { name: tool.name, calls: tool.calls })))
-    .join('、')
+    .join(listSeparator())
 }
 
 function profileErrorCodes(stats: UserProfileStatsView): string {
-  return stats.topErrorCodes.map((e) => t('settingsPanels.insights.errorCodeRow', { code: e.errorCode, runs: e.runs })).join('、')
+  return stats.topErrorCodes.map((e) => t('settingsPanels.insights.errorCodeRow', { code: e.errorCode, runs: e.runs })).join(listSeparator())
 }
 
 async function refreshTrends(): Promise<void> {
@@ -1070,7 +1071,7 @@ onMounted(refreshAll)
               <span class="insights-detail-grid__label">{{ t('settingsPanels.insights.statCost') }}</span>
               <span class="insights-detail-grid__value">{{ fmtMoney(run.costUsd) }}（{{ run.costStatus }}）</span>
               <span v-if="run.appliedSkills.length" class="insights-detail-grid__label">{{ t('settingsPanels.insights.anomalies.skills') }}</span>
-              <span v-if="run.appliedSkills.length" class="insights-detail-grid__value">{{ run.appliedSkills.join('、') }}</span>
+              <span v-if="run.appliedSkills.length" class="insights-detail-grid__value">{{ run.appliedSkills.join(listSeparator()) }}</span>
             </div>
             <div v-if="run.tools.length" class="insights-detail-tools">
               <span class="insights-detail-tools__label">{{ t('settingsPanels.insights.anomalies.toolsDetail') }}</span>

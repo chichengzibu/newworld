@@ -6,6 +6,8 @@
  * quality 由主进程计算(SkillDraftValidator,inc-78/79),渲染层只负责呈现。
  */
 
+import { clauseSeparator } from '@/utils/localeFormat'
+
 export interface SkillQualityIssueLike {
   code?: string
   message?: string
@@ -18,7 +20,7 @@ export interface SkillQualityLike {
 }
 
 /**
- * 把全部问题说明拼成一行(errors 在前、warnings 在后,全角分号分隔);
+ * 把全部问题说明拼成一行(errors 在前、warnings 在后,分隔符跟随当前语言);
  * 没有问题时返回空串——调用方以「空串 = 不渲染/不提示」为准。
  * 单项缺 message 时回落 code;message 与 code 都缺的项跳过(防御 IPC 旧数据)。
  */
@@ -26,7 +28,7 @@ export function describeSkillQualityIssues(quality: SkillQualityLike | undefined
   if (!quality) return ''
   const issues = [...(quality.errors ?? []), ...(quality.warnings ?? [])]
     .filter(i => Boolean(i) && (i.message || i.code))
-  return issues.map(i => i.message || i.code || '').join('；')
+  return issues.map(i => i.message || i.code || '').join(clauseSeparator())
 }
 
 export interface SecurityFindingLike {
@@ -39,12 +41,12 @@ export interface SecurityScanLike {
 }
 
 /**
- * inc-82: 把安全扫描发现拼成一行(全角分号分隔);
+ * inc-82: 把安全扫描发现拼成一行(分隔符跟随当前语言);
  * 没有发现时返回空串 —— 调用方以「空串 = 不渲染/不提示」为准。
  * 单项缺 message 时回落 code;message 与 code 都缺的项跳过(防御 IPC 旧数据)。
  */
 export function describeSecurityIssues(scan: SecurityScanLike | undefined | null): string {
   if (!scan) return ''
   const findings = (scan.findings ?? []).filter(f => Boolean(f) && (f.message || f.code))
-  return findings.map(f => f.message || f.code || '').join('；')
+  return findings.map(f => f.message || f.code || '').join(clauseSeparator())
 }
