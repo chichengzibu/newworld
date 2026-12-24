@@ -586,3 +586,8 @@
   font-size: var(--font-size-caption-1);
   color: var(--el-text-color-primary);
 }
+
+/* inc-454: 降级环境隐藏全部数据区块, 仅保留提示条 */
+.insights-dashboard.is-degraded > :not(.insights-degraded) {
+  display: none;
+}

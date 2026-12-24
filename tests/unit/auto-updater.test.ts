@@ -71,11 +71,12 @@ describe('useAutoUpdater: 版本号加载', () => {
     expect(appVersion.value).toBe('2.0.0')
   })
 
-  it('双通道都缺失时保持空且不抛出', async () => {
+  it('双通道都缺失时回退构建期版本且不抛出(inc-454 契约)', async () => {
     setApi({})
     const { appVersion, loadAppVersion } = setup()
     await expect(loadAppVersion()).resolves.toBeUndefined()
-    expect(appVersion.value).toBe('')
+    // inc-454: 双通道 IPC 缺失时回退 __APP_VERSION__ 构建期注入值, 关于页版本行不再永挂「加载中…」
+    expect(appVersion.value).toMatch(/^\d+\.\d+\.\d+/)
   })
 
   it('异常被捕获不外抛', async () => {

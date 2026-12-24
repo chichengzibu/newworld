@@ -649,11 +649,20 @@ function refreshAll(): void {
   void refreshPricing()
 }
 
-onMounted(refreshAll)
+// inc-454: Web 预览 insight 连接器缺失 —— 挂载不发请求, 整板降级提示
+const apiAvailable = computed(() => typeof window.electronAPI?.insight?.agentRunsTrends === 'function')
+
+onMounted(() => {
+  if (apiAvailable.value) void refreshAll()
+})
 </script>
 
 <template>
-  <div class="insights-dashboard">
+  <div class="insights-dashboard" :class="{ 'is-degraded': !apiAvailable }">
+    <!-- inc-454: 降级环境提示(替代各区块「加载失败请点击重试」误导文案) -->
+    <div v-if="!apiAvailable" class="insights-degraded insights-empty">
+      {{ t('settingsPanels.insights.apiUnavailable') }}
+    </div>
     <div class="insights-toolbar">
       <span class="insights-title">{{ t('settingsPanels.insights.title', { days: trends?.days ?? 14 }) }}</span>
       <div class="insights-actions">

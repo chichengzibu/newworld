@@ -20,6 +20,10 @@
     <div v-if="loading && edits.length === 0" class="memory-audit__state">
       <el-skeleton :rows="3" animated />
     </div>
+    <!-- inc-454: 降级环境提示 -->
+    <div v-else-if="!apiAvailable" class="memory-audit__state">
+      {{ t('settings.memoryApiUnavailable') }}
+    </div>
     <div v-else-if="error" class="memory-audit__state memory-audit__state--error" role="alert">
       {{ error }}
     </div>
@@ -64,7 +68,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -76,6 +80,8 @@ const { t } = useI18n()
 const memoryStore = useHermesMemoryStore()
 const edits = ref<MemoryEditSummary[]>([])
 const loading = ref(false)
+// inc-454: Web 预览降级判定 —— 挂载守卫与模板开关同源
+const apiAvailable = computed(() => typeof window.electronAPI?.hermes?.listEdits === 'function')
 const rollingBack = ref('')
 const error = ref('')
 
@@ -96,6 +102,8 @@ function formatTime(value: string): string {
 
 async function loadEdits(): Promise<void> {
   if (loading.value) return
+  // inc-454: 降级环境不发 IPC
+  if (!apiAvailable.value) return
   loading.value = true
   error.value = ''
   try {

@@ -20,7 +20,7 @@
     </p>
 
     <form
-      v-if="editorOpen"
+      v-if="apiAvailable && editorOpen"
       class="git-credentials__editor"
       data-testid="git-credential-editor"
       @submit.prevent="saveCredential"
@@ -102,6 +102,10 @@
     </form>
 
     <div v-if="loading" class="git-credentials__empty">{{ t('common.loading') }}</div>
+    <!-- inc-454: 降级环境提示 -->
+    <div v-else-if="!apiAvailable" class="git-credentials__empty">
+      {{ t('settings.gitCredentialApiUnavailable') }}
+    </div>
     <div v-else-if="credentials.length === 0" class="git-credentials__empty">
       <el-icon :size="22" aria-hidden="true"><Key /></el-icon>
       <span>{{ t('settings.gitCredentialEmpty') }}</span>
@@ -162,6 +166,8 @@ const { t } = useI18n()
 const credentials = ref<GitCredentialSummary[]>([])
 const status = ref<GitCredentialStatus | null>(null)
 const loading = ref(true)
+// inc-454: Web 预览降级判定 —— 挂载守卫与模板开关同源
+const apiAvailable = computed(() => typeof window.electronAPI?.gitCredentials?.list === 'function')
 const saving = ref(false)
 const editorOpen = ref(false)
 const editorError = ref('')
@@ -207,6 +213,11 @@ function closeEditor(): void {
 }
 
 async function loadCredentials(): Promise<void> {
+  // inc-454: 降级环境不发 IPC
+  if (!apiAvailable.value) {
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     const [listResult, statusResult] = await Promise.all([

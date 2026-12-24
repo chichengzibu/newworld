@@ -8,7 +8,11 @@
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
     @open="onOpen"
   >
-    <div class="email-inbox">
+    <div class="email-inbox" :class="{ 'is-degraded': !apiAvailable }">
+      <!-- inc-454: 降级环境提示(Web 预览不展示搜索栏与列表, 避免误导空态) -->
+      <div v-if="!apiAvailable" class="email-inbox__degraded">
+        {{ t('settings.emailApiUnavailable') }}
+      </div>
       <div class="email-inbox__toolbar">
         <el-button data-testid="email-inbox-refresh" :loading="listLoading" @click="loadList">
           <el-icon><Refresh /></el-icon>
@@ -150,7 +154,7 @@
  * 宁失版式不执行。链接经 <a> 钩子 target=_blank 交系统浏览器，
  * 页内导航由 navigationGuard 拦截。
  */
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
 import { Download, Refresh } from '@element-plus/icons-vue'
@@ -173,11 +177,17 @@ const detailLoading = ref(false)
 const detailError = ref('')
 const detailHtml = ref('')
 
+// inc-454: Web 预览邮件连接器缺失 —— 打开不拉列表, 面板内降级提示
+const apiAvailable = computed(() => typeof window.electronAPI?.connectorEmail?.list === 'function')
+
 function onOpen(): void {
+  if (!apiAvailable.value) return
   void loadList()
 }
 
 async function loadList(): Promise<void> {
+  // inc-454: 降级环境不发 IPC
+  if (!apiAvailable.value) return
   listLoading.value = true
   listError.value = ''
   try {
@@ -295,6 +305,17 @@ function formatSize(bytes: number): string {
 </script>
 
 <style lang="scss" scoped>
+/* inc-454: 降级环境隐藏收件箱全部区块, 仅保留提示条 */
+.email-inbox.is-degraded > :not(.email-inbox__degraded) {
+  display: none;
+}
+
+.email-inbox__degraded {
+  padding: var(--space-xl) 0;
+  text-align: center;
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-tertiary);
+}
 .email-inbox {
   display: flex;
   flex-direction: column;

@@ -36,6 +36,11 @@
 
     <div v-if="loading" class="email-config__empty">{{ t('common.loading') }}</div>
 
+    <!-- inc-454: 降级环境提示 -->
+    <div v-else-if="!apiAvailable" class="email-config__empty">
+      {{ t('settings.emailApiUnavailable') }}
+    </div>
+
     <form
       v-else
       class="email-config__editor"
@@ -168,6 +173,8 @@ const { t } = useI18n()
 const account = ref<EmailAccountView | null>(null)
 const enabled = ref(true)
 const loading = ref(true)
+// inc-454: Web 预览降级判定 —— 挂载守卫与模板开关同源
+const apiAvailable = computed(() => typeof window.electronAPI?.connectorEmail?.get === 'function')
 const saving = ref(false)
 const testing = ref(false)
 const revoking = ref(false)
@@ -202,6 +209,11 @@ function applyView(view: EmailAccountView): void {
 }
 
 async function loadConfig(): Promise<void> {
+  // inc-454: 降级环境不发 IPC
+  if (!apiAvailable.value) {
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     const result = await window.electronAPI.connectorEmail.get()

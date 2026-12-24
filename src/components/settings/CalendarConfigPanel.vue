@@ -27,7 +27,7 @@
     </div>
 
     <form
-      v-if="editorOpen"
+      v-if="apiAvailable && editorOpen"
       class="calendar-config__editor"
       data-testid="calendar-source-editor"
       @submit.prevent="saveFromEditor"
@@ -98,6 +98,10 @@
     </form>
 
     <div v-if="loading" class="calendar-config__empty">{{ t('common.loading') }}</div>
+    <!-- inc-454: 降级环境提示 -->
+    <div v-else-if="!apiAvailable" class="calendar-config__empty">
+      {{ t('settings.calendarApiUnavailable') }}
+    </div>
     <div v-else-if="sources.length === 0" class="calendar-config__empty">
       <el-icon :size="22" aria-hidden="true"><Calendar /></el-icon>
       <span>{{ t('settings.calendarEmpty') }}</span>
@@ -145,6 +149,8 @@ const sources = ref<CalendarSourceView[]>([])
 const enabled = ref(true)
 const cacheTtlMs = ref<number | undefined>(undefined)
 const loading = ref(true)
+// inc-454: Web 预览降级判定 —— 挂载守卫与模板开关同源
+const apiAvailable = computed(() => typeof window.electronAPI?.connectorCalendar?.get === 'function')
 const saving = ref(false)
 const testing = ref(false)
 const revoking = ref(false)
@@ -203,6 +209,11 @@ function toInput(s: CalendarSourceView): { id?: string; url: string; label?: str
 }
 
 async function loadConfig(): Promise<void> {
+  // inc-454: 降级环境不发 IPC
+  if (!apiAvailable.value) {
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     const result = await window.electronAPI.connectorCalendar.get()

@@ -9,6 +9,9 @@
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 
+// inc-454: 构建期注入版本(vite define, 见 src/types/vite-defines.d.ts) —— IPC 不可用时的回退通道
+const APP_VERSION: string = __APP_VERSION__;
+
 export type UpdateStatus = 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'downloaded' | 'error';
 
 export interface UseAutoUpdaterOptions {
@@ -35,6 +38,11 @@ export function useAutoUpdater(options: UseAutoUpdaterOptions) {
         const v = await (window as any).electronAPI?.app?.getVersion?.();
         if (v?.success && typeof v.data === 'string') {
           appVersion.value = v.data;
+        }
+        // inc-454: 双通道 IPC 都缺失(Web 预览)时回退构建期版本,
+        // 否则关于页版本行永远挂在「加载中…」
+        if (!appVersion.value) {
+          appVersion.value = APP_VERSION;
         }
       }
     } catch (e) {

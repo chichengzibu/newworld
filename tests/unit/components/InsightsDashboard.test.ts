@@ -579,10 +579,12 @@ describe('InsightsDashboard', () => {
     expect(wrapper.text()).toContain('加载失败')
   })
 
-  it('API 缺失时不崩溃并显示加载失败状态', async () => {
+  it('API 缺失时不崩溃并显示降级提示(inc-454 契约)', async () => {
     ;(window as any).electronAPI = {}
     const wrapper = await mountDashboard()
-    expect(wrapper.text()).toContain('加载失败')
+    // inc-454: insight 连接器缺失时整板降级 —— 提示条在位、不再走「加载失败请点击重试」误导文案
+    expect(wrapper.text()).toContain('观测看板不可用')
+    expect(wrapper.text()).not.toContain('加载失败')
   })
 
   it('渲染用户画像维度与归纳口径标注', async () => {
