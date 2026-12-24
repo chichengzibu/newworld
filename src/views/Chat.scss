@@ -531,19 +531,17 @@
   text-align: left;
 }
 
+/* inc-464: 未配置模型提示细行化 —— 旧琥珀通栏盒横切 hero 中部, 与认可效果的
+   干净 hero 偏离; 改居中 tertiary 细行(警示图标保留信号), hero 回归留白 */
 .empty-tip {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-sm) var(--space-md);
-  background: color-mix(in srgb, var(--warning) 7%, transparent);
-  border: 1px solid var(--border-subtle);
-  border-left: 2px solid var(--warning);
-  border-radius: var(--radius-md);
+  justify-content: center;
+  gap: var(--space-xs);
   font-size: var(--font-size-caption-1);
-  color: var(--fg-secondary);
-  text-align: left;
-  margin-top: var(--space-md);
+  color: var(--fg-tertiary);
+  text-align: center;
+  margin-top: var(--space-sm);
 
   a {
     color: var(--accent-base);
