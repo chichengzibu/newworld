@@ -3184,6 +3184,11 @@ async function loadMessageStats(): Promise<void> {
 }
 
 onMounted(async () => {
+  // 非 Electron 环境(纯浏览器预览)无 preload 桥:跳过全部 IPC 加载,避免挂载期连弹错误 toast;下方活桥订阅已有 typeof 守卫
+  if (!(window as any).electronAPI?.channel) {
+    initialLoading.value = false
+    return
+  }
   await Promise.all([
     loadChannels(),
     loadMessageStats(),

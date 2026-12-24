@@ -459,6 +459,8 @@ function webhookKeyStateLabel(state: WebhookKeyView['state']): string {
 }
 
 onMounted(() => {
+  // 非 Electron 环境(纯浏览器预览)无 preload 桥:跳过加载,避免挂载期弹错误 toast
+  if (!window.electronAPI?.channelWebhook) return
   void loadWebhook()
 })
 </script>

@@ -135,7 +135,7 @@ function respond(action: 'accept' | 'decline' | 'cancel'): void {
     }
   }
   try {
-    window.electronAPI.mcp.replyElicitation(requestId, {
+    window.electronAPI?.mcp?.replyElicitation(requestId, {
       action,
       ...(action === 'accept' ? { content } : {}),
     })
@@ -148,6 +148,8 @@ function respond(action: 'accept' | 'decline' | 'cancel'): void {
 }
 
 onMounted(() => {
+  // 非 Electron 环境(纯浏览器预览/单测)无 preload 桥:静默跳过订阅,避免触发全局渲染错误兜底
+  if (!window.electronAPI?.mcp) return
   unsubscribe = window.electronAPI.mcp.onElicitationRequest((prompt) => {
     if (!prompt?.requestId || !prompt.requestedSchema?.properties) return
     current.value = prompt
