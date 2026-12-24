@@ -1151,6 +1151,7 @@ export default {
     quotedYou: '你',
     inputPlaceholder: '输入消息...  (/goal 目标 → 自动持续推进；Ctrl+K 命令 · Enter 发送)',
     attachTooltip: '添加附件',
+    urlLabel: '链接：',
     modeAuto: '自动',
     modeManual: '手动',
     explore: '探索',
@@ -1589,6 +1590,8 @@ export default {
     }
   },
   clawhub: {
+    // band 分节小标 (ClawHub.vue, 循 Voice .voice-band-head 同族语言)
+    bands: { registry: '仓库' },
     title: '私有技能仓库',
     desc: '连接你自己托管的技能仓库（带 Ed25519 签名的 zip 包），查看并安装。',
     alert: '公开的开源技能在技能页的「开源技能库」里找；本页用于自建仓库（签名包）。',

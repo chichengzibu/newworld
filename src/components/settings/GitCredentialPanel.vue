@@ -382,14 +382,14 @@ onMounted(() => {
 }
 
 .git-credentials__warning {
-  border: 1px solid var(--warning-border, #d8b45c);
-  background: var(--warning-soft, rgba(216, 180, 92, 0.1));
-  color: var(--warning-fg, #854f0b);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  color: var(--warning);
 }
 
 .git-credentials__error {
-  border: 1px solid var(--danger-border, #c25d5d);
-  background: var(--danger-soft, rgba(194, 93, 93, 0.08));
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
   color: var(--danger, #c25d5d);
 }
 

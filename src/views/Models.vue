@@ -715,7 +715,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
   border: 1px solid var(--border-base);
   background: var(--bg-elevated);
   /* 【inc-422】深色层级抬升: 底色 + 阴影双抬, 不再只靠 1px 边框 */
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   gap: 0;

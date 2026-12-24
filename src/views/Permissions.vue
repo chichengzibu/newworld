@@ -1,7 +1,7 @@
 <template>
   <div class="permissions-page" :class="{ 'is-embedded': embedded }">
-    <div v-if="!embedded" class="page-header">
-      <div class="header-left">
+    <div class="page-header" :class="{ 'is-embedded': embedded }">
+      <div v-if="!embedded" class="header-left">
         <h1 class="page-title">{{ t('permissions.title') }}</h1>
         <el-tag v-if="permissionsStore.activeSet" type="primary" effect="dark">
           {{ t('permissions.currentLabel') }} {{ permissionsStore.activeSet.name }}
@@ -499,6 +499,12 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
   align-items: center;
   margin-bottom: var(--content-padding);
   flex-shrink: 0;
+}
+
+/* 【inc-444】embedded 态标题由设置壳承载, 但「重置/新建权限集」主操作必须恒可达
+   (生产路由恒以 embedded 渲染, 旧实现把操作困在 !embedded 页头里) */
+.permissions-page.is-embedded .page-header {
+  justify-content: flex-end;
 }
 
 .header-left {

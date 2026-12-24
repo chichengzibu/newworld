@@ -17,7 +17,7 @@
       </div>
     </div>
 
-    <div class="window-controls">
+    <div v-if="isElectron" class="window-controls">
       <button
         class="control-btn minimize"
         @click="handleMinimize"
@@ -69,6 +69,9 @@ import { useI18n } from 'vue-i18n';
 import PixelGlobe from '@/components/common/PixelGlobe.vue';
 
 const isMaximized = ref(false);
+/* 【inc-444】窗口控制键只在 Electron 桥下有意义; 纯浏览器模式不渲染,
+   避免右上角三枚点了无反应的死按钮 */
+const isElectron = !!window.electronAPI?.window;
 const gatewayStore = useGatewayStore();
 const chatStore = useChatStore();
 const { t } = useI18n();

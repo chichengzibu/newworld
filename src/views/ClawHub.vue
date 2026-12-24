@@ -31,13 +31,16 @@
       <p class="clawhub-note__text">{{ t('clawhub.alert') }}</p>
     </div>
 
-    <el-card>
+    <!-- Voice 同族 band 分节 (循 inc-435/438 分节语言): 整页 el-card 外框退役, border-top 发丝线 + 11px 大写 0.08em 分节小标 -->
+    <section class="clawhub-band">
+      <div class="clawhub-band-head">{{ t('clawhub.bands.registry') }}</div>
+
       <div class="registry-header">
         <el-input
           v-model="registryBaseUrl"
           :placeholder="t('clawhub.basePlaceholder')"
           clearable
-          style="width: 420px;"
+          class="registry-input"
         />
         <el-button type="primary" :loading="registryLoading" @click="loadRegistry">
           {{ registryList.length ? t('clawhub.checkUpdates') : t('clawhub.connect') }}
@@ -63,7 +66,7 @@
 
       <el-row v-else :gutter="16" class="registry-grid">
         <el-col v-for="r in registryList" :key="r.id" :xs="24" :sm="12" :md="8" :lg="6">
-          <el-card class="registry-card" shadow="hover">
+          <el-card class="registry-card" shadow="never">
             <div class="registry-card-header">
               <h4>{{ r.name }}</h4>
               <el-tag size="small" type="info">{{ r.category }}</el-tag>
@@ -109,7 +112,7 @@
           </el-card>
         </el-col>
       </el-row>
-    </el-card>
+    </section>
   </div>
 </template>
 
@@ -214,6 +217,17 @@ async function installFromRegistry(entry: any): Promise<void> {
     color: var(--fg-secondary);
   }
 }
+/* Voice 同族 band 分节 (循 inc-435/438 分节语言): border-top 发丝线 + 小标循 .voice-band-head */
+.clawhub-band {
+  border-top: 1px solid var(--border-subtle);
+}
+.clawhub-band-head {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+  padding: 20px 0 8px;
+}
 .clawhub-page {
   padding: var(--space-lg);
 }
@@ -227,8 +241,8 @@ async function installFromRegistry(entry: any): Promise<void> {
   min-width: 0;
 }
 .page-title {
-  font-size: 20px;
-  font-weight: 600;
+  font-size: var(--font-size-title-1);
+  font-weight: var(--font-weight-semibold);
   margin: 0 0 4px;
 }
 .page-desc {
@@ -238,9 +252,16 @@ async function installFromRegistry(entry: any): Promise<void> {
 }
 .registry-header {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
   margin-bottom: 16px;
+}
+/* registry 基址输入: 内联 width:420px 退役为 class —— 260px 起弹性伸缩, 至多 420px */
+.registry-input {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 420px;
 }
 .registry-meta {
   font-size: 12px;
@@ -259,14 +280,19 @@ async function installFromRegistry(entry: any): Promise<void> {
 }
 .registry-card {
   margin-bottom: 16px;
-  height: 230px;
+  /* min-height 取代固定高: 内容多时自然长高, 卡内不再嵌套滚动 */
+  min-height: 230px;
   display: flex;
   flex-direction: column;
+  /* 外框走 tokens: 抬升底 + 发丝描边, 阴影退役 (模板 shadow="never") */
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-base);
+  box-shadow: none;
 }
 .registry-card :deep(.el-card__body) {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex-grow: 1;
   padding: 14px;
 }
 .registry-card-header {

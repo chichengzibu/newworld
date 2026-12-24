@@ -42,7 +42,7 @@
                   <el-icon :size="12"><RefreshRight /></el-icon> {{ t('chat.newPathLabel') }}<code>{{ step.params.newPath }}</code>
                 </span>
                 <span v-if="step.params.url" class="param-item">
-                  <el-icon :size="12"><Connection /></el-icon> URL：<code>{{ step.params.url }}</code>
+                  <el-icon :size="12"><Connection /></el-icon> {{ t('chat.urlLabel') }}<code>{{ step.params.url }}</code>
                 </span>
               </div>
             </div>

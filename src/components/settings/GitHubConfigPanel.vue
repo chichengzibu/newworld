@@ -328,7 +328,7 @@ onMounted(() => {
   justify-content: center;
   min-height: 30px;
   padding: 0 12px;
-  border: 1px solid var(--danger-border, #c25d5d);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--danger, #c25d5d);
@@ -382,8 +382,8 @@ onMounted(() => {
 }
 
 .github-config__error {
-  border: 1px solid var(--danger-border, #c25d5d);
-  background: var(--danger-soft, rgba(194, 93, 93, 0.08));
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
   color: var(--danger, #c25d5d);
 }
 

@@ -1138,6 +1138,7 @@ export default {
     quotedYou: 'You',
     inputPlaceholder: 'Type a message...  (/goal target - auto-continue; Ctrl+K commands, Enter to send)',
     attachTooltip: 'Add attachment',
+    urlLabel: 'URL: ',
     modeAuto: 'Auto',
     modeManual: 'Manual',
     explore: 'Explore',
@@ -1576,6 +1577,8 @@ export default {
     }
   },
   clawhub: {
+    // band section head (ClawHub.vue, same family as Voice .voice-band-head)
+    bands: { registry: 'Registry' },
     title: 'Private Skill Registry',
     desc: 'Connect to your own self-hosted skill registry (Ed25519-signed zip packages), browse and install.',
     alert: 'Public open-source skills live in the Skills page "Open Source Skill Library"; this page is for self-hosted registries (signed packages).',

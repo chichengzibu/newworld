@@ -244,7 +244,6 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
-@import '../styles/tokens.css';
 
 .voice-page {
   display: flex;
@@ -294,9 +293,9 @@ onMounted(() => {
 }
 
 .voice-title {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--fg-default);
+  font-size: var(--font-size-title-1);
+  font-weight: var(--font-weight-semibold);
+  color: var(--fg-primary);
 }
 
 .voice-speaking {
@@ -326,7 +325,7 @@ onMounted(() => {
   padding: 14px 0;
   border-bottom: 1px solid var(--border-subtle);
   font-size: 14px;
-  color: var(--fg-default);
+  color: var(--fg-primary);
 }
 
 /* el-slider 宿主: 固定宽度, 不吃 flex 拉伸 */
@@ -365,21 +364,21 @@ onMounted(() => {
   font-size: 14px;
   font-family: var(--font-mono);
   background: var(--bg-base);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
-  color: var(--fg-default);
+  color: var(--fg-primary);
   resize: vertical;
 }
 
 .voice-input:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--accent-base);
 }
 
 .voice-btn {
   padding: 10px 16px;
   font-size: 14px;
-  background: var(--accent);
+  background: var(--accent-base);
   color: var(--bg-base);
   border: none;
   border-radius: 6px;
@@ -392,14 +391,14 @@ onMounted(() => {
 }
 
 .voice-btn--stop {
-  background: var(--error);
+  background: var(--danger);
 }
 
 .voice-state--error {
   padding: 10px 12px;
   font-size: 13px;
-  color: var(--error);
-  background: var(--error-bg);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
   border-radius: 6px;
 }
 </style>

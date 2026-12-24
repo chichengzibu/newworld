@@ -521,9 +521,9 @@ onMounted(() => {
 .webhook-persistence-warning {
   margin: 10px 0;
   padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--warning-base, #e6a23c) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--warning-base, #e6a23c) 8%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--text-secondary, #666);
   font-size: 12px;
   line-height: 1.6;
@@ -564,7 +564,7 @@ onMounted(() => {
   margin: 0 0 16px;
   padding: 10px 12px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--warning-base, #e6a23c) 10%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
   color: var(--text-secondary, #666);
   font-size: 12px;
   line-height: 1.6;

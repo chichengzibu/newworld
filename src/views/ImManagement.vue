@@ -1042,9 +1042,9 @@
               />
               <el-select v-model="row.policy" class="override-policy" @update:model-value="syncOverrideRows">
                 <el-option :label="t('imManagement.dialog.policyFollow')" value="" />
-                <el-option label="always" value="always" />
-                <el-option label="once" value="once" />
-                <el-option label="silent" value="silent" />
+                <el-option :label="t('imManagement.dialog.policyAlways')" value="always" />
+                <el-option :label="t('imManagement.dialog.policyOnce')" value="once" />
+                <el-option :label="t('imManagement.dialog.policySilent')" value="silent" />
               </el-select>
               <el-input-number
                 v-model="row.cooldownSeconds"
@@ -3309,9 +3309,9 @@ onUnmounted(() => {
 .permissions-policy-tip {
   margin-bottom: 12px;
   padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--warning-base, #e6a23c) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--warning-base, #e6a23c) 8%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--text-secondary, #666);
   font-size: 12px;
   line-height: 1.6;
@@ -3416,7 +3416,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .deadletter-panel {
@@ -3481,6 +3481,7 @@ onUnmounted(() => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
   margin-bottom: 14px;
 
@@ -3509,10 +3510,10 @@ onUnmounted(() => {
   background: var(--bg-secondary, #fafafa);
 
   &.is-running {
-    border-color: var(--success-base, #67c23a);
+    border-color: var(--success);
   }
   &.is-warn {
-    border-color: var(--warning-base, #e6a23c);
+    border-color: var(--warning);
   }
   &.is-off {
     opacity: 0.6;
@@ -3532,11 +3533,11 @@ onUnmounted(() => {
   flex-shrink: 0;
 
   .is-running & {
-    background: var(--success-base, #67c23a);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--success-base, #67c23a) 20%, transparent);
+    background: var(--success);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent);
   }
   .is-warn & {
-    background: var(--warning-base, #e6a23c);
+    background: var(--warning);
   }
 }
 .inbound-title {
@@ -3598,6 +3599,7 @@ onUnmounted(() => {
 }
 .message-filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 16px;
 }
@@ -3793,7 +3795,7 @@ onUnmounted(() => {
   padding: 4px 10px;
   border: 1px solid var(--border-color, #ebeef5);
   border-radius: 6px;
-  background: var(--bg-color, #fff);
+  background: var(--bg-elevated);
   font-size: 13px;
 }
 .inbound-media-label {

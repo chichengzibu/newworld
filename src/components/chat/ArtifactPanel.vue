@@ -115,7 +115,7 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
   align-items: center;
   gap: 8px;
   padding: 4px 0;
-  border-top: 1px solid var(--border-light, transparent);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .artifact-kind {
@@ -152,6 +152,6 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
 .artifact-error {
   margin-top: 4px;
   font-size: 11px;
-  color: var(--danger-base, #f56c6c);
+  color: var(--danger);
 }
 </style>
