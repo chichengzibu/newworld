@@ -45,6 +45,8 @@ if (SENTRY_DSN) {
 import 'element-plus/dist/index.css';
 // 暗色主题变量
 import 'element-plus/theme-chalk/dark/css-vars.css';
+// inc-453: EP 运行时变量统一到项目令牌; 必须在 EP dist css 之后加载 (级联理由见 ep-align.css 头注释)
+import './styles/ep-align.css';
 
 const app = createApp(App);
 

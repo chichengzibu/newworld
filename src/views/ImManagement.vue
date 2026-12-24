@@ -3467,6 +3467,7 @@ onUnmounted(() => {
   border: 1px solid var(--border-base);
 }
 .cooldown-row-armed {
+  /* EP 运行时变量 light 变体; 字面量为死 fallback, 按 inc-448 先例保留 (inc-453 复核) */
   border-color: var(--el-color-danger-light-5, #fcd3d3);
 }
 .cooldown-row-main {

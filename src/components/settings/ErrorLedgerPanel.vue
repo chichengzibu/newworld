@@ -255,7 +255,7 @@ onMounted(() => {
 }
 
 .error-ledger__state--error {
-  color: var(--danger-color);
+  color: var(--danger);
 }
 
 .error-ledger__list {

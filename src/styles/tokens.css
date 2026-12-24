@@ -37,9 +37,7 @@
   --bg-active: rgba(31, 30, 27, 0.09);
   --bg-material: rgba(250, 249, 245, 0.72);
   --bg-inverse: #1f1e1b;
-  /* EP 运行时值族保留 (inc-451 裁决): 指向 EP 运行时变量; 跟随系统主题时 EP css 后加载同 specificity 胜出, 与项目令牌存在可达不等值态 */
-  --danger-color: var(--el-color-danger);
-  --success-color: var(--el-color-success);
+  /* inc-453: --danger-color/--success-color 别名退役 — EP 运行时变量经 ep-align.css (EP 之后加载) 统一到项目令牌, 四主题态等值; 消费位迁移 --danger/--success */
 
   /* ========== 文字 (Apple: 4 级透明度灰阶) ========== */
   --fg-primary: rgba(31, 30, 27, 0.9);
@@ -249,8 +247,6 @@
   --bg-active: rgba(255, 255, 255, 0.12);
   --bg-material: rgba(38, 37, 33, 0.78);
   --bg-inverse: #faf9f5;
-  --danger-color: var(--el-color-danger);
-  --success-color: var(--el-color-success);
 
   --fg-primary: rgba(255, 255, 255, 0.92);
   --fg-secondary: rgba(255, 255, 255, 0.68);
@@ -350,8 +346,6 @@
     --bg-active: rgba(255, 255, 255, 0.12);
     --bg-material: rgba(38, 37, 33, 0.78);
     --bg-inverse: #faf9f5;
-    --danger-color: var(--el-color-danger);
-    --success-color: var(--el-color-success);
     --fg-primary: rgba(255, 255, 255, 0.92);
     --fg-secondary: rgba(255, 255, 255, 0.68);
     --fg-tertiary: rgba(255, 255, 255, 0.52);

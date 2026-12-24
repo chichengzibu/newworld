@@ -1,0 +1,16 @@
+/**
+ * inc-453: EP 运行时值族统一到项目令牌
+ *
+ * 级联背景: EP dist css 晚于 tokens.css 加载 (main.ts import 序), 两侧 :root 同 specificity。
+ * 「跟随系统」主题态 (无 data-theme 属性) 下 EP 的 :root 覆盖 tokens.css 的 :root,
+ * --el-color-danger/--el-color-success 与项目 --danger/--success 分叉
+ * (实测 follow-system-light: EP rgb(245,108,108)/rgb(103,194,58) vs 项目 rgb(255,59,48)/rgb(52,199,89))。
+ * 本文件在 EP 之后加载 (main.ts import 位), 单条 :root 规则引用主题感知令牌,
+ * 在四主题态 (light/dark/prefers-dark/跟随系统) 以同 specificity 后载胜 EP 的 :root;
+ * 显式 dark 态 tokens.css 的 :root[data-theme=dark] 特异性更高仍生效, 其值同样等于 --danger。
+ * --danger-color/--success-color 别名随本次统一退役 (见 tokens.css inc-453 注释)。
+ */
+:root {
+  --el-color-danger: var(--danger);
+  --el-color-success: var(--success);
+}

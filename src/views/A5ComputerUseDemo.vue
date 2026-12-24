@@ -158,11 +158,11 @@ async function runDemo() {
 }
 
 .a5-step-ok {
-  color: var(--success-color);
+  color: var(--success);
 }
 
 .a5-step-fail {
-  color: var(--danger-color);
+  color: var(--danger);
 }
 
 .a5-step-understanding {

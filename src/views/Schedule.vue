@@ -819,6 +819,7 @@ onMounted(loadTasks);
     border-radius: var(--radius-pill);
 
     &--bad {
+      /* EP 运行时变量 light 变体; 字面量为死 fallback, 按 inc-448 先例保留 (inc-453 复核) */
       background: var(--el-color-danger-light-9, rgba(255, 59, 48, 0.08));
       color: var(--danger);
     }
@@ -887,6 +888,7 @@ onMounted(loadTasks);
 
   &--danger:hover {
     color: var(--danger);
+    /* EP 运行时变量 light 变体; 字面量为死 fallback, 按 inc-448 先例保留 (inc-453 复核) */
     background: var(--el-color-danger-light-9, rgba(255, 59, 48, 0.08));
   }
 

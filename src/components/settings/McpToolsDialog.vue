@@ -237,7 +237,7 @@ function handleVisibleChange(value: boolean): void {
 }
 
 .mcp-tools__state--error {
-  color: var(--danger-color);
+  color: var(--danger);
 }
 
 .mcp-tools__detail-head {

@@ -122,17 +122,17 @@ function formatDuration(ms: number): string {
 }
 
 .subtask-row--done .subtask-index {
-  border-color: var(--success-color);
-  color: var(--success-color);
+  border-color: var(--success);
+  color: var(--success);
 }
 
 .subtask-row--failed .subtask-index {
-  border-color: var(--danger-color);
-  color: var(--danger-color);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .subtask-error {
-  color: var(--danger-color);
+  color: var(--danger);
   font-size: var(--font-size-caption-2);
   word-break: break-word;
 }
