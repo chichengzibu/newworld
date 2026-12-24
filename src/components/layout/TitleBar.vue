@@ -152,14 +152,13 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
 
 .title-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  height: $title-bar-height;
+  height: var(--title-bar-height);
   flex-shrink: 0;
   background: var(--bg-base);
   border-bottom: 1px solid var(--border-base);

@@ -785,7 +785,7 @@ onMounted(loadTasks);
 
 .schedule-intro__text {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
   line-height: 1.65;
 }
@@ -832,7 +832,7 @@ onMounted(loadTasks);
   }
 
   &__sub {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--fg-tertiary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -904,7 +904,7 @@ onMounted(loadTasks);
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.65;
   color: var(--fg-tertiary);
 
@@ -1038,7 +1038,7 @@ onMounted(loadTasks);
   border: 0;
   border-radius: 5px;
   background: transparent;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
@@ -1085,7 +1085,7 @@ onMounted(loadTasks);
 }
 
 .notify-row__hint {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
 }
 

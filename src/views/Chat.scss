@@ -12,16 +12,6 @@
   gap: var(--content-padding);
 }
 
-.sidebar {
-  flex-shrink: 0;
-  background: var(--el-bg-color);
-  border-radius: var(--radius-md);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  position: relative;
-}
-
 .conversations-list {
   flex: 1;
   padding: var(--space-sm);
@@ -150,7 +140,7 @@
     transition: background var(--duration-fast) var(--ease-standard);
 
     &:hover {
-      background: var(--el-color-primary-light-4);
+      background: var(--el-color-primary-light-3);
     }
   }
 }

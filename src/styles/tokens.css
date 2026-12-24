@@ -199,7 +199,7 @@
   --line-height-relaxed: 1.7;
 
   /* ========== 布局 (Apple 标准尺寸) ========== */
-  --title-bar-height: 28px;
+  --title-bar-height: 32px;
   --side-nav-width: 240px;
   --side-nav-width-collapsed: 64px;
   --inspector-width: 320px;

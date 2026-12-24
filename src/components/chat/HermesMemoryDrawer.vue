@@ -1,5 +1,9 @@
 <template>
   <!-- Hermes 记忆管理抽屉 -->
+  <!-- 祖先链核查 (inc-447H): el-drawer 为 fixed 定位, 祖先 (.messages-container / .chat-main /
+       .chat-layout / .chat-page / .main-content) 均无 transform/backdrop-filter/contain/will-change,
+       不存在包含块陷阱或裁切; .chat-header 的 backdrop-filter 为兄弟节点, 视图入场动画仅 opacity。
+       故无需 append-to-body, 保留原地渲染。 -->
   <el-drawer
     v-model="hermesMemoryStore.showMemoryDrawer"
     :title="t('chat.hermesMemoryTitle')"

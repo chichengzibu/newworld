@@ -257,10 +257,13 @@ function forkHint(conv: Conversation): string {
 .sidebar {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   background: var(--bg-elevated);
   border-right: 1px solid var(--border-base);
+  border-radius: var(--radius-md);
   min-width: 200px;
   max-width: 400px;
+  overflow: hidden;
   position: relative;
 }
 

@@ -275,7 +275,7 @@ onMounted(() => {
   border-radius: 9999px;
   background: transparent;
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 18px;
   cursor: pointer;
   transition: color var(--duration-fast, 120ms) var(--ease-standard, ease),
@@ -288,6 +288,7 @@ onMounted(() => {
 
   .el-icon {
     margin-right: 0;
+    /* 图标光学尺寸: tokens.css 无 icon 尺度档, 14px 有意略大于胶囊钮标签(caption-1 12px), 不映射文字档 */
     font-size: 14px;
   }
 }
@@ -299,7 +300,7 @@ onMounted(() => {
 }
 
 .voice-speaking {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-muted);
 }
 
@@ -310,7 +311,7 @@ onMounted(() => {
 }
 
 .voice-band-head {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--fg-tertiary);
@@ -324,7 +325,7 @@ onMounted(() => {
   gap: var(--space-2);
   padding: 14px 0;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 14px;
+  font-size: var(--font-size-body);
   color: var(--fg-primary);
 }
 
@@ -371,7 +372,7 @@ onMounted(() => {
 
 .voice-input {
   padding: 10px 12px;
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-family: var(--font-mono);
   background: var(--bg-base);
   border: 1px solid var(--border-base);
@@ -387,7 +388,7 @@ onMounted(() => {
 
 .voice-btn {
   padding: 10px 16px;
-  font-size: 14px;
+  font-size: var(--font-size-body);
   background: var(--accent-base);
   color: var(--bg-base);
   border: none;
@@ -406,7 +407,7 @@ onMounted(() => {
 
 .voice-state--error {
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
   border-radius: 6px;

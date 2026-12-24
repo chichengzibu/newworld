@@ -622,6 +622,9 @@ async function handleDeleteFromDetail(): Promise<void> {
   color: var(--fg-tertiary);
 }
 
+/* inc-447H 核查: 菜单包含块为 .task-history__tf (relative), 其上祖先 (.task-history__filters /
+   .task-history / .schedule-content / .main-content) 均为静态节点, overflow 不裁切 abspos 元素,
+   菜单可正常下拉覆盖后续内容; 无需 teleport。叠放由 --z-dropdown token 保证。 */
 .task-history__tf-menu {
   position: absolute;
   top: calc(100% + 4px);

@@ -362,7 +362,6 @@
             :quoted-message="chatStore.quotedMessage"
             @provider-change="handleProviderChange"
             @send="handleSend"
-            @shift-enter="handleShiftEnter"
             @stop-generation="chatStore.stopGeneration"
             @drag-over="handleDragOver"
             @drop="handleDrop"
@@ -419,7 +418,6 @@
                 :quoted-message="chatStore.quotedMessage"
                 @provider-change="handleProviderChange"
                 @send="handleSend"
-                @shift-enter="handleShiftEnter"
                 @stop-generation="chatStore.stopGeneration"
                 @drag-over="handleDragOver"
                 @drop="handleDrop"
@@ -1002,8 +1000,6 @@ async function handleSend(): Promise<void> {
   // 清空附件
   clearAllAttachedFiles();
 }
-
-function handleShiftEnter(): void {}
 
 // (handleTestDetection unused: 测试入口未使用,功能可通过 dev tools 调用)
 // (handleOpenDevTools unused: 调试用,模板未绑定)

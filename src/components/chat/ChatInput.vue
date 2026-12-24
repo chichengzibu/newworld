@@ -34,7 +34,6 @@
         :rows="2"
         :placeholder="t('chat.inputPlaceholder')"
         @keydown.enter.exact.prevent="handleSendClick"
-        @keydown.enter.shift.exact="emit('shift-enter')"
       />
     </div>
 
@@ -327,7 +326,6 @@ const emit = defineEmits<{
   (e: 'update:modelValueInput', v: string): void;
   (e: 'provider-change', v: string | null): void;
   (e: 'send', content: string): void;
-  (e: 'shift-enter'): void;
   (e: 'stop-generation'): void;
   (e: 'drag-over', evt: DragEvent): void;
   (e: 'drop', evt: DragEvent): void;
