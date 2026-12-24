@@ -60,10 +60,9 @@ const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'catalog.meta.permissions', icon: 'Lock' }
   },
   {
+    // inc-439: 独立搜索页退役, 联网搜索收敛为 ChatInput 工具条开关; 旧 hash 链接重定向到对话
     path: '/search',
-    name: 'Search',
-    component: () => import('@/views/Search.vue'),
-    meta: { titleKey: 'catalog.meta.search', icon: 'Search' }
+    redirect: '/chat'
   },
   {
     path: '/voice',

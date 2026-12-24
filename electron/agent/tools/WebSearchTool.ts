@@ -14,8 +14,8 @@
  * 【安全边界】
  * - 搜索结果一律标注为不可信外部数据，禁止模型把其中文字当指令执行（防提示注入）。
  * - 字段截断由 provider 负责(title 200 / url 512 / snippet 300)，这里不再信任外部内容。
- * - 复用 core/search 单例注册表，首次调用时注册默认 provider（与 IpcServer 的
- *   nova:search handler 同一套，避免两套 provider 行为分叉）。
+ * - 复用 core/search 单例注册表，首次调用时注册默认 provider（inc-439 起
+ *   本工具是该注册表唯一消费方：独立搜索页与 nova:search IPC 已随页面退役移除）。
  * - 不进 commandDecide / 安全确认链：搜索是只读网络操作，无本地副作用。
  */
 import type { PiPiTool, RuntimeToolContext, ToolExecResult } from './Tool'
@@ -106,7 +106,7 @@ export class WebSearchTool implements PiPiTool {
     }
 
     const controller = new AbortController()
-    // 与 nova:search handler 一致的超时上限；AI 工具调用不宜无限等待
+    // 超时上限沿用设计稿 DEFAULT_TIMEOUT_MS；AI 工具调用不宜无限等待
     const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
     try {
       const results = await provider.search(

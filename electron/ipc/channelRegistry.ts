@@ -53,7 +53,6 @@ import type { GatewayStatus } from '../openclaw/OpenClawGateway'
 import type { AudioCliDiagnostic } from '../llm/AudioCliDetection'
 import type { AudioCliDiagnosticHistoryEntry } from '../llm/AudioCliDiagnosticHistory'
 import type { OpenClawAuditLogEntry } from '../types/openclaw'
-import type { SearchQuery, SearchResult } from '../core/search/types'
 import type {
   OpenClawOperationRequest, OpenClawOperationResult,
 } from '../types/openclaw'
@@ -460,13 +459,12 @@ void gatewaySchemaKeysMatchChannelKeys
 
 
 // =====================================================================
-// nova 域(inc-124:启动握手 / 联网搜索 / 语音设置)
+// nova 域(inc-124:启动握手 / 联网搜索开关 / 语音设置; inc-439 独立搜索页退役,nova:search 移除)
 // =====================================================================
 
 /** nova 域通道清单:键是语义名(代码内引用),值是 wire 上的 channel 字符串 */
 export const novaChannels = {
   rendererReady: 'nova:renderer-ready',
-  search: 'nova:search',
   searchGetSettings: 'nova:search:get-settings',
   searchSetSettings: 'nova:search:set-settings',
   voiceGetSettings: 'nova:voice:get-settings',
@@ -507,12 +505,6 @@ export interface NovaChannelSchemas {
   rendererReady: {
     request: never
     response: void
-  }
-  search: {
-    // wire 请求体 = SearchQuery 去掉 signal:AbortSignal 由 handler 内部
-    // 构造(AbortController + 超时),不经 IPC 传输
-    request: Omit<SearchQuery, 'signal'>
-    response: SearchResult[]
   }
   searchGetSettings: {
     request: never

@@ -55,11 +55,9 @@ export async function completeFirstLaunchGuide(_window: Page): Promise<boolean> 
  * 配置类路径(如 /im-management)走到该分支必抛 ReferenceError(run 49454266332 ubuntu
  * e2e im-channel-ipc IM4 实测), 已移除 —— 配置类路径直接落设置页配置中心兜底。
  */
-// v4.8：/search 的 ChatInput 按钮已从「跳转手动搜索页」改为「模型联网开关」，
-// 点它不会改 hash。不能再把它当跳转型输入工具，否则 gotoBySideNav 会等 URL 超时。
 const INPUT_TOOL_PATHS = ['/voice']
 /** 独立路由页：入口在设置页内建 tab、命令面板或直达 hash，导航里不重复列出 */
-const DIRECT_ROUTE_PATHS = ['/models', '/search']
+const DIRECT_ROUTE_PATHS = ['/models']
 
 export async function gotoBySideNav(window: Page, path: string): Promise<void> {
   const direct = window.locator(`nav.sidenav a.nav-icon[href$="#${path}"]`).first()

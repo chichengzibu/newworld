@@ -10,7 +10,7 @@
  *     缺失即能力缺失,不静默);token:null 为 NW_OPENCLAW_NO_AUTH=1 的
  *     鉴权禁用口径(handler 返回 data:{token:null})
  *   - 默认掩码(固定长度,不泄露真实令牌长度)、显式显示、显式复制
- *     (navigator.clipboard,缺失降级 textarea+execCommand,同 Search.vue onCopy 口径)
+ *     (navigator.clipboard,缺失降级 textarea+execCommand,剪贴板复制降级口径)
  *   - 令牌只驻留渲染进程内存,不落盘、不进日志;复制失败显式提示(同窗口模式切换口径)
  */
 import { ref, computed } from 'vue';
@@ -84,7 +84,7 @@ export function useGatewayToken(options: UseGatewayTokenOptions) {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(token.value);
       } else {
-        // 降级: textarea execCommand(无 clipboard 权限环境,同 Search.vue onCopy)
+        // 降级: textarea execCommand(无 clipboard 权限环境,剪贴板复制降级口径)
         const ta = document.createElement('textarea');
         ta.value = token.value;
         ta.style.position = 'fixed';

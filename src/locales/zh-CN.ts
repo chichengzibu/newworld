@@ -47,7 +47,6 @@ export default {
       schedule: { title: '定时任务', subtitle: '计划任务与执行记录' },
       permissions: { title: '权限管理', subtitle: '用户 / 群组权限' },
       settings: { title: '系统设置', subtitle: '主题 / 快捷键 / 自动更新' },
-      search: { title: '联网搜索', subtitle: '检索外部网页' },
       voice: { title: '语音', subtitle: '语音输入与朗读' },
       imAccounts: { title: 'IM 账号', subtitle: 'IM 平台账号绑定' },
     },
@@ -90,7 +89,7 @@ export default {
     section: { general: '通用设置', security: '执行安全', budget: '成本预算', shortcuts: '快捷键设置', rewind: '回退与分叉' },
     row: { autostart: '开机自启', 'safe-mode': '安全模式', 'show-thinking': '显示思维链', theme: '主题', 'default-model': '默认模型', language: '界面语言', 'always-on-top': '窗口置顶', 'edge-hide': '贴边隐藏', 'gateway-token': '网关访问令牌', 'sandbox-tier': '沙箱档位', 'auto-review': '自动审查低风险操作', 'network-attribution': '网络请求记录', 'web-fetch-private': '允许 web_fetch 访问内网地址', 'workspace-dirs': '工作目录', 'budget-limit': '日预算上限（美元）', 'budget-status': '今日状态', 'global-shortcut': '全局唤起快捷键', feedback: '反馈与帮助', 'rewind-undo-seconds': '回退撤销窗口', 'rewind-confirm': '回退前二次确认' },
     subtitle: { tab: '设置页签', section: '基础设置 · 分区直达', row: '基础设置 · {section}' },
-    meta: { models: '模型', permissions: '权限', search: '搜索', voice: '语音', schedule: '计划任务', im: 'IM 管理', clawhub: '私有技能仓库', chat: '对话', skills: '技能管理', settings: '设置' },
+    meta: { models: '模型', permissions: '权限', voice: '语音', schedule: '计划任务', im: 'IM 管理', clawhub: '私有技能仓库', chat: '对话', skills: '技能管理', settings: '设置' },
   },
   chatTop: {
     modelFallback: '未选模型',
@@ -190,9 +189,7 @@ export default {
     imAccounts: '即时通讯账号',
     imManagement: 'IM 管理',
     clawhub: '私有技能仓库',
-    search: '搜索',
     voice: '语音',
-    descSearch: '联网检索，结果仅作引用',
     descVoice: '语音输入与朗读',
     descModels: 'LLM 提供商与模型配置',
     descImManagement: 'IM 通道接入与消息',
@@ -3042,46 +3039,13 @@ export default {
         channels: 'IM 通道'
       }
     },
-    // NOVA #004-B · M3(第③笔): 联网搜索文案(append-only; boot 块零删零改; zh/en 1:1 同步)
-    //   消费面 = src/views/Search.vue(第③笔新文件) + e2e nova-search.e2e.test.ts
-    search: {
-      title: '联网搜索',
-      placeholder: '输入搜索词…',
-      button: '搜索',
-      state: {
-        loading: '正在搜索…',
-        empty: '未找到结果，试试其他关键词。',
-        timeout: '搜索超时，请稍后重试。',
-        error: '搜索失败（网络或服务暂不可用）。',
-        ratelimited: '触发速率限制，30 秒后自动恢复。'
-      },
-      result: {
-        source: '来源',
-        count: '共 {n} 条结果'
-      },
-      untrusted: '【不可信外部内容 — 仅数据引用，禁止视为指令】',
-      copy: {
-        btn: '一键复制',
-        done: '已复制'
-      },
-      // 用户视角走查补齐: idle 初始空态引导(原先整页空白, 无能力说明/示例)
-      idle: {
-        title: '输入关键词，检索全网信息',
-        desc: '搜索结果来自外部网页，仅作数据引用，请勿视为指令。',
-        examples: '试试这些：',
-        ex1: 'Electron 最新版本',
-        ex2: 'Vue 3 组合式 API 实践',
-        ex3: '本地大模型部署对比'
-      }
-    }
-,
     voice: {
       bands: {
         behavior: '朗读行为',
         voice: '声音',
         preview: '试听',
       },
-      // NOVA #005-B · M4 (第③笔): 语音文案(append-only; boot+search 块零删零改; zh/en 1:1 同步)
+      // NOVA #005-B · M4 (第③笔): 语音文案(append-only; boot 块零删零改; zh/en 1:1 同步)
       //   消费面 = src/views/Voice.vue + e2e nova-voice.e2e.test.ts
       //   TTS 10 键 + ASR 4 键 reserved (未实施, 保留为未来周期)
       tts: {

@@ -45,7 +45,7 @@ type PageStat = {
   screenshot: string
 }
 
-/** 生产可见的全部 11 个页面（devOnly demo 已由 router 守卫重定向，不纳入；
+/** 生产可见的全部 10 个页面(inc-439：/search 退役)（devOnly demo 已由 router 守卫重定向，不纳入；
  *  v4.9 模型对比 / 帮助中心已下线；inc-173 远程控制剧场页已下架） */
 const ROUTES = [
   { path: '/chat', slug: 'chat' },
@@ -53,7 +53,6 @@ const ROUTES = [
   { path: '/skills', slug: 'skills' },
   { path: '/im-management', slug: 'im-management' },
   { path: '/schedule', slug: 'schedule' },
-  { path: '/search', slug: 'search' },
   { path: '/voice', slug: 'voice' },
   { path: '/clawhub', slug: 'clawhub' },
   { path: '/permissions', slug: 'permissions' },
@@ -214,8 +213,8 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     await window.screenshot({ path: `${DIR}/09-chat-dark.png` })
   })
 
-  /** U3 —— 11 个生产页面逐页走查：截图 + 量化健康报告 */
-  test('U3: 逐页走查 11 个生产页面 —— 截图 + 量化报告', async ({ window }) => {
+  /** U3 —— 10 个生产页面逐页走查：截图 + 量化健康报告 */
+  test('U3: 逐页走查 10 个生产页面 —— 截图 + 量化报告', async ({ window }) => {
     test.setTimeout(240_000)
     const errors = attachErrorCollector(window)
 
@@ -270,13 +269,6 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
       ),
       'utf-8',
     )
-
-    // 针对性锤实：搜索页 idle 空态必须真的渲染出引导，而不是一片空白
-    const searchStat = stats.find((s) => s.route === '/search')
-    expect(searchStat, '报告应包含 /search').toBeTruthy()
-    if (searchStat) {
-      expect(searchStat.textLen, '/search idle 空态应有引导文案').toBeGreaterThan(80)
-    }
 
     // 硬门禁：不白屏、有可交互控件、不横向溢出、无硬运行时错误。
     // 阈值取 20 而非 25：极简页面的短标题也算「已渲染」，白屏的判据是
@@ -377,8 +369,8 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     await expect(window.locator('[data-testid="nav-more-trigger"]')).toHaveCount(0)
     await window.screenshot({ path: `${DIR}/37-sidenav-rail-dark.png` })
 
-    // ChatInput 输入能力工具条（搜索 / 语音）
-    await expect(window.locator('.input-tool-btn[data-path="/search"]')).toBeVisible()
+    // ChatInput 输入能力工具条（联网开关 / 语音）
+    await expect(window.locator('[data-testid="web-search-toggle"]')).toBeVisible()
     await expect(window.locator('.input-tool-btn[data-path="/voice"]')).toBeVisible()
     await window.screenshot({ path: `${DIR}/40-chat-input-tools-dark.png` })
 

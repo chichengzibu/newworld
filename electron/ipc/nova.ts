@@ -1,8 +1,8 @@
 /**
- * IPC 域：Nova 启动握手 / 联网搜索 / 语音（nova:*）
+ * IPC 域：Nova 启动握手 / 联网搜索开关 / 语音（nova:*）
  *
- * 【承载】nova:renderer-ready（启动握手）、nova:search（联网搜索）、
- * nova:search:get/set-settings（搜索开关）、nova:voice:get/set-settings。
+ * 【承载】nova:renderer-ready（启动握手）、nova:search:get/set-settings（联网开关）、
+ * nova:voice:get/set-settings。（inc-439：独立搜索页退役，nova:search 检索通道随之移除）
  *
  * 【依赖注入】renderer-ready 走 ctx.novaBoot（IpcContext 带进来），
  * 不直接 import BootDirector —— 避免 IpcServer → electron 启动时序耦合。
@@ -28,15 +28,15 @@ import type { IpcContext } from './types'
 // (inc-124),本文件经上方 import type 引用;字段级白名单口径见 registry 注释。
 
 /**
- * provider 单例只注册一次（进程级）。
+ * 语音设置的默认值兜底只做一次（避免重复 fs 写）。
  *
  * 【为什么放在模块作用域】原先是 IpcServer 的 private static 字段，
- * 但只有本域用。搬到这里后 IpcServer 少了两个静态字段，
+ * 但只有本域用。搬到这里后 IpcServer 少了静态字段，
  * "谁在用这个状态"也一目了然。
  * 测试隔离由 vitest pool:forks 保证（各 fork 独立实例）。
+ * （inc-439：搜索 provider 的 seeded 标志随 nova:search handler 退役移除，
+ *  WebSearchTool 自带 ensureProvider，全仓不再需要模块级标志）
  */
-let novaSearchSeeded = false
-/** 语音设置的默认值兜底只做一次（避免重复 fs 写） */
 let novaVoiceSeeded = false
 
 export function registerNovaIpc(ctx: IpcContext): void {
@@ -53,47 +53,6 @@ export function registerNovaIpc(ctx: IpcContext): void {
         return { success: true };
       } catch (error) {
         return { success: false, error: String(error as Error) };
-      }
-    });
-
-    // ========== NOVA #004-B · M3 — 联网搜索 (第②笔, 追加式; NovaBootBridge 零改) ==========
-    // 命名空间 nova:* 续段; 与 nova:renderer-ready (M2) 同命名空间分属。
-    // 红线: 不进 commandDecide / 安全确认链(稿 F3 §2 结论); 端点域名硬编码在 provider 内。
-    // core/search 保持动态 import(全图无静态引用,惰性加载真实生效);其余 webSearchSettings 已统一为静态 import。
-    // 单例注册只发生一次(static 标志); 单测隔离由 vitest pool:forks 天然保证。
-    ipcMain.handle(novaChannels.search, async (_: unknown, args: { query: string; count?: number; locale?: string }) => {
-      type NovaSearchModule = typeof import('../core/search');
-      let mod: NovaSearchModule;
-      try {
-        mod = await import('../core/search');
-      } catch (error) {
-        return { success: false, error: String(error) };
-      }
-      const { SearchRegistry, DuckDuckGoHtmlProvider, SearchError, DEFAULT_TIMEOUT_MS } = mod;
-      if (!novaSearchSeeded) {
-        SearchRegistry.getInstance().register(new DuckDuckGoHtmlProvider());
-        novaSearchSeeded = true;
-      }
-      const provider = SearchRegistry.getInstance().default();
-      if (!provider) {
-        return { success: false, error: 'no provider registered' };
-      }
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
-      try {
-        const startedAt = Date.now();
-        const data = await provider.search({
-          query: typeof args?.query === 'string' ? args.query : '',
-          count: typeof args?.count === 'number' ? args.count : undefined,
-          locale: typeof args?.locale === 'string' ? args.locale : undefined,
-          signal: controller.signal,
-        }, globalThis.fetch);
-        return { success: true, data, elapsedMs: Date.now() - startedAt };
-      } catch (error) {
-        const code = error instanceof SearchError ? error.code : 'network';
-        return { success: false, error: String(error), code };
-      } finally {
-        clearTimeout(timer);
       }
     });
 

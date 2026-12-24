@@ -5,8 +5,8 @@
  * 不是让用户自己输关键词的页面。开关状态存 ConfigStore 的 `nova.webSearch.enabled`，
  * 默认关闭（尊重隐私与成本；用户开启即视为授权模型联网检索）。
  *
- * 与 nova:search 手动搜索页的区别：那个页面仍保留（查看/复制结果），但模型是否
- * 能看到 web_search 工具由这里的开关决定。
+ * inc-439 起独立搜索页(/search)已退役：联网检索只保留对话框工具条这一个开关，
+ * 开启即授权模型自主调用 web_search / web_fetch，结果作为不可信外部内容回注。
  */
 import { ConfigStore } from '../core/ConfigStore'
 

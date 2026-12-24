@@ -63,7 +63,7 @@ describe('侧栏信息架构契约 (v4.8)', () => {
   })
 
   it('四层各司其职，且不含已下线的路由', () => {
-    expect(INPUT_TOOLS.map((i) => i.path)).toEqual(['/search', '/voice'])
+    expect(INPUT_TOOLS.map((i) => i.path)).toEqual(['/voice'])
     expect(SETTINGS_LINKS.map((i) => i.path)).toEqual([
       '/im-management', '/permissions', '/settings/im-accounts',
     ])
@@ -74,7 +74,8 @@ describe('侧栏信息架构契约 (v4.8)', () => {
 
     // v4.9：模型对比 / 帮助中心已按用户要求下线，不得回潮
     // inc-173：远程控制剧场页已下架，真实远程控制能力由 /im-management 承载，不得回潮
-    const retired = ['/dashboard', '/tasks', '/plugin-market', '/settings/llm-config', '/model-compare', '/help', '/remote-control']
+    // inc-439：独立搜索页退役，联网搜索收敛为 ChatInput 工具条开关，不得回潮
+    const retired = ['/dashboard', '/tasks', '/plugin-market', '/settings/llm-config', '/model-compare', '/help', '/remote-control', '/search']
     for (const p of retired) {
       expect(ALL_NAV_PATHS, `${p} 已下线,不应再出现在导航里`).not.toContain(p)
     }
@@ -94,7 +95,8 @@ describe('侧栏信息架构契约 (v4.8)', () => {
 
   it('覆盖清单与 router/index.ts 的实际声明一致', () => {
     const fromRouter = productionRoutesFromRouter().sort()
-    expect(fromRouter.length, 'router 解析结果为空,检查解析正则是否失效').toBeGreaterThan(10)
+    // inc-439：/search 退役后生产路由 11 → 10，下限随动
+    expect(fromRouter.length, 'router 解析结果为空,检查解析正则是否失效').toBeGreaterThanOrEqual(10)
     expect([...PRODUCTION_ROUTES].sort()).toEqual(fromRouter)
   })
 

@@ -10,19 +10,19 @@ import {
  * 配置管理和内容浏览,心智混乱。v4.7 按用户心智分四层,**不删任何路由**:
  *
  *   1. 工作对象  rail 常驻        /chat /skills /schedule  (+ 底部 /settings)
- *   2. 输入能力  ChatInput 工具条  /search /voice
+ *   2. 输入能力  ChatInput 工具条  /voice（联网搜索=工具条开关, inc-439 独立页退役）
  *   3. 配置容器  Settings 配置中心 /models /im-management /permissions
  *                                 /settings/im-accounts
  *   4. 内容浏览  rail 常驻         /clawhub（模型对比/帮助中心 v4.9 已下线）
  *
- * 四层加起来恰好覆盖 11 个生产路由。清单与 nav-config.ts 的一致性由
+ * 四层加起来恰好覆盖 10 个生产路由（inc-439：/search 退役）。清单与 nav-config.ts 的一致性由
  * tests/unit/nav-ia.test.ts 锁定,这里验证真实 Electron 里的四层行为。
  */
 const RAIL_ROUTES = [
   '/chat', '/skills', '/schedule', '/clawhub', '/settings',
 ] as const
 
-const INPUT_TOOL_ROUTES = ['/search', '/voice'] as const
+const INPUT_TOOL_ROUTES = ['/voice'] as const
 
 const CONFIG_CENTER_ROUTES = [
   '/im-management', '/permissions', '/settings/im-accounts',
@@ -90,7 +90,7 @@ test.describe('Navigation IA (v4.8 four-layer)', () => {
     await expect(window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")')).toHaveCount(1)
   })
 
-  test('全部 11 个生产路由按四层真实路径可达，且无 JS 错误', async ({ window }) => {
+  test('全部 10 个生产路由按四层真实路径可达，且无 JS 错误（inc-439：/search 退役）', async ({ window }) => {
     test.setTimeout(180_000)
     const errors: string[] = []
     window.on('console', (msg) => {
@@ -115,16 +115,13 @@ test.describe('Navigation IA (v4.8 four-layer)', () => {
       await verifyRoute(route)
     }
 
-    // 第 2 层：输入能力 —— /voice 从 ChatInput 跳转；/search 是开关，
-    // 手动搜索页仍保留（查看/复制结果），走路由验证可达
+    // 第 2 层：输入能力 —— /voice 从 ChatInput 跳转；联网搜索已收敛为
+    // ChatInput 工具条开关（inc-439 独立搜索页退役，开关契约见上方钉扎用例）
     await gotoRoute(window, '/chat')
     await window.locator('.input-tool-btn[data-path="/voice"]').click()
     await window.waitForURL(/#\/voice/, { timeout: 10_000 })
     await window.waitForTimeout(250)
     await verifyRoute('/voice')
-    await gotoRoute(window, '/search')
-    await window.waitForTimeout(250)
-    await verifyRoute('/search')
 
     // 第 3 层：配置容器 —— 通过 Settings 页配置中心（4 个独立入口）
     // v4.9：点配置入口不再整页跳走，而是留在设置页、右侧面板内切换。

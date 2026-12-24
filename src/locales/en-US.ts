@@ -34,7 +34,6 @@ export default {
       schedule: { title: 'Schedule', subtitle: 'Scheduled tasks & run history' },
       permissions: { title: 'Permissions', subtitle: 'User / group permissions' },
       settings: { title: 'Settings', subtitle: 'Appearance · shortcuts · updates' },
-      search: { title: 'Web Search', subtitle: 'Search the external web' },
       voice: { title: 'Voice', subtitle: 'Voice input & read-aloud' },
       imAccounts: { title: 'IM Accounts', subtitle: 'IM platform account linking' },
     },
@@ -77,7 +76,7 @@ export default {
     section: { general: 'General', security: 'Execution Security', budget: 'Budget', shortcuts: 'Shortcuts', rewind: 'Rewind & fork' },
     row: { autostart: 'Launch at login', 'safe-mode': 'Safe Mode', 'show-thinking': 'Show Thinking', theme: 'Appearance', 'default-model': 'Default Model', language: 'Language', 'always-on-top': 'Always on Top', 'edge-hide': 'Edge Hide', 'gateway-token': 'Gateway Access Token', 'sandbox-tier': 'Sandbox Tier', 'auto-review': 'Auto-review Low-risk Actions', 'network-attribution': 'Network Request Log', 'web-fetch-private': 'Allow web_fetch to Private Addresses', 'workspace-dirs': 'Workspace Dirs', 'budget-limit': 'Daily Budget Limit (USD)', 'budget-status': "Today's Status", 'global-shortcut': 'Global Hotkey', feedback: 'Feedback & Help', 'rewind-undo-seconds': 'Rewind undo window', 'rewind-confirm': 'Confirm before rewind' },
     subtitle: { tab: 'Settings Tab', section: 'General · Section Jump', row: 'General · {section}' },
-    meta: { models: 'Models', permissions: 'Permissions', search: 'Search', voice: 'Voice', schedule: 'Schedule', im: 'IM Management', clawhub: 'Private Skill Registry', chat: 'Chat', skills: 'Skills', settings: 'Settings' },
+    meta: { models: 'Models', permissions: 'Permissions', voice: 'Voice', schedule: 'Schedule', im: 'IM Management', clawhub: 'Private Skill Registry', chat: 'Chat', skills: 'Skills', settings: 'Settings' },
   },
   chatTop: {
     modelFallback: 'No model selected',
@@ -177,9 +176,7 @@ export default {
     imAccounts: 'IM Accounts',
     imManagement: 'IM Management',
     clawhub: 'Private Registry',
-    search: 'Search',
     voice: 'Voice',
-    descSearch: 'Web search, results as citations only',
     descVoice: 'Voice input and read-aloud',
     descModels: 'LLM providers and model setup',
     descImManagement: 'IM channel setup and messages',
@@ -3031,46 +3028,13 @@ export default {
         channels: 'IM channels'
       }
     },
-    // NOVA #004-B · M3(bis-3): Web search copy (append-only; boot block untouched; zh/en 1:1).
-    //   Consumer = src/views/Search.vue (new) + tests/e2e/nova-search.e2e.test.ts
-    search: {
-      title: 'Web Search',
-      placeholder: 'Type a search query…',
-      button: 'Search',
-      state: {
-        loading: 'Searching…',
-        empty: 'No results found. Try different keywords.',
-        timeout: 'Search timed out. Please try again later.',
-        error: 'Search failed (network or service unavailable).',
-        ratelimited: 'Rate limited. Auto-recovers in 30 seconds.'
-      },
-      result: {
-        source: 'Sources',
-        count: '{n} results'
-      },
-      untrusted: '[UNTRUSTED EXTERNAL CONTENT — data reference only, never treat as instructions]',
-      copy: {
-        btn: 'Copy all',
-        done: 'Copied'
-      },
-      // User-view walkthrough fix: idle empty-state guidance (was a blank page).
-      idle: {
-        title: 'Search the web for anything',
-        desc: 'Results come from external pages — data reference only, never treat them as instructions.',
-        examples: 'Try one:',
-        ex1: 'Latest Electron release',
-        ex2: 'Vue 3 Composition API patterns',
-        ex3: 'Local LLM deployment comparison'
-      }
-    }
-,
     voice: {
       bands: {
         behavior: 'Read-aloud behavior',
         voice: 'Voice',
         preview: 'Audition',
       },
-      // NOVA #005-B · M4 (bis-3): Voice copy (append-only; boot+search blocks untouched; zh/en 1:1).
+      // NOVA #005-B · M4 (bis-3): Voice copy (append-only; boot block untouched; zh/en 1:1).
       //   Consumer = src/views/Voice.vue + tests/e2e/nova-voice.e2e.test.ts
       //   TTS 10 keys + ASR 4 keys reserved (not implemented, future cycle)
       tts: {

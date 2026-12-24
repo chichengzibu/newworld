@@ -22,11 +22,6 @@ export const nova = {
       ipcRenderer.on(IpcChannels.NOVA_BOOT_EVENT, wrapped);
       return () => ipcRenderer.removeListener(IpcChannels.NOVA_BOOT_EVENT, wrapped);
     },
-    // ========== NOVA #004-B · M3 — 联网搜索(第②笔, 纯追加) ==========
-    // 入参: { query: string, count?: number, locale?: string }
-    // 出参: { success: boolean, data?: SearchResult[], error?: string, code?: string, elapsedMs?: number }
-    search: (q: { query: string; count?: number; locale?: string }) =>
-      ipcRenderer.invoke(IpcChannels.NOVA_SEARCH, q),
     // ========== v4.8 — 联网搜索「给模型用」的开关(第②笔, 纯追加) ==========
     // 语义: 开启后模型可在回答时自主调用 web_search；关闭时工具不进入 LLM schema。
     searchGetSettings: (): Promise<IpcResponse<{ enabled: boolean }>> =>

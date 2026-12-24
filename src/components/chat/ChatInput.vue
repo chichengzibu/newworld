@@ -59,7 +59,6 @@
         :title="t('chat.webSearchToggle')"
         :aria-label="t('chat.webSearchToggle')"
         :aria-pressed="webSearchEnabled"
-        data-path="/search"
         data-testid="web-search-toggle"
         @click="toggleWebSearch"
       >
@@ -67,7 +66,7 @@
       </el-button>
       <!-- v4.7: 语音属于「我怎么输入」,在输入区工具条与主输入动作同层 -->
       <el-button
-        v-for="tool in voiceTools"
+        v-for="tool in INPUT_TOOLS"
         :key="tool.path"
         class="input-tool-btn"
         circle
@@ -289,8 +288,6 @@ const inputMessageLocal = computed({
 
 const { t } = useI18n();
 
-/** 语音是仍走独立页的输入能力；搜索已改为模型能力开关（下方 voiceTools） */
-const voiceTools = computed(() => INPUT_TOOLS.filter((tool) => tool.path !== '/search'));
 
 /** 联网搜索开关（v4.8）—— 状态存主进程 ConfigStore，跨会话持久化 */
 const webSearchEnabled = ref(false);

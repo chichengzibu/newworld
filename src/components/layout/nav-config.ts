@@ -10,7 +10,7 @@
  * 现在按用户心智分四层，**不删任何路由**：
  *
  *   1. 工作对象  PRIMARY_NAV   → rail 常驻（对话 / 技能 / 定时任务）
- *   2. 输入能力  INPUT_TOOLS   → ChatInput 工具条（搜索 / 语音）
+ *   2. 输入能力  INPUT_TOOLS   → ChatInput 工具条（语音；联网搜索=工具条开关，inc-439 独立页退役）
  *   3. 配置容器  SETTINGS_*    → 设置页内的配置导航（模型 / IM / 权限 / 账号）
  *   4. 内容浏览  BROWSE_NAV    → rail 常驻（私有技能仓库）
  *
@@ -27,7 +27,7 @@
 import type { Component } from 'vue'
 import {
   ChatDotRound, Box, Calendar, ChatLineRound,
-  Search, Microphone,
+  Microphone,
   Goods, Lock, User,
 } from '@element-plus/icons-vue'
 
@@ -58,7 +58,6 @@ export const PRODUCTION_ROUTES = [
   '/skills',
   '/schedule',
   '/im-management',
-  '/search',
   '/voice',
   '/clawhub',
   '/permissions',
@@ -78,7 +77,6 @@ export const PRIMARY_DIVIDER_AFTER = 1
 
 /** 第 2 层：输入能力 —— 属于「我怎么输入」，下沉到 ChatInput 工具条 */
 export const INPUT_TOOLS: NavLinkItem[] = [
-  { path: '/search', titleKey: 'nav.search', descKey: 'nav.descSearch', icon: Search },
   { path: '/voice', titleKey: 'nav.voice', descKey: 'nav.descVoice', icon: Microphone },
 ]
 

@@ -12,7 +12,6 @@ export const IpcChannels = {
   //   splash.html 在 window.electronAPI.nova 下消费 onBootEvent 真实日志流
   NOVA_RENDERER_READY: 'nova:renderer-ready',
   NOVA_BOOT_EVENT: 'nova:boot-event',
-  NOVA_SEARCH: 'nova:search',
   NOVA_SEARCH_GET_SETTINGS: 'nova:search:get-settings',
   NOVA_SEARCH_SET_SETTINGS: 'nova:search:set-settings',
   NOVA_VOICE_GET_SETTINGS: 'nova:voice:get-settings',

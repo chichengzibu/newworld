@@ -282,7 +282,8 @@ describe('IPC 事件面桥接守卫', () => {
     // inc-416 新增 mcpExposure:status/mcpExposure:setEnabled, MCP 暴露开关管理面(默认关闭,设置页 MCP 页签面板消费), 321->323。
     // inc-429 新增 schedule:notifications:list, 调度通知意图环形缓冲读取面(e2e 探针 + 渲染端角标/横幅/浮面同源), 有真实渲染端消费者: 323->324。
     // inc-430 新增 chat:checkpoints:list, 会话检查点摘要读取面(回退/分叉 UX 数据源), 有真实渲染端消费者: 324->325。
-    expect(registryWires.size).toBe(325)
+    // inc-439 独立搜索页退役, nova:search 移除(联网搜索收敛为 ChatInput 工具条开关, 唯一入口): 325->324。
+    expect(registryWires.size).toBe(324)
   })
 
   it('扫描规模下限(防扫描器损坏导致假通过)', () => {

@@ -79,10 +79,10 @@ test.describe('UI interaction smoke test', () => {
     await window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first().click()
     await expect(window.locator('#settings-panel-models')).toBeVisible({ timeout: 5_000 })
 
-    // 回到 AI Chat,输入能力工具条应有搜索 / 语音两个按钮
+    // 回到 AI Chat,输入能力工具条应有联网开关 / 语音两个按钮
     await window.click('nav.sidenav a.nav-icon[href$="#/chat"]')
     await window.waitForURL(/#\/chat/, { timeout: 5_000 })
-    await expect(window.locator('.input-tool-btn[data-path="/search"]')).toBeVisible({ timeout: 5_000 })
+    await expect(window.locator('[data-testid="web-search-toggle"]')).toBeVisible({ timeout: 5_000 })
     await expect(window.locator('.input-tool-btn[data-path="/voice"]')).toBeVisible({ timeout: 5_000 })
   })
 

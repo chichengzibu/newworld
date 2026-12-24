@@ -344,11 +344,6 @@ const navigationCommands = computed<CommandItem[]>(() => {
     },
     // v4.6 侧栏精简后，以下低频页面不再常驻 rail，命令面板必须能搜到它们
     {
-      id: 'nav-search', kind: 'nav', title: t('palette.nav.search.title'), subtitle: t('palette.nav.search.subtitle'), icon: 'Search',
-      keywords: ['search', '搜索', '联网', 'web'],
-      action: () => router.push('/search'),
-    },
-    {
       id: 'nav-voice', kind: 'nav', title: t('palette.nav.voice.title'), subtitle: t('palette.nav.voice.subtitle'), icon: 'Microphone',
       keywords: ['voice', '语音', 'tts', '朗读'],
       action: () => router.push('/voice'),

@@ -99,13 +99,13 @@ describe('i18n key 审计', () => {
   it('审计本身是有效的(能抓到确实缺 key 的情况)', () => {
     // 护栏:如果上面的收集逻辑坏了(比如只收集字面量、漏掉动态 key),
     // 这个用例会通过而真正的问题抓不到 → 审计就形同虚设。
-    // 用一个**真实存在过**的缺失 key 做对照:nav.search / nav.voice / common.ok
+    // 用一个**真实存在过**的缺失 key 做对照:nav.voice / common.ok
     // (它们在应用实际跑起来时被控制台报出来过)
-    expect(used.has('nav.search')).toBe(true)      // 动态 key 也被收集到了
-    expect(used.has('nav.voice')).toBe(true)
+    // inc-439:nav.search 曾也是对照之一,随独立搜索页退役从源码与语言包一并移除
+    expect(used.has('nav.voice')).toBe(true)      // 动态 key 也被收集到了
     expect(used.has('common.ok')).toBe(true)
     // 且它们现在都在语言包里
-    expect(zh.has('nav.search')).toBe(true)
-    expect(en.has('nav.search')).toBe(true)
+    expect(zh.has('nav.voice')).toBe(true)
+    expect(en.has('nav.voice')).toBe(true)
   })
 })

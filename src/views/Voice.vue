@@ -1,7 +1,7 @@
 <!--
   NOVA #005-B \u00b7 M4 \u8bed\u97f3 \u00b7 Voice \u89c6\u56fe (\u7b2c\u2462\u7b14)
 
-  \u7ea2\u7ebf (\u4e0e #004-B Search.vue \u540c\u6784):
+  \u7ea2\u7ebf (\u4e0e #004-B \u641c\u7d22\u9875 \u540c\u6784):
     - \u4e0d import Chat.vue / \u4e0d\u8fdb ChatManager (\u89e6\u53d1\u9762 = \u72ec\u7acb\u8def\u7531 /voice)
     - \u4e09\u6001: idle / speaking / error
     - i18n = nova.voice.* (\u9644 zh/en 1:1)

@@ -7,11 +7,11 @@
  * 「附加」本身从未落地。本地优先、无后端的形态下,应用无法替用户把反馈送达任何
  * 服务器,诚实的最大能力是把反馈(含最近崩溃报告摘要)整理成完整文本复制到剪贴板,
  * 由用户粘贴至项目反馈渠道(README 载明的 GitHub Issues)提交——本簇零新增 IPC
- * 通道(剪贴板为渲染端能力,同 Search.vue onCopy / useGatewayToken 复制口径)。
+ * 通道(剪贴板为渲染端能力,同 useGatewayToken 复制口径)。
  *   - buildFeedbackText: 纯函数,整理反馈正文(类型/描述/联系方式/环境信息/最近
  *     崩溃报告摘要);崩溃堆栈截断、附加条数封顶,防剪贴板文本失控
  *   - copyTextToClipboard: navigator.clipboard.writeText,缺失降级 textarea +
- *     execCommand(同 Search.vue onCopy 口径)
+ *     execCommand(剪贴板复制降级口径)
  *   - submitFeedback: 整理 + 复制,返回是否复制成功;失败不谎报成功
  * 文案口径(inc-427 起):FeedbackModal 全文与 buildFeedbackText 已全量 i18n
  * (feedback 命名空间),useCrashReports 同批收口(crashReports 命名空间)——
@@ -84,7 +84,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     }
-    // 降级: textarea execCommand(无 clipboard 权限环境,同 Search.vue onCopy)
+    // 降级: textarea execCommand(无 clipboard 权限环境,剪贴板复制降级口径)
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
