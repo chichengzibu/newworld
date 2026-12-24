@@ -161,30 +161,32 @@ export async function createConversationViaUi(window: Page): Promise<void> {
 }
 
 /**
- * 在输入卡的模型选择器里选 provider + model。
+ * 在输入卡的模型箱子按钮里选 provider + model。
  *
- * 【inc-420】供应商/模型已合并为单一 `.model-pill`: 下拉按供应商分组,
- * 选项标签为「供应商 · 模型」。providerText 参数保留以兼容调用方 ——
- * 非空时选项按「供应商+模型」双文本精确过滤; 选中后等 pill 真显示
- * 选中值再返回(防发送竞态读到旧值)。
+ * 【inc-442】下拉 pill 已退场为 32px 箱子按钮: 点开弹出按供应商分组的模型面板,
+ * 行点击即切换。providerText 参数保留以兼容调用方 —— 非空时按
+ * data-provider/data-model 双属性精确过滤; 选中后等箱子按钮 title
+ * 真显示「供应商 · 模型」再返回(防发送竞态读到旧值)。
  */
 export async function selectProviderAndModel(
   window: Page,
   providerText: string,
   modelText: string,
 ): Promise<void> {
-  const modelPill = window.locator('.model-pill').first()
-  await modelPill.waitFor({ state: 'visible', timeout: 15_000 })
-  await modelPill.click()
-  const optFilter = providerText
-    ? `.el-select-dropdown__item:visible:has-text("${providerText}"):has-text("${modelText}")`
-    : `.el-select-dropdown__item:visible:has-text("${modelText}")`
-  const opt = window.locator(optFilter).first()
-  await opt.waitFor({ state: 'visible', timeout: 10_000 })
-  await opt.click()
+  const box = window.locator('[data-testid="model-box-button"]').first()
+  await box.waitFor({ state: 'visible', timeout: 15_000 })
+  await box.click()
+  const picker = window.locator('[data-testid="model-picker"]').first()
+  await picker.waitFor({ state: 'visible', timeout: 10_000 })
+  const rowSel = providerText
+    ? `[data-testid="model-picker-item"][data-provider="${providerText}"][data-model="${modelText}"]`
+    : `[data-testid="model-picker-item"][data-model="${modelText}"]`
+  const row = window.locator(rowSel).first()
+  await row.waitFor({ state: 'visible', timeout: 10_000 })
+  await row.click()
   await window.waitForFunction(
     (text: string) =>
-      (document.querySelector('.model-pill')?.textContent ?? '').includes(text),
+      (document.querySelector('[data-testid="model-box-button"]')?.getAttribute('title') ?? '').includes(text),
     modelText,
     { timeout: 15_000 },
   )

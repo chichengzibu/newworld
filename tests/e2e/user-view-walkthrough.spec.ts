@@ -113,8 +113,8 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     // 输入卡关键控件齐全
     for (const sel of [
       '.attach-btn',
-      /* 【inc-420】合并选择器: provider-pill 退役 */
-      '.model-pill',
+      /* 【inc-442】模型选择精细化: provider-pill/model-pill 退役, 箱子按钮承载 */
+      '[data-testid="model-box-button"]',
       '.memory-pill',
       '.send-btn',
     ]) {

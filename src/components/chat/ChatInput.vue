@@ -38,7 +38,7 @@
       />
     </div>
 
-    <!-- 工具栏: 左 = 附件+ / 供应商 / 模型 · 右 = 记忆 / 执行模式 / 圆形发送键
+    <!-- 工具栏: 左 = 附件+ / 搜索 / 语音 / 路由 / 模型箱子 · 右 = 记忆 / 执行模式 / 圆形发送键
          (排版参考 DeepSeek harness 主页: 附件+ 与状态开关都在输入卡内一层, 不用另开菜单) -->
     <div class="input-toolbar">
       <!-- 【inc-419】能力组整体不拆行: 圆钮/路由 pill 固定尺寸, 供应商/模型下拉弹性收缩。
@@ -127,35 +127,68 @@
       </button>
       </div>
 
-      <!-- 【inc-420】供应商/模型合并为单一模型选择器: 下拉按供应商分组、选项标签带供应商名,
-           选中态显示「供应商 · 模型」; 跨供应商切换由 onModelPillChange 既有 provider-change 链路承接。
-           死锁修复: 旧门控 !canSelectModel 会让零选择状态(新装/新会话)永远点不开下拉 ——
-           合并后下拉自身遍历全部供应商分组, 不再依赖「先选供应商」;
-           无模型时下拉内如实展示禁用的「暂无可用模型」项 -->
-      <el-select
-        class="model-pill"
-        size="small"
-        :model-value="combinedModelKey"
-        :placeholder="t('chat.selectModel')"
+      <!-- 【inc-442】模型选择精细化: 下拉 pill 退场为固定 32px 箱子按钮 ——
+           点开弹出按供应商分组的模型面板 + 「添加自定义 API」入口;
+           固定尺寸退出弹性宽度竞争, inc-419/420 的组内重叠随之下课。
+           自动路由模式下按钮禁用(模型由路由决定), title 如实说明 -->
+      <el-popover
+        v-model:visible="modelPickerVisible"
+        trigger="click"
+        placement="top-start"
+        :width="288"
+        :show-arrow="false"
         :disabled="modelRouter.isAutoMode"
-        @change="onModelPillChange"
+        popper-class="model-box-popper"
       >
-        <el-option
-          v-if="!enabledProviders.some((p) => p.models.length > 0)"
-          key="empty"
-          :label="t('settings.noModel')"
-          value="none"
-          disabled
-        />
-        <el-option-group v-for="p in enabledProviders" :key="p.id" :label="p.name">
-          <el-option
-            v-for="m in p.models"
-            :key="p.id + '::' + m.id"
-            :label="`${p.name} · ${m.name}`"
-            :value="p.id + '::' + m.id"
-          />
-        </el-option-group>
-      </el-select>
+        <template #reference>
+          <el-button
+            class="input-tool-btn model-box-btn"
+            :class="{ 'is-current': !!combinedModelKey }"
+            circle
+            size="small"
+            :disabled="modelRouter.isAutoMode"
+            :title="modelBoxTitle"
+            :aria-label="modelBoxTitle"
+            data-testid="model-box-button"
+          >
+            <el-icon><Box /></el-icon>
+          </el-button>
+        </template>
+        <div class="model-picker" data-testid="model-picker">
+          <div class="model-picker-title">{{ t('chat.selectModel') }}</div>
+          <div class="model-picker-list">
+            <template v-if="hasAnyModel">
+              <div v-for="p in pickerProviders" :key="p.id" class="model-picker-group">
+                <div class="model-picker-group-name">{{ p.name }}</div>
+                <button
+                  v-for="m in p.models"
+                  :key="p.id + '::' + m.id"
+                  class="model-picker-item"
+                  :class="{ 'is-current': combinedModelKey === p.id + '::' + m.id }"
+                  :title="`${p.name} · ${m.name}`"
+                  :data-provider="p.name"
+                  :data-model="m.name"
+                  data-testid="model-picker-item"
+                  @click="pickModel(p.id, m.id)"
+                >
+                  <span class="model-picker-item-name">{{ m.name }}</span>
+                  <el-icon v-if="combinedModelKey === p.id + '::' + m.id" class="model-picker-item-check">
+                    <Check />
+                  </el-icon>
+                </button>
+              </div>
+            </template>
+            <div v-else class="model-picker-empty">{{ t('settings.noModel') }}</div>
+          </div>
+          <button class="model-picker-add" data-testid="model-add-custom" @click="openCustomDialog">
+            <el-icon><Plus /></el-icon>
+            {{ t('chat.modelAddCustomApi') }}
+          </button>
+        </div>
+      </el-popover>
+
+      <!-- 【inc-442】自定义模型快速接入弹窗: 保存成功即选中其首个模型 -->
+      <CustomModelDialog v-model="customDialogVisible" @saved="onCustomModelSaved" />
 
       <div class="toolbar-right">
         <span class="toolbar-divider" aria-hidden="true"></span>
@@ -213,11 +246,12 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue';
-import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Compass, DataLine } from '@element-plus/icons-vue';
+import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Compass, DataLine, Box, Check } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
 import FilePreview from './FilePreview.vue';
 import ExecutionModeSwitch from './ExecutionModeSwitch.vue';
+import CustomModelDialog from './CustomModelDialog.vue';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useModelRouterStore } from '@/stores/modelRouter';
 import { useCostBudgetStore, formatUsd } from '@/stores/costBudget';
@@ -276,7 +310,7 @@ const emit = defineEmits<{
 }>();
 
 // v-model 适配(inc-420: 供应商 pill 已合并进模型选择器, provider 的 v-model 适配器退役;
-// 跨供应商切换由 onModelPillChange 直接 emit update:modelValueProvider 承接)
+// 跨供应商切换由 pickModel 直接 emit update:modelValueProvider 承接)
 const currentModelId = computed({
   get: () => props.modelValueModel,
   set: v => emit('update:modelValueModel', v),
@@ -386,25 +420,54 @@ function onPickFiles(evt: Event): void {
   input.value = ''; // 允许重复选择同一文件
 }
 
-/* ===== 合并模型选择器 (provider::model 复合键) ===== */
+/* ===== 模型箱子选择器 (inc-442: 下拉 pill → 固定圆钮 + 弹出面板 + 自定义弹窗) ===== */
 const combinedModelKey = computed(() =>
   props.modelValueProvider && props.modelValueModel
     ? `${props.modelValueProvider}::${props.modelValueModel}`
     : ''
 );
 
-function onModelPillChange(v: string | null | undefined): void {
-  if (!v || v === 'none') return;
-  const sep = v.indexOf('::');
-  if (sep < 0) return;
-  const pid = v.slice(0, sep);
-  const mid = v.slice(sep + 2);
-  // 跨提供商切换: 先让父组件跑 provider-change(清空/自动选默认), 再写入用户选的模型
+const modelPickerVisible = ref(false);
+const customDialogVisible = ref(false);
+
+/** 有模型可展示的供应商 — 空供应商不进面板, 全空时面板给空态占位 */
+const pickerProviders = computed(() =>
+  props.enabledProviders.filter(p => p.models.length > 0)
+);
+const hasAnyModel = computed(() => pickerProviders.value.length > 0);
+
+/** 箱子按钮 title: 自动路由如实说明 / 已选时显示「供应商 · 模型」/ 未选提示选择 */
+const modelBoxTitle = computed(() => {
+  if (modelRouter.isAutoMode) return t('chat.modelBoxAutoTitle');
+  if (!props.modelValueProvider || !props.modelValueModel) return t('chat.selectModel');
+  const p = props.enabledProviders.find(x => x.id === props.modelValueProvider);
+  const m = p?.models.find(x => x.id === props.modelValueModel);
+  return [p?.name, m?.name].filter(Boolean).join(' · ') || t('chat.selectModel');
+});
+
+/** 面板行点击 = 旧下拉 onChange 的等价链路: 跨供应商先走 provider-change
+ *  (父组件清空并自动选默认模型), 最后写入用户点选的模型(末写为准) */
+function pickModel(pid: string, mid: string): void {
   if (pid !== props.modelValueProvider) {
     emit('update:modelValueProvider', pid);
     emit('provider-change', pid);
   }
   currentModelId.value = mid;
+  modelPickerVisible.value = false;
+}
+
+function openCustomDialog(): void {
+  modelPickerVisible.value = false;
+  customDialogVisible.value = true;
+}
+
+/** 自定义模型保存成功: 立刻选中它的首个模型 — 用户加模型就是为了用它 */
+function onCustomModelSaved(provider: ProviderConfig): void {
+  const first = provider.models[0];
+  if (!first) return;
+  emit('update:modelValueProvider', provider.id);
+  emit('provider-change', provider.id);
+  currentModelId.value = first.id;
 }
 </script>
 
@@ -434,7 +497,7 @@ function onModelPillChange(v: string | null | undefined): void {
   }
 }
 
-/* 工具栏: 左 = 能力组(附件/搜索/语音/路由/供应商/模型), 右 = 运行态组。
+/* 工具栏: 左 = 能力组(附件/搜索/语音/路由/模型箱子), 右 = 运行态组。
    右组整体包进 .toolbar-right: 容器变窄时整组沉到下一行右侧,
    发送键不再被 nowrap 溢出推出卡片外(inc-205)。 */
 .input-toolbar {
@@ -442,21 +505,23 @@ function onModelPillChange(v: string | null | undefined): void {
   align-items: center;
   gap: var(--space-2);
   row-gap: var(--space-2);
-  /* 【inc-420】单行化: 合并选择器 + 仪表上移后宽度预算单行放得下
-     (手动 ~600px / 自动 ~712px vs 内宽 818px); 宽度不足时模型下拉弹性收缩, 不折行 */
-  flex-wrap: nowrap;
+  /* 【inc-442】模型选择器退化成固定 32px 箱子按钮后单行宽度预算大幅富余
+     (能力组 ~200px + 箱子 32px + 右组 ~275px vs 内宽 818px); 仍保留 wrap 作
+     极窄窗口兜底 —— 折行只发生在组边界, 组内永远 nowrap, 不再组内重叠 */
+  flex-wrap: wrap;
   margin-top: var(--space-1, 4px);
 }
 
-/* 【inc-420】能力组: 圆钮与路由 pill 固定尺寸、整体 nowrap —— 宽度不够时由
-   模型下拉弹性收缩吸收, 组自身永远不从中折断; 工具栏恒一行
-   (inc-419 的两行结构随合并选择器 + 仪表上移而退役)。 */
+/* 【inc-442】能力组: 圆钮与路由 pill 固定尺寸、整体 nowrap 且禁止收缩 ——
+   旧实现 min-width:0 让组在窄宽度下缩到内容以下, nowrap 子控件溢出盒子
+   压在相邻选择器上(实测 29px 重叠)。现在组永不收缩, 宽度不足时由外层
+   wrap 在组边界整体折行兜底, 组内控件零重叠。 */
 .toolbar-group {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   flex-wrap: nowrap;
-  min-width: 0;
+  flex-shrink: 0;
 }
 
 /* 运行态组(发丝线/记忆/执行模式/发送): margin-left auto 贴右缘 — 视觉上
@@ -482,37 +547,114 @@ function onModelPillChange(v: string | null | undefined): void {
   flex-shrink: 0;
 }
 
-/* 模型 pill(inc-420 合并供应商+模型): 弹性宽度 — 宽裕时长到上限(420),
-   窄时收到下限靠内部省略, 不再用固定宽把工具栏顶成水平溢出(inc-205) */
-.model-pill {
-  /* 【inc-420】合并选择器独自承载供应商+模型, 宽度预算放大到 420 */
-  flex: 1 1 200px;
-  min-width: 140px;
-  max-width: 420px;
+/* 【inc-442】模型箱子按钮: 已选模型时轻 accent 描边 —— 工具栏里一眼认出
+   「这里管模型」; 自动路由禁用态不显示选中色, 避免误导 */
+.model-box-btn.is-current:not(.is-disabled) {
+  color: var(--accent-base);
+  border-color: var(--accent-soft);
 }
 
-/* 【P0 迭代】pill 统一 chip 语言: 模型/记忆/执行模式 pill 同底(透明)/
-   同描边(1px border-base)/同圆角(9999px)/同高(28px)/同字号(12px),
-   状态只靠"点的颜色"表达 — 模型是 el-select, 用 :deep 收编进同一语言 */
-.model-pill {
-  :deep(.el-select__wrapper),
-  :deep(.el-input__wrapper) {
+/* 【inc-442】模型选择面板: 与工具栏 pill 同一家族语言 —— 透明底/发丝描边/
+   小字号; 供应商名做分组小标, 当前模型 accent 色 + 对勾, 一眼可辨选中态 */
+.model-picker {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+
+  .model-picker-title {
+    padding: 10px 12px 6px;
+    font-size: 12px;
+    color: var(--fg-tertiary);
+  }
+
+  .model-picker-list {
+    max-height: 296px;
+    overflow-y: auto;
+    padding: 0 6px 6px;
+  }
+
+  .model-picker-group + .model-picker-group {
+    margin-top: 4px;
+  }
+
+  .model-picker-group-name {
+    padding: 6px 8px 2px;
+    font-size: 11px;
+    color: var(--fg-tertiary);
+  }
+
+  .model-picker-item {
+    appearance: none;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    height: 32px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 8px;
     background: transparent;
-    box-shadow: 0 0 0 1px var(--border-base) inset;
-    border-radius: 9999px;
-    min-height: 28px;
-    padding: 2px 12px;
-    font-size: 12px;
+    color: var(--text-color);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--duration-fast, 120ms) var(--ease-standard, ease);
+
+    &:hover {
+      background: var(--bg-hover);
+    }
+
+    &.is-current {
+      color: var(--accent-base);
+    }
   }
-  :deep(.el-select__wrapper.is-hovering),
-  :deep(.el-select__wrapper.is-focused),
-  :deep(.el-input__wrapper.is-focus) {
-    box-shadow: 0 0 0 1px var(--accent-base) inset;
+
+  .model-picker-item-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  :deep(.el-select__placeholder),
-  :deep(.el-select__selected-item),
-  :deep(.el-input__inner) {
+
+  .model-picker-item-check {
+    flex-shrink: 0;
+    font-size: 14px;
+  }
+
+  .model-picker-empty {
+    padding: 20px 12px;
+    text-align: center;
     font-size: 12px;
+    color: var(--fg-tertiary);
+  }
+
+  .model-picker-add {
+    appearance: none;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: 38px;
+    padding: 0 12px;
+    border: none;
+    border-top: 1px solid var(--border-base);
+    background: transparent;
+    color: var(--fg-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    transition: color var(--duration-fast, 120ms) var(--ease-standard, ease),
+      background var(--duration-fast, 120ms) var(--ease-standard, ease);
+
+    .el-icon {
+      margin-right: 0;
+    }
+
+    &:hover {
+      color: var(--accent-base);
+      background: var(--bg-hover);
+    }
   }
 }
 
@@ -701,5 +843,18 @@ function onModelPillChange(v: string | null | undefined): void {
     border-color: var(--accent-soft);
     color: var(--el-text-color-disabled);
   }
+}
+</style>
+
+<style lang="scss">
+/* 【inc-442】模型箱子弹出面板外壳: el-popover teleport 到 body,
+   popper 根节点样式必须全局写; 面板内部结构样式在上方 scoped 块 */
+.model-box-popper.el-popover.el-popper {
+  padding: 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-base);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 12%);
+  color: var(--text-color);
 }
 </style>

@@ -153,11 +153,9 @@ test.describe('T+30 日常 Chat 全流程', () => {
     await window.click('nav.sidenav a.nav-icon[href$="#/chat"]').catch(() => {})
     await window.waitForTimeout(500)
 
-    // 找模型选择器
-    const modelSelector = window.locator('.model-selector, .el-select, select').first()
-    if (await modelSelector.count() > 0) {
-      await expect(modelSelector).toBeVisible()
-    }
+    // 【inc-442】模型选择器 = 输入卡内的箱子按钮(点开为按供应商分组的模型面板)
+    const modelBox = window.locator('[data-testid="model-box-button"]').first()
+    await expect(modelBox).toBeVisible({ timeout: 10_000 })
   })
 
   test('C8: 设置(对话设置)按钮可点', async ({ window }) => {

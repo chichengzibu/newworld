@@ -39,8 +39,8 @@ test.describe('自动模型路由 UI', () => {
     await toggle.click()
     await expect(toggle).toHaveText(/自动/)
     await expect(toggle).toHaveAttribute('aria-pressed', 'true')
-    /* 【inc-420】供应商/模型合并: 自动路由下禁用的就是唯一的 model-pill */
-    await expect(window.locator('.model-pill .el-select__wrapper').first()).toHaveClass(/is-disabled/)
+    /* 【inc-442】自动路由下模型箱子按钮禁用(面板不可开, 模型由路由决定) */
+    await expect(window.locator('[data-testid="model-box-button"]').first()).toHaveClass(/is-disabled/)
 
     const stored = await window.evaluate(() => localStorage.getItem('nw:model-auto-routing'))
     expect(stored).toBe('true')

@@ -58,8 +58,8 @@ test.describe('T+0 新用户首次启动旅程', () => {
     const chipCount = await chips.count()
     expect(chipCount, '有 provider 时应出现建议 chips').toBeGreaterThanOrEqual(3)
 
-    // 卡片式输入区内的模型选择器
-    await expect(window.locator('.model-pill').first()).toBeVisible()
+    // 卡片式输入区内的模型选择器(inc-442: 箱子按钮)
+    await expect(window.locator('[data-testid="model-box-button"]').first()).toBeVisible()
   })
 
   test('J5: Chat 空状态 — 有时间感知问候', async ({ window }) => {

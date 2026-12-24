@@ -45,8 +45,8 @@ test.describe('最终验收 (CSP + 真实 LLM + 用户视角走查)', () => {
 
     // 用户视角: 主界面关键按键齐全
     await expect(window.locator('.attach-btn')).toBeVisible()
-    /* 【inc-420】供应商/模型合并: provider-pill 退役, model-pill 承载两者 */
-    await expect(window.locator('.model-pill')).toBeVisible()
+    /* 【inc-442】模型选择精细化: provider-pill 与 model-pill 均已退役, 箱子按钮承载选择入口 */
+    await expect(window.locator('[data-testid="model-box-button"]')).toBeVisible()
     await expect(window.locator('.send-btn')).toBeVisible()
 
     await window.screenshot({ path: `${SCREENSHOT_DIR}/01-home.png`, fullPage: false })
@@ -89,13 +89,12 @@ test.describe('最终验收 (CSP + 真实 LLM + 用户视角走查)', () => {
     const textarea = window.locator('.input-area textarea').first()
     await expect(textarea).toBeVisible({ timeout: 15_000 })
 
-    /* 【inc-420】供应商选择块退役: 合并选择器的选项标签即「供应商 · 模型」,
-       下面这一步同时完成供应商与模型的选择 */
+    /* 【inc-442】模型选择退化为箱子按钮 + 弹出面板: 点开面板行点击即选中 */
     // 选模型(如未自动选)
-    const modelPill = window.locator('.model-pill').first()
-    await modelPill.click()
+    const modelBox = window.locator('[data-testid="model-box-button"]').first()
+    await modelBox.click()
     await window.waitForTimeout(500)
-    const modelOpt = window.locator('.el-select-dropdown__item:has-text("qwen3.5:9b")').first()
+    const modelOpt = window.locator('[data-testid="model-picker-item"]:has-text("qwen3.5:9b")').first()
     if (await modelOpt.count()) {
       await modelOpt.click()
       await window.waitForTimeout(500)

@@ -44,22 +44,6 @@ test.describe('T+600 Network 离线 / 黑洞 / 超时', () => {
     // 等于没选,后面的断言测的是别的东西)
     await selectProviderAndModel(window, 'Blackhole (T+600)', 'fake')
 
-    // 选 fake model
-    const modelSelect = window.locator('.model-selector .el-select').nth(1)
-    if (await modelSelect.count() > 0) {
-      await window.waitForFunction(() => {
-        const sels = document.querySelectorAll('.model-selector .el-select')
-        return sels[1] && !sels[1].querySelector('input[disabled]')
-      }, { timeout: 10_000 }).catch(() => {})
-      await modelSelect.click()
-      await window.waitForTimeout(500)
-      const opt = window.locator('.el-select-dropdown__item:has-text("fake")').first()
-      if (await opt.count() > 0) {
-        await opt.click()
-        await window.waitForTimeout(500)
-      }
-    }
-
     // 发消息
     const textarea = window.locator('.input-area textarea').first()
     await textarea.click()
