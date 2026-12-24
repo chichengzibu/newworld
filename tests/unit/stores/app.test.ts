@@ -87,6 +87,17 @@ describe('P5-UX: AppStore 主题系统 (light/dark/system)', () => {
     expect(store.currentTheme).toBe('light')
   })
 
+  it('inc-459: Web 预览(electronAPI 缺失) setTheme 回退写 localStorage nw:theme', () => {
+    const mock = (window as any).electronAPI
+    ;(window as any).electronAPI = undefined
+    localStorage.removeItem('nw:theme')
+    const store = useAppStore()
+    store.setTheme('dark')
+    expect(localStorage.getItem('nw:theme')).toBe('dark')
+    ;(window as any).electronAPI = mock
+    localStorage.removeItem('nw:theme')
+  })
+
   it('setTheme 持久化到 config.set (P1-7: key 用 app.theme 匹配 schema)', async () => {
     const store = useAppStore()
     await store.setTheme('dark')

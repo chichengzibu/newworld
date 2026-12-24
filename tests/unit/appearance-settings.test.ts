@@ -9,6 +9,7 @@
  * appStore / @locales / ElMessage 全替身(vi.hoisted holder 捕获调用口径)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { ref } from 'vue'
 
 const holder = vi.hoisted(() => ({
   app: null as any,
@@ -52,6 +53,15 @@ beforeEach(() => {
 describe('useAppearanceSettings - 主题', () => {
   it('selectedTheme 初始化自 appStore.themeMode', () => {
     const { selectedTheme } = setup({ themeMode: 'dark' })
+    expect(selectedTheme.value).toBe('dark')
+  })
+
+  it('inc-459: selectedTheme 跟随 appStore.themeMode 响应式更新(分段控件选中态不再冻结)', () => {
+    const modeRef = ref('light')
+    holder.app = { get themeMode() { return modeRef.value }, setTheme: vi.fn() }
+    const { selectedTheme } = useAppearanceSettings({ t } as any)
+    expect(selectedTheme.value).toBe('light')
+    modeRef.value = 'dark'
     expect(selectedTheme.value).toBe('dark')
   })
 

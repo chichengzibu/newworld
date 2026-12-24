@@ -133,6 +133,15 @@ export const useAppStore = defineStore('app', () => {
         }
       }
 
+      // inc-459: Web 预览时 electronAPI 守卫块整体跳过 —— 主题回退读 localStorage
+      // (与 setTheme 写入 else 分支同键同校验口径), applyTheme 在其后统一生效
+      if (!window.electronAPI) {
+        const savedTheme = localStorage.getItem('nw:theme');
+        if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system') {
+          themeMode.value = savedTheme;
+        }
+      }
+
       // 设置环境
       const mode = (import.meta as { env?: { MODE?: string } })?.env?.MODE;
       env.value = mode === 'production' ? 'production' : 'development';
@@ -168,6 +177,10 @@ export const useAppStore = defineStore('app', () => {
       window.electronAPI.config.set('app.theme', mode).catch((err) => {
         console.error('保存主题配置失败:', err);
       });
+    } else {
+      // inc-459: Web 预览无 electronAPI —— 主题持久化回退 localStorage(与 locale 'nw:locale' 同款先例),
+      // 否则预览环境每次刷新主题都回到浅色
+      localStorage.setItem('nw:theme', mode);
     }
   }
 

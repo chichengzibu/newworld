@@ -24,7 +24,9 @@ export function useAppearanceSettings(options: UseAppearanceSettingsOptions) {
   const { t } = options;
   const appStore = useAppStore();
 
-  const selectedTheme = ref<'light' | 'dark' | 'system'>(appStore.themeMode);
+  // inc-459: 选中态改为 appStore.themeMode 的 computed 镜像 —— 旧实现是一次性 ref,
+  // 点击分段控件后背景变暗但 aria-pressed/active 冻结在初始值(用户实测报障)
+  const selectedTheme = computed(() => appStore.themeMode);
 
   const themeOptions = [
     { value: 'light' as const, label: t('settings.themeLight') },
