@@ -38,6 +38,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { OpenClawServer } from '../../electron/openclaw/OpenClawServer'
+import { TEST_USER_DATA } from './test-host'
 
 const TOKEN_DIR = path.join(os.tmpdir(), `newworld-openclaw-http-adv-${process.pid}-${Date.now()}`)
 const TOKEN_FILE = path.join(TOKEN_DIR, 'openclaw-token.json')
@@ -59,6 +60,13 @@ async function constructServer(tokenFile: string): Promise<OpenClawServer> {
 }
 
 beforeAll(async () => {
+  // 【inc-450 隔离卫生】TEST_USER_DATA 是按 pid 命名的磁盘目录, 跨进程/跨运行存活;
+  // 文件级 beforeAll 先于 setup 的每用例清目录执行, 而 PermissionConfig 构造期即从
+  // 磁盘加载 permissions.json。若 pid 复用的前进程(或 worker 复用时同 worker 的前置
+  // 文件)留下 permissive 的 permissions.json(如 persistence-schema 残留), safe 集
+  // shell=none 不变量会被污染(B4/B5/B7 变 500、E1 变 true 的顺序相关偶发)。
+  // 单进程内文件串行、无并发写者, 此处删除残留安全。
+  fs.rmSync(path.join(TEST_USER_DATA, 'permissions.json'), { force: true })
   fs.mkdirSync(TOKEN_DIR, { recursive: true })
   server = await constructServer(TOKEN_FILE)
   const r = await server.start()

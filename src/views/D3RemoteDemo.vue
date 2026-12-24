@@ -77,48 +77,48 @@ async function runDemo() {
 }
 
 .d3-hint {
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-body, 14px);
-  margin-bottom: var(--space-lg, 24px);
+  color: var(--fg-secondary);
+  font-size: var(--font-size-body);
+  margin-bottom: var(--space-lg);
 }
 
 .d3-row {
-  margin-bottom: var(--space-md, 16px);
+  margin-bottom: var(--space-md);
 }
 
 .d3-actions {
   display: flex;
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
 }
 
 .d3-result, .d3-flow {
-  margin-top: var(--space-lg, 24px);
+  margin-top: var(--space-lg);
 }
 
 .d3-reply {
-  background: var(--card-bg, #fafafa);
-  border-radius: var(--radius-sm, 4px);
-  padding: var(--space-sm, 8px);
-  font-size: var(--font-size-caption-1, 11px);
+  background: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm);
+  font-size: var(--font-size-caption-1);
   white-space: pre-wrap;
-  font-family: var(--font-family-mono, monospace);
+  font-family: var(--font-family-mono);
 }
 
 .d3-error {
-  color: #c92a2a;
+  color: #c92a2a; /* demo 专用色值, 无等值令牌, 保留 (inc-450F) */
 }
 
 .d3-steps {
-  padding-left: var(--space-lg, 24px);
-  font-size: var(--font-size-body, 14px);
+  padding-left: var(--space-lg);
+  font-size: var(--font-size-body);
   line-height: 1.8;
 }
 
 code {
-  background: var(--card-bg, #f5f5f5);
+  background: var(--bg-elevated);
   padding: 2px 6px;
-  border-radius: var(--radius-sm, 4px);
-  font-family: var(--font-family-mono, monospace);
-  font-size: var(--font-size-caption-1, 11px);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption-1);
 }
 </style>

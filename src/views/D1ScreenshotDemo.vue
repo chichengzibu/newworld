@@ -138,7 +138,7 @@ onUnmounted(() => {
 }
 
 .d1-hint {
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   font-size: var(--font-size-body);
   margin-bottom: var(--space-lg);
 
@@ -146,9 +146,9 @@ onUnmounted(() => {
     display: inline-block;
     padding: 2px 6px;
     margin: 0 2px;
-    font-size: var(--font-size-caption-1, 11px);
-    background: var(--card-bg);
-    border: 1px solid var(--border-color);
+    font-size: var(--font-size-caption-1);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-base);
     border-radius: var(--radius-sm);
     font-family: var(--font-family-mono);
   }
@@ -163,16 +163,16 @@ onUnmounted(() => {
 }
 
 .d1-card {
-  background: var(--card-bg);
-  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-base);
   border-radius: var(--radius-md);
   padding: var(--space-md);
   margin-bottom: var(--space-lg);
 }
 
 .d1-meta {
-  font-size: var(--font-size-caption-1, 11px);
-  color: var(--text-secondary);
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-secondary);
   margin-top: var(--space-sm);
 }
 
@@ -182,7 +182,7 @@ onUnmounted(() => {
   margin: 0;
   max-height: 400px;
   overflow-y: auto;
-  background: var(--card-bg);
+  background: var(--bg-elevated);
   border-radius: var(--radius-md);
 }
 
@@ -190,7 +190,7 @@ onUnmounted(() => {
   padding: var(--space-xs) var(--space-sm);
   border-radius: var(--radius-sm);
   margin-bottom: var(--space-xs);
-  font-size: var(--font-size-caption-1, 11px);
+  font-size: var(--font-size-caption-1);
   display: flex;
   gap: var(--space-sm);
 }
@@ -201,18 +201,18 @@ onUnmounted(() => {
 
 .d1-answer {
   background: rgba(16, 185, 129, 0.08);
-  color: var(--text-primary);
+  color: var(--fg-primary);
 }
 
 .d1-error {
   background: rgba(239, 68, 68, 0.08);
-  color: #c92a2a;
+  color: #c92a2a; /* demo 专用色值, 无等值令牌, 保留 (inc-450F) */
 }
 
 .d1-log-time {
   font-family: var(--font-family-mono);
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption-2, 9px);
+  color: var(--fg-secondary);
+  font-size: var(--font-size-caption-2);
   min-width: 60px;
 }
 

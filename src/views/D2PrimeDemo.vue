@@ -100,52 +100,52 @@ async function runDemo() {
 }
 
 .d2-hint {
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-body, 14px);
-  margin-bottom: var(--space-lg, 24px);
+  color: var(--fg-secondary);
+  font-size: var(--font-size-body);
+  margin-bottom: var(--space-lg);
 }
 
 .d2-row {
-  margin-bottom: var(--space-md, 16px);
+  margin-bottom: var(--space-md);
 }
 
 .d2-actions {
   display: flex;
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
 }
 
 .d2-result, .d2-preview, .d2-error, .d2-flow {
-  margin-top: var(--space-lg, 24px);
+  margin-top: var(--space-lg);
 }
 
 .d2-iframe {
   width: 100%;
   height: 480px;
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border-base);
+  border-radius: var(--radius-sm);
 }
 
 .d2-preview-note {
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-caption-1, 11px);
-  margin-top: var(--space-sm, 8px);
+  color: var(--fg-secondary);
+  font-size: var(--font-size-caption-1);
+  margin-top: var(--space-sm);
 }
 
 .d2-error-text {
-  color: #c92a2a;
+  color: #c92a2a; /* demo 专用色值, 无等值令牌, 保留 (inc-450F) */
 }
 
 .d2-steps {
-  padding-left: var(--space-lg, 24px);
-  font-size: var(--font-size-body, 14px);
+  padding-left: var(--space-lg);
+  font-size: var(--font-size-body);
   line-height: 1.8;
 }
 
 code {
-  background: var(--card-bg, #f5f5f5);
+  background: var(--bg-elevated);
   padding: 2px 6px;
-  border-radius: var(--radius-sm, 4px);
-  font-family: var(--font-family-mono, monospace);
-  font-size: var(--font-size-caption-1, 11px);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption-1);
 }
 </style>

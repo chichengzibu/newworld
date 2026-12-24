@@ -172,59 +172,59 @@ async function stopAndGenerate(): Promise<void> {
 }
 
 .d5-row {
-  margin-bottom: var(--space-md, 16px);
+  margin-bottom: var(--space-md);
 }
 
 .d5-actions {
   display: flex;
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
 }
 
 .d5-result {
-  margin-top: var(--space-lg, 24px);
+  margin-top: var(--space-lg);
 }
 
 .d5-error {
-  color: #c92a2a;
+  color: #c92a2a; /* demo 专用色值, 无等值令牌, 保留 (inc-450F) */
 }
 
 .d5-warning {
-  color: #8a5a00;
-  font-size: 13px;
+  color: #8a5a00; /* demo 专用色值, 无等值令牌, 保留 (inc-450F) */
+  font-size: var(--font-size-callout);
 }
 
 .d5-frames {
-  margin-top: var(--space-lg, 24px);
+  margin-top: var(--space-lg);
 }
 
 .d5-frames-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
 }
 
 .d5-frame {
   width: 100%;
   height: auto;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
 }
 
 .d5-log {
-  margin-top: var(--space-lg, 24px);
+  margin-top: var(--space-lg);
 }
 
 .d5-log-item {
   list-style: none;
   padding: 4px 0;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 }
 
 .d5-log-time {
   margin-right: 8px;
-  color: #888;
+  color: #888; /* demo 专用色值, 无等值令牌, 保留 (inc-450F) */
 }
 
 .d5-log-error {
-  color: #c92a2a;
+  color: #c92a2a; /* demo 专用色值, 无等值令牌, 保留 (inc-450F) */
 }
 </style>

@@ -229,7 +229,7 @@ onUnmounted(() => {
 .browser-title {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -240,7 +240,7 @@ onUnmounted(() => {
   border: none;
   background: transparent;
   color: var(--fg-tertiary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 4px;
@@ -257,7 +257,7 @@ onUnmounted(() => {
   min-width: 0;
   height: 26px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   border: 1px solid var(--border-base);
   border-radius: 4px;
   background: var(--bg-elevated);
@@ -269,7 +269,7 @@ onUnmounted(() => {
 .browser-go {
   height: 26px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   border: 1px solid var(--border-base);
   border-radius: 4px;
   background: var(--bg-elevated);
@@ -292,7 +292,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   color: var(--fg-tertiary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   pointer-events: none;
 }
 
@@ -304,7 +304,7 @@ onUnmounted(() => {
   padding: 4px 10px;
   background: var(--bg-tertiary);
   border-top: 1px solid var(--border-base);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
 }
 
@@ -319,7 +319,7 @@ onUnmounted(() => {
   margin-left: auto;
   padding: 1px 6px;
   border-radius: 3px;
-  font-size: 10px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-secondary);
   background: var(--bg-quaternary);
 }
@@ -339,7 +339,7 @@ onUnmounted(() => {
   padding: 4px 7px;
   border: 1px solid var(--border-base);
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-primary);
   background: var(--bg-elevated);
 }
@@ -347,7 +347,7 @@ onUnmounted(() => {
   padding: 4px 9px;
   border: 1px solid var(--accent-base);
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-on-accent);
   background: var(--accent-base);
   cursor: pointer;
@@ -356,7 +356,7 @@ onUnmounted(() => {
   margin-top: 4px;
   padding: 4px 7px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 1.4;
   color: var(--el-color-danger);
   background: color-mix(in srgb, var(--el-color-danger) 10%, transparent);
@@ -384,7 +384,7 @@ onUnmounted(() => {
   margin-bottom: 10px;
 }
 .browser-cdp-notice p {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.7;
   margin: 6px 0;
 }
@@ -393,7 +393,7 @@ onUnmounted(() => {
 }
 .browser-cdp-notice code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   padding: 1px 4px;
   border-radius: 3px;
   background: var(--bg-quaternary);
@@ -403,7 +403,7 @@ onUnmounted(() => {
   padding: 6px 12px;
   border: 1px solid var(--border-base);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
   background: var(--bg-elevated);
   cursor: pointer;

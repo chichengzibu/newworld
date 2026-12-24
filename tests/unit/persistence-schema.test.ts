@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import JSZip from 'jszip'
@@ -37,6 +37,15 @@ describe('数据 schema 与备份恢复 P0', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     resetSingletons()
+  })
+
+  // 【inc-450 隔离卫生】TEST_USER_DATA 按 pid 命名、跨进程/跨运行存活; 本文件写出的
+  // permissions.json(含 activeSetId=preset_permissive 的用例)若残留, 下一个拿到复用
+  // pid 的进程在文件级 beforeAll(先于每用例清目录)里会读到污染权限基线。收工自清,
+  // 后续文件的 setup beforeEach 会按需重建目录。
+  afterAll(() => {
+    resetSingletons()
+    fs.rmSync(TEST_USER_DATA, { recursive: true, force: true })
   })
 
   it('旧 config 深度补齐默认值、保留未知字段并留下迁移前快照', () => {

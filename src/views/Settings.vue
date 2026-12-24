@@ -638,7 +638,7 @@
               </div>
               <div class="vision-config__desc">{{ t('models.cliVadHint') }}</div>
               <!-- inc-347 音频 CLI 诊断(doctor 等价): 内联结果区; inc-349 结构化 findings(openclaw health-contract 等价)如实呈现; inc-351 面板复用: 按需与启动诊断共用单一结果面(启动来源标签声明缓存新鲜度; 启动健康静默) -->
-              <div v-if="cliActiveDiagnostic" style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5;">
+              <div v-if="cliActiveDiagnostic" style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-callout); line-height: 1.5;">
                 <div v-if="cliDiagnosticFromStartup" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagSourceStartup') }}<span v-if="cliStartupDiagnosticAt !== null"> · {{ formatHistoryTimestamp(cliStartupDiagnosticAt) }}</span></div>
                 <div v-if="!cliActiveDiagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</div>
                 <div v-else-if="cliActiveDiagnostic.findings.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</div>
@@ -662,7 +662,7 @@
                     <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, cliActiveDiagnostic) }}</div>
                     <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                     <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, cliActiveDiagnostic) }}</div>
-                    <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px;"><a v-if="finding.docsUrl" :href="finding.docsUrl" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary); font-size: 12px;">{{ t('models.cliFindingDocs') }}</a><el-button size="small" text @click="acknowledgeCliFinding(finding.checkId)">{{ t('models.cliFindingAcknowledge') }}</el-button></div>
+                    <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px;"><a v-if="finding.docsUrl" :href="finding.docsUrl" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary); font-size: var(--font-size-caption-1);">{{ t('models.cliFindingDocs') }}</a><el-button size="small" text @click="acknowledgeCliFinding(finding.checkId)">{{ t('models.cliFindingAcknowledge') }}</el-button></div>
                   </template>
                   <div v-if="cliPanelFindings.length === 0" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingFilteredEmpty') }}</div>
                   <!-- inc-366 finding 确认面: acknowledged 汇总行 + 常显管理面(休眠确认也可管理) + 逐条取消确认 + 全部清除 -->
@@ -676,7 +676,7 @@
                     </div>
                     <div v-if="cliAcknowledgedExpanded" style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
                       <div v-for="ackId in cliAcknowledgedCheckIds" :key="ackId" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                        <span style="font-size: 12px; color: var(--el-text-color-secondary);">{{ ackId }}</span>
+                        <span style="font-size: var(--font-size-caption-1); color: var(--el-text-color-secondary);">{{ ackId }}</span>
                         <el-button size="small" text @click="unacknowledgeCliFinding(ackId)">{{ t('models.cliFindingUnacknowledge') }}</el-button>
                       </div>
                     </div>
@@ -699,7 +699,7 @@
                 <el-button size="small" :loading="cliDialogMemoryClearing" @click="clearAudioCliDialogMemory">
                   {{ t('models.cliHistoryMemoryClear') }}
                 </el-button>
-                <div v-if="cliDiagnosticHistory !== null && cliHistoryRows.length > 0" style="margin-top: 8px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.5;">
+                <div v-if="cliDiagnosticHistory !== null && cliHistoryRows.length > 0" style="margin-top: 8px; display: flex; flex-direction: column; gap: 8px; font-size: var(--font-size-callout); line-height: 1.5;">
                   <div v-for="(row, rowIdx) in cliHistoryRows" :key="'cli-hist-' + rowIdx" style="border-left: 2px solid var(--el-border-color); padding-left: 10px;">
                     <div style="display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;">
                       <span style="color: var(--el-text-color-secondary);">{{ formatHistoryTimestamp(row.recordedAt) }}</span>
@@ -719,12 +719,12 @@
                         <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, row.diagnostic) }}</div>
                         <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
                         <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, row.diagnostic) }}</div>
-                        <div v-if="finding.docsUrl" style="color: var(--el-text-color-secondary); font-size: 12px;"><a :href="finding.docsUrl" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary);">{{ t('models.cliFindingDocs') }}</a></div>
+                        <div v-if="finding.docsUrl" style="color: var(--el-text-color-secondary); font-size: var(--font-size-caption-1);"><a :href="finding.docsUrl" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary);">{{ t('models.cliFindingDocs') }}</a></div>
                       </template>
                     </div>
                   </div>
                 </div>
-                <div v-else-if="cliDiagnosticHistory !== null" style="margin-top: 8px; color: var(--el-text-color-secondary); font-size: 13px;">
+                <div v-else-if="cliDiagnosticHistory !== null" style="margin-top: 8px; color: var(--el-text-color-secondary); font-size: var(--font-size-callout);">
                   {{ t('models.cliHistoryEmpty') }}
                 </div>
               </div>

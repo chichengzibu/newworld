@@ -213,7 +213,7 @@ async function installFromRegistry(entry: any): Promise<void> {
 
   &__text {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.65;
     color: var(--fg-secondary);
   }
@@ -223,7 +223,7 @@ async function installFromRegistry(entry: any): Promise<void> {
   border-top: 1px solid var(--border-subtle);
 }
 .clawhub-band-head {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--fg-tertiary);
@@ -248,7 +248,7 @@ async function installFromRegistry(entry: any): Promise<void> {
 }
 .page-desc {
   color: var(--fg-tertiary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   margin: 0;
 }
 .registry-header {
@@ -265,7 +265,7 @@ async function installFromRegistry(entry: any): Promise<void> {
   max-width: 420px;
 }
 .registry-meta {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
 }
 .registry-meta--muted {
@@ -273,7 +273,7 @@ async function installFromRegistry(entry: any): Promise<void> {
 }
 .empty-hint {
   color: var(--fg-tertiary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   padding: var(--space-md) 0;
 }
 .registry-grid {
@@ -310,7 +310,7 @@ async function installFromRegistry(entry: any): Promise<void> {
   white-space: nowrap;
 }
 .registry-desc {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
   margin: 0 0 8px;
   overflow: hidden;
@@ -328,7 +328,7 @@ async function installFromRegistry(entry: any): Promise<void> {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
   margin: 0 0 8px;
 }
@@ -344,7 +344,7 @@ async function installFromRegistry(entry: any): Promise<void> {
 }
 .registry-version {
   margin-top: auto;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
   display: flex;
   align-items: center;

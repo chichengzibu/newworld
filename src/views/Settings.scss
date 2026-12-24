@@ -27,7 +27,7 @@
 /* inc-435: 页头 desc 层(对齐效果图 panel-head 两行) */
 .page-desc {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
   line-height: 1.65;
 }
@@ -194,7 +194,7 @@
   margin-bottom: var(--space-3);
 
   h2 {
-    font-size: 16px;
+    font-size: var(--font-size-title-3);
     font-weight: var(--font-weight-semibold);
     letter-spacing: -0.01em;
     color: var(--fg-primary);
@@ -202,7 +202,7 @@
   }
 
   &__desc {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--fg-tertiary);
   }
 }
@@ -297,7 +297,7 @@
 
     code {
       font-family: var(--font-mono);
-      font-size: 0.92em;
+      font-size: 0.92em; /* inc-450E: 0.92em 相对光学收缩, 无精确档, 保留裸值 */
     }
 
     strong {
@@ -323,7 +323,7 @@
 
     code {
       font-family: var(--font-mono);
-      font-size: 0.92em;
+      font-size: 0.92em; /* inc-450E: 0.92em 相对光学收缩, 无精确档, 保留裸值 */
       word-break: break-all;
     }
   }
@@ -984,6 +984,7 @@
 // 3 秒后自动移除由脚本侧负责;全局 prefers-reduced-motion 规则已压缩该动画。
 .settings-row--target {
   border-radius: var(--radius-sm);
+  // inc-450E: 2.8s 为深链落点高亮定制节奏, 不入 --duration-* 令牌族
   animation: settings-row-flash 2.8s ease-out;
 }
 

@@ -845,7 +845,7 @@ onMounted(loadTasks);
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--border-strong, var(--border-base));
+  background: var(--border-strong);
 
   &--ok {
     background: var(--success);
@@ -1128,7 +1128,7 @@ onMounted(loadTasks);
 }
 
 .notify-prev__line {
-  font-size: 11.5px;
+  font-size: var(--font-size-caption-2); /* inc-450E: 11.5px 无档, 取 caption-2 11px (-0.5px) 保标题/行层级 */
   color: var(--fg-tertiary);
   line-height: 1.65;
 }

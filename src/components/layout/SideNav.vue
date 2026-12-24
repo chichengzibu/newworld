@@ -218,8 +218,8 @@ function badgeLabel(count: number): string {
   padding: 0 4px;
   border-radius: 8px;
   background: var(--danger);
-  color: #fff;
-  font-size: 10px;
+  color: var(--fg-on-accent);
+  font-size: var(--font-size-caption-2);
   line-height: 16px;
   font-weight: var(--font-weight-semibold);
   text-align: center;

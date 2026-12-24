@@ -829,7 +829,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
 }
 
 .model-cap-tag {
-  font-size: 10px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
   margin-left: 4px;
 }

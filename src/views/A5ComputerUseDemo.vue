@@ -93,41 +93,41 @@ async function runDemo() {
 }
 
 .a5-hint {
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-body, 14px);
-  margin-bottom: var(--space-lg, 24px);
+  color: var(--fg-secondary);
+  font-size: var(--font-size-body);
+  margin-bottom: var(--space-lg);
 }
 
 .a5-row {
-  margin-bottom: var(--space-md, 16px);
+  margin-bottom: var(--space-md);
   display: flex;
   align-items: center;
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
 }
 
 .a5-actions {
   display: flex;
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
 }
 
 .a5-frame, .a5-result, .a5-steps {
-  margin-top: var(--space-lg, 24px);
+  margin-top: var(--space-lg);
 }
 
 .a5-img {
   max-width: 100%;
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border-base);
+  border-radius: var(--radius-sm);
 }
 
 .a5-meta {
-  font-size: var(--font-size-caption-1, 11px);
-  color: var(--text-secondary, #666);
-  margin-top: var(--space-sm, 8px);
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-secondary);
+  margin-top: var(--space-sm);
 }
 
 .a5-error {
-  color: #c92a2a;
+  color: #c92a2a; /* demo 专用色值, 无等值令牌, 保留 (inc-450F) */
 }
 
 .a5-step-list {
@@ -137,37 +137,37 @@ async function runDemo() {
 }
 
 .a5-step {
-  padding: var(--space-sm, 8px) var(--space-md, 16px);
-  border-left: 3px solid var(--accent-color, #7c8db5);
-  background: var(--card-bg, #fafafa);
-  border-radius: var(--radius-sm, 4px);
-  margin-bottom: var(--space-sm, 8px);
-  font-size: var(--font-size-caption-1, 11px);
+  padding: var(--space-sm) var(--space-md);
+  border-left: 3px solid var(--accent-base);
+  background: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+  margin-bottom: var(--space-sm);
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
 }
 
 .a5-step-decision {
-  margin-left: var(--space-sm, 8px);
-  color: var(--text-secondary, #888);
-  font-family: var(--font-family-mono, monospace);
+  margin-left: var(--space-sm);
+  color: var(--fg-secondary);
+  font-family: var(--font-family-mono);
 }
 
 .a5-step-result {
-  margin-left: var(--space-sm, 8px);
+  margin-left: var(--space-sm);
   font-weight: 600;
 }
 
 .a5-step-ok {
-  color: var(--success-color, #16a34a);
+  color: var(--success-color);
 }
 
 .a5-step-fail {
-  color: var(--danger-color, #c92a2a);
+  color: var(--danger-color);
 }
 
 .a5-step-understanding {
-  margin-top: var(--space-xs, 4px);
-  color: var(--text-primary, #333);
-  font-size: var(--font-size-caption-2, 9px);
+  margin-top: var(--space-xs);
+  color: var(--fg-primary);
+  font-size: var(--font-size-caption-2);
 }
 </style>

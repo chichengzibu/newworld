@@ -475,15 +475,15 @@ onMounted(() => {
 
   h3 {
     margin: 0 0 6px;
-    font-size: 15px;
+    font-size: var(--font-size-body);
     font-weight: 600;
   }
 
   p {
     max-width: 760px;
     margin: 0;
-    color: var(--text-secondary, #666);
-    font-size: 12px;
+    color: var(--fg-secondary);
+    font-size: var(--font-size-caption-1);
     line-height: 1.7;
   }
 }
@@ -492,9 +492,9 @@ onMounted(() => {
   max-width: 720px;
   margin-bottom: 8px;
   padding: 16px;
-  border: 1px solid var(--border-color, #e4e7ed);
+  border: 1px solid var(--border-base);
   border-radius: 8px;
-  background: var(--card-bg, #fff);
+  background: var(--bg-elevated);
 }
 
 .webhook-status-line {
@@ -502,8 +502,8 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 16px;
   margin: 12px 0;
-  color: var(--text-secondary, #666);
-  font-size: 12px;
+  color: var(--fg-secondary);
+  font-size: var(--font-size-caption-1);
 }
 
 .webhook-tls-control {
@@ -514,8 +514,8 @@ onMounted(() => {
 }
 
 .webhook-tls-hint {
-  color: var(--text-secondary, #666);
-  font-size: 12px;
+  color: var(--fg-secondary);
+  font-size: var(--font-size-caption-1);
 }
 
 .webhook-persistence-warning {
@@ -524,8 +524,8 @@ onMounted(() => {
   border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
   border-radius: 8px;
   background: color-mix(in srgb, var(--warning) 8%, transparent);
-  color: var(--text-secondary, #666);
-  font-size: 12px;
+  color: var(--fg-secondary);
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
 }
 
@@ -547,15 +547,15 @@ onMounted(() => {
   align-items: center;
   gap: 10px;
   margin-bottom: 16px;
-  color: var(--text-secondary, #666);
-  font-size: 12px;
+  color: var(--fg-secondary);
+  font-size: var(--font-size-caption-1);
 
   code {
     padding: 5px 9px;
-    border: 1px solid var(--border-color, #e4e7ed);
+    border: 1px solid var(--border-base);
     border-radius: 6px;
-    background: var(--bg-secondary, #f7f8fa);
-    color: var(--text-primary, #303133);
+    background: var(--bg-secondary);
+    color: var(--fg-primary);
     overflow-wrap: anywhere;
   }
 }
@@ -565,8 +565,8 @@ onMounted(() => {
   padding: 10px 12px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--warning) 10%, transparent);
-  color: var(--text-secondary, #666);
-  font-size: 12px;
+  color: var(--fg-secondary);
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
 }
 </style>

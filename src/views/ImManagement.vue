@@ -3305,7 +3305,7 @@ onUnmounted(() => {
 .config-meta,
 .rules-meta {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 }
 .permissions-policy-tip {
   margin-bottom: 12px;
@@ -3314,13 +3314,13 @@ onUnmounted(() => {
   border-radius: 8px;
   background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
 }
 .perm-dialog-tip {
   margin-top: 10px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
 }
 .perm-import-mode {
@@ -3352,7 +3352,7 @@ onUnmounted(() => {
     position: absolute;
     top: 8px;
     right: 8px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     &.on { color: var(--success); }
     &.off { color: var(--fg-tertiary); }
   }
@@ -3369,21 +3369,21 @@ onUnmounted(() => {
   }
   .card-name {
     font-weight: 600;
-    font-size: 15px;
+    font-size: var(--font-size-body);
   }
   .card-kind {
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     color: var(--text-secondary);
     margin-bottom: 8px;
   }
   .card-summary {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--text-secondary);
     margin-bottom: 8px;
     .muted { color: var(--fg-quaternary); font-style: italic; }
   }
   .card-error {
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     color: var(--danger);
     display: flex;
     align-items: center;
@@ -3428,7 +3428,7 @@ onUnmounted(() => {
   border: 1px solid var(--border-color);
 }
 .deadletter-no-payload {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--text-secondary);
 }
 /* inc-240: 失败冷却态面板 —— 与入站连通性/死信面板同族形态(监控/健康面) */
@@ -3449,11 +3449,11 @@ onUnmounted(() => {
 }
 .ownership-count {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--text-secondary);
 }
 .cooldown-empty {
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--text-secondary);
 }
 .cooldown-row {
@@ -3475,7 +3475,7 @@ onUnmounted(() => {
   gap: 2px;
 }
 .cooldown-row-id {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--text-secondary);
 }
 .inbound-head {
@@ -3488,13 +3488,13 @@ onUnmounted(() => {
 
   h3 {
     margin: 0 0 4px;
-    font-size: 15px;
+    font-size: var(--font-size-body);
     font-weight: 600;
   }
 }
 .inbound-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
   color: var(--text-secondary);
   max-width: 640px;
@@ -3547,13 +3547,13 @@ onUnmounted(() => {
   min-width: 0;
 
   strong {
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     font-weight: 600;
     color: var(--text-primary);
   }
 }
 .inbound-mech {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--text-secondary);
 }
 .inbound-card-meta {
@@ -3563,12 +3563,12 @@ onUnmounted(() => {
   margin-bottom: 6px;
 }
 .inbound-msgs {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--text-secondary);
 }
 .inbound-detail {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 1.55;
   color: var(--text-secondary);
 }
@@ -3576,7 +3576,7 @@ onUnmounted(() => {
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px dashed var(--border-color);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--text-secondary);
 }
 .inbound-outbound-label {
@@ -3587,7 +3587,7 @@ onUnmounted(() => {
   padding: 8px 10px;
   border-radius: 6px;
   background: var(--accent-soft);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
   color: var(--text-secondary);
 }
@@ -3596,7 +3596,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
-  h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  h3 { margin: 0; font-size: var(--font-size-body); font-weight: 600; }
 }
 .message-filters {
   display: flex;
@@ -3619,7 +3619,7 @@ onUnmounted(() => {
 }
 .quick-reply-panel h3 {
   margin: 0 0 12px;
-  font-size: 15px;
+  font-size: var(--font-size-body);
   font-weight: 600;
 }
 /* 【inc-294】消息反应操作面(与回执详情/快速回复面板同族形态) */
@@ -3636,7 +3636,7 @@ onUnmounted(() => {
 
   .reaction-target {
     margin-bottom: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     color: var(--el-text-color-secondary);
   }
 
@@ -3656,7 +3656,7 @@ onUnmounted(() => {
   }
 
   .reaction-custom-label {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--el-text-color-secondary);
   }
 
@@ -3669,7 +3669,7 @@ onUnmounted(() => {
 
   .reaction-note {
     margin: 8px 0 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--el-text-color-secondary);
   }
 
@@ -3682,12 +3682,12 @@ onUnmounted(() => {
   }
 
   .reaction-audit-note {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--el-text-color-secondary);
   }
 
   .reaction-audit-item {
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     padding: 2px 8px;
     border: 1px solid var(--el-border-color-light);
     border-radius: 4px;
@@ -3723,7 +3723,7 @@ onUnmounted(() => {
 }
 .receipt-detail-panel h3 {
   margin: 0 0 12px;
-  font-size: 15px;
+  font-size: var(--font-size-body);
   font-weight: 600;
 }
 .receipt-detail-meta {
@@ -3731,7 +3731,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--text-secondary);
 }
 .receipt-id-list {
@@ -3752,7 +3752,7 @@ onUnmounted(() => {
 .receipt-id-index {
   flex-shrink: 0;
   width: 28px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--text-secondary);
 }
 .receipt-id-value {
@@ -3761,7 +3761,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--text-primary);
 }
 .receipt-detail-actions {
@@ -3781,7 +3781,7 @@ onUnmounted(() => {
 }
 .inbound-media-panel h3 {
   margin: 0 0 12px;
-  font-size: 15px;
+  font-size: var(--font-size-body);
   font-weight: 600;
 }
 .inbound-media-chips {
@@ -3797,7 +3797,7 @@ onUnmounted(() => {
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background: var(--bg-elevated);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 }
 .inbound-media-label {
   max-width: 220px;
@@ -3806,7 +3806,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .inbound-media-state {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--text-secondary);
 }
 .media-preview-body {
@@ -3823,7 +3823,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--text-secondary);
 }
 .reply-content {
@@ -3840,7 +3840,7 @@ onUnmounted(() => {
   align-items: center;
 }
 .reply-templates-label {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--text-secondary);
   margin-right: 4px;
 }
