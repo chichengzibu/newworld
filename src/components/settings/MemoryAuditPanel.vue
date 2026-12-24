@@ -188,7 +188,7 @@ onMounted(() => {
 
 .memory-audit__icon-button,
 .memory-audit__rollback {
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   background: var(--bg-secondary);
   color: var(--fg-secondary);
   cursor: pointer;
@@ -207,7 +207,7 @@ onMounted(() => {
 
 .memory-audit__state,
 .memory-audit__item {
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
   background: var(--bg-secondary);
 }

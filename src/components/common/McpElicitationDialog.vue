@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
-  color: var(--muted-foreground);
+  color: var(--fg-tertiary);
   font-size: var(--font-size-caption-1);
 
   code {
@@ -199,7 +199,7 @@ onBeforeUnmount(() => {
 .field-description {
   width: 100%;
   margin-top: 4px;
-  color: var(--muted-foreground);
+  color: var(--fg-tertiary);
   font-size: var(--font-size-caption-1);
   line-height: 1.45;
   white-space: pre-wrap;

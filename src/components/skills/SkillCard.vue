@@ -211,8 +211,8 @@ const handleDelete = () => {
   display: flex;
   gap: 16px;
   padding: 20px;
-  background: var(--card-bg);
-  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-base);
   border-radius: var(--radius-lg);
   transition: all var(--duration-base) var(--ease-standard);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
@@ -286,13 +286,13 @@ const handleDelete = () => {
 .skill-name {
   font-size: 18px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--fg-primary);
   margin: 0;
 }
 
 .skill-description {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   margin: 0 0 12px 0;
   line-height: 1.6;
 }
@@ -314,7 +314,7 @@ const handleDelete = () => {
   align-items: center;
   gap: 4px;
   font-size: 13px;
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .stat-item .el-icon {

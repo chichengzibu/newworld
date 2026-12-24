@@ -7,7 +7,6 @@
  * 3. 不滥用 !important — Element Plus 主题变量已通过 tokens.css 同步
  */
 
-@use "@/styles/variables.scss" as *;
 @use "./tokens.css";
 
 // ==================== Reset ====================
@@ -144,7 +143,7 @@ html.theme-transition *::after {
   transition: background-color var(--duration-base) var(--ease-standard),
     color var(--duration-base) var(--ease-standard),
     border-color var(--duration-base) var(--ease-standard),
-    fill var(--duration-base) var(--ease-standard) !important;
+    fill var(--duration-base) var(--ease-standard);
 }
 
 // ==================== 滚动条(细而美) ====================

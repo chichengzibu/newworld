@@ -655,7 +655,6 @@ watch([activeGroupIdx, activeItemIdx], () => {
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
 
 .palette-backdrop {
   position: fixed;

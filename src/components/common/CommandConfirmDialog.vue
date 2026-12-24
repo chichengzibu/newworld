@@ -155,7 +155,7 @@ onBeforeUnmount(() => {
     flex: 1;
   }
   .cmd-label {
-    color: var(--muted-foreground);
+    color: var(--fg-tertiary);
     font-weight: 600;
     min-width: 28px;
   }

@@ -45,7 +45,6 @@ defineProps<{
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
 
 .empty-state {
   display: flex;

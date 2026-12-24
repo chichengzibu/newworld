@@ -737,7 +737,6 @@ onMounted(loadTasks);
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
 
 .schedule-page {
   height: 100%;
@@ -775,7 +774,7 @@ onMounted(loadTasks);
 .page-title {
   font-size: var(--font-size-title-1);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-color);
+  color: var(--fg-primary);
   margin: 0;
 }
 

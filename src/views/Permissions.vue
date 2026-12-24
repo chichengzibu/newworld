@@ -476,7 +476,6 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
 
 .permissions-page {
   height: 100%;
@@ -516,7 +515,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
 .page-title {
   font-size: var(--font-size-title-1);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-color);
+  color: var(--fg-primary);
   margin: 0;
 }
 
@@ -555,7 +554,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
 .panel-title {
   font-weight: var(--font-weight-semibold);
   font-size: var(--font-size-body);
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 
 .sets-list {
@@ -606,7 +605,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
 .set-name {
   font-weight: var(--font-weight-medium);
   font-size: var(--font-size-body);
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 
 .set-desc {
@@ -646,7 +645,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
   gap: var(--space-sm);
   font-size: var(--font-size-title-1);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 
 .detail-icon {
@@ -684,7 +683,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
 }
 
 .info-value {
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 
 .section-header {
@@ -694,7 +693,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
 .section-title {
   font-weight: var(--font-weight-semibold);
   font-size: var(--font-size-body);
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 
 .rules-list {
@@ -728,7 +727,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
 .rule-name {
   font-weight: var(--font-weight-medium);
   font-size: var(--font-size-body);
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 
 .rule-info {

@@ -192,7 +192,7 @@ onMounted(() => {
   width: 30px;
   height: 30px;
   flex: 0 0 30px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--fg-secondary);
@@ -247,7 +247,7 @@ onMounted(() => {
   gap: 8px;
   min-height: 84px;
   padding: 16px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--fg-tertiary);
@@ -266,7 +266,7 @@ onMounted(() => {
 
 .error-ledger__item {
   padding: 12px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
   background: var(--bg-secondary);
 }

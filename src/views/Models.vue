@@ -645,7 +645,6 @@ async function handleDelete(id: string, name: string): Promise<void> {
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
 
 .models-page {
   height: 100%;

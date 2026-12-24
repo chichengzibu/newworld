@@ -515,11 +515,19 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   :deep(.el-textarea__inner) {
     background: transparent;
     border: none;
-    box-shadow: none !important;
+    box-shadow: none;
     padding: 8px 4px;
     resize: none;
     font-size: var(--font-size-body);
-    color: var(--text-color);
+    color: var(--fg-primary);
+  }
+
+  /* 【inc-451G2】EP hover/focus 内阴影环 ((0,2,0)) 已被上方 scoped 规则
+     (.input-area[data-v] .el-textarea__inner (0,3,0)) 压制; 此处补显式
+     :hover/:focus 覆盖作第二道防线, 替代旧 !important (inc-450F 裁决) */
+  :deep(.el-textarea__inner:hover),
+  :deep(.el-textarea__inner:focus) {
+    box-shadow: none;
   }
 }
 
@@ -622,7 +630,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     border: none;
     border-radius: 8px;
     background: transparent;
-    color: var(--text-color);
+    color: var(--fg-primary);
     font-size: 13px;
     text-align: left;
     cursor: pointer;
@@ -773,7 +781,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   .routing-option-label {
     font-size: 13px;
     font-weight: 500;
-    color: var(--text-color);
+    color: var(--fg-primary);
   }
 
   .routing-option-state {
@@ -1006,6 +1014,6 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   border: 1px solid var(--border-base);
   border-radius: 12px;
   box-shadow: 0 12px 32px rgb(0 0 0 / 12%);
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 </style>

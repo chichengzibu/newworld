@@ -1932,11 +1932,10 @@ const {
   handleGeneratePrompt,
   closePromptDetail,
 } = useMcpServers();
-// 设置导航簇(useSettingsNavigation):activeTab/侧栏 navTabs/配置中心内嵌面板映射/
+// 设置导航簇(useSettingsNavigation):activeTab/侧栏 navGroups/配置中心内嵌面板映射/
 // 路由同步与焦点切换 —— 模板绑定名不变;mcpServers 经参数注入同一实例
 const {
   activeTab,
-  navTabs,
   navGroups,
   embeddedConfigPath,
   embeddedConfigComponent,

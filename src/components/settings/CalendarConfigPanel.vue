@@ -678,7 +678,7 @@ onMounted(() => {
 .calendar-config__item-url {
   margin: var(--space-2) 0 0;
   overflow-wrap: anywhere;
-  font-family: var(--font-mono);
+  font-family: var(--font-family-mono);
   font-size: var(--font-size-caption-2);
   line-height: 1.5;
   color: var(--fg-secondary);

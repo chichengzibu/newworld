@@ -248,7 +248,6 @@ function handleInspect(): void {
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
 
 .mcp-server-card {
   transition: all 0.3s;
@@ -290,13 +289,13 @@ function handleInspect(): void {
 .server-name {
   font-size: var(--font-size-title-3);
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--fg-primary);
   margin: 0 0 4px 0;
 }
 
 .server-command {
   font-size: var(--font-size-callout);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   font-family: var(--font-family-mono);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -313,7 +312,7 @@ function handleInspect(): void {
 .card-body {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-base);
 }
 
 .meta-row {
@@ -325,13 +324,13 @@ function handleInspect(): void {
 }
 
 .meta-label {
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   font-weight: 500;
   flex-shrink: 0;
 }
 
 .meta-value {
-  color: var(--text-primary);
+  color: var(--fg-primary);
   word-break: break-all;
 }
 

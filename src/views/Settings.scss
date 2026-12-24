@@ -1,4 +1,3 @@
-@use "@/styles/variables.scss" as *;
 
 .settings-page {
   height: 100%;
@@ -296,7 +295,7 @@
     line-height: 1.7;
 
     code {
-      font-family: var(--font-mono);
+      font-family: var(--font-family-mono);
       font-size: 0.92em; /* inc-450E: 0.92em 相对光学收缩, 无精确档, 保留裸值 */
     }
 
@@ -322,7 +321,7 @@
     color: var(--fg-tertiary);
 
     code {
-      font-family: var(--font-mono);
+      font-family: var(--font-family-mono);
       font-size: 0.92em; /* inc-450E: 0.92em 相对光学收缩, 无精确档, 保留裸值 */
       word-break: break-all;
     }
@@ -340,7 +339,7 @@
   }
 
   .workspace-dir-path {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-caption-1);
     color: var(--fg-secondary);
     overflow: hidden;
@@ -630,12 +629,12 @@
 .vision-config__head {
   font-size: var(--font-size-body);
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--fg-primary);
   margin-bottom: var(--space-xs);
 }
 .vision-config__desc {
   font-size: var(--font-size-caption-1); /* inc-446D: shadcn 孤儿 --font-size-small → caption-1 (同 12px) */
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   line-height: 1.6;
   margin-bottom: var(--space-sm);
 }
@@ -648,7 +647,7 @@
 
 .provider-count, .mcp-count {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .mcp-header-actions {
@@ -684,6 +683,8 @@
 }
 
 .provider-icon {
+  /* 【inc-451G2】32px 图标字号: 借用 --space-xl 数值(历史渲染尺寸);
+     换 --icon-size-xl (28px) 为可感知 −4px 缩小, 按 inc-450F 裁决保持现值 */
   font-size: var(--space-xl);
 }
 
@@ -696,12 +697,12 @@
 .provider-name {
   font-size: var(--font-size-title-2);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
+  color: var(--fg-primary);
 }
 
 .provider-type {
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .provider-body {
@@ -717,7 +718,7 @@
 
 .model-count {
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .models-list {
@@ -733,7 +734,7 @@
   justify-content: space-between;
   align-items: center;
   padding: var(--space-sm) var(--space-sm);
-  background: var(--border-color);
+  background: var(--border-base);
   border-radius: var(--radius-sm);
 
   &.default {
@@ -745,7 +746,7 @@
 .model-name {
   font-size: var(--font-size-callout);
   font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
+  color: var(--fg-primary);
 }
 
 .model-capabilities {
@@ -755,7 +756,7 @@
 
 .no-models {
   font-size: var(--font-size-callout);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   text-align: center;
   padding: var(--space-lg);
 }
@@ -815,7 +816,7 @@
 .version-text {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-body);
-  color: var(--text-primary);
+  color: var(--fg-primary);
 }
 
 .error-text {
@@ -870,7 +871,7 @@
 
 .backup-name {
   font-size: var(--font-size-body);
-  color: var(--text-primary);
+  color: var(--fg-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

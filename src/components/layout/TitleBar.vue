@@ -187,7 +187,7 @@ onUnmounted(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--fg-muted);
+  background: var(--fg-tertiary);
   box-shadow: 0 0 0 0 transparent;
   transition: background-color var(--duration-fast) var(--ease-standard);
 }

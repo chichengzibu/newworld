@@ -249,7 +249,7 @@ function progressPercent(entry: AgentTraceEntry): number {
 
 .trace-content { flex: 1; min-width: 0; }
 .trace-head { display: flex; align-items: baseline; gap: 8px; }
-.trace-tool-name { font-family: var(--font-mono); font-weight: 600; }
+.trace-tool-name { font-family: var(--font-family-mono); font-weight: 600; }
 .trace-duration { font-size: var(--font-size-caption-2); opacity: .6; }
 
 .trace-progress {
@@ -297,7 +297,7 @@ function progressPercent(entry: AgentTraceEntry): number {
   padding: 6px 8px;
   background: var(--bg-hover);
   border-radius: 4px;
-  font-family: var(--font-mono);
+  font-family: var(--font-family-mono);
   font-size: var(--font-size-caption-2);
   line-height: 1.5;
   max-height: 260px;

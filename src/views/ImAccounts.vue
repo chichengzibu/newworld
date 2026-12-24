@@ -327,7 +327,7 @@ onMounted(loadConfigs);
 }
 
 .im-hint {
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   font-size: var(--font-size-body);
   margin-bottom: var(--space-lg);
 }
@@ -353,7 +353,7 @@ onMounted(loadConfigs);
 }
 
 code {
-  background: var(--card-bg);
+  background: var(--bg-elevated);
   padding: 2px 6px;
   border-radius: var(--radius-sm);
   font-family: var(--font-family-mono);

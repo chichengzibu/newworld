@@ -266,7 +266,7 @@ function handleVisibleChange(value: boolean): void {
 
 .mcp-tools__content {
   padding: 10px 12px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
   background: var(--bg-secondary);
 }
@@ -282,7 +282,7 @@ function handleVisibleChange(value: boolean): void {
   max-height: 40vh;
   overflow: auto;
   color: var(--fg-secondary);
-  font-family: var(--font-mono);
+  font-family: var(--font-family-mono);
   font-size: var(--font-size-caption-1);
   line-height: 1.5;
   white-space: pre-wrap;
@@ -299,7 +299,7 @@ function handleVisibleChange(value: boolean): void {
 
 .mcp-tools__item {
   padding: 10px 12px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
   background: var(--bg-secondary);
 }
@@ -379,7 +379,7 @@ function handleVisibleChange(value: boolean): void {
 
 .mcp-tools__message {
   padding: 10px 12px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
   background: var(--bg-secondary);
 }

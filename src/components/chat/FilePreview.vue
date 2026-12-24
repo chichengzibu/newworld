@@ -93,7 +93,7 @@ function formatFileSize(bytes: number): string {
   gap: 8px;
   padding: 8px 12px;
   background-color: var(--bg-elevated);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 6px;
   position: relative;
 }
@@ -132,7 +132,7 @@ function formatFileSize(bytes: number): string {
 
 .file-name {
   font-size: var(--font-size-callout);
-  color: var(--text-color);
+  color: var(--fg-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -140,7 +140,7 @@ function formatFileSize(bytes: number): string {
 
 .file-size {
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .delete-btn {

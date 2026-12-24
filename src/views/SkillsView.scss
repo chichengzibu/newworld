@@ -34,13 +34,16 @@
 .page-title {
   font-size: var(--font-size-display);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-primary) !important;
+  /* 【inc-451G1】!important 裁决移除: 全局唯一竞争规则为 global.scss 的
+     h1(0,0,1), 特异性低于本类选择器(0,1,0) 且同指 --fg-primary; 计算色探针
+     带/不带 !important 均为 rgba(31,30,27,0.9), 语义等价, 移除零回归。 */
+  color: var(--fg-primary);
   margin: 0;
 }
 
 .page-desc {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   margin: 0;
 }
 
@@ -77,13 +80,13 @@
 .banner-title {
   font-size: var(--font-size-title-2);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
+  color: var(--fg-primary);
   margin-bottom: var(--space-xs);
 }
 
 .banner-desc {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   margin-bottom: var(--space-sm);
 }
 
@@ -139,20 +142,20 @@
 .empty-title {
   font-size: var(--font-size-title-1);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
+  color: var(--fg-primary);
   margin: 0 0 var(--space-sm) 0;
 }
 
 .empty-desc {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   margin: 0 0 var(--space-lg) 0;
 }
 
 .page-footer {
   flex-shrink: 0;
   padding-top: var(--space-md);
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-base);
 }
 
 .stats-bar {
@@ -162,11 +165,11 @@
 
 .stat-item {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .stat-item strong {
-  color: var(--text-primary);
+  color: var(--fg-primary);
   font-weight: var(--font-weight-semibold);
 }
 
@@ -179,19 +182,19 @@
 .effectiveness-title {
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
+  color: var(--fg-primary);
 }
 
 .effectiveness-note {
   margin: var(--space-sm) 0 0;
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   line-height: 1.6;
 }
 
 .note-strong {
   font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
+  color: var(--fg-primary);
 }
 
 .proposal-detail {
@@ -215,7 +218,7 @@
 /* 【inc-438】分节语言:标题 + 细线 + 内容列表,页面少一层卡片嵌套 */
 .skills-sec {
   margin-top: var(--space-lg);
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-base);
   padding-top: var(--space-md);
 }
 
@@ -239,7 +242,7 @@
   justify-content: space-between;
   gap: var(--space-md);
   padding: 11px 2px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-base);
 }
 .hub-item-main {
   min-width: 0;
@@ -306,13 +309,13 @@
 
 .dir-label {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   min-width: 48px;
 }
 
 .dir-path {
   font-size: var(--font-size-caption-1);
-  color: var(--text-primary);
+  color: var(--fg-primary);
   background: var(--bg-secondary);
   padding: 2px 6px;
   border-radius: 4px;
@@ -322,13 +325,13 @@
 .dir-empty {
   margin: var(--space-xs) 0 0;
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .dir-preview {
   margin-top: var(--space-sm);
   padding: var(--space-sm);
-  border: 1px dashed var(--border-color);
+  border: 1px dashed var(--border-base);
   border-radius: 8px;
 }
 
@@ -341,7 +344,7 @@
 
 .dir-preview-empty {
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .dir-preview-list {
@@ -363,7 +366,7 @@
 
 .evidence-sub {
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   margin-bottom: var(--space-xs);
 }
 
@@ -376,18 +379,18 @@
 
 .detail-empty {
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .detail-label {
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
+  color: var(--fg-primary);
 }
 
 .detail-value {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   line-height: var(--line-height-relaxed);
 }
 
@@ -429,13 +432,13 @@
 
 .skill-label {
   font-size: var(--font-size-caption-1);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
 }
 
 .skill-name {
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
+  color: var(--fg-primary);
 }
 
 .candidate-divider {

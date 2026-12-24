@@ -499,7 +499,6 @@ async function handleDeleteFromDetail(): Promise<void> {
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
 
 .task-history {
   margin-top: var(--content-padding);

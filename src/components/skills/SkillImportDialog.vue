@@ -282,7 +282,7 @@ const handleClosed = () => {
 
 .upload-text {
   font-size: var(--font-size-body);
-  color: var(--text-secondary);
+  color: var(--fg-secondary);
   margin-bottom: 8px;
 }
 
@@ -304,7 +304,7 @@ const handleClosed = () => {
 .file-name {
   flex: 1;
   font-size: var(--font-size-body);
-  color: var(--text-primary);
+  color: var(--fg-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

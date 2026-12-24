@@ -451,7 +451,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: 'cv11', 'ss01', 'ss03';
-  letter-spacing: -0.01em;
+  letter-spacing: normal; /* inc-451 G3 裁决: -0.01em 实测行宽压缩 1.61%(15px: 740.4 vs 752.5px; 12px: 592.3 vs 602.0px), 中英混排无可见挤压, 但负字距与纸墨呼吸感相悖, CJK 主内容归零; 展示标题仍由 .page-title 自带 -0.02em */
   color: var(--fg-primary);
   background: var(--bg-base);
 }

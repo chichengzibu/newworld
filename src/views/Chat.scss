@@ -1,4 +1,3 @@
-@use "@/styles/variables.scss" as *;
 
 .chat-page {
   height: 100%;
@@ -56,7 +55,7 @@
 .conversation-title {
   flex: 1;
   font-size: var(--font-size-callout);
-  color: var(--text-color);
+  color: var(--fg-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -112,7 +111,7 @@
 .chat-title {
   font-weight: var(--font-weight-semibold);
   font-size: var(--font-size-body);
-  color: var(--text-color);
+  color: var(--fg-primary);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -287,7 +286,11 @@
     margin: var(--space-sm) 0;
     padding-left: var(--space-sm);
     border-left: var(--space-xs) solid var(--el-color-primary-light-5);
-    color: var(--el-text-color-secondary) !important;
+    /* 【inc-451G2】!important 退役: 全仓 blockquote 规则仅两处 —— 本条编译为
+       .message-text[data-v] blockquote (0,2,1), 稳定胜过 global.scss 的
+       .markdown-body blockquote (0,1,1); 两侧均无 !important 竞争,
+       EP 组件库与 marked 渲染端亦无 blockquote 样式, 零视觉差 */
+    color: var(--el-text-color-secondary);
   }
 
 }
@@ -507,7 +510,7 @@
   /* 纸墨方向: 问候语用衬线展示字体, 与启动页/面板标题同一声音 */
   font-family: var(--font-family-display);
   letter-spacing: -0.02em;
-  color: var(--text-color);
+  color: var(--fg-primary);
   margin: 0 0 var(--space-sm);
 }
 
@@ -656,7 +659,7 @@
 .step-icon-svg.is-pending { color: var(--fg-tertiary); }
 
 .step-desc {
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 
 /* Phase 6: 任务结果详情样式 */
@@ -693,7 +696,7 @@
 }
 
 .result-title {
-  color: var(--text-color);
+  color: var(--fg-primary);
   flex: 1;
 }
 
@@ -762,7 +765,7 @@
 
 .step-description {
   flex: 1;
-  color: var(--text-color);
+  color: var(--fg-primary);
 }
 
 /* Hermes记忆面板样式 */

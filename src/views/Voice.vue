@@ -300,7 +300,7 @@ onMounted(() => {
 
 .voice-speaking {
   font-size: var(--font-size-caption-1);
-  color: var(--fg-muted);
+  color: var(--fg-tertiary);
 }
 
 /* 【inc-422】悬浮卡改整页 band: 行与行发丝线分隔, 分组用小号大写字标;
@@ -372,7 +372,7 @@ onMounted(() => {
 .voice-input {
   padding: 10px 12px;
   font-size: var(--font-size-body);
-  font-family: var(--font-mono);
+  font-family: var(--font-family-mono);
   background: var(--bg-base);
   border: 1px solid var(--border-base);
   border-radius: 6px;

@@ -274,7 +274,7 @@ watch(
 .history-list {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-base);
   border-radius: 8px;
 }
 
@@ -285,7 +285,7 @@ watch(
   gap: 16px;
   min-height: 52px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-base);
 }
 
 .history-row:last-child {
@@ -308,7 +308,7 @@ watch(
 .history-empty {
   padding: 24px;
   text-align: center;
-  border: 1px dashed var(--border-color);
+  border: 1px dashed var(--border-base);
   border-radius: 8px;
 }
 
