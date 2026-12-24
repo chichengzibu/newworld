@@ -71,7 +71,9 @@ export function registerScheduleIpc(ctx: IpcContext): void {
           timezone: normalizeTimezone(payload.timezone),
           enabled: payload.enabled ?? true,
           maxRetries: payload.retryCount ?? 0,
-          expires: normalizeExpires(payload.expires)
+          expires: normalizeExpires(payload.expires),
+          // 【inc-438】任务级失败推送开关:缺省 true(向后兼容旧渲染端载荷)。
+          notifyOnFailure: payload.notifyOnFailure ?? true
         });
         return { success: true, data: task };
       } catch (error) {
@@ -94,7 +96,9 @@ export function registerScheduleIpc(ctx: IpcContext): void {
           maxRetries: payload.retryCount ?? 0,
           // 显式携带 expires 才更新(updateTask 据「是否携带」决定是否重置一次性通知标记);
           // 旧渲染端不传该字段时维持任务原有效期。
-          ...(payload.expires !== undefined ? { expires: normalizeExpires(payload.expires) } : {})
+          ...(payload.expires !== undefined ? { expires: normalizeExpires(payload.expires) } : {}),
+          // 【inc-438】显式携带才更新,维持旧渲染端兼容。
+          ...(payload.notifyOnFailure !== undefined ? { notifyOnFailure: payload.notifyOnFailure === true } : {})
         });
         return { success: !!updated, data: updated };
       } catch (error) {

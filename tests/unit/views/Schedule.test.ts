@@ -118,7 +118,15 @@ function makeStubs(rowFixture: any): Record<string, any> {
     'el-empty': passthrough('el-empty-stub'),
     'el-icon': passthrough('el-icon-stub'),
     'el-dialog': passthrough('el-dialog-stub'),
-    'el-form': passthrough('el-form-stub'),
+    'el-form': {
+      // setup 返回绑定必上公开实例代理(options method 经 VTU stub 后未达模板 ref, 实测)
+      setup() {
+        return {
+          validate(callback: (valid: boolean) => void) { callback(true) },
+        }
+      },
+      render(this: any) { return h('div', { class: 'el-form-stub' }, this.$slots?.default?.()) },
+    },
     'el-form-item': passthrough('el-form-item-stub'),
     'el-input': { render: () => h('input', { class: 'el-input-stub' }) },
     'el-select': passthrough('el-select-stub'),
@@ -270,5 +278,59 @@ describe('Schedule 任务行状态渲染契约 (inc-437)', () => {
     const normal = await mountWithRow({ ...ROW, expires: { kind: 'runs', maxRuns: 10 }, runCount: 2 })
     expect(normal.find('.expiry-cell__fill--low').exists()).toBe(false)
     expect(normal.find('.expiry-cell__fill--normal').exists()).toBe(true)
+  })
+})
+
+/**
+ * 【inc-438】对话框效果图契约:「通知」节(失败推送开关 + 预览块)、radio-seg 分段按钮、
+ * notifyOnFailure 提交载荷与编辑回填(缺省/旧数据 = true 向后兼容)。
+ */
+describe('Schedule 对话框通知节与 seg 契约 (inc-438)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setActivePinia(createPinia())
+    api.schedule.list.mockResolvedValue({ success: true, data: [ROW] })
+    // 组件提交走 schedule.add; 旧 hoisted 桩只有 create 键, 此处补齐(不影响既有 describe)
+    if (!api.schedule.add) api.schedule.add = vi.fn()
+    api.schedule.add.mockResolvedValue({ success: true })
+    api.schedule.update.mockResolvedValue({ success: true })
+    ElMessageBoxMock.confirm.mockResolvedValue('confirm')
+  })
+
+  it('对话框含「通知」节:失败推送开关 + 预览块在场', async () => {
+    const wrapper = await mountWithRow(ROW)
+    expect(wrapper.find('[data-testid="notify-preview"]').exists()).toBe(true)
+    expect(wrapper.find('.el-switch-stub').exists()).toBe(true)
+    // 预览标题随表单任务名联动(空名落示例任务兜底, 不臆造具体失败数据为真实值)
+    expect(wrapper.find('.notify-prev__title').text().length).toBeGreaterThan(0)
+  })
+
+  it('openEditDialog 回填:notifyOnFailure=false 保持 false, 缺省补 true', async () => {
+    const wrapper = await mountWithRow(ROW)
+    const vm = wrapper.vm as any
+    vm.openEditDialog({ ...ROW, notifyOnFailure: false })
+    expect(vm.form.notifyOnFailure).toBe(false)
+    vm.openEditDialog({ ...ROW })
+    expect(vm.form.notifyOnFailure).toBe(true)
+  })
+
+  it('调度类型 seg-ctrl 点击切换 form.scheduleType', async () => {
+    const wrapper = await mountWithRow(ROW)
+    const vm = wrapper.vm as any
+    const btns = wrapper.findAll('.seg-ctrl__btn')
+    expect(btns.length).toBeGreaterThanOrEqual(8)
+    await btns[4].trigger('click') // 第一组第 5 个 = cron
+    expect(vm.form.scheduleType).toBe('cron')
+  })
+
+  it('提交载荷携带 notifyOnFailure(编辑路径走 update)', async () => {
+    const wrapper = await mountWithRow(ROW)
+    const vm = wrapper.vm as any
+    vm.openEditDialog(ROW)
+    await vm.handleSubmit()
+    await flushPromises()
+    expect(api.schedule.update).toHaveBeenCalledWith(
+      expect.objectContaining({ notifyOnFailure: true })
+    )
   })
 })

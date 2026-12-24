@@ -55,6 +55,12 @@ export interface ScheduleTask {
    * 任务被 updateTask 改动 expires 配置时重置,使新有效期可再次提醒。
    */
   expireNotifiedAt?: number;
+  /**
+   * 【inc-438】任务级失败推送开关。缺省 / 旧数据无此字段 = true(向后兼容,行为与改动前一致);
+   * false = 抑制该任务的 fail 通知意图(计数路不受影响,rail 角标与失败横幅仍可见,
+   * 与全局开关 schedule.notify.fail 的「计数路照走」纪律同款)。
+   */
+  notifyOnFailure?: boolean;
 }
 
 export interface TaskExecutionHistory {

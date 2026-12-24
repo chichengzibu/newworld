@@ -189,7 +189,7 @@ export class ScheduleNotifier {
    */
   public notify(
     kind: ScheduleNotificationKind,
-    task: Pick<ScheduleTask, 'id' | 'name'>,
+    task: Pick<ScheduleTask, 'id' | 'name'> & { notifyOnFailure?: boolean },
     params: Record<string, unknown> = {},
   ): void {
     try {
@@ -199,6 +199,9 @@ export class ScheduleNotifier {
         this.recordFailure()
         this.broadcastFailCount()
       }
+      // 【inc-438】任务级失败推送开关:false 只抑制 fail 意图(计数路已在上方走过,
+      // 角标/横幅不受影响);缺省/true 走全局开关,旧数据行为不变。
+      if (kind === 'fail' && task.notifyOnFailure === false) return
       if (!this.kindSwitchEnabled(kind)) return
       const intent = this.buildIntent(kind, task, params)
       this.recordIntent(intent)

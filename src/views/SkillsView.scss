@@ -206,28 +206,40 @@
   gap: var(--space-sm);
 }
 
-/* 【M3-D】技能目录 */
-.skills-dir-card {
-  margin-top: var(--space-md);
-}
-
-/* 【M4-X】开源技能库卡片 */
-.skills-hub-card {
-  margin-bottom: var(--space-md);
-}
+/* 【inc-438】效果图契约:skills-dir-card / skills-hub-card 外框退役 → border-top 分节(.skills-sec) */
 .hub-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
 }
+
+/* 【inc-438】分节语言:标题 + 细线 + 内容列表,页面少一层卡片嵌套 */
+.skills-sec {
+  margin-top: var(--space-lg);
+  border-top: 1px solid var(--border-color);
+  padding-top: var(--space-md);
+}
+
+.skills-sec .dir-header {
+  margin-bottom: var(--space-sm);
+}
+
+.skills-sec .dir-header h3 {
+  margin: 0;
+  font-size: var(--font-size-title-3);
+  font-weight: var(--font-weight-semibold);
+}
+
+.skills-hub-card .hub-item:last-child {
+  border-bottom: 0;
+}
+/* 【inc-438】hub 列表项:带框小卡 → 细线分隔列表行(效果图 .sk-li 语言) */
 .hub-item {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-md);
-  padding: var(--space-sm);
-  border: 1px solid var(--border-color, #ebeef5);
-  border-radius: 4px;
+  padding: 11px 2px;
+  border-bottom: 1px solid var(--border-color, #ebeef5);
 }
 .hub-item-main {
   min-width: 0;

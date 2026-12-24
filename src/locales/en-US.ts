@@ -1678,6 +1678,17 @@ export default {
         expiryDatePlaceholder: 'Pick an expiry date',
         expiryRunsPlaceholder: 'Enter the maximum run count',
         expiryHint: 'The task is disabled and notified once when it expires; the remaining bar turns orange below 30%.',
+        // 【inc-438】Dialog "Notifications" section: per-task failure push switch + preview (sample copy).
+        sectionTitle: 'Notifications',
+        newPill: 'New',
+        failPushLabel: 'Push on failure',
+        failPushHint: 'Send a system notification when a run fails (default on)',
+        previewNameFallback: 'Sample task',
+        previewTitle: '{name} · Failed',
+        previewLine1: 'Step 3/5 web_fetch connection timed out; the target site was unreachable (3 retries).',
+        previewLine2: 'Nothing was written this run; history is kept. View details or retry directly.',
+        previewViewTitle: 'Save the task to drill into its run history',
+        previewRetryTitle: 'Retries start from the failed record in run history',
       },
   },
 
@@ -1729,6 +1740,15 @@ export default {
     copy: 'Copy',
     copySuccess: 'Copied to clipboard',
     copyFailed: 'Copy failed',
+    colTask: 'Task / Instruction',
+    stepsCount: '{count} execution steps',
+    stepsAllDone: 'All steps succeeded',
+    drillFailed: 'Step {index} ({operation}) failed',
+    drillFailedError: 'Step {index} ({operation}): {error}',
+    drillRest: ', {next}/{total} steps not executed',
+    viewSteps: 'View step details',
+    newFailure: 'New failures',
+    newFailureLegend: 'Terracotta dot = this task has new failures (unread)',
   },
 
   permissions: {

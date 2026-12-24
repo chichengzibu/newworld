@@ -1690,6 +1690,17 @@ export default {
         expiryDatePlaceholder: '选择到期日期',
         expiryRunsPlaceholder: '输入最大执行次数',
         expiryHint: '到期后任务自动停用并通知一次；剩余不足 30% 时橙色提醒。',
+        // 【inc-438】对话框「通知」节:任务级失败推送开关 + 通知效果预览(示意文案)。
+        sectionTitle: '通知',
+        newPill: '新',
+        failPushLabel: '失败推送',
+        failPushHint: '执行失败时推送系统通知（默认开）',
+        previewNameFallback: '示例任务',
+        previewTitle: '{name} · 执行失败',
+        previewLine1: '步骤 3/5 web_fetch 连接超时，无法访问目标站点（已重试 3 次）。',
+        previewLine2: '本次结果未写入，历史已保留；可查看详情或直接重试。',
+        previewViewTitle: '保存任务后可下钻执行记录',
+        previewRetryTitle: '重试在「执行记录」的失败记录上发起',
       },
   },
 
@@ -1741,6 +1752,15 @@ export default {
     copy: '复制',
     copySuccess: '已复制到剪贴板',
     copyFailed: '复制失败',
+    colTask: '任务 / 指令',
+    stepsCount: '{count} 个执行步骤',
+    stepsAllDone: '全部成功',
+    drillFailed: '步骤 {index} {operation} 失败',
+    drillFailedError: '步骤 {index} {operation} {error}',
+    drillRest: '，步骤 {next}/{total} 未执行',
+    viewSteps: '查看步骤详情',
+    newFailure: '有新失败',
+    newFailureLegend: '赤陶点 = 该任务有新失败(未读)',
   },
 
   permissions: {

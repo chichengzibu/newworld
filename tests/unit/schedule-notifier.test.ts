@@ -421,3 +421,44 @@ describe('ScheduleNotifier: 持久失败计数(角标/横幅计数源)', () => {
     expect(state.logs.warn).toHaveBeenCalled()
   })
 })
+
+/**
+ * 【inc-438】任务级失败推送开关:ScheduleTask.notifyOnFailure=false 只抑制该任务的
+ * fail 意图(缓冲/广播/系统通知三路皆静默),计数路(fail-count 广播 + failLog 持久化)
+ * 照走 —— 与全局开关的「计数路照走」纪律同款;true/缺省行为不变(旧数据向后兼容)。
+ */
+describe('ScheduleNotifier 任务级失败推送开关 (inc-438)', () => {
+  beforeEach(() => {
+    state.windows = [makeWindow()]
+  })
+
+  it('notifyOnFailure=false:fail 意图不发射,计数路仍走', () => {
+    const n = freshNotifier()
+    n.notify('fail', { ...TASK, notifyOnFailure: false }, { reason: 'boom' })
+    expect(state.sent.filter((s) => s.channel === 'schedule:notification')).toHaveLength(0)
+    expect(state.osShown).toHaveLength(0)
+    expect(n.listIntents()).toHaveLength(0)
+    // 计数路:fail-count 广播 + failLog 持久化(角标/横幅不受任务级开关影响)
+    expect(state.sent.filter((s) => s.channel === 'schedule:fail-count')).toHaveLength(1)
+    expect(Array.isArray(state.config['schedule.failLog'])).toBe(true)
+  })
+
+  it('notifyOnFailure=true 与缺省:照常发射(向后兼容)', () => {
+    const n = freshNotifier()
+    n.notify('fail', { ...TASK, notifyOnFailure: true }, { reason: 'boom' })
+    n.notify('fail', TASK, { reason: 'boom' })
+    expect(state.sent.filter((s) => s.channel === 'schedule:notification')).toHaveLength(2)
+    expect(state.osShown).toHaveLength(2)
+  })
+
+  it('任务级开关不越权:expire/success 不受 notifyOnFailure 影响', () => {
+    const n = freshNotifier()
+    state.config['schedule.notify.success'] = true
+    n.notify('success', { ...TASK, notifyOnFailure: false })
+    n.notify('expire', { ...TASK, notifyOnFailure: false })
+    const kinds = state.sent
+      .filter((s) => s.channel === 'schedule:notification')
+      .map((s) => (s.intent as { kind: string }).kind)
+    expect(kinds).toEqual(['success', 'expire'])
+  })
+})

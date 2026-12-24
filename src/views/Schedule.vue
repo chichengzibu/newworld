@@ -159,13 +159,20 @@
           <el-input v-model="form.instruction" type="textarea" :rows="3" :placeholder="t('schedule.instructionPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('schedule.scheduleType')">
-          <el-select v-model="form.scheduleType" @change="handleTypeChange">
-            <el-option :label="t('schedule.once')" value="once" />
-            <el-option :label="t('schedule.daily')" value="daily" />
-            <el-option :label="t('schedule.weekly')" value="weekly" />
-            <el-option :label="t('schedule.monthly')" value="monthly" />
-            <el-option :label="t('schedule.cron')" value="cron" />
-          </el-select>
+          <!-- 【inc-438】效果图契约 radio-seg:五种调度类型一眼可见、一键切换(替换下拉) -->
+          <div class="seg-ctrl" role="radiogroup" :aria-label="t('schedule.scheduleType')">
+            <button
+              v-for="opt in scheduleTypeOptions"
+              :key="opt.value"
+              type="button"
+              class="seg-ctrl__btn"
+              :class="{ 'is-on': form.scheduleType === opt.value }"
+              :aria-pressed="form.scheduleType === opt.value"
+              @click="setScheduleType(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
         </el-form-item>
         <el-form-item v-if="form.scheduleType === 'once'" :label="t('schedule.executionTime')" prop="scheduleValue">
           <el-date-picker
@@ -217,11 +224,20 @@
         <!-- 【inc-429】有效期编辑:三档 radio(永久/按日期/按次数)+ 对应输入(效果图②) -->
         <el-form-item :label="t('schedule.notify.expiryColumn')">
           <div class="expiry-edit">
-            <el-radio-group v-model="form.expiresKind">
-              <el-radio value="never">{{ t('schedule.notify.expiryNever') }}</el-radio>
-              <el-radio value="date">{{ t('schedule.notify.expiryByDate') }}</el-radio>
-              <el-radio value="runs">{{ t('schedule.notify.expiryByRuns') }}</el-radio>
-            </el-radio-group>
+            <!-- 【inc-438】效果图契约:有效期三档改分段按钮组 -->
+            <div class="seg-ctrl" role="radiogroup" :aria-label="t('schedule.notify.expiryColumn')">
+              <button
+                v-for="opt in expiryKindOptions"
+                :key="opt.value"
+                type="button"
+                class="seg-ctrl__btn"
+                :class="{ 'is-on': form.expiresKind === opt.value }"
+                :aria-pressed="form.expiresKind === opt.value"
+                @click="setExpiresKind(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
             <el-date-picker
               v-if="form.expiresKind === 'date'"
               v-model="form.expiresDate"
@@ -238,6 +254,37 @@
             />
           </div>
           <div class="expiry-edit__hint">{{ t('schedule.notify.expiryHint') }}</div>
+        </el-form-item>
+        <!-- 【inc-438】效果图契约「通知」节:任务级失败推送开关 + 通知效果预览(示意文案) -->
+        <div class="dlg-sec">
+          {{ t('schedule.notify.sectionTitle') }}
+          <span class="dlg-sec__pill">{{ t('schedule.notify.newPill') }}</span>
+        </div>
+        <el-form-item :label="t('schedule.notify.failPushLabel')">
+          <div class="notify-row">
+            <el-switch v-model="form.notifyOnFailure" />
+            <span class="notify-row__hint">{{ t('schedule.notify.failPushHint') }}</span>
+          </div>
+        </el-form-item>
+        <el-form-item label=" ">
+          <div class="notify-prev" data-testid="notify-preview">
+            <el-icon class="notify-prev__icon" :size="15"><Bell /></el-icon>
+            <div class="notify-prev__main">
+              <div class="notify-prev__head">
+                <span class="notify-prev__title">{{ t('schedule.notify.previewTitle', { name: form.name || t('schedule.notify.previewNameFallback') }) }}</span>
+              </div>
+              <span class="notify-prev__line">{{ t('schedule.notify.previewLine1') }}</span>
+              <span class="notify-prev__line">{{ t('schedule.notify.previewLine2') }}</span>
+              <div class="notify-prev__acts">
+                <el-button size="small" :disabled="!form.id" :title="form.id ? undefined : t('schedule.notify.previewViewTitle')" @click="previewDrill">
+                  {{ t('schedule.notify.viewDetail') }}
+                </el-button>
+                <el-button size="small" type="primary" disabled :title="t('schedule.notify.previewRetryTitle')">
+                  {{ t('schedule.notify.retryNow') }}
+                </el-button>
+              </div>
+            </div>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -261,7 +308,7 @@ import { ref, reactive, onMounted, computed } from 'vue';
 import { ElMessage } from "element-plus/es/components/message/index"
 import { ElMessageBox } from "element-plus/es/components/message-box/index";
 import { useI18n } from 'vue-i18n';
-import { Plus, WarningFilled, ArrowRight, EditPen, RefreshLeft, Delete } from '@element-plus/icons-vue';
+import { Plus, WarningFilled, ArrowRight, EditPen, RefreshLeft, Delete, Bell } from '@element-plus/icons-vue';
 import TaskHistoryPanel from '@/components/schedule/TaskHistoryPanel.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications';
@@ -291,6 +338,8 @@ interface ScheduleTask {
   expires?: { kind: 'never' | 'date' | 'runs'; at?: number; maxRuns?: number };
   /** 【inc-429】已执行次数(runs 型有效期判定与剩余比例条消费)。 */
   runCount?: number;
+  /** 【inc-438】任务级失败推送开关(缺省/旧数据 = true,与主进程同形)。 */
+  notifyOnFailure?: boolean;
 }
 
 /** 【inc-429】表单态:ScheduleTask 字段 + 有效期编辑态(提交时归一为 expires)。 */
@@ -354,7 +403,8 @@ const form = reactive<ScheduleFormState>({
   createdAt: '',
   expiresKind: 'never',
   expiresDate: '',
-  expiresRuns: 1
+  expiresRuns: 1,
+  notifyOnFailure: true
 });
 
 const rules = computed(() => ({
@@ -371,6 +421,34 @@ function getScheduleTypeLabel(type: string): string {
     cron: t('schedule.cron')
   };
   return map[type] || type;
+}
+
+/** 【inc-438】效果图契约 radio-seg 选项(调度类型五档 / 有效期三档)。 */
+const scheduleTypeOptions = computed(() => [
+  { value: 'once' as const, label: t('schedule.once') },
+  { value: 'daily' as const, label: t('schedule.daily') },
+  { value: 'weekly' as const, label: t('schedule.weekly') },
+  { value: 'monthly' as const, label: t('schedule.monthly') },
+  { value: 'cron' as const, label: t('schedule.cron') },
+]);
+const expiryKindOptions = computed(() => [
+  { value: 'never' as const, label: t('schedule.notify.expiryNever') },
+  { value: 'date' as const, label: t('schedule.notify.expiryByDate') },
+  { value: 'runs' as const, label: t('schedule.notify.expiryByRuns') },
+]);
+function setScheduleType(type: ScheduleTask['scheduleType']): void {
+  if (form.scheduleType === type) return;
+  form.scheduleType = type;
+  handleTypeChange(type);
+}
+function setExpiresKind(kind: ScheduleFormState['expiresKind']): void {
+  form.expiresKind = kind;
+}
+/** 【inc-438】预览块「查看详情」:编辑已保存任务时同「行内历史」路径下钻执行记录。 */
+function previewDrill(): void {
+  if (!form.id) return;
+  drillHistory({ id: form.id });
+  dialogVisible.value = false;
 }
 
 function formatTimestamp(timestamp?: number): string {
@@ -536,7 +614,8 @@ function openCreateDialog(): void {
       createdAt: '',
       expiresKind: 'never',
       expiresDate: '',
-      expiresRuns: 1
+      expiresRuns: 1,
+      notifyOnFailure: true
   });
   dialogVisible.value = true;
 }
@@ -556,6 +635,7 @@ function openEditDialog(task: ScheduleTask): void {
     timeOfDay.value = task.scheduleValue || '09:00';
   }
     applyExpiresToForm(task.expires);
+  form.notifyOnFailure = task.notifyOnFailure !== false;
   dialogVisible.value = true;
 }
 
@@ -584,6 +664,7 @@ async function handleSubmit(): Promise<void> {
           timezone: form.scheduleType === 'once' ? '' : form.timezone,
           enabled: form.enabled,
           retryCount: form.retryCount,
+          notifyOnFailure: form.notifyOnFailure,
           expires: buildExpiresPayload()
         };
       let result;
@@ -638,7 +719,7 @@ async function handleToggle(id: string, enabled: boolean): Promise<void> {
 }
 
 /** 【inc-429】行内「历史」:不再弹独立对话框,经 store 下钻标记由同页 TaskHistoryPanel 消费过滤到该任务。 */
-function drillHistory(task: ScheduleTask): void {
+function drillHistory(task: Pick<ScheduleTask, 'id'>): void {
   scheduleNotifications.requestDrill({ taskId: task.id });
 }
 
@@ -938,5 +1019,120 @@ onMounted(loadTasks);
   margin-top: 4px;
   font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
+}
+
+/* ===== 【inc-438】效果图契约:分段按钮组(调度类型 / 有效期) ===== */
+.seg-ctrl {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-tertiary);
+  border-radius: 6px;
+  flex-wrap: wrap;
+}
+
+.seg-ctrl__btn {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.seg-ctrl__btn:hover {
+  color: var(--fg-primary);
+}
+
+.seg-ctrl__btn.is-on {
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+
+/* ===== 【inc-438】对话框「通知」节 ===== */
+.dlg-sec {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fg-tertiary);
+  letter-spacing: 0.05em;
+}
+
+.dlg-sec__pill {
+  padding: 0 7px;
+  border: 1px solid var(--accent-subtle);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-base);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.notify-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.notify-row__hint {
+  font-size: 12px;
+  color: var(--fg-tertiary);
+}
+
+.notify-prev {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px dashed var(--border-base);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.notify-prev__icon {
+  color: var(--accent-base);
+  margin-top: 1px;
+}
+
+.notify-prev__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.notify-prev__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.notify-prev__title {
+  font-size: 12.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notify-prev__line {
+  font-size: 11.5px;
+  color: var(--fg-tertiary);
+  line-height: 1.65;
+}
+
+.notify-prev__acts {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
 }
 </style>

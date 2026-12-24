@@ -112,7 +112,7 @@
       此前只有 userData/skills 一个目录(导入的 / 自学习生成的),
       用户项目里的技能目录完全看不到。
     -->
-    <el-card class="skills-dir-card">
+    <section class="skills-sec skills-dir-card">
       <div class="dir-header">
         <h3>{{ t('skillsView.dir.title') }}</h3>
         <el-button size="small" @click="addSkillDirectory">
@@ -174,7 +174,7 @@
           <el-button size="small" @click="dirPreview = null">{{ t('common.cancel') }}</el-button>
         </div>
       </div>
-    </el-card>
+    </section>
 
     <!--
       【M4-X】开源技能库 —— 联网时自动去开源技能库寻找并推荐,用户点下载。
@@ -183,7 +183,7 @@
       索引落盘缓存 → 搜索/推荐**断网也能用**;只有「下载安装」需要网络。
       手动添加(本地文件/文件夹/压缩包)**任何时候都能用**。
     -->
-    <el-card class="skills-hub-card">
+    <section class="skills-sec skills-hub-card">
       <div class="dir-header">
         <h3>{{ t('skillsView.hub.title') }}</h3>
         <el-button size="small" @click="openSourcesDialog">{{ t('skillsView.hub.manageSources') }}</el-button>
@@ -259,7 +259,7 @@
           </el-button>
         </div>
       </div>
-    </el-card>
+    </section>
 
     <!--
       【M4-AD】自定义源管理。
