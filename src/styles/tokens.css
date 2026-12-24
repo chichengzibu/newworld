@@ -63,6 +63,9 @@
   --success: #34c759;
   --warning: #ff9500;
   --danger: #ff3b30;
+  /* inc-463: solid danger 按钮白前景区分令牌 —— 功能色 --danger 保留语义色, solid 面用深红保 AA */
+  --danger-solid: #d7261d;
+  --danger-solid-hover: #a11d15;
   --info: #8e8e93;
   /* 供应商图标形状档装饰色 (Models provider-icon: circle/square/hex 三色系,
      形状即档位标识, 颜色仅装饰区分; 随主题双份定义) */
@@ -272,6 +275,8 @@
   --success: #4ade80;
   --warning: #fbbf24;
   --danger: #f87171;
+  --danger-solid: #c0291f;
+  --danger-solid-hover: #8f1d16;
   --info: #9ca3af;
   --provider-tile-emerald-bg: rgba(52, 211, 153, 0.18);
   --provider-tile-emerald-fg: #6ee7b7;
@@ -364,6 +369,8 @@
     --success: #4ade80;
     --warning: #fbbf24;
     --danger: #f87171;
+    --danger-solid: #c0291f;
+    --danger-solid-hover: #8f1d16;
     --info: #9ca3af;
     --provider-tile-emerald-bg: rgba(52, 211, 153, 0.18);
     --provider-tile-emerald-fg: #6ee7b7;

@@ -863,6 +863,8 @@ export default {
       budgetToday: '今日状态',
       refresh: '刷新',
       mcpCount: '{n} 个已配置',
+      mcpTitle: 'MCP 服务器',
+      mcpDesc: '配置 Model Context Protocol 服务器并查看运行态。',
       startAll: '全部启动',
       stopAll: '全部停止',
       mcpRefreshTip: '刷新配置与运行态',

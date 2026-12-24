@@ -14,3 +14,15 @@
   --el-color-danger: var(--danger);
   --el-color-success: var(--success);
 }
+
+/* inc-463: solid danger 按钮对比度治理 —— dark 下白前景区 --danger(#f87171) 仅约 2.8:1,
+   light 下白前景区 #ff3b30 约 3.5:1, 均低于 WCAG AA 4.5:1; solid 族统一消费 --danger-solid
+   深红(白前景区 light 约 5.0:1 / dark 约 5.9:1), plain/text/link 族保留功能色语义不受影响 */
+.el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--danger-solid);
+  --el-button-border-color: var(--danger-solid);
+  --el-button-hover-bg-color: var(--danger-solid-hover);
+  --el-button-hover-border-color: var(--danger-solid-hover);
+  --el-button-active-bg-color: var(--danger-solid-hover);
+  --el-button-active-border-color: var(--danger-solid-hover);
+}

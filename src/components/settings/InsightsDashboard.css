@@ -591,3 +591,11 @@
 .insights-dashboard.is-degraded > :not(.insights-degraded) {
   display: none;
 }
+
+/* inc-463: 降级通知给容器 —— 兄弟空态均有卡片容器, 单行浮文视觉孤立(审计发现 3) */
+.insights-degraded {
+  border: 1px solid var(--border-base);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  padding: var(--space-lg);
+}

@@ -853,6 +853,8 @@ export default {
       budgetToday: 'Today',
       refresh: 'Refresh',
       mcpCount: '{n} configured',
+      mcpTitle: 'MCP Servers',
+      mcpDesc: 'Configure Model Context Protocol servers and inspect runtime state.',
       startAll: 'Start all',
       stopAll: 'Stop all',
       mcpRefreshTip: 'Refresh config and runtime state',

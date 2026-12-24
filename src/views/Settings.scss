@@ -618,6 +618,23 @@
   align-items: center;
   margin-bottom: var(--space-md);
 }
+/* inc-463: section-info 纵排标题堆; mcp 面板补 title+desc 两行头(对齐兄弟面板节奏) */
+.section-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.panel-head-title {
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  color: var(--fg-primary);
+}
+.panel-head-desc {
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-tertiary);
+  line-height: 1.6;
+}
 
 .vision-config {
   border: 0.5px solid var(--border-base); /* inc-446D: shadcn 孤儿变量 --color-border-tertiary 从未定义, 渲染值即 fallback --border-color; 映射同值 token */
@@ -643,6 +660,14 @@
   gap: var(--space-sm);
   align-items: center;
   flex-wrap: wrap;
+}
+/* inc-463: 标签+控件成不可拆单元 —— 旧 flex-wrap 在 pair 中间折断时标签留上行、
+   输入框单独落次行(审计实测 1024: label 895,404 vs input 285,439); 分组后只会在 pair 之间折行 */
+.vision-config__field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: nowrap;
 }
 
 .provider-count, .mcp-count {

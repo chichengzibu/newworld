@@ -541,12 +541,18 @@
               </div>
               <!-- inc-382 转写限制用户可配置面: 时长(秒) / 大小(MB) / 字数; 空或 0 = 默认上限 -->
               <div class="vision-config__row">
-                <span>{{ t('models.audioMaxDuration') }}</span>
-                <el-input-number v-model="audioMaxDurationSeconds" :min="0" :step="60" :controls="false" style="width: 180px" />
-                <span>{{ t('models.audioMaxBytes') }}</span>
-                <el-input-number v-model="audioMaxBytesMb" :min="0" :step="5" :controls="false" style="width: 160px" />
-                <span>{{ t('models.audioMaxChars') }}</span>
-                <el-input-number v-model="audioMaxChars" :min="0" :step="100" :controls="false" style="width: 160px" />
+                <span class="vision-config__field">
+                  <span>{{ t('models.audioMaxDuration') }}</span>
+                  <el-input-number v-model="audioMaxDurationSeconds" :min="0" :step="60" :controls="false" style="width: 180px" />
+                </span>
+                <span class="vision-config__field">
+                  <span>{{ t('models.audioMaxBytes') }}</span>
+                  <el-input-number v-model="audioMaxBytesMb" :min="0" :step="5" :controls="false" style="width: 160px" />
+                </span>
+                <span class="vision-config__field">
+                  <span>{{ t('models.audioMaxChars') }}</span>
+                  <el-input-number v-model="audioMaxChars" :min="0" :step="100" :controls="false" style="width: 160px" />
+                </span>
               </div>
               <!-- inc-383 provider 面预归一: 关闭 = 原样直传; wav/mp3 = ffmpeg 预归一后上传 -->
               <div class="vision-config__row">
@@ -576,10 +582,14 @@
               </div>
               <!-- inc-395 VAD 灵敏度参数可调面: 噪声容差(dB) / 最小静音时长(秒); 空 = 跟随默认(-35dB / 0.3s) -->
               <div class="vision-config__row">
-                <span>{{ t('models.audioVadNoiseDb') }}</span>
-                <el-input-number v-model="audioVadNoiseDb" :min="-90" :max="-5" :step="5" :controls="false" style="width: 160px" />
-                <span>{{ t('models.audioVadMinSilence') }}</span>
-                <el-input-number v-model="audioVadMinSilenceSeconds" :min="0.1" :max="10" :step="0.1" :controls="false" style="width: 160px" />
+                <span class="vision-config__field">
+                  <span>{{ t('models.audioVadNoiseDb') }}</span>
+                  <el-input-number v-model="audioVadNoiseDb" :min="-90" :max="-5" :step="5" :controls="false" style="width: 160px" />
+                </span>
+                <span class="vision-config__field">
+                  <span>{{ t('models.audioVadMinSilence') }}</span>
+                  <el-input-number v-model="audioVadMinSilenceSeconds" :min="0.1" :max="10" :step="0.1" :controls="false" style="width: 160px" />
+                </span>
               </div>
               <!-- inc-396 VAD 灵敏度预设档: clean/noisy 一键具名档(WhisperJAV Sensitivity presets 同向); 显式旋钮优先于预设 -->
               <div class="vision-config__row">
@@ -625,16 +635,22 @@
               </div>
               <!-- inc-396 CLI 专用 VAD 旋钮: 与共享设置解耦(未设 = 跟随共享分段模式与灵敏度) -->
               <div class="vision-config__row">
-                <span>{{ t('models.cliVadSegmentMode') }}</span>
-                <el-select v-model="cliVadSegmentMode" style="width: 200px">
-                  <el-option :label="t('models.cliVadSegmentFollow')" value="auto" />
-                  <el-option :label="t('models.audioSegmentAuto')" value="vad" />
-                  <el-option :label="t('models.audioSegmentTime')" value="time" />
-                </el-select>
-                <span>{{ t('models.cliVadNoiseDb') }}</span>
-                <el-input-number v-model="cliVadNoiseDb" :min="-90" :max="-5" :step="5" :controls="false" style="width: 140px" />
-                <span>{{ t('models.cliVadMinSilence') }}</span>
-                <el-input-number v-model="cliVadMinSilenceSeconds" :min="0.1" :max="10" :step="0.1" :controls="false" style="width: 140px" />
+                <span class="vision-config__field">
+                  <span>{{ t('models.cliVadSegmentMode') }}</span>
+                  <el-select v-model="cliVadSegmentMode" style="width: 200px">
+                    <el-option :label="t('models.cliVadSegmentFollow')" value="auto" />
+                    <el-option :label="t('models.audioSegmentAuto')" value="vad" />
+                    <el-option :label="t('models.audioSegmentTime')" value="time" />
+                  </el-select>
+                </span>
+                <span class="vision-config__field">
+                  <span>{{ t('models.cliVadNoiseDb') }}</span>
+                  <el-input-number v-model="cliVadNoiseDb" :min="-90" :max="-5" :step="5" :controls="false" style="width: 140px" />
+                </span>
+                <span class="vision-config__field">
+                  <span>{{ t('models.cliVadMinSilence') }}</span>
+                  <el-input-number v-model="cliVadMinSilenceSeconds" :min="0.1" :max="10" :step="0.1" :controls="false" style="width: 140px" />
+                </span>
               </div>
               <div class="vision-config__desc">{{ t('models.cliVadHint') }}</div>
               <!-- inc-347 音频 CLI 诊断(doctor 等价): 内联结果区; inc-349 结构化 findings(openclaw health-contract 等价)如实呈现; inc-351 面板复用: 按需与启动诊断共用单一结果面(启动来源标签声明缓存新鲜度; 启动健康静默) -->
@@ -861,7 +877,11 @@
         >
           <div class="tab-content">
             <div class="section-header">
-              <span class="mcp-count">{{ t('settingsPanels.view.mcpCount', { n: mcpServers.length }) }}</span>
+              <div class="section-info">
+                <span class="panel-head-title">{{ t('settingsPanels.view.mcpTitle') }}</span>
+                <span class="panel-head-desc">{{ t('settingsPanels.view.mcpDesc') }}</span>
+                <span class="mcp-count">{{ t('settingsPanels.view.mcpCount', { n: mcpServers.length }) }}</span>
+              </div>
               <div class="mcp-header-actions">
                 <el-button size="small" text :loading="mcpControlPending.all === true" @click="handleStartAllEnabled">
                   {{ t('settingsPanels.view.startAll') }}
