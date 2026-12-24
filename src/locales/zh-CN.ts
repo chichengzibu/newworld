@@ -1032,6 +1032,11 @@ export default {
       priceInvalid: '单价必须是非负数(每 1k token 的美元价)',
     },
   },
+  notFound: {
+    title: '页面不存在',
+    desc: '你访问的地址没有对应页面，可能已被移动或删除。',
+    back: '返回对话'
+  },
   chat: {
     greetingSmallHours: '夜深了 — 还有我能帮的吗?',
     greetingMorning: '早上好',

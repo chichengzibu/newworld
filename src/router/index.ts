@@ -150,6 +150,14 @@ const routes: RouteRecordRaw[] = [
     path: '/settings/llm-config',
     redirect: '/models'
   },
+  {
+    // inc-462: catch-all 404 —— 未知地址曾渲染图标栏+空白主区(实测 /im 等), 无引导;
+    // 现落到统一空态页, 给出现状一句话与返回对话动作。
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    component: () => import('@/views/NotFound.vue'),
+    meta: { titleKey: 'notFound.title' }
+  },
 ];
 
 const router = createRouter({

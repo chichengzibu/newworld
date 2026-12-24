@@ -1022,6 +1022,11 @@ export default {
       priceInvalid: 'Prices must be non-negative (USD per 1k tokens)',
     },
   },
+  notFound: {
+    title: 'Page not found',
+    desc: 'The page you visited does not exist or has been moved.',
+    back: 'Back to chat'
+  },
   chat: {
     greetingSmallHours: 'Late night — anything I can help with?',
     greetingMorning: 'Good morning',
