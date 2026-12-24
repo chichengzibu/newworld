@@ -33,7 +33,7 @@ test.describe('SideNav diagnostic', () => {
 
     console.log('=== End ===')
     expect(items.length).toBeGreaterThan(0)
-    // 每个入口都要有非空文案(M4-G 实跑抓到的真实缺陷:nav.search / nav.voice 缺 key)
+    // 每个入口都要有非空文案(M4-G 实跑抓到的真实缺陷:个别导航入口的文案 key 缺失)
     for (const it of items) {
       expect(it.aria.trim(), `${it.href} 缺 aria-label`).not.toBe('')
     }

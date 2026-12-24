@@ -2,11 +2,11 @@
  * New World — i18n key 审计测试
  * ═══════════════════════════════════════════════════════════════
  * 【这个测试是为哪件事加的】
- * 实际跑起应用看控制台,发现:
- *   Not found 'nav.search' key in 'zh' locale messages.  (SideNav.vue)
- *   Not found 'nav.voice'  key in 'zh' locale messages.  (SideNav.vue)
+ * 实际跑起应用看控制台,发现(报错形态示例; 当时搜索/语音入口双双命中,
+ * 搜索入口已随 inc-439 独立页退役, 教训常留):
+ *   Not found 'nav.<入口>' key in 'zh' locale messages.  (SideNav.vue)
  *
- * 两个侧边栏图标(搜索 / 语音)的 tooltip 与 aria-label **没有文案** ——
+ * 侧边栏图标的 tooltip 与 aria-label **没有文案** ——
  * 路由是存在的、图标是画得出来的,唯独文案是空的。
  *
  * 【为什么这类问题容易漏】
