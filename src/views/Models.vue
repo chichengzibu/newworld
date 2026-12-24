@@ -14,6 +14,11 @@
       </div>
     </div>
 
+    <!-- inc-461: 降级环境横幅 —— Web 预览模型 IPC 缺失, 动作守卫显式提示, 不再静默无操作或假成功 -->
+    <div v-if="!modelsStore.apiAvailable" class="models-degraded">
+      {{ t('models.apiUnavailable') }}
+    </div>
+
     <div class="models-content" v-loading="modelsStore.loading">
       <EmptyState
         v-if="modelsStore.providers.length === 0"
@@ -543,6 +548,12 @@ async function handleSubmit(): Promise<void> {
   await formRef.value.validate(async (valid: boolean) => {
     if (!valid) return;
 
+    // inc-461: 降级环境显式提示并中止(旧实现 add/update 返回 null 时静默无操作, 弹窗不关也无 toast)
+    if (!modelsStore.apiAvailable) {
+      ElMessage.error(t('models.apiUnavailable'));
+      return;
+    }
+
     submitting.value = true;
     try {
       const models = formData.modelId ? [{
@@ -579,6 +590,11 @@ async function handleSubmit(): Promise<void> {
 }
 
 async function handleToggle(id: string, enabled: boolean): Promise<void> {
+  // inc-461: 降级环境拦截并提示 —— 旧实现 toggle 失败仍弹成功 toast(假成功)
+  if (!modelsStore.apiAvailable) {
+    ElMessage.error(t('models.apiUnavailable'));
+    return;
+  }
   togglingProviders.value.add(id);
   try {
     await modelsStore.toggleProvider(id, enabled);
@@ -593,6 +609,11 @@ function isToggling(id: string): boolean {
 }
 
 async function handleTest(id: string): Promise<void> {
+  // inc-461: 降级环境不打开结果弹窗(旧实现 result undefined 仍开空弹窗误导)
+  if (!modelsStore.apiAvailable) {
+    ElMessage.error(t('models.apiUnavailable'));
+    return;
+  }
   const result = await modelsStore.testProvider(id);
   testResult.value = result;
   testDialogVisible.value = true;
@@ -610,6 +631,11 @@ async function handleTest(id: string): Promise<void> {
 }
 
 async function handleFetchModels(id: string): Promise<void> {
+  // inc-461: 降级环境显式提示(旧实现静默无操作)
+  if (!modelsStore.apiAvailable) {
+    ElMessage.error(t('models.apiUnavailable'));
+    return;
+  }
   const result = await modelsStore.fetchModels(id);
   if (result.success) {
     if (result.models.length > 0) {
@@ -623,6 +649,11 @@ async function handleFetchModels(id: string): Promise<void> {
 }
 
 async function handleDelete(id: string, name: string): Promise<void> {
+  // inc-461: 降级环境不进确认框(旧实现确认后无反馈)
+  if (!modelsStore.apiAvailable) {
+    ElMessage.error(t('models.apiUnavailable'));
+    return;
+  }
   try {
     await ElMessageBox.confirm(
       t('models.deleteConfirmText', { name }),
@@ -645,6 +676,17 @@ async function handleDelete(id: string, name: string): Promise<void> {
 </script>
 
 <style lang="scss" scoped>
+
+/* inc-461: 降级环境横幅 —— 与设置面板族降级提示同视觉语言(发丝描边、 tertiary 文案) */
+.models-degraded {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-base);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--fg-tertiary);
+  font-size: var(--font-size-caption-1);
+}
 
 .models-page {
   height: 100%;

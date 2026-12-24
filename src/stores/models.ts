@@ -132,6 +132,9 @@ export const useModelsStore = defineStore('models', () => {
   const enabledCount = computed(() => enabledProviders.value.length);
   const totalCount = computed(() => providers.value.length);
 
+  // inc-461: Web 预览降级判定 —— 模型页横幅与动作守卫同源(与设置面板族 apiAvailable 先例同构)
+  const apiAvailable = computed(() => typeof (window as any).electronAPI?.models?.list === 'function');
+
   async function fetchProviders(): Promise<void> {
     loading.value = true;
     try {
@@ -429,6 +432,7 @@ export const useModelsStore = defineStore('models', () => {
   }
 
   return {
+    apiAvailable,
     providers,
     providerTemplates,
     loading,

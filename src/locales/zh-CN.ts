@@ -1901,6 +1901,7 @@ export default {
     disabled: '已禁用',
     providerCount: '{enabled}/{total} 已启用',
     modelsCount: '{count} 个模型',
+    apiUnavailable: '模型管理不可用（当前为降级环境）',
     noProviders: '暂无模型提供商',
     noModels: '暂无模型配置',
     noModelsVolc: '暂无模型配置，请手动添加',

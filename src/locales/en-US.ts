@@ -1892,6 +1892,7 @@ export default {
     disabled: 'Disabled',
     providerCount: '{enabled}/{total} enabled',
     modelsCount: '{count} models',
+    apiUnavailable: 'Model management unavailable (degraded environment)',
     noProviders: 'No model providers',
     noModels: 'No model configuration',
     noModelsVolc: 'No model configuration, please add manually',
