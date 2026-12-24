@@ -509,7 +509,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   border: 1px solid var(--border-base);
   border-radius: 14px;
   background: var(--bg-elevated);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-sm) var(--space-3);
 
   /* textarea 去边框去底色 — 成为卡片的一部分而不是嵌套的框 */
   :deep(.el-textarea__inner) {
@@ -537,13 +537,13 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 .input-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  row-gap: var(--space-2);
+  gap: var(--space-sm);
+  row-gap: var(--space-sm);
   /* 【inc-442】模型选择器退化成固定 32px 箱子按钮后单行宽度预算大幅富余
      (能力组 ~200px + 箱子 32px + 右组 ~275px vs 内宽 818px); 仍保留 wrap 作
      极窄窗口兜底 —— 折行只发生在组边界, 组内永远 nowrap, 不再组内重叠 */
   flex-wrap: wrap;
-  margin-top: var(--space-1);
+  margin-top: var(--space-xs);
 }
 
 /* 【inc-442】能力组: 圆钮与路由 pill 固定尺寸、整体 nowrap 且禁止收缩 ——
@@ -553,7 +553,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 .toolbar-group {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   flex-wrap: nowrap;
   flex-shrink: 0;
 }
@@ -563,7 +563,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 .toolbar-right {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   margin-left: auto;
   /* 【inc-420】回归单行: 内容宽 + margin-left auto 贴右缘;
      运行态组不再恒占独立行(合并选择器 + 仪表上移腾出了宽度预算) */

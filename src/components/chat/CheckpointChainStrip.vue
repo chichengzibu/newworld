@@ -92,8 +92,8 @@ function nodeTooltip(cp: CheckpointSummary): string {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
 }
 
 .ckpt-node {

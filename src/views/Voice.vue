@@ -321,7 +321,7 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   padding: 14px 0;
   border-bottom: 1px solid var(--border-subtle);
   font-size: var(--font-size-body);

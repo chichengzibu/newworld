@@ -664,13 +664,13 @@ async function handleDelete(id: string, name: string): Promise<void> {
   flex-shrink: 0;
   /* 【M4-M】窄窗口下按钮换行,不被裁掉 */
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-sm);
 }
 
 .header-left {
   display: flex;
   align-items: baseline;
-  gap: var(--space-2);
+  gap: var(--space-sm);
 }
 
 .page-title {
@@ -689,7 +689,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
 .header-right {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
 }
 
 .models-content {
@@ -704,7 +704,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
   display: grid;
   /* 纸墨方向: 宽屏自动多列(auto-fill 340px 起), 窄屏自然落回单列 */
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-sm);
 }
 
 .provider-card {
@@ -747,14 +747,14 @@ async function handleDelete(id: string, name: string): Promise<void> {
   justify-content: space-between;
   align-items: center;
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-sm) var(--space-3);
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .provider-info {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   flex: 1;
   min-width: 0;
 }
@@ -803,7 +803,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
 .provider-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   min-height: 0;
   padding: var(--space-3);
 }
@@ -811,7 +811,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
 .connection-status {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
 }
 
 .model-count {
@@ -822,7 +822,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
 .models-tag-cloud {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-xs);
   align-items: center;
   overflow-y: auto;
 }
@@ -842,15 +842,15 @@ async function handleDelete(id: string, name: string): Promise<void> {
   font-size: var(--font-size-callout);
   color: var(--fg-tertiary);
   text-align: center;
-  padding: var(--space-2);
+  padding: var(--space-sm);
 }
 
 .provider-actions {
   display: flex;
-  gap: var(--space-1);
+  gap: var(--space-xs);
   align-items: center;
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-sm) var(--space-3);
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -891,7 +891,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
 .form-tip {
   font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
-  margin-left: var(--space-2);
+  margin-left: var(--space-sm);
 }
 
 .model-list {
@@ -903,8 +903,8 @@ async function handleDelete(id: string, name: string): Promise<void> {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: var(--space-2);
-  margin-bottom: var(--space-1);
+  padding: var(--space-sm);
+  margin-bottom: var(--space-xs);
   background: var(--bg-secondary);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);

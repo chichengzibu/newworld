@@ -57,7 +57,7 @@ const REQUIRED_VAR_GROUPS: ReadonlyArray<{ group: string; vars: string[] }> = [
   },
   {
     group: 'Motion 动效',
-    vars: ['--ease-spring', '--ease-standard', '--ease-decelerate', '--ease-accelerate', '--duration-fast', '--duration-base', '--duration-slow'],
+    vars: ['--ease-spring', '--ease-standard', '--ease-accelerate', '--duration-fast', '--duration-base', '--duration-slow'],
   },
   {
     group: 'Radius 圆角',

@@ -425,7 +425,7 @@ onMounted(() => {
 .calendar-config__master {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   font-size: var(--font-size-callout);
   color: var(--fg-secondary);
 }
@@ -618,7 +618,7 @@ onMounted(() => {
 .calendar-config__editor-actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   margin-top: var(--space-3);
 
   .calendar-config__secondary:first-child {
@@ -641,7 +641,7 @@ onMounted(() => {
 .calendar-config__list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-sm);
 }
 
 .calendar-config__item {
@@ -676,7 +676,7 @@ onMounted(() => {
 }
 
 .calendar-config__item-url {
-  margin: var(--space-2) 0 0;
+  margin: var(--space-sm) 0 0;
   overflow-wrap: anywhere;
   font-family: var(--font-family-mono);
   font-size: var(--font-size-caption-2);
@@ -685,7 +685,7 @@ onMounted(() => {
 }
 
 .calendar-config__item-test {
-  margin: var(--space-2) 0 0;
+  margin: var(--space-sm) 0 0;
   font-size: var(--font-size-caption-2);
   line-height: 1.5;
   color: var(--fg-tertiary);

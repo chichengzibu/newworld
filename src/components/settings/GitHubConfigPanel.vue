@@ -314,7 +314,7 @@ onMounted(() => {
 .github-config__master {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   font-size: var(--font-size-callout);
   color: var(--fg-secondary);
 }
@@ -463,7 +463,7 @@ onMounted(() => {
 .github-config__editor-actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   margin-top: var(--space-3);
 
   .github-config__secondary {

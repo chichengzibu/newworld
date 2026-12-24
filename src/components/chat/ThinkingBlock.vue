@@ -88,8 +88,6 @@ function formatDuration(ms: number): string {
 </script>
 
 <style lang="scss" scoped>
-@use "@/styles/variables.scss" as *;
-
 .thinking-block {
   margin: 8px 0;
   border: 1px solid var(--border-base);

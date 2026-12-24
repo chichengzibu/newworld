@@ -152,7 +152,7 @@ async function rollbackUpdate(): Promise<void> {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 10px;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-callout);
 }
 
 .recovery-copy strong {

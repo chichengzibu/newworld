@@ -278,7 +278,7 @@
             </section>
 
             <!-- M4.9 Codex 式双闸门：沙箱档位 + 自动审查 -->
-            <div class="settings-h" style="margin-top: var(--space-4)">
+            <div class="settings-h" style="margin-top: var(--space-md)">
               <h2>{{ t('settingsPanels.view.secSecurity') }}</h2>
               <div class="settings-h__desc">
                 {{ t('settingsPanels.view.secSecurityDesc') }}
@@ -403,7 +403,7 @@
             </section>
 
             <!-- 预算守卫 v1：日上限 + 接近/到达提醒（只提醒不阻断） -->
-            <div class="settings-h" style="margin-top: var(--space-4)">
+            <div class="settings-h" style="margin-top: var(--space-md)">
               <h2>{{ t('settingsPanels.view.secBudget') }}</h2>
               <div class="settings-h__desc">{{ t('settingsPanels.view.budgetDesc') }}</div>
             </div>
@@ -436,7 +436,7 @@
               </div>
             </section>
 
-            <div class="settings-h" style="margin-top: var(--space-4)">
+            <div class="settings-h" style="margin-top: var(--space-md)">
               <h2>{{ t('settings.shortcut') }}</h2>
               <div class="settings-h__desc">{{ t('settings.shortcutTip') }}</div>
             </div>
@@ -469,7 +469,7 @@
             </section>
 
             <!-- 【inc-430】回退与分叉: 撤销窗口 + 回退前二次确认(行级锚点供 settingsCatalog 深链检索) -->
-            <div class="settings-h" style="margin-top: var(--space-4)">
+            <div class="settings-h" style="margin-top: var(--space-md)">
               <h2>{{ t('catalog.section.rewind') }}</h2>
               <div class="settings-h__desc">{{ t('settings.rewindSectionDesc') }}</div>
             </div>

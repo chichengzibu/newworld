@@ -211,7 +211,7 @@
 //  thinking UI 已迁移到 src/components/chat/ThinkingBlock.vue 组件)
 
 .message-text {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-sm) var(--space-3);
   border-radius: var(--radius-md);
   font-size: var(--font-size-body);
   /* 【inc-420】原型契约: 用户气泡 line-height 1.7 (assistant 段落在上方规则里 1.8) */
@@ -353,8 +353,8 @@
 
 .message-actions {
   display: flex;
-  gap: var(--space-1);
-  margin-top: var(--space-2);
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
   opacity: 0.5;
   transition: opacity var(--duration-fast) var(--ease-standard);
 
@@ -1139,7 +1139,7 @@
   user-select: none;
 }
 .nova-orb-text {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-caption-2);
   font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1174,7 +1174,7 @@
 .nova-chip {
   appearance: none;
   font-family: inherit;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-callout);
   line-height: 1.5;
   padding: 8px 14px;
   border-radius: var(--radius-pill);
@@ -1369,9 +1369,9 @@
 .rewind-divider {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-sm);
   margin-top: var(--space-3);
-  padding-top: var(--space-2);
+  padding-top: var(--space-sm);
 }
 
 .rewind-divider-line {

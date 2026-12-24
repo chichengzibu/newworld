@@ -17,12 +17,12 @@
   flex-shrink: 0;
   /* 【M4-M】窄窗口下按钮换行到标题下面,而不是被裁掉看不见 */
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-sm);
 }
 
 .header-actions {
   display: flex;
-  gap: var(--space-2);
+  gap: var(--space-sm);
 }
 
 .header-left {

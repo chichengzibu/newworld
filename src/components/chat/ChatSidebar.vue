@@ -271,7 +271,7 @@ function forkHint(conv: Conversation): string {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-sm) var(--space-3);
   border-bottom: 1px solid var(--border-base);
 
   .sidebar-title {
@@ -284,20 +284,20 @@ function forkHint(conv: Conversation): string {
   .new-chat-btn {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
+    gap: var(--space-xs);
   }
 }
 
 .search-box {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-sm) var(--space-3);
 }
 
 .batch-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-3);
   background: var(--bg-hover);
   border-bottom: 1px solid var(--border-base);
 
@@ -314,10 +314,10 @@ function forkHint(conv: Conversation): string {
 }
 
 .conversation-group {
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-sm);
 
   .group-label {
-    padding: var(--space-2) var(--space-3) var(--space-1);
+    padding: var(--space-sm) var(--space-3) var(--space-xs);
     font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
     text-transform: uppercase;
@@ -329,9 +329,9 @@ function forkHint(conv: Conversation): string {
 .conversation-item {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  margin: 0 var(--space-1);
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-3);
+  margin: 0 var(--space-xs);
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: all var(--duration-fast) var(--ease-standard);
@@ -440,7 +440,7 @@ function forkHint(conv: Conversation): string {
 
   .search-hit-time {
     flex-shrink: 0;
-    margin-left: var(--space-2);
+    margin-left: var(--space-sm);
     font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
   }
@@ -455,7 +455,7 @@ function forkHint(conv: Conversation): string {
 
 /* 【P0 迭代】空态也是设计: 收紧留白 + 主标题/引导文案两级层次 */
 .empty-hint {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-md);
   text-align: center;
   color: var(--fg-tertiary);
   font-size: var(--font-size-caption-1);

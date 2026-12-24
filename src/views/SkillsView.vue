@@ -231,7 +231,7 @@
               <el-tag v-if="item.official" size="small" type="warning" effect="dark">{{ t('skillsView.hub.official') }}</el-tag>
               <el-tag size="small" type="info">{{ item.sourceId }}</el-tag>
               <el-tag v-if="isHubInstalled(item)" size="small" type="success" effect="plain">{{ t('skillsView.hub.installed') }}</el-tag>
-              <el-tag v-for="tag in (item.tags || []).slice(0, 4)" :key="tag" size="small" type="success" style="margin-left: var(--space-1);">
+              <el-tag v-for="tag in (item.tags || []).slice(0, 4)" :key="tag" size="small" type="success" style="margin-left: var(--space-xs);">
                 {{ tag }}
               </el-tag>
             </div>
@@ -309,12 +309,12 @@
       </el-table>
 
       <!-- 【inc-415】信任模型如实披露:启发式扫描拦已知攻击模式,不构成安全保证 -->
-      <div class="dir-empty" style="margin-top: var(--space-2);">
+      <div class="dir-empty" style="margin-top: var(--space-sm);">
         {{ t('skillsView.sources.trustNote') }}
       </div>
 
       <!-- 【inc-417】元数据透明披露: 信号是事实不是评价,「不是声誉评分」写在用户看得见的地方 -->
-      <div class="dir-empty" style="margin-top: var(--space-2);">
+      <div class="dir-empty" style="margin-top: var(--space-sm);">
         {{ t('skillsView.sources.metaNote') }}
       </div>
 
@@ -340,7 +340,7 @@
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="sourceSaving" @click="addHubSource">{{ t('common.save') }}</el-button>
-          <span class="dir-empty" style="margin-left: var(--space-2);">
+          <span class="dir-empty" style="margin-left: var(--space-sm);">
             {{ t('skillsView.sources.saveHint') }}
           </span>
         </el-form-item>
@@ -361,7 +361,7 @@
         <template #title>
           <span class="effectiveness-title">
             {{ t('skillsView.effectiveness.title') }}
-            <el-tag v-if="harmfulCount > 0" type="danger" size="small" style="margin-left: var(--space-2);">
+            <el-tag v-if="harmfulCount > 0" type="danger" size="small" style="margin-left: var(--space-sm);">
               {{ t('skillsView.effectiveness.harmfulCount', { count: harmfulCount }) }}
             </el-tag>
           </span>
@@ -409,7 +409,7 @@
         <template #title>
           <span class="effectiveness-title">
             {{ t('skillsView.utility.title') }}
-            <el-tag v-if="negativeUtilityCount > 0" type="danger" size="small" style="margin-left: var(--space-2);">
+            <el-tag v-if="negativeUtilityCount > 0" type="danger" size="small" style="margin-left: var(--space-sm);">
               {{ t('skillsView.utility.negativeCount', { count: negativeUtilityCount }) }}
             </el-tag>
           </span>
@@ -490,7 +490,7 @@
         </el-form-item>
         <el-form-item :label="t('skillsView.trial.repeatsLabel')">
           <el-input-number v-model="trialRepeats" :min="1" :max="5" />
-          <span class="dir-empty" style="margin-left: var(--space-2);">
+          <span class="dir-empty" style="margin-left: var(--space-sm);">
             {{ t('skillsView.trial.repeatsHint') }}
           </span>
         </el-form-item>

@@ -81,7 +81,7 @@ defineProps<{
 }
 
 .empty-state__desc {
-  margin-top: var(--space-2);
+  margin-top: var(--space-sm);
   max-width: 420px;
   font-size: var(--font-size-callout);
   line-height: var(--line-height-relaxed);
