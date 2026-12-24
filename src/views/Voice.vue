@@ -12,6 +12,19 @@
 <template>
   <div class="voice-page">
     <header class="voice-head">
+      <!-- 【inc-443】左上角返回入口: 用户报障「语音朗读页面点进去后左上角没有返回键」
+           —— 能力型独立页与对话主页面之间的回程, 沿用工具栏 28px 圆 pill 语言,
+           hash 导航回对话页 (与 ChatInput goTool 同款, 不依赖 router 实例) -->
+      <button
+        class="voice-back"
+        :title="t('common.back')"
+        :aria-label="t('common.back')"
+        data-testid="voice-back"
+        @click="goBack"
+      >
+        <el-icon><ArrowLeft /></el-icon>
+        {{ t('common.back') }}
+      </button>
       <h2 class="voice-title">{{ t('nova.voice.tts.title') }}</h2>
       <p v-if="voice.state === 'speaking'" class="voice-speaking" aria-live="polite">
         {{ t('nova.voice.tts.state.speaking') }}
@@ -134,6 +147,7 @@
 import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useVoiceStore } from '@/stores/voice';
+import { ArrowLeft } from '@element-plus/icons-vue';
 
 interface VoiceInfo { name: string; lang: string }
 
@@ -152,6 +166,11 @@ function refreshVoices(): void {
   } catch (e) {
     voice.reportVoiceError({ code: 'engine-error', source: 'voice:voices', cause: e });
   }
+}
+
+/* 【inc-443】返回走 hash 导航: 与 ChatInput goTool 同理, 视图不依赖 router 实例 */
+function goBack(): void {
+  window.location.hash = '#/chat';
 }
 
 function onToggleEnabled(v: boolean): void { void voice.persistSettings({ enabled: v }); }
@@ -240,6 +259,38 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* 【inc-443】返回 pill: 与会话工具栏同款 28px 圆 pill, 发丝描边、hover accent
+   接管 —— 能力型独立页的固定「回对话」入口, 左上角一眼可达 */
+.voice-back {
+  appearance: none;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-base);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: color var(--duration-fast, 120ms) var(--ease-standard, ease),
+    border-color var(--duration-fast, 120ms) var(--ease-standard, ease);
+
+  &:hover {
+    color: var(--accent-base);
+    border-color: var(--accent-base);
+  }
+
+  .el-icon {
+    margin-right: 0;
+    font-size: 14px;
+  }
 }
 
 .voice-title {

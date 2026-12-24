@@ -97,34 +97,64 @@
         <el-icon><MagicStick /></el-icon>
         {{ modelRouter.isAutoMode ? t('chat.modeAuto') : t('chat.modeManual') }}
       </button>
-      <!-- 【inc-87】探索/利用 v1：opt-in 探索开关，只在自动路由模式显示；预算与轮换如实标注 -->
-      <button
-        v-if="modelRouter.isAutoMode"
-        class="routing-pill"
-        :class="{ 'is-on': modelRouter.explorationEnabled }"
-        :title="explorationTitle"
-        :aria-label="explorationTitle"
-        :aria-pressed="modelRouter.explorationEnabled"
-        data-testid="exploration-toggle"
-        @click="modelRouter.toggleExploration()"
+            <!-- 【inc-443】自动路由子开关收进弹出面板: 探索/证据两枚文字 pill 在自动模式下
+           约占 156px, 把工具栏顶出输入卡内宽触发折行, 输入卡被撑成两行
+           (用户报障「展开会导致整个输入框变形」)。现收进一枚 32px 圆钮,
+           开面板逐行展示开关名称、启停态与一句话含义, 当场回答「这是做什么的」。 -->
+      <el-popover
+        v-model:visible="routingOptionsVisible"
+        trigger="click"
+        placement="top-start"
+        :width="300"
+        :show-arrow="false"
+        popper-class="routing-options-popper"
       >
-        <el-icon><Compass /></el-icon>
-        {{ t('chat.explore') }}
-      </button>
-      <!-- 【inc-89】证据加权 v1：opt-in 开关，只在自动路由模式显示；降位门槛与 fail-open 语义如实标注 -->
-      <button
-        v-if="modelRouter.isAutoMode"
-        class="routing-pill"
-        :class="{ 'is-on': modelRouter.evidenceWeightingEnabled }"
-        :title="evidenceTitle"
-        :aria-label="evidenceTitle"
-        :aria-pressed="modelRouter.evidenceWeightingEnabled"
-        data-testid="evidence-weighting-toggle"
-        @click="modelRouter.toggleEvidenceWeighting()"
-      >
-        <el-icon><DataLine /></el-icon>
-        {{ t('chat.evidence') }}
-      </button>
+        <template #reference>
+          <button
+            class="routing-options-btn"
+            :class="{ 'is-active': modelRouter.explorationEnabled || modelRouter.evidenceWeightingEnabled }"
+            :title="t('chat.routingOptionsTitle')"
+            :aria-label="t('chat.routingOptionsTitle')"
+            data-testid="routing-options-button"
+          >
+            <el-icon><Operation /></el-icon>
+          </button>
+        </template>
+        <div class="routing-options" data-testid="routing-options">
+          <div class="routing-options-title">{{ t('chat.routingOptionsTitle') }}</div>
+          <button
+            class="routing-option-row"
+            :class="{ 'is-on': modelRouter.explorationEnabled }"
+            :aria-pressed="modelRouter.explorationEnabled"
+            data-testid="exploration-toggle"
+            @click="modelRouter.toggleExploration()"
+          >
+            <span class="routing-option-head">
+              <span class="pill-dot" aria-hidden="true"></span>
+              <span class="routing-option-label">{{ t('chat.explore') }}</span>
+              <span class="routing-option-state">{{ modelRouter.explorationEnabled ? t('chat.routingOptionOn') : t('chat.routingOptionOff') }}</span>
+            </span>
+            <span class="routing-option-desc">{{ explorationDesc }}</span>
+          </button>
+          <button
+            class="routing-option-row"
+            :class="{ 'is-on': modelRouter.evidenceWeightingEnabled }"
+            :aria-pressed="modelRouter.evidenceWeightingEnabled"
+            data-testid="evidence-weighting-toggle"
+            @click="modelRouter.toggleEvidenceWeighting()"
+          >
+            <span class="routing-option-head">
+              <span class="pill-dot" aria-hidden="true"></span>
+              <span class="routing-option-label">{{ t('chat.evidence') }}</span>
+              <span class="routing-option-state">{{ modelRouter.evidenceWeightingEnabled ? t('chat.routingOptionOn') : t('chat.routingOptionOff') }}</span>
+            </span>
+            <span class="routing-option-desc">{{ evidenceDesc }}</span>
+          </button>
+          <div v-if="modelRouter.lastDecision?.explanation" class="routing-options-decision">
+            {{ t('chat.lastDecision') }}: {{ modelRouter.lastDecision.explanation }}
+          </div>
+        </div>
+      </el-popover>
       </div>
 
       <!-- 【inc-442】模型选择精细化: 下拉 pill 退场为固定 32px 箱子按钮 ——
@@ -246,7 +276,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue';
-import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Compass, DataLine, Box, Check } from '@element-plus/icons-vue';
+import { Promotion, VideoPause, Close, Plus, Search, MagicStick, Operation, Box, Check } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import { INPUT_TOOLS } from '@/components/layout/nav-config';
 import FilePreview from './FilePreview.vue';
@@ -373,25 +403,23 @@ const routingTitle = computed(() => {
     ?? t('chat.routingTitleAutoDefault');
 });
 
-/* ===== 【inc-87】探索/利用 v1：探索开关 tooltip（预算、已用与不探索边界如实说明） ===== */
-const explorationTitle = computed(() => {
-  if (modelRouter.explorationEnabled) {
-    return t('chat.explorationTitleOn', {
-      budget: modelRouter.explorationDailyBudget,
-      used: modelRouter.explorationUsedToday,
-    });
-  }
-  return t('chat.explorationTitleOff', { budget: modelRouter.explorationDailyBudget });
-});
+/* ===== 【inc-87/89】两枚子开关收进弹出面板 (inc-443): 行内描述当场回答
+     「这个功能是做什么的」, 预算/已用与降位门槛如实标注 ===== */
+const routingOptionsVisible = ref(false);
 
-/* ===== 【inc-89】证据加权 v1：开关 tooltip（降位门槛、无证据不罚与 fail-open 语义如实说明） ===== */
-const evidenceTitle = computed(() => {
+const explorationDesc = computed(() =>
+  modelRouter.explorationEnabled
+    ? t('chat.exploreDescOn', {
+        budget: modelRouter.explorationDailyBudget,
+        used: modelRouter.explorationUsedToday,
+      })
+    : t('chat.exploreDescOff', { budget: modelRouter.explorationDailyBudget })
+);
+
+const evidenceDesc = computed(() => {
   const minSamples = modelRouter.evidenceDemoteMinSamples;
   const ratePercent = Math.round(modelRouter.evidenceDemoteSuccessRate * 100);
-  if (modelRouter.evidenceWeightingEnabled) {
-    return t('chat.evidenceTitleOn', { minSamples, rate: ratePercent });
-  }
-  return t('chat.evidenceTitleOff', { minSamples, rate: ratePercent });
+  return t('chat.evidenceDesc', { minSamples, rate: ratePercent });
 });
 
 /* ===== 成本预算 v1：状态常驻 pill（只提醒不阻断；上限在设置「成本预算」调整） ===== */
@@ -659,6 +687,130 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 }
 
 /* 附件 + 按钮 / 输入能力按钮: 与发送键同款圆形语言, 次要态(非 accent 实心) */
+/* 【inc-443】自动路由子开关入口圆钮: 与模型箱子同款 32px 圆语言;
+   任一子开关开启时轻 accent 描边, 状态一眼可辨 */
+.routing-options-btn {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border-base);
+  border-radius: 50%;
+  background: var(--bg-hover);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: color var(--duration-fast, 120ms) var(--ease-standard, ease),
+    border-color var(--duration-fast, 120ms) var(--ease-standard, ease),
+    background var(--duration-fast, 120ms) var(--ease-standard, ease);
+
+  &:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent-base);
+    color: var(--accent-base);
+  }
+
+  &.is-active {
+    color: var(--accent-base);
+    border-color: var(--accent-soft);
+  }
+
+  .el-icon {
+    margin-right: 0;
+  }
+}
+
+/* 【inc-443】自动路由选项面板: 每枚开关一行 —— 名称 + 启停点 + 一句话含义,
+   回答「这个功能是做什么的」, 不再让用户对着「探索/证据」两个字猜 */
+.routing-options {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+
+  .routing-options-title {
+    padding: 10px 12px 6px;
+    font-size: 12px;
+    color: var(--fg-tertiary);
+  }
+
+  .routing-option-row {
+    appearance: none;
+    font-family: inherit;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    width: 100%;
+    padding: 8px 12px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--duration-fast, 120ms) var(--ease-standard, ease);
+
+    &:hover {
+      background: var(--bg-hover);
+    }
+  }
+
+  .routing-option-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .pill-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--fg-quaternary);
+    flex-shrink: 0;
+    transition: background var(--duration-fast, 120ms) var(--ease-standard, ease);
+  }
+
+  .routing-option-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-color);
+  }
+
+  .routing-option-state {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--fg-tertiary);
+  }
+
+  .routing-option-row.is-on {
+    .routing-option-label,
+    .routing-option-state {
+      color: var(--accent-base);
+    }
+
+    .pill-dot {
+      background: var(--accent-base);
+    }
+  }
+
+  .routing-option-desc {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--fg-secondary);
+  }
+
+  .routing-options-decision {
+    margin: 4px 6px 6px;
+    padding: 8px 10px 0;
+    border-top: 1px solid var(--border-base);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--fg-secondary);
+  }
+}
+
 .attach-btn,
 .input-tool-btn {
   width: 32px;
@@ -849,7 +1001,8 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 <style lang="scss">
 /* 【inc-442】模型箱子弹出面板外壳: el-popover teleport 到 body,
    popper 根节点样式必须全局写; 面板内部结构样式在上方 scoped 块 */
-.model-box-popper.el-popover.el-popper {
+.model-box-popper.el-popover.el-popper,
+.routing-options-popper.el-popover.el-popper {
   padding: 0;
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
