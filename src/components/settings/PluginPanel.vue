@@ -244,13 +244,13 @@ onMounted(load)
 }
 
 .plugin-panel__count {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
 }
 
 .plugin-panel__note {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
   color: var(--el-text-color-secondary);
 }
@@ -259,13 +259,13 @@ onMounted(load)
   padding: 0 4px;
   border-radius: 3px;
   background: var(--el-fill-color-light);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .plugin-panel__empty {
   padding: 24px 0;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--el-text-color-secondary);
 }
 
@@ -307,14 +307,14 @@ onMounted(load)
 }
 
 .plugin-card__version {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--el-text-color-secondary);
 }
 
 .plugin-card__badge {
   padding: 1px 8px;
   border-radius: 10px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 18px;
   background: var(--el-fill-color-light);
   color: var(--el-text-color-secondary);
@@ -336,7 +336,7 @@ onMounted(load)
 }
 
 .plugin-card__desc {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-regular);
   overflow-wrap: anywhere;
 }
@@ -345,12 +345,12 @@ onMounted(load)
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--el-text-color-secondary);
 }
 
 .plugin-card__error {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-color-danger);
   overflow-wrap: anywhere;
 }

@@ -113,7 +113,7 @@ function handleCoreMemoryChange(value: string): void {
   margin-bottom: 24px;
 
   .section-title {
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     font-weight: 600;
     color: var(--el-text-color-regular);
     margin-bottom: 10px;
@@ -124,7 +124,7 @@ function handleCoreMemoryChange(value: string): void {
   }
 
   .help-text {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--el-text-color-secondary);
     line-height: 1.5;
     margin-top: 6px;
@@ -136,7 +136,7 @@ function handleCoreMemoryChange(value: string): void {
     border: 1px solid var(--el-border-color-lighter);
     border-radius: 6px;
     padding: 12px;
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     line-height: 1.6;
     max-height: 200px;
     overflow-y: auto;
@@ -162,13 +162,13 @@ function handleCoreMemoryChange(value: string): void {
       }
 
       .memory-time {
-        font-size: 11px;
+        font-size: var(--font-size-caption-2);
         color: var(--el-text-color-secondary);
         margin-bottom: 2px;
       }
 
       .memory-text {
-        font-size: 12px;
+        font-size: var(--font-size-caption-1);
         color: var(--el-text-color-regular);
       }
     }

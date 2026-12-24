@@ -134,7 +134,7 @@ function fmt(n: number): string {
 }
 
 .ctx-meter-label {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   font-variant-numeric: tabular-nums;
   color: var(--fg-tertiary);
 }
@@ -155,7 +155,7 @@ function fmt(n: number): string {
 
 .ctx-meter-reset {
   padding: 0 6px;
-  font-size: 10px;
+  font-size: var(--font-size-caption-2);
   color: var(--danger);
   background: transparent;
   border: 1px solid var(--danger);

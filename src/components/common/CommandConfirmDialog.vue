@@ -148,14 +148,14 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-bottom: 8px;
   font-family: var(--font-family-mono);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   code {
     white-space: pre-wrap;
     word-break: break-all;
     flex: 1;
   }
   .cmd-label {
-    color: var(--muted-foreground, #888);
+    color: var(--muted-foreground);
     font-weight: 600;
     min-width: 28px;
   }

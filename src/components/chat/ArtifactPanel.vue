@@ -81,9 +81,9 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
 .artifact-panel {
   margin: 6px 0;
   padding: 8px 12px;
-  border: 1px solid var(--border-base, #e4e7ed);
+  border: 1px solid var(--border-base);
   border-radius: 10px;
-  background: var(--bg-secondary, transparent);
+  background: var(--bg-secondary);
 }
 
 .artifact-head {
@@ -94,14 +94,14 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
 }
 
 .artifact-title {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   font-weight: 600;
-  color: var(--fg-primary, #303133);
+  color: var(--fg-primary);
 }
 
 .artifact-count {
-  font-size: 11px;
-  color: var(--fg-tertiary, #909399);
+  font-size: var(--font-size-caption-2);
+  color: var(--fg-tertiary);
 }
 
 .artifact-list {
@@ -122,9 +122,9 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
   flex: none;
   padding: 1px 6px;
   border-radius: 6px;
-  font-size: 10px;
-  background: var(--accent-soft, rgba(124, 141, 181, 0.14));
-  color: var(--accent-base, #7c8db5);
+  font-size: var(--font-size-caption-2);
+  background: var(--accent-soft);
+  color: var(--accent-base);
 }
 
 .artifact-body {
@@ -133,16 +133,16 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
 }
 
 .artifact-name {
-  font-size: 12px;
-  color: var(--fg-primary, #303133);
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .artifact-meta {
-  font-size: 10px;
-  color: var(--fg-tertiary, #909399);
+  font-size: var(--font-size-caption-2);
+  color: var(--fg-tertiary);
 }
 
 .artifact-actions {
@@ -151,7 +151,7 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
 
 .artifact-error {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--danger);
 }
 </style>

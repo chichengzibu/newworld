@@ -206,7 +206,7 @@ function progressPercent(entry: AgentTraceEntry): number {
 <style scoped>
 .tool-trace {
   margin: 6px 0;
-  border-left: 2px solid var(--border-base, #e4e7ed);
+  border-left: 2px solid var(--border-base);
 }
 
 .trace-toggle {
@@ -217,14 +217,14 @@ function progressPercent(entry: AgentTraceEntry): number {
   background: transparent;
   border: none;
   cursor: pointer;
-  font-size: 12px;
-  color: var(--fg-secondary, #909399);
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-secondary);
   border-radius: 4px;
 }
-.trace-toggle:hover { background: var(--bg-hover, #f5f7fa); }
-.trace-icon { font-size: 13px; }
+.trace-toggle:hover { background: var(--bg-hover); }
+.trace-icon { font-size: var(--font-size-callout); }
 .trace-summary, .trace-total { opacity: .75; }
-.trace-chevron { font-size: 11px; }
+.trace-chevron { font-size: var(--font-size-caption-2); }
 
 .trace-body {
   margin-top: 4px;
@@ -238,19 +238,19 @@ function progressPercent(entry: AgentTraceEntry): number {
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 .trace-status-icon { flex: none; margin-top: 2px; }
-.trace-item.ok .trace-status-icon { color: var(--el-color-success, #67c23a); }
-.trace-item.failed .trace-status-icon { color: var(--el-color-danger, #f56c6c); }
-.trace-item.running .trace-status-icon { color: var(--el-color-primary, #7c8db5); }
+.trace-item.ok .trace-status-icon { color: var(--el-color-success); }
+.trace-item.failed .trace-status-icon { color: var(--el-color-danger); }
+.trace-item.running .trace-status-icon { color: var(--el-color-primary); }
 
 .is-spin { animation: nw-spin 1s linear infinite; }
 
 .trace-content { flex: 1; min-width: 0; }
 .trace-head { display: flex; align-items: baseline; gap: 8px; }
-.trace-tool-name { font-family: var(--font-mono, monospace); font-weight: 600; }
-.trace-duration { font-size: 11px; opacity: .6; }
+.trace-tool-name { font-family: var(--font-mono); font-weight: 600; }
+.trace-duration { font-size: var(--font-size-caption-2); opacity: .6; }
 
 .trace-progress {
   display: flex;
@@ -258,7 +258,7 @@ function progressPercent(entry: AgentTraceEntry): number {
   gap: 8px;
   min-height: 18px;
   margin-top: 3px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 .trace-progress-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .trace-progress-track {
@@ -266,13 +266,13 @@ function progressPercent(entry: AgentTraceEntry): number {
   height: 5px;
   flex: 1;
   overflow: hidden;
-  background: var(--bg-hover, #f5f7fa);
+  background: var(--bg-hover);
   border-radius: 999px;
 }
 .trace-progress-fill {
   display: block;
   height: 100%;
-  background: var(--el-color-primary, #7c8db5);
+  background: var(--el-color-primary);
   border-radius: inherit;
   transition: width .18s ease;
 }
@@ -288,26 +288,26 @@ function progressPercent(entry: AgentTraceEntry): number {
 .trace-detail { margin-top: 2px; }
 .trace-detail-label {
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   opacity: .7;
   user-select: none;
 }
 .trace-pre {
   margin: 4px 0 0;
   padding: 6px 8px;
-  background: var(--bg-hover, #f5f7fa);
+  background: var(--bg-hover);
   border-radius: 4px;
-  font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-caption-2);
   line-height: 1.5;
   max-height: 260px;
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
 }
-.trace-pre.is-error { color: var(--el-color-danger, #f56c6c); }
+.trace-pre.is-error { color: var(--el-color-danger); }
 
-.trace-empty { font-size: 11px; opacity: .6; margin: 4px 0; }
+.trace-empty { font-size: var(--font-size-caption-2); opacity: .6; margin: 4px 0; }
 
 /* 【inc-420】原型 pg-on 契约: 8px 墨块逐枚点亮 —— steps(1,end) 硬切 + forwards 驻留,
    未轮到的块保持 border-base 底色, 形成「进度在推进」的确定感 */

@@ -114,7 +114,7 @@ function formatDuration(ms: number): string {
   cursor: pointer;
   text-align: left;
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   font-family: inherit;
   transition: background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
@@ -129,8 +129,8 @@ function formatDuration(ms: number): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
   font-size: var(--icon-size-sm);
   color: var(--accent-base);
 
@@ -155,14 +155,14 @@ function formatDuration(ms: number): string {
 }
 
 .thinking-meta {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
 .thinking-chevron {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   opacity: 0.6;
 }
 
@@ -172,7 +172,7 @@ function formatDuration(ms: number): string {
   background: var(--bg-base);
   color: var(--fg-secondary);
   font-family: var(--font-family-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: var(--line-height-relaxed);
   white-space: pre-wrap;
   word-break: break-word;

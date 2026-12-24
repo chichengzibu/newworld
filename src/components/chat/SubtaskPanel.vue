@@ -70,13 +70,13 @@ function formatDuration(ms: number): string {
 }
 
 .subtask-title {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   font-weight: 600;
   color: var(--fg-primary);
 }
 
 .subtask-summary {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
 }
 
@@ -90,7 +90,7 @@ function formatDuration(ms: number): string {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.5;
   color: var(--fg-secondary);
 }
@@ -102,7 +102,7 @@ function formatDuration(ms: number): string {
   border-radius: 9999px;
   text-align: center;
   line-height: 16px;
-  font-size: 10px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
 }
 
@@ -118,7 +118,7 @@ function formatDuration(ms: number): string {
 
 .subtask-meta {
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .subtask-row--done .subtask-index {
@@ -133,7 +133,7 @@ function formatDuration(ms: number): string {
 
 .subtask-error {
   color: var(--danger-color);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   word-break: break-word;
 }
 </style>

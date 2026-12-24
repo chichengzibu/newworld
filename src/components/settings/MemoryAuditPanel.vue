@@ -180,7 +180,7 @@ onMounted(() => {
 
   p {
     margin: 4px 0 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.5;
     color: var(--fg-tertiary);
   }
@@ -220,7 +220,7 @@ onMounted(() => {
   min-height: 84px;
   padding: 16px;
   color: var(--fg-tertiary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 
 .memory-audit__state--error {
@@ -242,7 +242,7 @@ onMounted(() => {
 
   time {
     color: var(--fg-tertiary);
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
   }
 }
 
@@ -254,7 +254,7 @@ onMounted(() => {
   border-radius: 4px;
   background: var(--bg-tertiary);
   color: var(--fg-secondary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   font-weight: 600;
 
   &[data-action='add'] {
@@ -294,13 +294,13 @@ onMounted(() => {
   dt {
     margin-bottom: 3px;
     color: var(--fg-tertiary);
-    font-size: 10px;
+    font-size: var(--font-size-caption-2);
   }
 
   dd {
     margin: 0;
     color: var(--fg-secondary);
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
@@ -313,7 +313,7 @@ onMounted(() => {
   span {
     min-width: 0;
     color: var(--fg-tertiary);
-    font-size: 10px;
+    font-size: var(--font-size-caption-2);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

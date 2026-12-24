@@ -246,12 +246,12 @@ async function handleSubmit(): Promise<void> {
   }
 
   &__empty {
-    color: var(--el-text-color-secondary, #909399);
-    font-size: 13px;
+    color: var(--el-text-color-secondary);
+    font-size: var(--font-size-callout);
   }
 
   &__item {
-    border: 1px solid var(--el-border-color-lighter, #ebeef5);
+    border: 1px solid var(--el-border-color-lighter);
     border-radius: 6px;
     padding: 8px 10px;
   }
@@ -261,16 +261,16 @@ async function handleSubmit(): Promise<void> {
     gap: 8px;
     align-items: baseline;
     cursor: pointer;
-    font-size: 13px;
+    font-size: var(--font-size-callout);
   }
 
   &__time {
-    color: var(--el-text-color-secondary, #909399);
+    color: var(--el-text-color-secondary);
     white-space: nowrap;
   }
 
   &__type {
-    color: var(--el-color-warning, #e6a23c);
+    color: var(--el-color-warning);
     white-space: nowrap;
   }
 
@@ -282,7 +282,7 @@ async function handleSubmit(): Promise<void> {
 
   &__detail {
     margin-top: 8px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.6;
   }
 
@@ -295,16 +295,16 @@ async function handleSubmit(): Promise<void> {
     padding: 6px 8px;
     max-height: 160px;
     overflow: auto;
-    background: var(--el-fill-color-light, #f5f7fa);
+    background: var(--el-fill-color-light);
     border-radius: 4px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     white-space: pre-wrap;
     word-break: break-all;
   }
 
   &__meta {
     margin-top: 4px;
-    color: var(--el-text-color-secondary, #909399);
+    color: var(--el-text-color-secondary);
   }
 }
 </style>

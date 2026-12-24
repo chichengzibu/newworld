@@ -319,7 +319,7 @@ function formatSize(bytes: number): string {
 
   &__mailbox {
     color: var(--el-text-color-secondary);
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
   }
 
   &__alert {
@@ -366,14 +366,14 @@ function formatSize(bytes: number): string {
 
   &__subject {
     font-weight: 600;
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   &__meta {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--el-text-color-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -387,18 +387,18 @@ function formatSize(bytes: number): string {
 
   &__detail-subject {
     margin: 0 0 8px;
-    font-size: 15px;
+    font-size: var(--font-size-body);
   }
 
   &__detail-meta {
     margin: 0 0 12px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--el-text-color-secondary);
     line-height: 1.7;
   }
 
   &__html {
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     line-height: 1.7;
     word-break: break-word;
     overflow-wrap: anywhere;
@@ -423,21 +423,21 @@ function formatSize(bytes: number): string {
     margin: 0;
     white-space: pre-wrap;
     word-break: break-word;
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     line-height: 1.7;
     font-family: inherit;
   }
 
   &__note {
     margin: 10px 0 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--el-text-color-secondary);
   }
 
   &__empty,
   &__hint {
     color: var(--el-text-color-secondary);
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     margin: 8px 0;
   }
 
@@ -446,12 +446,12 @@ function formatSize(bytes: number): string {
 
     h4 {
       margin: 0 0 6px;
-      font-size: 13px;
+      font-size: var(--font-size-callout);
     }
   }
 
   &__attachment {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     margin-bottom: 6px;
   }
 
@@ -475,7 +475,7 @@ function formatSize(bytes: number): string {
     border-radius: 4px;
     white-space: pre-wrap;
     word-break: break-word;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
   }
 
   &__attachment-binary {

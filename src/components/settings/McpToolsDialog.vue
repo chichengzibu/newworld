@@ -233,7 +233,7 @@ function handleVisibleChange(value: boolean): void {
   justify-content: center;
   min-height: 72px;
   color: var(--fg-tertiary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 
 .mcp-tools__state--error {
@@ -252,7 +252,7 @@ function handleVisibleChange(value: boolean): void {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-primary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   font-weight: 600;
 }
 
@@ -274,7 +274,7 @@ function handleVisibleChange(value: boolean): void {
 .mcp-tools__content-mime {
   margin-bottom: 6px;
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .mcp-tools__content-text {
@@ -283,7 +283,7 @@ function handleVisibleChange(value: boolean): void {
   overflow: auto;
   color: var(--fg-secondary);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -317,20 +317,20 @@ function handleVisibleChange(value: boolean): void {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-primary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   font-weight: 600;
 }
 
 .mcp-tools__required {
   flex: 0 0 auto;
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .mcp-tools__uri {
   margin: 4px 0 0;
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   overflow-wrap: anywhere;
 }
 
@@ -341,7 +341,7 @@ function handleVisibleChange(value: boolean): void {
 .mcp-tools__desc {
   margin: 6px 0 0;
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -363,7 +363,7 @@ function handleVisibleChange(value: boolean): void {
   flex: 0 0 120px;
   overflow: hidden;
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -388,6 +388,6 @@ function handleVisibleChange(value: boolean): void {
   display: inline-block;
   margin-bottom: 6px;
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 </style>

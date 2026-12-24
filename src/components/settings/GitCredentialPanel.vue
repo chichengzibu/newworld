@@ -323,14 +323,14 @@ onMounted(() => {
 
   h2 {
     margin: 0 0 4px;
-    font-size: 16px;
+    font-size: var(--font-size-title-3);
     font-weight: var(--font-weight-semibold);
     color: var(--fg-primary);
   }
 
   p {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.6;
     color: var(--fg-tertiary);
   }
@@ -377,7 +377,7 @@ onMounted(() => {
   margin: 0;
   padding: 9px 11px;
   border-radius: var(--radius-md);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.55;
 }
 
@@ -411,7 +411,7 @@ onMounted(() => {
 
   p {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.6;
     color: var(--fg-tertiary);
   }
@@ -457,7 +457,7 @@ onMounted(() => {
     flex-direction: column;
     gap: 5px;
     min-width: 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--fg-secondary);
   }
 
@@ -480,7 +480,7 @@ onMounted(() => {
   }
 
   small {
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     line-height: 1.5;
     color: var(--fg-tertiary);
   }
@@ -504,7 +504,7 @@ onMounted(() => {
   border: 1px dashed var(--border-base);
   border-radius: var(--radius-md);
   color: var(--fg-tertiary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 
 .git-credentials__list {
@@ -528,7 +528,7 @@ onMounted(() => {
 
   dt {
     margin-bottom: 3px;
-    font-size: 10px;
+    font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -538,7 +538,7 @@ onMounted(() => {
     margin: 0;
     overflow-wrap: anywhere;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     line-height: 1.5;
     color: var(--fg-secondary);
   }
@@ -554,7 +554,7 @@ onMounted(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     color: var(--fg-primary);
   }
 
@@ -563,14 +563,14 @@ onMounted(() => {
     padding: 1px 6px;
     border: 1px solid var(--border-base);
     border-radius: 999px;
-    font-size: 10px;
+    font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
   }
 }
 
 .git-credentials__boundary {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 1.6;
   color: var(--fg-tertiary);
 }

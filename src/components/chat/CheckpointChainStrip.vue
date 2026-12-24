@@ -92,8 +92,8 @@ function nodeTooltip(cp: CheckpointSummary): string {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2, 8px);
-  margin-top: var(--space-2, 8px);
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .ckpt-node {
@@ -103,7 +103,7 @@ function nodeTooltip(cp: CheckpointSummary): string {
   gap: 6px;
   padding: 2px 8px 2px 6px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill, 9999px);
+  border-radius: var(--radius-pill);
   background: var(--bg-elevated);
   animation: ckpt-node-in 240ms var(--ease-spring-soft) both;
 }
@@ -136,13 +136,13 @@ function nodeTooltip(cp: CheckpointSummary): string {
 }
 
 .ckpt-ts {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
 .ckpt-tools {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-secondary);
   max-width: 160px;
   overflow: hidden;
@@ -171,7 +171,7 @@ function nodeTooltip(cp: CheckpointSummary): string {
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-xs, 4px);
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-secondary);
   cursor: pointer;

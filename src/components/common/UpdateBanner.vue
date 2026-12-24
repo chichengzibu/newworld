@@ -214,7 +214,7 @@ onUnmounted(() => {
   gap: var(--space-md);
   padding: var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--border-base);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   flex-shrink: 0;
   background: var(--bg-elevated);
   z-index: var(--z-elevated);
@@ -239,7 +239,7 @@ onUnmounted(() => {
 }
 
 .update-banner-icon {
-  font-size: 20px;
+  font-size: var(--icon-size-md);
   flex-shrink: 0;
 
   .update-banner--info & { color: var(--accent-base); }
@@ -259,7 +259,7 @@ onUnmounted(() => {
 }
 
 .update-banner-desc {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
   line-height: 1.4;
   margin-top: 2px;

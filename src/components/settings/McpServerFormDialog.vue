@@ -433,7 +433,7 @@ function handleSubmit(): void {
   flex-direction: column;
   gap: 2px;
   color: var(--el-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 }
 
 .capability-copy strong {

@@ -173,7 +173,7 @@ onMounted(loadStatus);
 
 .nw-mcp-sub {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
 }
 
@@ -186,13 +186,13 @@ onMounted(loadStatus);
 }
 
 .nw-mcp-label {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
 }
 
 .nw-mcp-code {
   font-family: var(--font-family-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 
 .nw-mcp-snippet {
@@ -203,13 +203,13 @@ onMounted(loadStatus);
   border-radius: 8px;
   background: var(--el-fill-color-light);
   font-family: var(--font-family-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
 }
 
 .nw-mcp-disclose {
   margin-top: 12px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.7;
   color: var(--el-text-color-secondary);
 }

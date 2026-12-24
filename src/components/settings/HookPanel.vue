@@ -424,13 +424,13 @@ onMounted(load)
 }
 
 .hook-panel__count {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
 }
 
 .hook-panel__note {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.7;
   color: var(--el-text-color-secondary);
 }
@@ -440,11 +440,11 @@ onMounted(load)
   padding: 0 4px;
   border-radius: 4px;
   background: var(--el-fill-color-light);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .hook-panel__empty {
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--el-text-color-secondary);
   padding: 20px 0;
 }
@@ -453,7 +453,7 @@ onMounted(load)
   padding: 0 4px;
   border-radius: 4px;
   background: var(--el-fill-color-light);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .hook-panel__list {
@@ -493,7 +493,7 @@ onMounted(load)
 }
 
 .hook-card__badge {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   padding: 1px 8px;
   border-radius: 999px;
   white-space: nowrap;
@@ -510,7 +510,7 @@ onMounted(load)
 }
 
 .hook-card__matcher {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--el-fill-color-light);
@@ -523,7 +523,7 @@ onMounted(load)
 
 .hook-card__command code {
   display: block;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
   color: var(--el-text-color-regular);
   word-break: break-all;
@@ -533,7 +533,7 @@ onMounted(load)
 .hook-card__meta {
   display: flex;
   gap: 10px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--el-text-color-secondary);
 }
 
@@ -561,18 +561,18 @@ onMounted(load)
 }
 
 .hook-test-result__meta {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--el-text-color-secondary);
 }
 
 .hook-test-result__reason {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-regular);
 }
 
 .hook-test-result__output {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 1.5;
   padding: 6px 8px;
   border-radius: 4px;
@@ -588,7 +588,7 @@ onMounted(load)
 }
 
 .hook-form-hint {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 1.6;
   color: var(--el-text-color-secondary);
   margin-top: 2px;

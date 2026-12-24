@@ -467,8 +467,8 @@ function forkHint(conv: Conversation): string {
     color: var(--fg-secondary);
   }
   .empty-hint-guide {
-    font-size: 11px;
-    color: var(--fg-quaternary, var(--fg-tertiary));
+    font-size: var(--font-size-caption-2);
+    color: var(--fg-quaternary);
     line-height: 1.5;
   }
 }

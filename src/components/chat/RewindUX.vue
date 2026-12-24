@@ -258,18 +258,18 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
 
 /* ===== 确认框 ===== */
 .rw-confirm-body {
-  margin: 0 0 var(--space-3, 12px);
-  font-size: 13px;
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-callout);
   line-height: 1.6;
   color: var(--fg-secondary);
 }
 
 .rw-confirm-sec + .rw-confirm-sec {
-  margin-top: var(--space-3, 12px);
+  margin-top: var(--space-3);
 }
 
 .rw-confirm-sec-title {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   font-weight: 600;
   color: var(--fg-primary);
   margin-bottom: 6px;
@@ -279,7 +279,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
   padding: 2px 0;
 }
@@ -297,7 +297,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
 
 .rw-li-role {
   flex: none;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
 }
 
@@ -308,7 +308,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
 }
 
 .rw-confirm-more {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
   padding: 2px 0 2px 11px;
 }
@@ -325,7 +325,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
   max-width: 380px;
   padding: 10px 12px 10px 14px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   box-shadow: 0 8px 24px rgba(31, 30, 27, 0.12);
   overflow: hidden;
@@ -345,13 +345,13 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
 }
 
 .rw-toast-title {
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   font-weight: 600;
   color: var(--fg-primary);
 }
 
 .rw-toast-hint {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
   margin-top: 2px;
 }
@@ -396,7 +396,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
 .rw-history-empty {
   padding: 24px 0;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--fg-tertiary);
 }
 
@@ -414,7 +414,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
   gap: 10px;
   padding: 8px 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm);
   background: var(--bg-base);
 }
 
@@ -449,7 +449,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--fg-primary);
 }
 
@@ -458,7 +458,7 @@ async function historyFork(cp: CheckpointSummary): Promise<void> {
 }
 
 .rw-history-sub {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
   margin-top: 2px;
   overflow: hidden;

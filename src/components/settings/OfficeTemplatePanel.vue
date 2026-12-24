@@ -360,13 +360,13 @@ onMounted(load)
 }
 
 .office-template-panel__count {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
 }
 
 .office-template-panel__note {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.6;
   color: var(--el-text-color-secondary);
 }
@@ -375,13 +375,13 @@ onMounted(load)
   padding: 0 4px;
   border-radius: 3px;
   background: var(--el-fill-color-light);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .office-template-panel__empty {
   padding: 24px 0;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--el-text-color-secondary);
 }
 
@@ -399,7 +399,7 @@ onMounted(load)
 }
 
 .office-template-section__title {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   font-weight: 600;
   color: var(--el-text-color-secondary);
 }
@@ -408,7 +408,7 @@ onMounted(load)
   padding: 14px;
   border: 1px dashed var(--el-border-color-light);
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
 }
 
@@ -448,7 +448,7 @@ onMounted(load)
 }
 
 .office-template-card__name-text {
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   font-weight: 600;
   color: var(--el-text-color-primary);
 }
@@ -457,13 +457,13 @@ onMounted(load)
   padding: 0 6px;
   border-radius: 8px;
   background: var(--el-fill-color-light);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 16px;
   color: var(--el-text-color-secondary);
 }
 
 .office-template-card__author {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--el-text-color-secondary);
 }
 
@@ -471,7 +471,7 @@ onMounted(load)
   padding: 0 6px;
   border-radius: 8px;
   background: var(--el-color-primary-light-9);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 16px;
   color: var(--el-color-primary);
 }
@@ -483,7 +483,7 @@ onMounted(load)
 }
 
 .office-template-card__desc {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-regular);
   overflow-wrap: anywhere;
 }
@@ -503,13 +503,13 @@ onMounted(load)
 }
 
 .office-template-panel__errors-title {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   font-weight: 600;
   color: var(--el-color-danger);
 }
 
 .office-template-panel__error-item {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-regular);
   overflow-wrap: anywhere;
 }
@@ -518,7 +518,7 @@ onMounted(load)
   padding: 0 4px;
   border-radius: 3px;
   background: var(--el-fill-color-light);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .office-template-preview {
@@ -532,18 +532,18 @@ onMounted(load)
 }
 
 .office-template-preview__title {
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   font-weight: 600;
   color: var(--el-text-color-primary);
 }
 
 .office-template-preview__hint {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
 }
 
 .office-template-preview__error {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-color-danger);
   overflow-wrap: anywhere;
 }
@@ -558,7 +558,7 @@ onMounted(load)
   display: flex;
   gap: 14px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-regular);
 }
 
@@ -586,12 +586,12 @@ onMounted(load)
 }
 
 .office-swatch__label {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--el-text-color-secondary);
 }
 
 .office-swatch__hex {
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--el-text-color-placeholder);
   font-family: var(--el-font-family-mono, monospace);
 }

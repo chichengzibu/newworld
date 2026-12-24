@@ -327,36 +327,36 @@ onMounted(loadConfigs);
 }
 
 .im-hint {
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-body, 14px);
-  margin-bottom: var(--space-lg, 24px);
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  margin-bottom: var(--space-lg);
 }
 
 .im-tabs {
-  margin-bottom: var(--space-lg, 24px);
+  margin-bottom: var(--space-lg);
 }
 
 .im-actions {
   display: flex;
   justify-content: flex-end;
-  margin-bottom: var(--space-lg, 24px);
+  margin-bottom: var(--space-lg);
 }
 
 .im-flow {
-  margin-top: var(--space-lg, 24px);
+  margin-top: var(--space-lg);
 }
 
 .im-steps {
-  padding-left: var(--space-lg, 24px);
-  font-size: var(--font-size-body, 14px);
+  padding-left: var(--space-lg);
+  font-size: var(--font-size-body);
   line-height: 1.8;
 }
 
 code {
-  background: var(--card-bg, #f5f5f5);
+  background: var(--card-bg);
   padding: 2px 6px;
-  border-radius: var(--radius-sm, 4px);
-  font-family: var(--font-family-mono, monospace);
-  font-size: var(--font-size-caption-1, 11px);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption-1);
 }
 </style>

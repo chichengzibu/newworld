@@ -179,7 +179,7 @@ onMounted(() => {
 
   p {
     margin: 4px 0 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.5;
     color: var(--fg-tertiary);
   }
@@ -219,7 +219,7 @@ onMounted(() => {
 
 .error-ledger__total {
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   font-weight: 600;
 }
 
@@ -231,13 +231,13 @@ onMounted(() => {
   border-radius: 4px;
   background: var(--bg-tertiary);
   color: var(--fg-secondary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   font-weight: 600;
 }
 
 .error-ledger__recent-title {
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
 }
 
 .error-ledger__state {
@@ -251,7 +251,7 @@ onMounted(() => {
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--fg-tertiary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 
 .error-ledger__state--error {
@@ -276,13 +276,13 @@ onMounted(() => {
 
   time {
     color: var(--fg-tertiary);
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
   }
 }
 
 .error-ledger__message {
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -290,7 +290,7 @@ onMounted(() => {
 .error-ledger__source {
   margin-top: 6px;
   color: var(--fg-tertiary);
-  font-size: 10px;
+  font-size: var(--font-size-caption-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

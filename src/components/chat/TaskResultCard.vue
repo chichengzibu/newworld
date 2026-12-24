@@ -153,11 +153,11 @@ watch(() => props.defaultExpanded, (newVal) => {
 
 .result-duration {
   color: var(--el-text-color-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 
 .toggle-icon {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
   transition: transform 0.2s;
 }
@@ -168,7 +168,7 @@ watch(() => props.defaultExpanded, (newVal) => {
 
 .result-summary {
   padding: 12px 16px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--el-text-color-secondary);
 }
 
@@ -183,7 +183,7 @@ watch(() => props.defaultExpanded, (newVal) => {
   padding: 8px 12px;
   background: var(--el-bg-color);
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   margin-bottom: 8px;
 }
 
@@ -205,7 +205,7 @@ watch(() => props.defaultExpanded, (newVal) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   font-weight: 600;
   flex-shrink: 0;
   margin-top: 2px;
@@ -245,7 +245,7 @@ watch(() => props.defaultExpanded, (newVal) => {
 }
 
 .param-item {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
   display: flex;
   align-items: center;
@@ -257,13 +257,13 @@ watch(() => props.defaultExpanded, (newVal) => {
   padding: 2px 6px;
   border-radius: 4px;
   font-family: var(--font-family-mono);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--el-text-color-primary);
   word-break: break-all;
 }
 
 .step-duration {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-placeholder);
   flex-shrink: 0;
   margin-top: 4px;
@@ -273,7 +273,7 @@ watch(() => props.defaultExpanded, (newVal) => {
   padding: 12px 16px;
   background: var(--el-color-danger-light-9);
   border-top: 1px solid var(--el-color-danger-light-5);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 }
 
 .error-label {

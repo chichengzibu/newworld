@@ -288,14 +288,14 @@ function handleInspect(): void {
 }
 
 .server-name {
-  font-size: 16px;
+  font-size: var(--font-size-title-3);
   font-weight: 600;
   color: var(--text-primary);
   margin: 0 0 4px 0;
 }
 
 .server-command {
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--text-secondary);
   font-family: var(--font-family-mono);
   overflow: hidden;
@@ -321,7 +321,7 @@ function handleInspect(): void {
   gap: 8px;
   align-items: flex-start;
   margin-bottom: 8px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 }
 
 .meta-label {

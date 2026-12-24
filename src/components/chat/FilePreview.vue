@@ -118,7 +118,7 @@ function formatFileSize(bytes: number): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 32px;
+  font-size: 32px; /* 光学尺寸: 占位大图标无精确令牌档, 最近图标档 icon-size-xl 28 为 -4px 可感收缩, 保留裸值 (inc-447 Voice 先例) */
   color: var(--el-color-primary);
   flex-shrink: 0;
 }
@@ -131,7 +131,7 @@ function formatFileSize(bytes: number): string {
 }
 
 .file-name {
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--text-color);
   white-space: nowrap;
   overflow: hidden;
@@ -139,7 +139,7 @@ function formatFileSize(bytes: number): string {
 }
 
 .file-size {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--text-secondary);
 }
 

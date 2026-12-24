@@ -392,14 +392,14 @@ onMounted(() => {
 
   h2 {
     margin: 0 0 4px;
-    font-size: 16px;
+    font-size: var(--font-size-title-3);
     font-weight: var(--font-weight-semibold);
     color: var(--fg-primary);
   }
 
   p {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.6;
     color: var(--fg-tertiary);
   }
@@ -411,7 +411,7 @@ onMounted(() => {
   border: 1px solid var(--border-base);
   border-radius: 999px;
   background: var(--bg-secondary);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-secondary);
 }
 
@@ -423,7 +423,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--fg-secondary);
 }
 
@@ -485,7 +485,7 @@ onMounted(() => {
   margin: 0;
   padding: 9px 11px;
   border-radius: var(--radius-md);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 1.55;
 }
 
@@ -519,7 +519,7 @@ onMounted(() => {
 
   p {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.6;
     color: var(--fg-tertiary);
   }
@@ -535,7 +535,7 @@ onMounted(() => {
     flex-direction: column;
     gap: 5px;
     min-width: 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--fg-secondary);
   }
 
@@ -558,7 +558,7 @@ onMounted(() => {
   }
 
   small {
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     line-height: 1.5;
     color: var(--fg-tertiary);
   }
@@ -587,12 +587,12 @@ onMounted(() => {
   border: 1px dashed var(--border-base);
   border-radius: var(--radius-md);
   color: var(--fg-tertiary);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 
 .email-config__boundary {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   line-height: 1.6;
   color: var(--fg-tertiary);
 }
