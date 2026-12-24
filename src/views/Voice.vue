@@ -249,7 +249,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: var(--space-lg) var(--space-xl);
+  /* inc-455: 顶部让出返回键(绝对 pill 28px + 间距), 窄列下标题不压返回键 */
+  padding: calc(var(--space-lg) + 36px) var(--space-xl) var(--space-lg);
   max-width: 720px;
   margin: 0 auto;
 }
@@ -263,6 +264,12 @@ onMounted(() => {
 /* 【inc-443】返回 pill: 与会话工具栏同款 28px 圆 pill, 发丝描边、hover accent
    接管 —— 能力型独立页的固定「回对话」入口, 左上角一眼可达 */
 .voice-back {
+  /* inc-455: 钉到 main-content 真·左上角(配合 AppLayout position:relative),
+     不再跟随 720px 居中列左缘 —— 用户连续两次报障「左上角没有返回键」 */
+  position: absolute;
+  left: var(--space-xl);
+  top: var(--space-lg);
+  z-index: 2;
   appearance: none;
   font-family: inherit;
   display: inline-flex;

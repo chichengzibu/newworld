@@ -819,6 +819,14 @@
   color: var(--fg-primary);
 }
 
+/* inc-455: 构建期戳记次级行 */
+.version-build {
+  margin-left: 10px;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption-2);
+  color: var(--fg-tertiary);
+}
+
 .error-text {
   color: var(--el-color-danger);
   font-size: var(--font-size-caption-1);

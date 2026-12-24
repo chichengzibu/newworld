@@ -177,6 +177,8 @@ function onGlobalKeydown(e: KeyboardEvent): void {
 .main-content {
   flex: 1;
   min-width: 0;
+  /* inc-455: 页面级返回键(Voice)绝对定位的定位上下文 —— 页面区真·左上角 */
+  position: relative;
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--bg-base);

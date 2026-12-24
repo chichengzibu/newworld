@@ -1240,6 +1240,7 @@
               <el-form label-width="120px">
                 <el-form-item :label="t('about.currentVersion')">
                   <span class="version-text">{{ appVersion || t('about.loadingVersion') }}</span>
+                  <span class="version-build">{{ t('about.buildTime') }} {{ buildTime }}</span>
                 </el-form-item>
                 <el-form-item :label="t('about.updateStatus')">
                   <el-tag v-if="updateStatus === 'idle'" type="info" effect="plain">{{ t('about.updateIdle') }}</el-tag>
@@ -1862,6 +1863,9 @@ const allProviderOptions = computed(() => {
 });
 
 // 关于 / 自动更新 —— 状态与处理函数自 composable 拆出, 模板绑定名不变
+// inc-455: 构建期戳记 —— 标签页停在旧 bundle 时版本行立即暴露(旧包显示旧构建时间)
+const buildTime: string = __BUILD_TIME__;
+
 const {
   appVersion,
   updateStatus,
