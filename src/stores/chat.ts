@@ -610,7 +610,6 @@ export const useChatStore = defineStore('chat', () => {
           await updateConversation(conv.id, { modelId: lastModelId.value });
         }
 
-        console.log('[ChatStore] 创建会话:', conv.id, '模型:', conv.providerId, conv.modelId);
         return conv;
       } else if (result?.error) {
         console.error('创建会话失败:', result.error);
@@ -1094,10 +1093,6 @@ export const useChatStore = defineStore('chat', () => {
     // 【M1-C】新一轮开始:清空上轮工具调用轨迹(否则新旧混在一起分不清)
     resetAgentTrace(currentConversationId.value);
 
-    console.log('[ChatStore] ========== [SEND] sendMessage 被调用 ==========');
-    console.log('[ChatStore] [MSG] 消息内容:', content);
-    console.log('[ChatStore] [PROV] Provider:', providerId, 'Model:', modelId);
-
     if (!currentConversationId.value) {
       await createConversation({ providerId, modelId });
     }
@@ -1192,7 +1187,6 @@ export const useChatStore = defineStore('chat', () => {
         }
 
         if (succeeded) {
-          console.log('[ChatStore] 消息发送成功');
           return true;
         }
 
@@ -1492,10 +1486,6 @@ export const useChatStore = defineStore('chat', () => {
     // 更新当前会话的模型
     const success = await updateConversation(conv.id, { providerId, modelId });
 
-    if (success) {
-      console.log('[ChatStore] 设置模型:', providerId, modelId, '会话:', conv.id);
-    }
-
     return success;
   }
 
@@ -1508,7 +1498,6 @@ export const useChatStore = defineStore('chat', () => {
       if (result?.success && result.data) {
         lastProviderId.value = result.data.providerId || null;
         lastModelId.value = result.data.modelId || null;
-        console.log('[ChatStore] 加载最后模型:', lastProviderId.value, lastModelId.value);
       }
     } catch (err) {
       console.error('获取最后模型失败:', err);
@@ -1527,11 +1516,9 @@ export const useChatStore = defineStore('chat', () => {
 
     const conv = conversations.value.find(c => c.id === id);
     if (conv) {
-      console.log('[ChatStore] 切换到会话:', id, '当前模型:', conv.providerId, conv.modelId);
 
       // 如果会话没有模型但全局有最后使用的模型，自动同步
       if ((!conv.providerId || !conv.modelId) && lastProviderId.value && lastModelId.value) {
-        console.log('[ChatStore] 会话缺少模型配置，自动继承全局模型');
         updateConversation(id, {
           providerId: conv.providerId || lastProviderId.value,
           modelId: conv.modelId || lastModelId.value
@@ -1602,18 +1589,15 @@ export const useChatStore = defineStore('chat', () => {
     // 查找会话
     const conv = conversations.value.find(c => c.id === conversationId);
     if (!conv) {
-      console.log('[ChatStore] 未找到会话:', conversationId);
       return;
     }
 
-    console.log('[ChatStore] 收到消息事件:', message.id, message.role, message.status);
 
     // 检查消息是否已存在（ID相同）
     const existingMsgIndex = conv.messages.findIndex(m => m.id === message.id);
 
     if (existingMsgIndex !== -1) {
       // 消息已存在，执行更新操作
-      console.log('[ChatStore] 更新已有消息:', message.id, '内容长度:', message.content.length);
       conv.messages.splice(existingMsgIndex, 1, message);
     } else {
       // 消息不存在，先检查是否有需要替换的临时消息（包括 msg_ 开头的）
@@ -1625,7 +1609,6 @@ export const useChatStore = defineStore('chat', () => {
 
       if (tempMsgIndex !== -1) {
         // 找到临时消息，替换为真实消息
-        console.log('[ChatStore] 替换临时消息:', conv.messages[tempMsgIndex].id, '->', message.id);
         conv.messages.splice(tempMsgIndex, 1, message);
       } else {
         // 额外检查：是否有内容相同且角色相同的消息（防止重复）
@@ -1635,11 +1618,8 @@ export const useChatStore = defineStore('chat', () => {
           Math.abs(m.timestamp - message.timestamp) < 5000 // 5秒内
         );
 
-        if (duplicateMsgIndex !== -1) {
-          console.log('[ChatStore] 发现重复消息，跳过添加:', message.id);
-        } else {
+        if (duplicateMsgIndex === -1) {
           // 没有重复，直接追加新消息
-          console.log('[ChatStore] 添加新消息:', message.id);
           conv.messages.push(message);
         }
       }
@@ -1650,13 +1630,11 @@ export const useChatStore = defineStore('chat', () => {
       const newTitle = generateTitle(conv.messages[0].content);
       if (conv.title !== newTitle) {
         conv.title = newTitle;
-        console.log('[ChatStore] 自动生成标题:', newTitle);
       }
     }
 
     // 更新发送状态
     if (message.status !== 'streaming') {
-      console.log('[ChatStore] 消息状态结束:', message.status);
       sending.value = false;
     }
 
@@ -1689,14 +1667,12 @@ export const useChatStore = defineStore('chat', () => {
     // 查找会话
     const conv = conversations.value.find(c => c.id === conversationId);
     if (!conv) {
-      console.log('[ChatStore] 流式分块: 未找到会话:', conversationId);
       return;
     }
 
     // 查找目标消息
     const msg = conv.messages.find(m => m.id === messageId);
     if (!msg) {
-      console.log('[ChatStore] 流式分块: 未找到消息:', messageId);
       return;
     }
 
@@ -1769,8 +1745,6 @@ export const useChatStore = defineStore('chat', () => {
    * 初始化 Store
    */
   function initialize(): void {
-    console.log('[ChatStore] 初始化中...');
-
     // 从 localStorage 加载最后使用的模型
     loadLastModelFromStorage();
 
@@ -1784,19 +1758,15 @@ export const useChatStore = defineStore('chat', () => {
     // 清理旧的事件监听（防止重复监听）
     if (unsubscribeMessage) {
       unsubscribeMessage();
-      console.log('[ChatStore] 清理旧的消息监听器');
     }
     if (unsubscribeConversation) {
       unsubscribeConversation();
-      console.log('[ChatStore] 清理旧的会话监听器');
     }
     if (unsubscribeStream) {
       unsubscribeStream();
-      console.log('[ChatStore] 清理旧的流式监听器');
     }
     if (unsubscribeUsage) {
       unsubscribeUsage();
-      console.log('[ChatStore] 清理旧的 usage 监听器');
     }
     if (unsubscribeToolConfirm) {
       unsubscribeToolConfirm();
@@ -1809,17 +1779,14 @@ export const useChatStore = defineStore('chat', () => {
 
     // 注册 IPC 事件监听
     unsubscribeMessage = electronAPI?.chat?.onMessage?.((data: { conversationId: string; message: ChatMessage }) => {
-      console.log('[ChatStore] 收到 onMessage 事件:', data.conversationId, data.message.id);
       handleMessageEvent(data);
     }) || null;
 
     unsubscribeConversation = electronAPI?.chat?.onConversationUpdate?.((data: { conversation: Conversation }) => {
-      console.log('[ChatStore] 收到 onConversationUpdate 事件:', data.conversation.id);
       handleConversationUpdate(data);
     }) || null;
 
     unsubscribeStream = electronAPI?.chat?.onStreamUpdate?.((data: { conversationId: string; messageId: string; delta: string; type: 'content' | 'thinking' }) => {
-      console.log('[ChatStore] 收到 onStreamUpdate 事件:', data.conversationId, data.messageId, 'delta:', data.delta?.length, 'type:', data.type);
       handleStreamChunkEvent(data);
     }) || null;
 
@@ -2018,11 +1985,8 @@ export const useChatStore = defineStore('chat', () => {
     // ===== inc-142: 全局快捷键新建会话事件(托盘「新建会话」+ Ctrl+Alt+N 默认加速键) =====
     // 主进程只向聚焦窗口发送;复用 createConversation(继承全局最后使用模型并自动选中新会话)。
     unsubscribeShortcut = electronAPI?.shortcut?.onNewConversation?.(() => {
-      console.log('[ChatStore] 收到 shortcut:newConversation 事件,创建新会话');
       void createConversation();
     }) || null;
-
-    console.log('[ChatStore] 初始化完成，监听器已注册');
   }
 
   // ========== 导出 ==========

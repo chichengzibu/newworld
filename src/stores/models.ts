@@ -148,16 +148,12 @@ export const useModelsStore = defineStore('models', () => {
 
   async function fetchProviderTemplates(): Promise<void> {
     try {
-      console.log('ModelsStore - 开始调用 getTemplates');
       const result = await (window as any).electronAPI?.models?.getTemplates();
-      console.log('ModelsStore - getTemplates 返回结果:', result);
 
       if (result?.success && result.data && result.data.length > 0) {
         providerTemplates.value = result.data;
-        console.log('ModelsStore - providerTemplates 已更新:', providerTemplates.value);
       } else {
         // 回退到本地默认配置
-        console.log('ModelsStore - 后端未返回模板数据，使用本地默认配置');
         const defaultTemplates = Object.entries(PROVIDER_DEFAULTS).map(([type, defaults]) => ({
           name: defaults.name || type,
           type: type as ProviderType,
@@ -170,7 +166,6 @@ export const useModelsStore = defineStore('models', () => {
           }
         }));
         providerTemplates.value = defaultTemplates;
-        console.log('ModelsStore - 使用本地默认模板:', providerTemplates.value);
       }
     } catch (err) {
       console.error('获取模型提供商模板失败:', err);
@@ -188,7 +183,6 @@ export const useModelsStore = defineStore('models', () => {
         }
       }));
       providerTemplates.value = defaultTemplates;
-      console.log('ModelsStore - 出错，使用本地默认模板:', providerTemplates.value);
     }
   }
 
@@ -230,26 +224,11 @@ export const useModelsStore = defineStore('models', () => {
     try {
       // 深拷贝对象，避免 Vue 响应式对象无法被 Electron IPC 序列化
       const clonedUpdates = JSON.parse(JSON.stringify(updates));
-      console.log('[Models] updateProvider - id:', id);
-      console.log('[Models] updateProvider - updates (safe):', {
-        name: clonedUpdates.name,
-        type: clonedUpdates.type,
-        enabled: clonedUpdates.enabled,
-        timeout: clonedUpdates.timeout,
-        maxRetries: clonedUpdates.maxRetries
-      });
       const result = await (window as any).electronAPI?.models?.update(id, clonedUpdates);
       if (result?.success && result.data) {
-        console.log('[Models] updateProvider - result data (safe):', {
-          id: result.data.id,
-          name: result.data.name,
-          type: result.data.type,
-          enabled: result.data.enabled
-        });
         const index = providers.value.findIndex(p => p.id === id);
         if (index !== -1) {
           providers.value[index] = result.data;
-          console.log('[Models] updateProvider - updated provider at index', index);
         }
         return result.data;
       }
@@ -395,15 +374,12 @@ export const useModelsStore = defineStore('models', () => {
   ): Promise<boolean> {
     loading.value = true;
     try {
-      console.log('[Models] addModelToProvider - providerId:', providerId);
-      console.log('[Models] addModelToProvider - modelId:', modelId);
       const provider = providers.value.find(p => p.id === providerId);
       if (!provider) {
         ElMessage.error(i18n.global.t('models.providerNotFound'));
         return false;
       }
 
-      console.log('[Models] addModelToProvider - current provider models:', provider.models);
 
       // 检查模型ID是否已存在
       const existingModel = provider.models.find(m => m.id === modelId);
@@ -422,7 +398,6 @@ export const useModelsStore = defineStore('models', () => {
         disabled: false
       };
 
-      console.log('[Models] addModelToProvider - new model:', newModel);
 
       // 更新提供商模型列表
       const updatedModels = [...provider.models, newModel];
@@ -433,14 +408,12 @@ export const useModelsStore = defineStore('models', () => {
         models: updatedModels
       };
 
-      console.log('[Models] addModelToProvider - updated provider:', updatedProvider);
 
       // 深拷贝对象，避免 Vue 响应式对象无法被 Electron IPC 序列化
       const clonedProvider = JSON.parse(JSON.stringify(updatedProvider));
       const result = await updateProvider(providerId, clonedProvider);
 
       if (result) {
-        console.log('[Models] addModelToProvider - success!');
         // 重新获取 providers 列表以确保数据同步
         await fetchProviders();
         return true;

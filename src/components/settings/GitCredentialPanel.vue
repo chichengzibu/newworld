@@ -390,7 +390,7 @@ onMounted(() => {
 .git-credentials__error {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
-  color: var(--danger, #c25d5d);
+  color: var(--danger);
 }
 
 .git-credentials__editor {
@@ -405,7 +405,7 @@ onMounted(() => {
 
   h3 {
     margin: 0 0 3px;
-    font-size: 14px;
+    font-size: var(--font-size-body);
     color: var(--fg-primary);
   }
 
@@ -444,7 +444,7 @@ onMounted(() => {
 }
 
 .git-credentials__item-actions button.is-danger:hover {
-  color: var(--danger, #c25d5d);
+  color: var(--danger);
 }
 
 .git-credentials__fields {
@@ -537,7 +537,7 @@ onMounted(() => {
   dd {
     margin: 0;
     overflow-wrap: anywhere;
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1.5;
     color: var(--fg-secondary);

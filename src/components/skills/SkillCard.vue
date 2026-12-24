@@ -291,7 +291,7 @@ const handleDelete = () => {
 }
 
 .skill-description {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   color: var(--text-secondary);
   margin: 0 0 12px 0;
   line-height: 1.6;
@@ -318,6 +318,6 @@ const handleDelete = () => {
 }
 
 .stat-item .el-icon {
-  font-size: 14px;
+  font-size: var(--icon-size-sm);
 }
 </style>

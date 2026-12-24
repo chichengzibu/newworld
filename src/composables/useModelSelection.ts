@@ -19,17 +19,7 @@ export function useModelSelection() {
   const modelsStore = useModelsStore();
   const orbStore = useOrbStore();
 
-  const enabledProviders = computed(() => {
-    const result = modelsStore.enabledProviders;
-    console.log('[Chat] enabledProviders:', result.map(p => ({
-      id: p.id,
-      name: p.name,
-      type: p.type,
-      enabled: p.enabled,
-      models: p.models
-    })));
-    return result;
-  });
+  const enabledProviders = computed(() => modelsStore.enabledProviders);
 
   /**
    * 当前选择的 Provider ID
@@ -39,7 +29,6 @@ export function useModelSelection() {
     get: () => chatStore.currentConversation?.providerId || chatStore.lastProviderId,
     set: (val: string | null) => {
       if (val && chatStore.currentConversationId) {
-        console.log('[Chat] 切换供应商: provider=' + val);
         chatStore.setCurrentModel(val, '');
       } else if (val) {
         chatStore.lastProviderId = val;
@@ -51,7 +40,6 @@ export function useModelSelection() {
     get: () => chatStore.currentConversation?.modelId || chatStore.lastModelId,
     set: (val: string | null) => {
       if (val && chatStore.currentProviderId && chatStore.currentConversationId) {
-        console.log('[Chat] 切换模型: provider=' + chatStore.currentProviderId + ', model=' + val);
         chatStore.setCurrentModel(chatStore.currentProviderId, val);
       } else if (val && chatStore.currentProviderId) {
         chatStore.lastModelId = val;
@@ -92,7 +80,6 @@ export function useModelSelection() {
       const modelExists = currentModels.value.some(m => m.id === currentModelId.value);
       if (!modelExists) {
         // 当前选择的模型不在可用列表中，需要重置
-        console.log('[Chat] 当前选择的模型不再可用，重置选择');
         if (currentModels.value.length > 0) {
           const provider = modelsStore.getProviderById(currentProviderId.value);
           if (provider?.defaultModel && currentModels.value.some(m => m.id === provider.defaultModel)) {

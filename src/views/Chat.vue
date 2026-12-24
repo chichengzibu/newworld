@@ -1001,9 +1001,7 @@ async function handleSend(): Promise<void> {
   clearAllAttachedFiles();
 }
 
-// (handleTestDetection unused: 测试入口未使用,功能可通过 dev tools 调用)
-// (handleOpenDevTools unused: 调试用,模板未绑定)
-// (handleStop unused: 模板未引用,功能可通过其他方式触发)
+// 历史测试/调试/停止类 handler 占位注释: 对应函数全仓零引用且未定义; 如需相关能力, 按当前模板绑定关系重新实现
 
 // (handleCoreMemoryChange + memorySaveTimer 已抽出到 HermesMemoryDrawer.vue)
 </script>

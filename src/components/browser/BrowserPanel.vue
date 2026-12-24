@@ -378,7 +378,7 @@ onUnmounted(() => {
   color: var(--fg-secondary);
 }
 .browser-cdp-notice-title {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-weight: 500;
   color: var(--fg-primary);
   margin-bottom: 10px;
@@ -392,7 +392,7 @@ onUnmounted(() => {
   color: var(--fg-tertiary);
 }
 .browser-cdp-notice code {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
   padding: 1px 4px;
   border-radius: 3px;

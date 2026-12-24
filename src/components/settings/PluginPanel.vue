@@ -238,7 +238,7 @@ onMounted(load)
 }
 
 .plugin-panel__title {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-weight: 600;
   color: var(--el-text-color-primary);
 }
@@ -301,7 +301,7 @@ onMounted(load)
 }
 
 .plugin-card__name-text {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-weight: 600;
   color: var(--el-text-color-primary);
 }

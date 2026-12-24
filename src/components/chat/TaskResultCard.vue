@@ -126,7 +126,7 @@ watch(() => props.defaultExpanded, (newVal) => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-weight: 500;
   padding: 12px 16px;
   background: var(--el-bg-color-page);

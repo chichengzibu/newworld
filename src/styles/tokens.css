@@ -538,8 +538,8 @@ button:not(:disabled):active {
   position: relative;
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
-  border-radius: var(--radius-lg, 12px);
-  box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 0, 0, 0.3));
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   color: var(--fg-primary);
 }
 
@@ -554,7 +554,7 @@ button:not(:disabled):active {
   width: 14px;
   height: 14px;
   pointer-events: none;
-  transition: opacity var(--nova-dur-fast, 180ms) var(--ease-standard, ease);
+  transition: opacity var(--nova-dur-fast) var(--ease-standard);
 }
 .nova-hud-corner::before {
   top: -1px;

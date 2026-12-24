@@ -187,17 +187,17 @@ onUnmounted(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--fg-muted, #9ca3af);
+  background: var(--fg-muted);
   box-shadow: 0 0 0 0 transparent;
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 /* .gateway-port 已移除 — 端口号收进 hover tooltip(审计 #P1-5) */
 
-// 状态着色 (仅圆点)
+// 状态着色 (仅圆点) — inc-448: 硬编码 hex → 语义 token, 三主题自适应
 .gateway-indicator.is-running .gateway-dot {
-  background: #22c55e;
-  box-shadow: 0 0 6px 0 rgba(34, 197, 94, 0.55);
+  background: var(--success);
+  box-shadow: 0 0 6px 0 color-mix(in srgb, var(--success) 55%, transparent);
 }
 
 /* 活信号: 运行态圆点慢速心跳(2.4s), 语义是「网关活着」;
@@ -207,31 +207,31 @@ onUnmounted(() => {
 }
 @keyframes nw-dot-pulse {
   0% {
-    box-shadow: 0 0 6px 0 rgba(34, 197, 94, 0.55), 0 0 0 0 rgba(34, 197, 94, 0.40);
+    box-shadow: 0 0 6px 0 color-mix(in srgb, var(--success) 55%, transparent), 0 0 0 0 color-mix(in srgb, var(--success) 40%, transparent);
   }
   70% {
-    box-shadow: 0 0 6px 0 rgba(34, 197, 94, 0.55), 0 0 0 6px rgba(34, 197, 94, 0);
+    box-shadow: 0 0 6px 0 color-mix(in srgb, var(--success) 55%, transparent), 0 0 0 6px transparent;
   }
   100% {
-    box-shadow: 0 0 6px 0 rgba(34, 197, 94, 0.55), 0 0 0 0 rgba(34, 197, 94, 0);
+    box-shadow: 0 0 6px 0 color-mix(in srgb, var(--success) 55%, transparent), 0 0 0 0 transparent;
   }
 }
 .gateway-indicator.is-stopped .gateway-dot {
-  background: #6b7280;
+  background: var(--fg-tertiary);
 }
 .gateway-indicator.is-starting .gateway-dot,
 .gateway-indicator.is-stopping .gateway-dot {
-  background: #f59e0b;
+  background: var(--warning);
 }
 .gateway-indicator.is-failed .gateway-dot {
-  background: #ef4444;
-  box-shadow: 0 0 6px 0 rgba(239, 68, 68, 0.55);
+  background: var(--danger);
+  box-shadow: 0 0 6px 0 color-mix(in srgb, var(--danger) 55%, transparent);
 }
 
 .app-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .app-icon {
@@ -241,7 +241,7 @@ onUnmounted(() => {
 }
 
 .app-name {
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   font-weight: 500;
   color: var(--fg-primary);
 }
@@ -252,7 +252,7 @@ onUnmounted(() => {
   height: 100%;
   -webkit-app-region: no-drag;
   border-left: 1px solid var(--border-base);
-  margin-left: 8px;
+  margin-left: var(--space-sm);
 }
 
 .control-btn {
@@ -269,7 +269,7 @@ onUnmounted(() => {
     color var(--duration-fast) var(--ease-standard);
 
   .el-icon {
-    font-size: 16px;
+    font-size: 16px; /* 图标光学尺寸: 与文字档解耦 (inc-447 先例) */
   }
 
   // 自定义 inline SVG(还原图标)尺寸

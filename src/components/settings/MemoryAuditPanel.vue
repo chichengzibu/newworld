@@ -173,7 +173,7 @@ onMounted(() => {
 
   h3 {
     margin: 0;
-    font-size: 14px;
+    font-size: var(--font-size-body);
     font-weight: 600;
     color: var(--fg-primary);
   }

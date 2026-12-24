@@ -518,7 +518,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     box-shadow: none !important;
     padding: 8px 4px;
     resize: none;
-    font-size: 14px;
+    font-size: var(--font-size-body);
     color: var(--text-color);
   }
 }
@@ -535,7 +535,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
      (能力组 ~200px + 箱子 32px + 右组 ~275px vs 内宽 818px); 仍保留 wrap 作
      极窄窗口兜底 —— 折行只发生在组边界, 组内永远 nowrap, 不再组内重叠 */
   flex-wrap: wrap;
-  margin-top: var(--space-1, 4px);
+  margin-top: var(--space-1);
 }
 
 /* 【inc-442】能力组: 圆钮与路由 pill 固定尺寸、整体 nowrap 且禁止收缩 ——
@@ -626,7 +626,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     font-size: 13px;
     text-align: left;
     cursor: pointer;
-    transition: background var(--duration-fast, 120ms) var(--ease-standard, ease);
+    transition: background var(--duration-fast) var(--ease-standard);
 
     &:hover {
       background: var(--bg-hover);
@@ -645,7 +645,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 
   .model-picker-item-check {
     flex-shrink: 0;
-    font-size: 14px;
+    font-size: var(--icon-size-sm);
   }
 
   .model-picker-empty {
@@ -670,8 +670,8 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     color: var(--fg-secondary);
     font-size: 12px;
     cursor: pointer;
-    transition: color var(--duration-fast, 120ms) var(--ease-standard, ease),
-      background var(--duration-fast, 120ms) var(--ease-standard, ease);
+    transition: color var(--duration-fast) var(--ease-standard),
+      background var(--duration-fast) var(--ease-standard);
 
     .el-icon {
       margin-right: 0;
@@ -700,9 +700,9 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   background: var(--bg-hover);
   color: var(--fg-secondary);
   cursor: pointer;
-  transition: color var(--duration-fast, 120ms) var(--ease-standard, ease),
-    border-color var(--duration-fast, 120ms) var(--ease-standard, ease),
-    background var(--duration-fast, 120ms) var(--ease-standard, ease);
+  transition: color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background var(--duration-fast) var(--ease-standard);
 
   &:hover {
     background: var(--accent-soft);
@@ -747,7 +747,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     background: transparent;
     text-align: left;
     cursor: pointer;
-    transition: background var(--duration-fast, 120ms) var(--ease-standard, ease);
+    transition: background var(--duration-fast) var(--ease-standard);
 
     &:hover {
       background: var(--bg-hover);
@@ -767,7 +767,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     border-radius: 50%;
     background: var(--fg-quaternary);
     flex-shrink: 0;
-    transition: background var(--duration-fast, 120ms) var(--ease-standard, ease);
+    transition: background var(--duration-fast) var(--ease-standard);
   }
 
   .routing-option-label {
@@ -858,15 +858,15 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   color: var(--fg-tertiary);
   flex-shrink: 0;
   white-space: nowrap;
-  transition: color var(--duration-fast, 120ms) var(--ease-standard, ease),
-    border-color var(--duration-fast, 120ms) var(--ease-standard, ease);
+  transition: color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
 
   .pill-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
     background: var(--fg-quaternary);
-    transition: background var(--duration-fast, 120ms) var(--ease-standard, ease);
+    transition: background var(--duration-fast) var(--ease-standard);
   }
 
   &.is-on {
@@ -955,9 +955,9 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   width: 40px;
   height: 40px;
   flex-shrink: 0;
-  transition: background var(--duration-fast, 150ms) var(--ease-standard, ease),
-    color var(--duration-fast, 150ms) var(--ease-standard, ease),
-    transform var(--duration-fast, 120ms) var(--ease-standard, ease);
+  transition: background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
 
   &:hover:not(.is-disabled) {
     transform: scale(1.06);
@@ -973,18 +973,18 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   &.el-button--primary:not(.is-disabled) {
     background: var(--accent-base);
     border-color: var(--accent-base);
-    color: var(--accent-fg, #fff);
+    color: var(--accent-fg);
 
     &:hover,
     &:focus {
       background: var(--accent-hover);
       border-color: var(--accent-hover);
-      color: var(--accent-fg, #fff);
+      color: var(--accent-fg);
     }
     &:active {
       background: var(--accent-base);
       border-color: var(--accent-base);
-      color: var(--accent-fg, #fff);
+      color: var(--accent-fg);
     }
   }
 

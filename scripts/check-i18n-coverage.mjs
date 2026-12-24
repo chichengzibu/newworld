@@ -14,11 +14,19 @@
  *     有意保留项按文件登记(palette-sources 检索词/useMessageActions 持久化标记/
  *     useVisionSettings+models 品牌名/hermesMemory 模型面向记忆段标记/
  *     modelRouting 功能性正则/Models.vue 供应商数据键), 登记须持续命中, 过期即失败。
+ *  6) inc-448: zh/en 叶子级对称 —— 语言包只许同生同灭 (vitest i18n.test 同款契约的门禁侧副本);
+ *  7) inc-448: 孤儿键门禁 —— src 零消费的叶子即孤儿, exit 1 逐行报告。
+ *     消费判定 = 去注释源码词元化 (t 字面量/三元/*Key 属性/数据驱动 map 一网打尽)
+ *     + 动态模板前缀保守记活 (任意 `prefix.${x}` 模板, 不限 t() 内, orb.ts 键构造同款)。
+ *     豁免登记: nova.boot.* (splash.html 双语 I18N 表取值基准 + M4+ BootDirector.labelFor 预留)
+ *     与 nova.voice.asr.* (ASR 未实施, 预留未来周期) —— 豁免有效须同时满足:
+ *     预留注释在 zh/en 两语言包仍命中, 且前缀下仍有孤儿键; 任一失效即门禁失败 (防豁免静默过期)。
  * 门禁失败 exit 1 并逐行报告。
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const fails = []
@@ -160,6 +168,117 @@ for (const [rel, patterns] of Object.entries(inc427Keeps)) {
     patterns.forEach((p, pi) => { if (p.test(ln)) hit[pi] += 1 })
   })
   patterns.forEach((p, pi) => { if (hit[pi] === 0) fails.push(`${rel}: keep 登记失效(零命中), 请移除: ${p}`) })
+}
+
+// 6)+7) inc-448: 语言包叶子对称 + 孤儿键门禁
+function localeLeaves(rel) {
+  const text = fs.readFileSync(path.join(root, rel), 'utf-8')
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const leaves = new Map() // keyPath -> 行号
+  let obj = null
+  const visit = (node, prefix) => {
+    for (const el of node.properties) {
+      if (!ts.isPropertyAssignment(el)) continue
+      const name = el.name
+      if (!(ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name))) continue
+      const key = name.text
+      const kp = prefix ? `${prefix}.${key}` : key
+      if (ts.isStringLiteral(el.initializer)) {
+        leaves.set(kp, sf.getLineAndCharacterOfPosition(el.getStart(sf)).line + 1)
+      } else if (ts.isObjectLiteralExpression(el.initializer)) {
+        visit(el.initializer, kp)
+      }
+    }
+  }
+  sf.forEachChild((n) => { if (ts.isExportAssignment(n) && !n.isExportEquals) obj = n.expression })
+  if (!obj) {
+    fails.push(`${rel}: 未找到 export default 对象字面量`)
+    return { text, leaves }
+  }
+  visit(obj, '')
+  return { text, leaves }
+}
+
+const zhLocale = localeLeaves('src/locales/zh-CN.ts')
+const enLocale = localeLeaves('src/locales/en-US.ts')
+const zhKeys = new Set(zhLocale.leaves.keys())
+const enKeys = new Set(enLocale.leaves.keys())
+
+// 6) 对称: 只许同生同灭
+for (const k of zhKeys) if (!enKeys.has(k)) fails.push(`i18n 不对称: en-US 缺 ${k}`)
+for (const k of enKeys) if (!zhKeys.has(k)) fails.push(`i18n 不对称: zh-CN 缺 ${k}`)
+
+// 7) 孤儿判定 —— 消费面 = src 词元 + 动态模板前缀 (locales 目录自身除外)
+const usedKeys = new Set()
+const templatePrefixes = new Set()
+const walkSrcForKeys = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (full.includes(`${path.sep}locales${path.sep}`) || full.endsWith(`${path.sep}locales`)) continue
+      walkSrcForKeys(full)
+      continue
+    }
+    if (!/\.(vue|ts|js)$/.test(entry.name)) continue
+    const src = stripComments(fs.readFileSync(full, 'utf-8'))
+    for (const m of src.matchAll(/[A-Za-z][A-Za-z0-9_.$-]*/g)) {
+      if (zhKeys.has(m[0])) usedKeys.add(m[0])
+    }
+    for (const m of src.matchAll(/`([^`]*)`/g)) {
+      const body = m[1]
+      const cut = body.indexOf('${')
+      if (cut <= 0) continue
+      const prefix = body.slice(0, cut)
+      if (prefix.endsWith('.')) templatePrefixes.add(prefix)
+    }
+  }
+}
+walkSrcForKeys(path.join(root, 'src'))
+
+// 动态前缀仅在实际覆盖叶子时记活 (空覆盖前缀视为惰性噪音)
+const livePrefixes = []
+for (const p of templatePrefixes) {
+  for (const k of zhKeys) {
+    if (k.startsWith(p)) { livePrefixes.push(p); break }
+  }
+}
+
+// 豁免登记: 前缀 + 理由 + 预留注释模式 (zh/en 双语文案均须命中同一模式)
+const orphanExemptions = [
+  {
+    prefix: 'nova.boot.',
+    reason: 'splash.html 双语 I18N 表取值基准 + M4+ BootDirector.labelFor 预留',
+    comment: /BootDirector\.labelFor/,
+  },
+  {
+    prefix: 'nova.voice.asr.',
+    reason: 'ASR 未实施, 预留未来周期 (NOVA #005-B)',
+    // zh 注释 "ASR 4 键 reserved" / en 注释 "ASR 4 keys" 双语文案均可命中
+    comment: /ASR 4 [键k]/,
+  },
+]
+
+const orphans = []
+const exemptHits = new Map(orphanExemptions.map((ex) => [ex.prefix, 0]))
+for (const k of zhKeys) {
+  if (usedKeys.has(k)) continue
+  if (livePrefixes.some((p) => k.startsWith(p))) continue
+  const ex = orphanExemptions.find((e) => k.startsWith(e.prefix))
+  if (ex) { exemptHits.set(ex.prefix, exemptHits.get(ex.prefix) + 1); continue }
+  orphans.push(`${k} (zh-CN L${zhLocale.leaves.get(k)})`)
+}
+if (orphans.length) {
+  fails.push(`i18n 孤儿键 ${orphans.length} 个 (src 零消费, 请删除或接线):`)
+  for (const o of orphans) fails.push(`  孤儿: ${o}`)
+}
+// 豁免有效性: 预留注释须仍在 zh/en 命中, 且前缀下仍有孤儿键; 任一失效即失败
+for (const ex of orphanExemptions) {
+  if (!ex.comment.test(zhLocale.text) || !ex.comment.test(enLocale.text)) {
+    fails.push(`i18n 豁免过期 (${ex.prefix} ${ex.reason}): 预留注释在 zh/en 语言包缺失, 请复核豁免去留`)
+  }
+  if (exemptHits.get(ex.prefix) === 0) {
+    fails.push(`i18n 豁免过期 (${ex.prefix} ${ex.reason}): 前缀下已无孤儿键(已接线或已删除), 请移除豁免登记`)
+  }
 }
 
 if (fails.length) {

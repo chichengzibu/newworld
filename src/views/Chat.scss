@@ -414,7 +414,7 @@
     gap: 2px;
 
     strong {
-      font-size: var(--font-size-body-sm);
+      font-size: var(--font-size-callout);
       font-weight: 600;
     }
 
@@ -502,7 +502,7 @@
 
 .empty-title {
   /* 【P0 迭代】字重梯度: 问候语抬到 display 档(34px), 与 15px 副标题拉开两级层次 */
-  font-size: var(--font-size-display, 34px);
+  font-size: var(--font-size-display);
   font-weight: var(--font-weight-semibold);
   /* 纸墨方向: 问候语用衬线展示字体, 与启动页/面板标题同一声音 */
   font-family: var(--font-family-display);
@@ -514,7 +514,7 @@
 .empty-desc {
   font-size: var(--font-size-body);
   /* 灰度再压一档: 主标题(实色) → 副标题(次灰), 层次差更大 */
-  color: var(--fg-tertiary, var(--el-text-color-secondary));
+  color: var(--fg-tertiary);
   margin: 0;
   line-height: var(--line-height-relaxed);
 }
@@ -533,11 +533,11 @@
   align-items: center;
   gap: var(--space-sm);
   padding: var(--space-sm) var(--space-md);
-  background: rgba(255, 149, 0, 0.07);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
   border: 1px solid var(--border-subtle);
-  border-left: 2px solid var(--warning, #d97706);
+  border-left: 2px solid var(--warning);
   border-radius: var(--radius-md);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
   text-align: left;
   margin-top: var(--space-md);
@@ -549,8 +549,8 @@
   }
 
   .el-icon {
-    color: var(--warning, #d97706);
-    font-size: 16px;
+    color: var(--warning);
+    font-size: 16px; /* 图标光学尺寸: 与文字档解耦 (inc-447 先例) */
   }
 }
 
@@ -1130,13 +1130,13 @@
 .nova-orb-status {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
   padding: 4px 10px 4px 8px;
   flex: 0 0 auto;
   user-select: none;
 }
 .nova-orb-text {
-  font-size: var(--font-size-xs, 11px);
+  font-size: var(--font-size-xs);
   font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1145,39 +1145,39 @@
   white-space: nowrap;
 }
 .nova-orb-rate {
-  color: var(--warning, #ffb454);
+  color: var(--warning);
   font-variant-numeric: tabular-nums;
   text-transform: none;
 }
 .nova-orb-exact {
   color: var(--accent-base);
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
 }
 .nova-empty-orb {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-sm, 8px);
-  margin-bottom: var(--space-md, 16px);
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
 }
 .nova-suggest-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-sm, 8px);
+  gap: var(--space-sm);
   justify-content: center;
-  margin: var(--space-lg, 24px) auto;
+  margin: var(--space-lg) auto;
   max-width: 720px;
 }
 .nova-chip {
   appearance: none;
   font-family: inherit;
-  font-size: var(--font-size-sm, 12px);
+  font-size: var(--font-size-sm);
   line-height: 1.5;
   padding: 8px 14px;
-  border-radius: var(--radius-pill, 9999px);
+  border-radius: var(--radius-pill);
   cursor: pointer;
-  transition: transform var(--nova-dur-fast, 180ms) var(--ease-standard, ease),
-              box-shadow var(--nova-dur-fast, 180ms) var(--ease-standard, ease);
+  transition: transform var(--nova-dur-fast) var(--ease-standard),
+              box-shadow var(--nova-dur-fast) var(--ease-standard);
   text-align: center;
 }
 .nova-chip:hover {
@@ -1284,7 +1284,7 @@
   gap: 8px;
   padding: 6px 0;
   color: var(--fg-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 }
 
 /* 原型 tb-pulse 契约: 6px 墨块, steps(2,end) 硬明暗, 三块 0/.2/.4s 错峰 */
@@ -1356,8 +1356,8 @@
   flex: none;
   padding: 0 6px;
   border: 1px solid var(--border-base);
-  border-radius: var(--radius-pill, 9999px);
-  font-size: 10px;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-caption-2);
   line-height: 16px;
   color: var(--fg-tertiary);
   background: var(--bg-secondary);
@@ -1366,9 +1366,9 @@
 .rewind-divider {
   display: flex;
   align-items: center;
-  gap: var(--space-2, 8px);
-  margin-top: var(--space-3, 12px);
-  padding-top: var(--space-2, 8px);
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
 }
 
 .rewind-divider-line {
@@ -1378,7 +1378,7 @@
 
 .rewind-divider-text {
   flex: none;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--fg-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -1388,10 +1388,10 @@
   border: none;
   background: transparent;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: var(--accent-base);
   cursor: pointer;
-  border-radius: var(--radius-xs, 4px);
+  border-radius: var(--radius-xs);
 
   &:hover {
     background: var(--accent-soft);

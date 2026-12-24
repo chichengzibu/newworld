@@ -239,7 +239,7 @@
   justify-content: space-between;
   gap: var(--space-md);
   padding: 11px 2px;
-  border-bottom: 1px solid var(--border-color, #ebeef5);
+  border-bottom: 1px solid var(--border-color);
 }
 .hub-item-main {
   min-width: 0;
@@ -255,7 +255,7 @@
   font-weight: 600;
 }
 .hub-item-desc {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -265,8 +265,8 @@
 }
 .hub-item-meta {
   margin-top: 4px;
-  font-size: 11px;
-  color: var(--fg-quaternary, var(--fg-tertiary));
+  font-size: var(--font-size-caption-2);
+  color: var(--fg-quaternary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -277,8 +277,8 @@
 }
 .hub-item-error {
   margin-top: 4px;
-  font-size: 11px;
-  color: var(--danger-color, #f56c6c);
+  font-size: var(--font-size-caption-2);
+  color: var(--danger-color);
 }
 
 .skills-trial-card {
@@ -369,7 +369,7 @@
 
 .evidence-note {
   font-size: var(--font-size-caption-1);
-  color: var(--text-tertiary, var(--text-secondary));
+  color: var(--fg-tertiary);
   line-height: 1.6;
   margin-top: var(--space-xs);
 }

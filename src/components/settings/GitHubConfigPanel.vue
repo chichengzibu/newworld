@@ -331,7 +331,7 @@ onMounted(() => {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--danger, #c25d5d);
+  color: var(--danger);
   white-space: nowrap;
 }
 
@@ -384,7 +384,7 @@ onMounted(() => {
 .github-config__error {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
-  color: var(--danger, #c25d5d);
+  color: var(--danger);
 }
 
 .github-config__test-result {
@@ -405,7 +405,7 @@ onMounted(() => {
 
   h3 {
     margin: 0 0 3px;
-    font-size: 14px;
+    font-size: var(--font-size-body);
     color: var(--fg-primary);
   }
 

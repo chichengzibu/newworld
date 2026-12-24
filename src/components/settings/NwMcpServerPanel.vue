@@ -167,7 +167,7 @@ onMounted(loadStatus);
 
 .nw-mcp-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-weight: 600;
 }
 
@@ -191,7 +191,7 @@ onMounted(loadStatus);
 }
 
 .nw-mcp-code {
-  font-family: var(--font-family-mono, monospace);
+  font-family: var(--font-family-mono);
   font-size: 12px;
 }
 
@@ -202,7 +202,7 @@ onMounted(loadStatus);
   border: 1px solid var(--el-border-color-light);
   border-radius: 8px;
   background: var(--el-fill-color-light);
-  font-family: var(--font-family-mono, monospace);
+  font-family: var(--font-family-mono);
   font-size: 12px;
   line-height: 1.6;
 }

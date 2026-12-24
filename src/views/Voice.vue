@@ -278,8 +278,8 @@ onMounted(() => {
   font-size: var(--font-size-caption-1);
   line-height: 18px;
   cursor: pointer;
-  transition: color var(--duration-fast, 120ms) var(--ease-standard, ease),
-    border-color var(--duration-fast, 120ms) var(--ease-standard, ease);
+  transition: color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
 
   &:hover {
     color: var(--accent-base);
@@ -288,8 +288,7 @@ onMounted(() => {
 
   .el-icon {
     margin-right: 0;
-    /* 图标光学尺寸: tokens.css 无 icon 尺度档, 14px 有意略大于胶囊钮标签(caption-1 12px), 不映射文字档 */
-    font-size: 14px;
+    font-size: var(--icon-size-sm);
   }
 }
 

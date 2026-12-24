@@ -217,7 +217,7 @@ onUnmounted(() => {
   font-size: 13px;
   flex-shrink: 0;
   background: var(--bg-elevated);
-  z-index: var(--z-elevated, 10);
+  z-index: var(--z-elevated);
 
   &--info {
     background: var(--accent-soft);
@@ -254,7 +254,7 @@ onUnmounted(() => {
 
 .update-banner-title {
   font-weight: var(--font-weight-semibold);
-  font-size: 14px;
+  font-size: var(--font-size-body);
   line-height: 1.4;
 }
 

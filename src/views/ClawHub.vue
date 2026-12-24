@@ -304,7 +304,7 @@ async function installFromRegistry(entry: any): Promise<void> {
 }
 .registry-card-header h4 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--font-size-body);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

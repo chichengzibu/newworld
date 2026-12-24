@@ -99,7 +99,7 @@ function formatDuration(ms: number): string {
   font-family: var(--font-family-system);
 
   &.is-expanded {
-    border-color: var(--accent-soft, var(--border-strong));
+    border-color: var(--accent-soft);
   }
 }
 
@@ -131,7 +131,7 @@ function formatDuration(ms: number): string {
   justify-content: center;
   width: 18px;
   height: 18px;
-  font-size: 14px;
+  font-size: var(--icon-size-sm);
   color: var(--accent-base);
 
   .is-expanded & {
@@ -173,7 +173,7 @@ function formatDuration(ms: number): string {
   color: var(--fg-secondary);
   font-family: var(--font-family-mono);
   font-size: 12px;
-  line-height: var(--line-height-relaxed, 1.7);
+  line-height: var(--line-height-relaxed);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 400px;

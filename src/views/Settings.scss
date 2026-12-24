@@ -949,7 +949,7 @@
 
   &__icon {
     flex-shrink: 0;
-    font-size: 14px;
+    font-size: var(--icon-size-sm);
     line-height: 1;
     width: 16px;
     text-align: center;

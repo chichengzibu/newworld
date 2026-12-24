@@ -660,8 +660,8 @@ watch([activeGroupIdx, activeItemIdx], () => {
 .palette-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal, 1000);
-  background: var(--el-overlay-color, rgba(0, 0, 0, 0.5));
+  z-index: var(--z-modal);
+  background: var(--el-overlay-color);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-start;
@@ -753,7 +753,7 @@ watch([activeGroupIdx, activeItemIdx], () => {
   text-align: left;
   cursor: pointer;
   color: var(--fg-primary);
-  font-size: 14px;
+  font-size: var(--font-size-body);
   transition: background-color var(--duration-fast) var(--ease-standard);
 
   &.active {
@@ -786,7 +786,7 @@ watch([activeGroupIdx, activeItemIdx], () => {
 }
 
 .palette-item-title {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-weight: 500;
   color: var(--fg-primary);
   white-space: nowrap;
