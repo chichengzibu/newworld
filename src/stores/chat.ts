@@ -234,6 +234,24 @@ export const useChatStore = defineStore('chat', () => {
   const loading = ref(false);
   const sending = ref(false);
 
+  /**
+   * 【inc-473】用户停止语义标记 —— 主进程对被中止流的终态收口是 error(旧流式管道
+   * handleStreamError 对 AbortError 同样按 error 落盘广播)或 sent(agent 管道
+   * think() 在 abort 后以部分内容正常 resolve),终态广播会覆写本地 stopped。
+   * 这里登记「用户点了停止、目标是哪条消息」,窗口内把该消息的终态广播改写回
+   * stopped —— 停止与错误两种语义不混(原型契约: stopped 消息保留正文 +
+   * 「已由用户停止」标签 + 动作行)。新一轮发送立即清除标记,避免误改写后续真实失败。
+   */
+  const USER_STOP_SETTLE_WINDOW_MS = 15_000;
+  let userStopMark: { conversationId: string; messageId: string; at: number } | null = null;
+
+  /** 是否处于用户停止的收口窗口内(被中止流的终态落在这里;用于抑制错误语义) */
+  function isUserStopSettling(conversationId: string): boolean {
+    return !!userStopMark
+      && userStopMark.conversationId === conversationId
+      && Date.now() - userStopMark.at <= USER_STOP_SETTLE_WINDOW_MS;
+  }
+
   const quotedMessage = ref<ChatMessage | null>(null);
   const searchKeyword = ref('');
   const selectedConversations = ref<string[]>([]);
@@ -774,6 +792,9 @@ export const useChatStore = defineStore('chat', () => {
     const conv = currentConversation.value;
     if (!conv) return false;
 
+    // 【inc-473】新一轮开始: 上一轮的用户停止标记随之失效(与 sendMessage 同口径)
+    userStopMark = null;
+
     const msgIndex = conv.messages.findIndex(m => m.id === messageId);
     if (msgIndex === -1 || conv.messages[msgIndex].role !== 'user') {
       return false;
@@ -851,6 +872,39 @@ export const useChatStore = defineStore('chat', () => {
       sending.value = false;
       return false;
     }
+  }
+
+  /**
+   * 【inc-473】重试失败的回复 —— 原型 err-card 的「重试」入口。
+   * 语义: 摘除错误消息, 以原用户消息就地重发本轮(复用 editAndResendMessage:
+   * 用户气泡不重复、错误消息被新占位取代), 与原型 retry(conv.msgs 摘除后
+   * runAssistant)同构。失败消息留在会话状态里, 切换会话再切回仍可见,
+   * 重试入口随之可用。
+   * 仅支持会话最后一条消息: 用户若在失败后又继续了对话, 错误消息成为历史记录,
+   * 就地重发会误删后续轮次 —— 该情形入口不显示(store 层兜底拒绝)。
+   */
+  async function retryFailedMessage(messageId: string): Promise<boolean> {
+    const conv = currentConversation.value;
+    if (!conv) return false;
+
+    const idx = conv.messages.findIndex(m => m.id === messageId);
+    if (idx === -1) return false;
+    const failed = conv.messages[idx];
+    if (failed.role !== 'assistant' || failed.status !== 'error') return false;
+    if (idx !== conv.messages.length - 1) return false;
+
+    // 找到触发本次失败轮的用户消息
+    let userIdx = -1;
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      if (conv.messages[i].role === 'user') {
+        userIdx = i;
+        break;
+      }
+    }
+    if (userIdx === -1) return false;
+
+    const userMsg = conv.messages[userIdx];
+    return editAndResendMessage(userMsg.id, userMsg.content);
   }
 
   // ========== 会话搜索 ==========
@@ -1090,6 +1144,10 @@ export const useChatStore = defineStore('chat', () => {
       return false;
     }
 
+    // 【inc-473】新一轮开始: 上一轮的用户停止标记随之失效,
+    // 避免本轮终态被误改写/误抑制
+    userStopMark = null;
+
     // 【M1-C】新一轮开始:清空上轮工具调用轨迹(否则新旧混在一起分不清)
     resetAgentTrace(currentConversationId.value);
 
@@ -1201,6 +1259,11 @@ export const useChatStore = defineStore('chat', () => {
             )
           : null;
         if (!next) {
+          // 【inc-473】用户停止导致的收口失败: 停止语义独立 —— 消息已由
+          // stopGeneration 收口为 stopped, 不再覆写为 error、不弹错误提示。
+          if (isUserStopSettling(conv.id)) {
+            return false;
+          }
           // 更新助手消息为错误状态
           updateMessageLocally(conv.id, assistantMsgId, {
             status: 'error',
@@ -1240,6 +1303,9 @@ export const useChatStore = defineStore('chat', () => {
       ElMessage.warning(i18n.global.t('chat.waitingForReply'));
       return false;
     }
+
+    // 【inc-473】新一轮开始: 上一轮的用户停止标记随之失效(与 sendMessage 同口径)
+    userStopMark = null;
 
     resetAgentTrace(currentConversationId.value);
     if (!currentConversationId.value) {
@@ -1384,14 +1450,18 @@ export const useChatStore = defineStore('chat', () => {
     try {
       await electronAPI?.chat?.stopGeneration(currentConversationId.value);
 
-      // 更新最后一条助手消息状态
+      // 【inc-473】把最后一条 streaming 助手消息收口为 stopped(不一定是末条 ——
+      // 任务结果等可能已追加在后);并登记用户停止标记: 主进程对被中止流的
+      // 终态广播(error/sent)到达后按 stopped 语义改写, 停止与错误不混。
       const conv = currentConversation.value;
-      if (conv && conv.messages.length > 0) {
-        const lastMsg = conv.messages[conv.messages.length - 1];
-        if (lastMsg.role === 'assistant' && lastMsg.status === 'streaming') {
-          updateMessageLocally(conv.id, lastMsg.id, {
-            status: 'stopped'
-          });
+      if (conv) {
+        for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+          const m = conv.messages[i];
+          if (m.role === 'assistant' && m.status === 'streaming') {
+            updateMessageLocally(conv.id, m.id, { status: 'stopped' });
+            userStopMark = { conversationId: conv.id, messageId: m.id, at: Date.now() };
+            break;
+          }
         }
       }
 
@@ -1584,7 +1654,7 @@ export const useChatStore = defineStore('chat', () => {
    * 处理收到的消息事件
    */
   function handleMessageEvent(data: { conversationId: string; message: ChatMessage }): void {
-    const { conversationId, message } = data;
+    const { conversationId } = data;
 
     // 查找会话
     const conv = conversations.value.find(c => c.id === conversationId);
@@ -1592,6 +1662,23 @@ export const useChatStore = defineStore('chat', () => {
       return;
     }
 
+    /**
+     * 【inc-473】停止语义收口: 用户点停止后, 主进程对被中止流的终态是
+     * error(旧管道把 AbortError 也按 error 落盘)或 sent(agent 管道以部分内容
+     * 正常 resolve), 不得把本地 stopped 覆写回去。仅改写命中停止标记的那条
+     * 消息、仅窗口内有效; 已产出的部分内容原样保留(原型契约: 停止的消息
+     * 保留正文, 挂 stopped 标签与动作行, 不挂错误卡)。
+     */
+    let message = data.message;
+    if (
+      userStopMark
+      && message.role === 'assistant'
+      && (message.status === 'error' || message.status === 'sent')
+      && message.id === userStopMark.messageId
+      && Date.now() - userStopMark.at <= USER_STOP_SETTLE_WINDOW_MS
+    ) {
+      message = { ...message, status: 'stopped', error: undefined };
+    }
 
     // 检查消息是否已存在（ID相同）
     const existingMsgIndex = conv.messages.findIndex(m => m.id === message.id);
@@ -1608,6 +1695,11 @@ export const useChatStore = defineStore('chat', () => {
       );
 
       if (tempMsgIndex !== -1) {
+        // 【inc-473】停止标记若登记在这条临时消息上(用户在首条广播到达前点了停止),
+        // 真实消息接管后同步标记 ID, 保证后续终态广播仍能命中改写。
+        if (userStopMark && conv.messages[tempMsgIndex].id === userStopMark.messageId) {
+          userStopMark = { ...userStopMark, messageId: message.id };
+        }
         // 找到临时消息，替换为真实消息
         conv.messages.splice(tempMsgIndex, 1, message);
       } else {
@@ -1673,6 +1765,12 @@ export const useChatStore = defineStore('chat', () => {
     // 查找目标消息
     const msg = conv.messages.find(m => m.id === messageId);
     if (!msg) {
+      return;
+    }
+
+    // 【inc-473】用户点停止后, 迟到的流式分块直接丢弃: 消息已收口为 stopped,
+    // 不得被拉回 streaming —— 停止标签、光标清除、动作行出现都是停止契约的一部分。
+    if (msg.status === 'stopped') {
       return;
     }
 
@@ -2049,6 +2147,8 @@ export const useChatStore = defineStore('chat', () => {
     sendScreenshotMessage,
     stopGeneration,
     continueGeneration,
+    // 【inc-473】错误卡「重试」入口(摘除错误消息并以原用户消息就地重发)
+    retryFailedMessage,
 
     // 设置
     fetchSettings,

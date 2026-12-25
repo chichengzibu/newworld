@@ -213,11 +213,32 @@
                   <div class="message-text loading" v-else-if="row.message.status === 'sending'">
                     <span class="loading-dots">...</span>
                   </div>
-                  <!-- 正文已经承载可诊断原因时不再重复渲染整段错误。 -->
-                  <div class="message-error" v-if="row.message.error && !row.message.content">
-                    {{ row.message.error }}
+                  <!-- 【inc-473】原型 err-card 契约: 回复失败渲染独立错误卡(失败原因 + 重试入口)。
+                       错误语义独立成立: 不显示停止标签、不与 stopped 共用呈现面;
+                       正文已有部分/诊断内容时正文照常渲染, 卡片只承载原因与重试。
+                       重试仅对会话末条错误消息可用(用户已继续对话时它是历史记录)。 -->
+                  <div
+                    class="message-error-card"
+                    :class="{ 'is-fresh': Date.now() - row.message.timestamp < 5000 }"
+                    v-if="row.message.role === 'assistant' && row.message.status === 'error'"
+                  >
+                    <div class="message-error-reason">{{ row.message.error || t('common.fail') }}</div>
+                    <el-button
+                      v-if="isRetryableError(row.message)"
+                      class="message-error-retry"
+                      size="small"
+                      type="danger"
+                      plain
+                      :disabled="chatStore.sending || chatStore.isGenerating"
+                      @click="handleRetryError(row.message.id)"
+                    >
+                      <el-icon><RefreshRight /></el-icon>
+                      {{ t('chat.retry') }}
+                    </el-button>
                   </div>
-                  <div class="message-actions" v-if="row.message.role === 'assistant' && row.message.content && !isRowFolded(row.message)">
+                  <!-- 【inc-473】原型动作行契约: 完成态消息(含切换会话后重绘的持久化消息)
+                       才挂动作行 —— 流式中不出现(finish 后才出动作), 错误消息由错误卡承载重试。 -->
+                  <div class="message-actions" v-if="row.message.role === 'assistant' && row.message.content && !isRowFolded(row.message) && isSettledAssistant(row.message)">
                     <el-tooltip :content="row.message.thinking ? t('chat.copyAllWithThinking') : t('common.copy')">
                       <el-button size="small" text @click="handleCopy(row.message)">
                         <el-icon><CopyDocument /></el-icon>
@@ -226,6 +247,18 @@
                     <el-tooltip :content="t('chat.regenerate')">
                       <el-button size="small" text @click="handleRegenerate(row.message.id)" :disabled="chatStore.sending">
                         <el-icon><RefreshRight /></el-icon>
+                      </el-button>
+                    </el-tooltip>
+                    <!-- 【inc-473】原型动作行「有帮助」: 正向接受度信号(与学习闭环
+                         recordAcceptance 同源, 「重新生成」为负向) + toast 反馈。
+                         EP 图标库无 thumbs-up, 用原型同款 lucide 路径内联。 -->
+                    <el-tooltip :content="t('chat.helpful')">
+                      <el-button size="small" text @click="handleHelpful(row.message)">
+                        <el-icon>
+                          <svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" />
+                          </svg>
+                        </el-icon>
                       </el-button>
                     </el-tooltip>
                     <el-tooltip :content="t('chat.continue')">
@@ -290,6 +323,7 @@
                     :current-checkpoint-id="rewindMarker ? rewindMarker.checkpointId : ''"
                     @rewind="chatStore.requestRewind($event)"
                     @fork="chatStore.forkFromCheckpoint($event)"
+                    @history="chatStore.openCheckpointHistory()"
                   />
                   <!-- 【inc-430】回退折叠分割线(仅锚点行):展开查看 = 幽灵内联展开,不删除 -->
                   <div v-if="isRewindAnchor(row.message.id)" class="rewind-divider">
@@ -551,7 +585,7 @@ import PixelGlobe from '@/components/common/PixelGlobe.vue';
 import ContextMeter from '@/components/chat/ContextMeter.vue';
 import CheckpointChainStrip from '@/components/chat/CheckpointChainStrip.vue';
 import RewindUX from '@/components/chat/RewindUX.vue';
-import { useChatStore } from '@/stores/chat';
+import { useChatStore, type ChatMessage } from '@/stores/chat';
 import { useModelsStore } from '@/stores/models';
 import { useExecutionModeStore } from '@/stores/executionMode';
 import { useModelRouterStore } from '@/stores/modelRouter';
@@ -584,7 +618,7 @@ const orbStore = useOrbStore();
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
-// inc-408: 命令面板/外部深链 ?c=<会话id> → 真正切换到目标会话(修复 ?c 从未被消费的断链)
+// inc-408: 外部深链 ?c=<会话id> → 真正切换到目标会话(修复 ?c 从未被消费的断链)
 const { consumeConversationDeepLink } = createChatDeepLinkHandler({
   chatStore,
   route,
@@ -769,15 +803,12 @@ onMounted(async () => {
     inputMessage.value = route.query.prompt as string;
   }
 
-  // inc-408: 消费 ?c=<会话id> 深链(命令面板「继续对话」/ 会话搜索结果),并清理参数
+  // inc-408: 消费 ?c=<会话id> 深链(外部链接/任务完成通知跳转),并清理参数
   await consumeConversationDeepLink();
 
   // 从本地存储恢复聊天侧边栏宽度(解析与边界校验在 useChatSidebarResize 内)
   restoreSavedWidth();
 
-  // 监听命令面板事件 (Cmd+K 联动)
-  window.addEventListener('cmd:new-chat', handleNewChat)
-  window.addEventListener('cmd:fill-chat', handleFillChat as EventListener)
   applyPendingScreenshot()
 
   // 初始加载完成后，滚动到底部（即时）
@@ -786,26 +817,15 @@ onMounted(async () => {
   });
 });
 
-// inc-408: 已在 Chat 页时,命令面板 push /chat?c= 属应用内导航(不重走 onMounted),
+// inc-408: 已在 Chat 页时, push /chat?c= 属应用内导航(不重走 onMounted),
 // watch 补上这条路径;handler 内部会 replace 清掉 c,watch 不会循环。
 watch(() => route.query.c, async (val) => {
   if (typeof val !== 'string' || !val) return;
   await consumeConversationDeepLink();
 });
 
-function handleFillChat(e: CustomEvent<{ text: string }>): void {
-  const text = e.detail?.text || ''
-  inputMessage.value = text
-  nextTick(() => {
-    const el = document.querySelector('.input-area textarea') as HTMLTextAreaElement | null
-    el?.focus()
-  })
-}
-
 onUnmounted(() => {
   detachResizeListeners();
-  window.removeEventListener('cmd:new-chat', handleNewChat);
-  window.removeEventListener('cmd:fill-chat', handleFillChat as EventListener);
 });
 
 // NOVA #002: 流式回复结束 → Orb 回 idle (监听最后一条 assistant 消息 status 退出 streaming)
@@ -830,6 +850,47 @@ const {
   handleContinue,
   handleAbandonRecovery,
 } = useMessageActions();
+
+// ===== 【inc-473】错误卡与动作行的原型契约接线 =====
+
+/** 动作行可见性: 完成态助手消息(sent/stopped, 含切换会话后重绘的持久化消息)。
+ *  流式中不出现动作(原型 finish 后才出动作); 错误消息由错误卡承载重试入口。 */
+function isSettledAssistant(message: ChatMessage): boolean {
+  return message.status === 'sent' || message.status === 'stopped';
+}
+
+/** 错误卡「重试」可用性: 错误消息是会话最后一条。用户若在失败后继续了对话,
+ *  错误消息成为历史记录, 就地重发会误删后续轮次 —— 入口不显示。 */
+function isRetryableError(message: ChatMessage): boolean {
+  const msgs = chatStore.currentConversation?.messages ?? [];
+  return msgs.length > 0 && msgs[msgs.length - 1]?.id === message.id;
+}
+
+/** 错误卡「重试」: 摘除错误消息并以原用户消息就地重发(语义见 store.retryFailedMessage)。 */
+async function handleRetryError(messageId: string): Promise<void> {
+  // 执行前校验并启动网关(与「重新生成」动作同口径)
+  await gatewayStore.ensureRunning();
+  const ok = await chatStore.retryFailedMessage(messageId);
+  if (ok) scrollToBottom(true);
+}
+
+/** 「有帮助」动作: 记录最强正向接受度信号(学习闭环 recordAcceptance, 与
+ *  「重新生成」的负向信号同源), 并给 toast 反馈(原型「感谢反馈」契约)。 */
+function handleHelpful(message: ChatMessage): void {
+  const conv = chatStore.currentConversation;
+  if (!conv) return;
+  try {
+    void (window as any).electronAPI?.learning?.recordAcceptance?.({
+      conversationId: conv.id,
+      messageId: message.id,
+      verdict: 'accepted',
+      reason: '用户点击了「有帮助」',
+    });
+  } catch (e) {
+    console.warn('[Chat] 上报接受度信号失败', e);
+  }
+  ElMessage.success(t('chat.helpfulThanks'));
+}
 
 // (P1-4: toggleThinking / expandedThinking watcher 移除 — ThinkingBlock 自管理展开状态)
 

@@ -121,7 +121,11 @@
 .messages-container {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-lg);
+  /* 【inc-473】列宽对齐: 横向侧距收为 12px(space-3), 与输入卡(.input-area)侧距同源 ——
+     消息列与输入坞在任意窗宽下左右边缘齐平(宽屏两者同收 844px 居中阅读栏,
+     窄屏同为 12px 侧距); 纵向保留 24px 呼吸。原型契约同构:
+     .messages 与 .chat-dock 同宽居中、内容齐边。 */
+  padding: var(--space-lg) var(--space-3);
   scroll-behavior: smooth;
   /* 自定义滚动条 */
   &::-webkit-scrollbar {
@@ -328,10 +332,39 @@
   50% { opacity: 0.3; }
 }
 
-.message-error {
-  color: var(--el-color-danger);
+/* 【inc-473】原型 err-card 契约: danger-soft 底 + 左 danger 侧条 + 入场 shake 一次。
+   失败原因与「重试」入口独立呈现; 错误与停止(stopped)语义不混 ——
+   stopped 消息挂标签与动作行, 不挂本卡。shake 仅对「刚失败」(5 秒内)生效,
+   与 done-dot pop 同口径, 避免虚拟滚动重挂载时反复抖动。 */
+.message-error-card {
+  border: 1px solid var(--el-color-danger-light-5);
+  border-left: 3px solid var(--el-color-danger);
+  border-radius: var(--radius-md);
+  background: var(--el-color-danger-light-9);
+  padding: 10px 12px;
   font-size: var(--font-size-callout);
+  color: var(--fg-primary);
   margin-top: var(--space-xs);
+
+  &.is-fresh {
+    animation: nw-error-shake 0.4s var(--ease-standard) 1;
+  }
+}
+
+.message-error-reason {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.message-error-retry {
+  margin-top: var(--space-sm);
+}
+
+@keyframes nw-error-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  75% { transform: translateX(-2px); }
 }
 
 .message-meta {
