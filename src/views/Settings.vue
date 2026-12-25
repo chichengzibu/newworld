@@ -1239,6 +1239,20 @@
                     @click="handleScheduleNotifyChange('success', !notifySuccess)"
                   />
                 </div>
+                <!-- 【inc-472】任务完成通知:对话任务完成的右下角浮层/系统通知开关 -->
+                <div class="setting-row" id="settings-row-notify-task-done">
+                  <div>
+                    <div class="setting-label">{{ t('settingsPanels.notifications.taskDoneLabel') }}</div>
+                    <div class="setting-desc">{{ t('settingsPanels.notifications.taskDoneDesc') }}</div>
+                  </div>
+                  <button
+                    class="toggle"
+                    :class="{ on: taskNotifyEnabled }"
+                    :aria-pressed="taskNotifyEnabled"
+                    :aria-label="t('settingsPanels.notifications.taskDoneLabel')"
+                    @click="handleTaskNotifyChange(!taskNotifyEnabled)"
+                  />
+                </div>
                 <div class="setting-row">
                   <div>
                     <div class="setting-label">{{ t('settingsPanels.notifications.languageLabel') }}</div>
@@ -1592,6 +1606,7 @@ import { useAppStore } from '@/stores/app';
 import { useHermesMemoryStore } from '@/stores/hermesMemory';
 import { useModelsStore } from '@/stores/models';
 import { useChatStore } from '@/stores/chat';
+import { useTaskNotificationsStore } from '@/stores/taskNotifications';
 import { Plus, Refresh, Cpu, Box, Connection } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -1716,6 +1731,12 @@ const {
   loadScheduleNotifySettings,
   handleScheduleNotifyChange,
 } = useScheduleNotifySettings();
+// 【inc-472】任务完成通知开关:对话任务完成的浮层/系统通知(ConfigStore chat.notify.taskDone)。
+const taskNotifyStore = useTaskNotificationsStore();
+const taskNotifyEnabled = computed(() => taskNotifyStore.enabled);
+function handleTaskNotifyChange(next: boolean): void {
+  void taskNotifyStore.setEnabled(next);
+}
 // 【inc-430】回退与分叉设置簇:chatStore 为单一真源(rewindUndoSeconds/rewindConfirm 主进程侧持久化)
 const chatStore = useChatStore();
 const rewindConfirmOn = computed(() => chatStore.settings.rewindConfirm ?? true);
@@ -2030,6 +2051,7 @@ onMounted(async () => {
   void loadWindowMode();
   void loadAutostart();
   void loadScheduleNotifySettings();
+  void taskNotifyStore.load();
   void loadSafeModeRequestState();
   void loadGatewayToken();
   hermesMemoryStore.fetchMemories();

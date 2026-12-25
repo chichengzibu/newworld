@@ -194,9 +194,6 @@
   --z-dropdown: 100;
   --z-modal: 1000;
   --z-toast: 2000;
-  /* inc-460: 命令面板专用层 —— EP 弹层族(popper/dialog)自 2000 起按实例递增,
-     面板遮罩必须覆盖全部浮层; 3000 档仍留给 tooltip */
-  --z-command-palette: 2500;
   --z-tooltip: 3000;
 
   /* ========== Element Plus 变量同步 ========== */

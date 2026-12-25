@@ -24,23 +24,22 @@
     <!-- 【inc-429】调度失败浮面:全局壳层常驻,fail 意图驱动右下角双按钮卡片 -->
     <ScheduleFailToast />
 
-    <!-- 全局命令面板 (Cmd+K) -->
-    <CommandPalette />
+    <!-- 【inc-472】任务完成浮层:右下角 tokens/速度/成功堆叠,后台转系统通知,点击跳转会话 -->
+    <TaskDoneStack />
   </div>
 </template>
 
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted, onUnmounted } from 'vue';
-import { ElMessage } from "element-plus/es/components/message/index";
 import { useAppStore } from '@/stores/app';
 
 import { useGatewayStore } from '@/stores/gateway';
 import TitleBar from './TitleBar.vue';
 import SideNav from './SideNav.vue';
-import CommandPalette from '@/components/common/CommandPalette.vue';
 import UpdateBanner from '@/components/common/UpdateBanner.vue';
 import RecoveryBanner from '@/components/common/RecoveryBanner.vue';
 import ScheduleFailToast from '@/components/common/ScheduleFailToast.vue';
+import TaskDoneStack from '@/components/common/TaskDoneStack.vue';
 import { useBrowserStore } from '@/stores/browser';
 import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications';
 
@@ -89,71 +88,20 @@ function initScheduleNotifications(): void {
   }
 }
 
-function openPalette(): void {
-  window.dispatchEvent(new CustomEvent('cmd:open-palette'));
-}
-
-
-interface ToastDetail {
-  type: 'success' | 'error' | 'warning' | 'info';
-  text: string;
-}
-
-function onToast(e: Event): void {
-  const ce = e as CustomEvent<ToastDetail>;
-  const { type, text } = ce.detail || { type: 'info', text: '' };
-  if (!text) return;
-  switch (type) {
-    case 'success': ElMessage.success(text); break;
-    case 'error': ElMessage.error(text); break;
-    case 'warning': ElMessage.warning(text); break;
-    default: ElMessage.info(text);
-  }
-}
-
 onMounted(() => {
   appStore.initialize();
   gatewayStore.initialize();
   browser.initBridge(); // 应用内浏览器面板：常驻订阅，先于 v-if 面板挂载
-  window.addEventListener('cmd:toast', onToast);
-  window.addEventListener('keydown', onGlobalKeydown);
   initScheduleNotifications();
 });
 
 onUnmounted(() => {
-  window.removeEventListener('cmd:toast', onToast);
-  window.removeEventListener('keydown', onGlobalKeydown);
   unsubscribeScheduleNotification?.();
   unsubscribeScheduleNotification = null;
   unsubscribeScheduleFailCount?.();
   unsubscribeScheduleFailCount = null;
 });
 
-function onGlobalKeydown(e: KeyboardEvent): void {
-  const candidates: (HTMLElement | null)[] = [
-    e.target as HTMLElement | null,
-    document.activeElement as HTMLElement | null
-  ];
-  for (const el of candidates) {
-    if (!el) continue;
-    const tag = el.tagName?.toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || el.isContentEditable) {
-      return;
-    }
-  }
-  const isMod = e.metaKey || e.ctrlKey;
-  if (!isMod) return;
-  if (e.key === 'k' || e.key === 'K') {
-    e.preventDefault();
-    openPalette();
-    return;
-  }
-  if (e.key === '/') {
-    e.preventDefault();
-    openPalette();
-    return;
-  }
-}
 </script>
 
 <style lang="scss" scoped>

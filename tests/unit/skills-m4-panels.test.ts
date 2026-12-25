@@ -44,7 +44,7 @@ import SkillsView from '../../src/views/SkillsView.vue'
 import { createI18n } from 'vue-i18n'
 import zhMessages from '../../src/locales/zh-CN'
 
-// inc-424: 视图接 vue-i18n, 测试挂真 zh 语言包(与 CommandPalette.test 同法)
+// inc-424: 视图接 vue-i18n, 测试挂真 zh 语言包
 const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 
 /**

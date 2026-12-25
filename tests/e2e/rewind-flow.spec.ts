@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs'
  * 走真实链路而非造状态:mock LLM 的 __TOOL_CALL__ 模式让 agent 真的执行一轮
  * Glob 工具调用(检查点事件流由真实 run 产生,锚点由 ChatManager 从会话真源
  * 回填),第二轮纯文本 run 制造锚点之后的消息(折叠素材)。随后按用户路径逐项
- * 走:链条带 → 确认回退 → 分隔线幽灵折叠 → 展开查看 → 撤销 → 命令面板
+ * 走:链条带 → 确认回退 → 分隔线幽灵折叠 → 展开查看 → 撤销 → 链条带历史入口
  * → 检查点历史 → 历史行回退 → toast 从此分叉 → 侧栏血缘 → 设置分区。
  *
  * 每一步都是真实断言(选择器 + 文案 + 状态),截图只是走查的副产物:
@@ -111,19 +111,10 @@ test.describe('inc-430 会话回退/分叉走查', () => {
       }, { timeout: 5_000 })
       await window.screenshot({ path: `${DIR}/05-after-undo.png` })
 
-      // ── 命令面板:回退命令组(仅搜索命中时出现)──
-      await window.evaluate(() => window.dispatchEvent(new CustomEvent('cmd:open-palette')))
-      await window.waitForSelector('.palette-input', { timeout: 5_000 })
-      await window.locator('.palette-input').fill('回退')
-      await window.waitForSelector('.palette-item', { timeout: 5_000 })
-      await expect(window.locator('.palette-item', { hasText: '回退到上一个检查点' })).toBeVisible()
-      await expect(window.locator('.palette-item', { hasText: '检查点历史' })).toBeVisible()
-      await window.screenshot({ path: `${DIR}/06-palette-rewind.png` })
-
-      // ── 检查点历史对话框(经面板条目进入,顺带验证 goChat 路由守卫路径)──
-      await window.locator('.palette-item', { hasText: '检查点历史' }).click()
+      // ── 检查点历史:链条带尾部「历史」按钮进入(inc-470 命令面板退役后的入口)──
+      await firstStrip.locator('.ckpt-history-btn').click()
       await window.waitForSelector('.rw-history-list .rw-history-row', { timeout: 10_000 })
-      await window.screenshot({ path: `${DIR}/07-history-dialog.png` })
+      await window.screenshot({ path: `${DIR}/06-history-dialog.png` })
 
       // ── 历史行回退(首行 = 轮 1 最早安全点,锚点为轮 1 助手消息)→ 确认 → toast ──
       await window.locator('.rw-history-row').first().locator('button', { hasText: '回退到此' }).click()
@@ -141,7 +132,7 @@ test.describe('inc-430 会话回退/分叉走查', () => {
       await window.waitForFunction(() => {
         return document.querySelectorAll('.message.user').length === 1
       }, { timeout: 10_000 })
-      await window.screenshot({ path: `${DIR}/08-forked-lineage.png` })
+      await window.screenshot({ path: `${DIR}/07-forked-lineage.png` })
 
       // ── 设置:基础设置「回退与分叉」分区(默认 tab 即 basic)──
       await gotoRoute(window, '/settings')

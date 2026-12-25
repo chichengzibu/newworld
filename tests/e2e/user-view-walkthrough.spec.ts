@@ -147,19 +147,6 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     expect(chips, '有可用模型时应出现建议 chips').toBeGreaterThanOrEqual(3)
     await window.screenshot({ path: `${DIR}/02-chat-empty-with-model.png` })
 
-    // Ctrl+K 命令面板（全局快捷入口）
-    await window.keyboard.press('Control+k')
-    await expect(window.locator('.palette')).toBeVisible({ timeout: 8_000 })
-    // 【走查修正】palette-fade 有 320ms 进入动画(opacity + scale + translateY),
-    // 立刻截图会拍到半透明、偏位的中间帧,误判成"面板布局错乱"。等动画落定。
-    await window.waitForTimeout(500)
-    const paletteItems = await window.locator('.palette-item').count()
-    expect(paletteItems, '命令面板有可执行项').toBeGreaterThan(0)
-    await window.screenshot({ path: `${DIR}/03-command-palette.png` })
-    await window.keyboard.press('Escape')
-    await expect(window.locator('.palette')).toHaveCount(0)
-    await window.waitForTimeout(300)
-
     // 新建会话（走 UI 的「新建」按钮）
     await createConversationViaUi(window)
     const convCount = await window.locator('.conversation-item').count()
@@ -420,7 +407,7 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
    * inc-427 起五页全量(/chat 收口后 cjkStrict 例外移除)做 CJK 零残留严格断言。
    * /chat 例外已于 inc-427 收口(聊天面 .vue 生产 323 行/24 文件 + .ts 层 323 行全部迁入
    * 语言包; devOnly 演示 88 行与 DevPanel 4 行有意保留), 五页全量 CJK 零残留严格断言。
-   * 页面覆盖 inc-423/424/425/426 四期迁移命名空间: chatTop/palette(chat)、
+   * 页面覆盖 inc-423/424/425/426 四期迁移命名空间: chatTop(chat)、
    * settingsPanels(settings)、skillsView(skills)、imManagement(IM 管理 —— inc-426 迁移的大头)。
    * 英文态切回中文收尾 —— per-test userData 已隔离(见 createUserDataDir 注释),
    * 但防 fixture 未来改回共享模式(「切到 English 没切回」的泄漏教训在案)。
@@ -494,22 +481,6 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
 
       await window.screenshot({ path: `${DIR}/en-${String(i + 1).padStart(2, '0')}-${slug}.png` })
     }
-
-    // 命令面板英文态(palette 命名空间, Ctrl+K 全局入口)。
-    // 注意: 默认空查询态只列前 6 个导航项(CommandPalette filteredCommands),
-    // nav-settings 排第 9 位不出现 —— 这里真实键入搜索词, 顺带验证英文搜索链路。
-    await gotoRoute(window, '/chat')
-    await window.keyboard.press('Control+k')
-    await expect(window.locator('.palette')).toBeVisible({ timeout: 8_000 })
-    await window.locator('.palette-input').fill('Settings')
-    await window.waitForTimeout(500) // palette-fade 320ms 进入动画, 等落定再截图(同 U1)
-    await expect(
-      window.locator('.palette-item-title', { hasText: /^Settings$/ }).first(),
-      '面板英文态应有可执行项(英文搜索链路)',
-    ).toBeVisible({ timeout: 8_000 })
-    await window.screenshot({ path: `${DIR}/en-06-command-palette.png` })
-    await window.keyboard.press('Escape')
-    await expect(window.locator('.palette')).toHaveCount(0)
 
     const hard = errors.filter((e) => HARD_ERROR_RE.test(e) && !IGNORE_RE.test(e))
     expect(hard, '英文态走查不得有硬运行时错误').toEqual([])

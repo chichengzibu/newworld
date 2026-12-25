@@ -80,35 +80,7 @@ test.describe('T+0 新用户首次启动旅程', () => {
     }
   })
 
-  test('J7: 用户按 Ctrl+K → 命令面板打开', async ({ window }) => {
-    // 模拟 Ctrl+K
-    await window.keyboard.press('Control+K')
-    await window.waitForTimeout(300)
-    // 验证 .palette-backdrop 出现
-    const palette = window.locator('.palette-backdrop')
-    if (await palette.count() > 0) {
-      await expect(palette).toBeVisible()
-      // Esc 关闭
-      await window.keyboard.press('Escape')
-      await window.waitForTimeout(200)
-    }
-  })
-
-  test('J8: 命令面板 — 输入"模型" → 看到结果', async ({ window }) => {
-    await window.keyboard.press('Control+K')
-    await window.waitForTimeout(300)
-    const input = window.locator('.palette-input').first()
-    if (await input.count() > 0) {
-      await input.fill('模型')
-      await window.waitForTimeout(200)
-      const items = window.locator('.palette-item')
-      const count = await items.count()
-      expect(count).toBeGreaterThan(0)
-    }
-    await window.keyboard.press('Escape')
-  })
-
-  test('J9: 用户找主题切换按钮(TitleBar)', async ({ window }) => {
+  test('J9: 用户找主题切换按钮(rail 底部)', async ({ window }) => {
     // TitleBar 的 theme-toggle 按钮(class 是 .control-btn.theme-toggle)
     const themeBtn = window.locator('button.theme-toggle, [aria-label*="主题"]').first()
     if (await themeBtn.count() > 0) {
@@ -164,22 +136,16 @@ test.describe('T+0 新用户首次启动旅程', () => {
   })
 
   test('J14: ClawHub 技能市场可达(v4.1 核心功能)', async ({ window }) => {
-    // 【注意】私有技能仓库在「更多」面板与命令面板(Ctrl+K →「技能市场」)里有入口。
+    // 【注意】v5 起私有技能仓库 ClawHub 直接在 rail 次组(inc-471)。
     // 这里验的是「路由可达 + 页面能渲染」,而不是「侧栏有图标」。
     await gotoRoute(window, '/clawhub')
     await expect(window.locator('h1').first()).toBeVisible({ timeout: 10_000 })
   })
 
-  test('J16: 快捷键提示可见(命令面板入口)', async ({ window }) => {
-    // 【inc-206】悬浮命令按钮退役 → 快捷键提示落在输入框 placeholder(「Ctrl+K 命令」)
+  test('J16: 输入框 placeholder 提示 Enter 发送,不再提已退役的命令面板(inc-470)', async ({ window }) => {
     await gotoRoute(window, '/chat')
     const placeholder = await window.locator('.el-textarea__inner').first().getAttribute('placeholder')
-    expect(placeholder ?? '').toMatch(/Ctrl\+K|⌘K/)
-  })
-
-  test('J17: 命令面板 — 快捷键路径可达', async ({ window }) => {
-    // 悬浮入口退役后, 命令面板走 Ctrl+K 与事件派发路径(零视觉成本兜底)
-    await window.evaluate(() => window.dispatchEvent(new CustomEvent('cmd:open-palette')))
-    await expect(window.locator('.palette')).toBeVisible({ timeout: 5_000 })
+    expect(placeholder ?? '').toMatch(/Enter/)
+    expect(placeholder ?? '').not.toMatch(/Ctrl\+K|⌘K/)
   })
 })

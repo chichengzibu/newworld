@@ -4,6 +4,8 @@
     每个菱形节点 = 一个 run 层 checkpoint 摘要;悬浮浮现「回退到此步 / 从此分叉」。
     运行中禁用入口(副作用提交中的步骤轨不可回退);锚点缺失的摘要不进链条带
     (store 的 checkpointsByAnchor 已过滤)。
+    条尾「历史」按钮打开检查点历史对话框(inc-470: 命令面板退役后接管入口,
+    与原面板「检查点历史」条目同语义;仅有检查点且非运行中时出现)。
     动效契约:节点入场 scale .6→1 spring 240ms = 「安全点已提交」;
     reduced-motion 下静态呈现。
   -->
@@ -40,12 +42,23 @@
         <span class="ckpt-disabled-hint" aria-hidden="true"></span>
       </el-tooltip>
     </div>
+    <!-- inc-470: 检查点历史对话框入口常驻条尾(入口性质,不同于逐节点悬浮动作) -->
+    <el-tooltip v-if="!disabled" :content="t('chat.checkpointHistoryTitle')" placement="top">
+      <button
+        class="ckpt-act ckpt-history-btn"
+        type="button"
+        :aria-label="t('chat.checkpointHistoryTitle')"
+        @click="emit('history')"
+      >
+        <el-icon><Clock /></el-icon>
+      </button>
+    </el-tooltip>
   </div>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { RefreshLeft, Share } from '@element-plus/icons-vue';
+import { RefreshLeft, Share, Clock } from '@element-plus/icons-vue';
 import type { CheckpointSummary } from '@/types/electron-api';
 
 defineProps<{
@@ -61,6 +74,7 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'rewind', cp: CheckpointSummary): void;
   (e: 'fork', cp: CheckpointSummary): void;
+  (e: 'history'): void;
 }>();
 
 const { t } = useI18n();
@@ -179,6 +193,15 @@ function nodeTooltip(cp: CheckpointSummary): string {
 
 .ckpt-act:hover {
   background: var(--accent-soft);
+  color: var(--accent-base);
+}
+
+/* inc-470: 条尾历史入口 —— 常驻可见(弱化的 tertiary 色),悬浮提亮到品牌色 */
+.ckpt-history-btn {
+  color: var(--fg-tertiary);
+}
+
+.ckpt-history-btn:hover {
   color: var(--accent-base);
 }
 

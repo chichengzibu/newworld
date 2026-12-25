@@ -1,19 +1,45 @@
 /**
  * New World - 设置页检索目录 (inc-410)
  *
- * 命令面板 v2 的第四检索域: 设置页签 + 基础设置分区 + 行级设置项(inc-411)。
- * 设计动机: inc-408 把会话/技能纳入面板检索后,「搜设置项」成为最高频缺口 ——
- * 用户搜「主题」「沙箱」「预算」时期望直达设置页对应位置,而不是只得到
- * 「系统设置」这一个粗粒度入口。Raycast/Linear 的对象检索同样遵循
- * 「入口粒度 = 用户心智粒度」: 搜「模型管理」应直达页签,搜「沙箱」应直达分区。
+ * 原命令面板的第四检索域;inc-470 命令面板退役后检索层暂无宿主,模块作为
+ * 带单测的纯函数基建保留(设置页若要自建搜索入口可随时接线)。
+ * 设计动机(inc-408/410/411): 用户搜「主题」「沙箱」「预算」时期望直达设置页
+ * 对应位置,而不是只得到「系统设置」这一个粗粒度入口。Raycast/Linear 的对象
+ * 检索同样遵循「入口粒度 = 用户心智粒度」: 搜「模型管理」应直达页签,搜「沙箱」应直达分区。
  *
  * 纪律:
- *   - 纯函数 + 纯数据,无 IO,可单测;fuzzyMatch 复用 palette-sources(打分口径统一);
+ *   - 纯函数 + 纯数据,无 IO,可单测;fuzzyMatch 自原 palette-sources 内联(inc-470,打分口径不变);
  *   - 图标一律取 runtimeIcons 已注册名(runtime-icon-registry 门禁会扫描字符串字面量);
  *   - 页签键与 useSettingsNavigation.navTabs 对齐(SETTINGS_TAB_KEYS 由导航测试锁定);
  *   - 分区锚点与 Settings.vue 的 settings-sec-* id 一一对应(契约测试钉住)。
  */
-import { fuzzyMatch, type PaletteSourceItem } from '@/components/common/palette-sources'
+/**
+ * 模糊匹配打分(inc-470 自原 palette-sources 原样内联 —— 命令面板退役后
+ * 设置目录检索是唯一消费者,口径保持: 子串 2 / 字符顺序 1 / 否则 0)。
+ */
+export function fuzzyMatch(needle: string, haystack: string): number {
+  if (!needle) return 1
+  const n = needle.toLowerCase()
+  const h = haystack.toLowerCase()
+  if (h.includes(n)) return 2
+  let i = 0
+  for (const ch of h) {
+    if (ch === n[i]) i++
+    if (i === n.length) return 1
+  }
+  return 0
+}
+
+/** 检索项基础形状(原 palette-sources PaletteSourceItem 去掉 kind/refId 的子集,inc-470 内联) */
+export interface SettingsSearchItemBase {
+  /** 展示用唯一 id(带域前缀,防跨域碰撞) */
+  id: string
+  title: string
+  subtitle: string
+  icon: string
+  keywords: string[]
+  badge?: string
+}
 
 export interface SettingsTabEntry {
   /** useSettingsNavigation.navTabs 的 key */
@@ -135,7 +161,7 @@ export const BASIC_ROWS: readonly SettingsRowEntry[] = [
   { key: 'rewind-confirm', section: 'rewind', titleKey: 'catalog.row.rewind-confirm', title: '回退前二次确认', icon: 'Lock', keywords: ['确认', '二次确认', 'confirm', '回退弹窗'] },
 ]
 
-export interface SettingsSourceItem extends Omit<PaletteSourceItem, 'kind' | 'refId'> {
+export interface SettingsSourceItem extends SettingsSearchItemBase {
   kind: 'settings-tab' | 'settings-section'
   /** 深链 query: tab 必填, sec 仅分区项 */
   query: { tab: string; sec?: string }
@@ -199,7 +225,7 @@ export function buildSettingsItems(opts?: { query?: string; limit?: number; tr?:
 }
 
 /** 行级检索项(inc-411): query 三参齐全 —— row 主锚点, sec 为行缺失时的回退 */
-export interface SettingsRowItem extends Omit<PaletteSourceItem, 'kind' | 'refId'> {
+export interface SettingsRowItem extends SettingsSearchItemBase {
   kind: 'settings-row'
   query: { tab: string; sec: string; row: string }
 }

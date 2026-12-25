@@ -33,15 +33,13 @@ test.describe('UI interaction smoke test', () => {
   })
 
   test('navigate through main pages', async ({ window }) => {
-    // 【v4.8】四层信息架构:rail = 3 个工作对象(对话/技能/定时任务) + 内容浏览项
-    // (私有技能仓库 ClawHub,「更多」抽屉退役直接上 rail) + 底部设置,共 5 个。
-    // 配置页收进设置页,输入能力下沉到输入区 —— 不再是平铺的 8 个图标。
-    // 【inc-405】旧断言「4 图标 + 更多面板」是 v4.7 残留,v4.8 抽屉已退役(nav-config.ts
-    // 验收反馈),all-nav-routes 已按 v4.8 钉住,这里对齐(run 49454266332 实测 5 个)。
+    // 【v5/inc-471】rail 三段式:主组 5(对话/模型/技能/定时任务/设置) + 弹性 spacer +
+    // 次组 2(语音朗读/私有仓库),共 7 个 a.nav-icon;分隔线退役,底部主题按钮是 button 不计入。
+    // 配置容器链接收进设置页,输入能力下沉到输入区 —— 与 nav-config.ts v5 一致。
     const navItems = window.locator('nav.sidenav a.nav-icon')
-    await expect(navItems).toHaveCount(5, { timeout: 10_000 })
+    await expect(navItems).toHaveCount(7, { timeout: 10_000 })
 
-    const expectedPaths = ['#/chat', '#/skills', '#/schedule', '#/clawhub', '#/settings']
+    const expectedPaths = ['#/chat', '#/models', '#/skills', '#/schedule', '#/voice', '#/clawhub', '#/settings']
     for (const p of expectedPaths) {
       const item = window.locator(`nav.sidenav a.nav-icon[href$="${p}"]`)
       await expect(item, `侧栏缺入口 ${p}`).toHaveCount(1)
@@ -49,8 +47,8 @@ test.describe('UI interaction smoke test', () => {
       await expect(item).toHaveAttribute('aria-label', /\S+/)
     }
 
-    // 配置页不得再平铺在 rail 上
-    for (const p of ['#/models', '#/im-management', '#/permissions']) {
+    // 配置容器链接不得平铺在 rail 上(模型管理 inc-471 起由 rail 主组承载,移出本清单)
+    for (const p of ['#/im-management', '#/permissions']) {
       await expect(window.locator(`nav.sidenav a.nav-icon[href$="${p}"]`), `${p} 不该在 rail`).toHaveCount(0)
     }
 

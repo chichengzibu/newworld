@@ -270,25 +270,10 @@ async function main() {
   })
 
   // ============================================================
-  // 6. CommandPalette
+  // 6. SideNav 跳转
   // ============================================================
-  console.log('\n--- 6. CommandPalette Ctrl+K ---')
-  await test('CommandPalette 打开 + 关闭', async () => {
-    await win.keyboard.press('Control+k')
-    await win.waitForTimeout(800)
-    const open = await win.evaluate(() => !!document.querySelector('.palette, [class*="palette"]'))
-    if (!open) throw new Error('Ctrl+K 未打开')
-    await win.screenshot({ path: join(OUT, '09-palette.png') })
-    await win.keyboard.press('Escape')
-    await win.waitForTimeout(300)
-    return { note: 'Ctrl+K 打开成功' }
-  })
-
-  // ============================================================
-  // 7. SideNav 跳转
-  // ============================================================
-  console.log('\n--- 7. SideNav 6 核心 icon 跳转 ---')
-  for (const r of ['/chat', '/skills', '/models', '/dashboard']) {
+  console.log('\n--- 6. SideNav 核心 icon 跳转 ---')
+  for (const r of ['/chat', '/models', '/skills', '/schedule']) {
     await test(`SideNav → ${r}`, async () => {
       const link = win.locator(`.sidenav a[href*="${r}"]`).first()
       if (await link.count() === 0) throw new Error(`sidenav 找不到 ${r}`)
@@ -300,10 +285,10 @@ async function main() {
   }
 
   // ============================================================
-  // 8. 其他路由可达
+  // 7. 其他路由可达
   // ============================================================
-  console.log('\n--- 8. 其他路由 quick test ---')
-  for (const r of ['/im-management', '/schedule', '/permissions', '/clawhub', '/remote-control']) {
+  console.log('\n--- 7. 其他路由 quick test ---')
+  for (const r of ['/im-management', '/schedule', '/permissions', '/clawhub']) {
     await test(`其他 route: ${r}`, async () => {
       await win.evaluate((h) => { window.location.hash = h; }, r)
       await win.waitForTimeout(300)

@@ -50,7 +50,7 @@ import ClawHub from '../../../src/views/ClawHub.vue'
 import { createI18n } from 'vue-i18n'
 import zhMessages from '../../../src/locales/zh-CN'
 
-// inc-424: 视图接 vue-i18n, 测试挂真 zh 语言包(与 CommandPalette.test 同法)
+// inc-424: 视图接 vue-i18n, 测试挂真 zh 语言包
 const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhMessages } })
 
 async function mountView() {
@@ -130,8 +130,9 @@ describe('M4-X 私有技能仓库页面', () => {
     const text = w.text()
     expect(text).toContain('尚未连接私有技能仓库')
     // 运维细节(环境变量/文件路径)保留在 tooltip 里, 不再常驻正文
-    const hint = w.find('.empty-hint p')
-    const tip = String(hint.attributes('title') ?? '')
+    const empty = w.find('[data-testid="empty-state"]')
+    expect(empty.exists()).toBe(true)
+    const tip = String(empty.element.parentElement?.getAttribute('title') ?? '')
     expect(tip).toContain('NW_CLAWHUB_REGISTRY')
     expect(tip).toContain('NW_CLAWHUB_PUBKEY')
   })

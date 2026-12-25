@@ -38,13 +38,12 @@ test.describe('VERIFICATION D/E 段 · 清单自动化', () => {
     const nav = window.locator('nav.sidenav')
     await expect(nav).toHaveCount(1)
 
-    // 【v4.8】rail = 3 个工作对象 + 内容浏览项(ClawHub,「更多」抽屉退役直接上 rail)
-    // + 底部设置(共 5)。输入能力下沉到 ChatInput、配置页进设置页。
-    // 数量本身也有契约:tests/unit/nav-ia.test.ts 锁定 PRIMARY_NAV 恰为 3。
-    // 【inc-405】旧断言 4 是 v4.7 残留(run 49454266332 ubuntu e2e 实测 5)。
+    // 【v5/inc-471】rail 三段式:主组 5(对话/模型/技能/定时任务/设置) + 次组 2
+    // (语音朗读/私有仓库),共 7 个 a.nav-icon;底部主题按钮是 button 不是链接,不计入。
+    // 数量本身也有契约:tests/unit/nav-ia.test.ts 锁定 v5 三段清单。
     const icons = nav.locator('a.nav-icon')
     const count = await icons.count()
-    expect(count).toBe(5) // 对话 / 技能 / 定时任务 / ClawHub 浏览项 + 底部设置
+    expect(count).toBe(7) // 主组 5 + 次组 2
 
     // 【关键断言】每个图标都要有非空 aria-label/title(M4-G 缺陷回归钉)。
     const labels = await icons.evaluateAll((els: Element[]) =>
@@ -59,7 +58,7 @@ test.describe('VERIFICATION D/E 段 · 清单自动化', () => {
       expect(l.title.trim(), `图标 ${l.href} 缺少 title`).not.toBe('')
     }
 
-    // 【v4.8/inc-405】「更多」抽屉已退役(触发器/面板移除),ClawHub 入口直接在 rail,
+    // 【v5/inc-471】「更多」抽屉早已退役(触发器/面板移除),ClawHub 入口在次组 rail,
     // 其可读文案已由上方全量 aria-label/title 断言钉住。
     await expect(window.locator('[data-testid="nav-more-trigger"]')).toHaveCount(0)
 

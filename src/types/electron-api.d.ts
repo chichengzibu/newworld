@@ -1591,7 +1591,7 @@ export interface NWElectronAPI {
     showMini: () => Promise<void>
     hideToTray: () => Promise<void>
     onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void
-    /** inc-143: 命令palette「打开开发者工具」(主进程 ipcMain.on('open-devtools') 监听,fire-and-forget 无回执) */
+    /** inc-143: 「打开开发者工具」(主进程 ipcMain.on('open-devtools') 监听,fire-and-forget 无回执;inc-470 命令面板退役后暂无渲染层调用方) */
     openDevTools: () => void
   }
 

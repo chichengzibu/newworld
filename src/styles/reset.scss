@@ -26,7 +26,7 @@ html {
 body {
   /* 【inc-419】字体栈单一来源: 旧硬编码 YaHei 栈与 global.scss 的
      var(--font-family-system) 打架(谁后加载谁赢), 导致显式声明 system 栈的
-     组件(ThinkingBlock/CommandPalette 等)与正文同屏不同字体。统一走 token。 */
+  组件(ThinkingBlock 等)与正文同屏不同字体。统一走 token。 */
   font-family: var(--font-family-system);
   line-height: 1.5;
 }
