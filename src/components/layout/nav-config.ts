@@ -1,32 +1,28 @@
 /**
- * New World — 侧栏信息架构（IA）单一数据源 · v4.7
+ * New World — 侧栏信息架构（IA）单一数据源 · v5
  * ═══════════════════════════════════════════════════════════════
- * 【v4.7 第二轮优化：从「形式收敛」到「语义重组」】
- * v4.6 只是把 7 个平级图标减到 5 个 + 一个「更多」抽屉，但抽屉里混装了
- * 输入能力（搜索/语音）、配置管理（权限/远程控制/IM 账号）和内容浏览，
- * 且 rail 上仍是「模型管理 / IM 管理」这类配置页占一级导航 —— 与
- * Claude（按内容对象分组）/ VS Code（按工作对象分组）的心智相反。
+ * 【inc-471：对齐已审批原型（.tmp-build-logs/ui-prototype-2026-12-25/）】
+ * v4.7/v4.8 的「四层分组」把模型管理这类高频工作对象收进了设置页，
+ * 原型审批轮用户要求模型管理回到一级导航。v5 不再按「心智容器」拆层，
+ * 而是对齐原型的 60px 图标轨自上而下三段式：
  *
- * 现在按用户心智分四层，**不删任何路由**：
+ *   1. 主组 PRIMARY_NAV → rail 常驻五项（对话 / 模型 / 技能 / 定时任务 / 设置）
+ *   2. 弹性 spacer      → 主组与次组分离（原型 .rail-spacer，flex:1）
+ *   3. 次组 MIDDLE_NAV  → 语音朗读 / 私有仓库（原型 MODULES.slice(5)）
+ *   4. 底部主题按钮     → 浅色/深色循环（SideNav 内接线 appStore.toggleTheme）
  *
- *   1. 工作对象  PRIMARY_NAV   → rail 常驻（对话 / 技能 / 定时任务）
- *   2. 输入能力  INPUT_TOOLS   → ChatInput 工具条（语音；联网搜索=工具条开关，inc-439 独立页退役）
- *   3. 配置容器  SETTINGS_*    → 设置页内的配置导航（模型 / IM / 权限 / 账号）
- *   4. 内容浏览  BROWSE_NAV    → rail 常驻（私有技能仓库）
- *
- * 命令面板 Ctrl+K 仍是全量兜底。设置入口留在 rail 底部（a.nav-icon），
- * 既满足「配置容器」的入口语义，又兼容大量既有 e2e 选择器。
- *
- * 【v4.8 验收反馈：「更多」抽屉退役】抽屉里只剩一个同质浏览项时，抽屉
- * 本身就是噪音。浏览项直接上 rail，与底部设置入口上下分列；不再保留
- * 单项抽屉机制（MoreFilled 触发器 / 弹出面板一并移除）。
+ * 分隔线退役（原型无分隔线，PRIMARY_DIVIDER_AFTER 随之移除）；
+ * BROWSE_NAV 并入 MIDDLE_NAV 后删除（唯一引用方 SideNav 就地清理）。
+ * 命令面板 Ctrl+K 仍是全量兜底；设置页内的「配置中心」（SETTINGS_LINKS，
+ * IM / 权限 / 账号）保持不变 —— 那是设置页侧栏的入口，与 rail 无关。
  *
  * 【契约】PRODUCTION_ROUTES 必须与 router/index.ts 的生产路由一一对应；
- * 四层路径加起来必须恰好覆盖它、且无重复。由 tests/unit/nav-ia.test.ts 锁定。
+ * PRIMARY_NAV + MIDDLE_NAV + SETTINGS_LINKS 加起来必须恰好覆盖它、且无重复
+ * （/settings 由主组承载）。由 tests/unit/nav-ia.test.ts 锁定。
  */
 import type { Component } from 'vue'
 import {
-  ChatDotRound, Box, Calendar, ChatLineRound,
+  ChatDotRound, Cpu, Box, Calendar, Setting, ChatLineRound,
   Microphone,
   Goods, Lock, User,
 } from '@element-plus/icons-vue'
@@ -65,27 +61,29 @@ export const PRODUCTION_ROUTES = [
   '/settings',
 ] as const
 
-/** 第 1 层：工作对象 —— rail 常驻。数量由契约锁定为 3。 */
+/** 主组：rail 常驻五项，第一项对话。数量与顺序由契约锁定（inc-471）。 */
 export const PRIMARY_NAV: PrimaryNavItem[] = [
   { path: '/chat', titleKey: 'nav.chat', icon: ChatDotRound },
+  { path: '/models', titleKey: 'nav.models', icon: Cpu },
   { path: '/skills', titleKey: 'nav.skills', icon: Box },
   { path: '/schedule', titleKey: 'nav.schedule', icon: Calendar, badge: 'scheduleFail' },
+  { path: SETTINGS_PATH, titleKey: 'nav.settings', icon: Setting },
 ]
 
-/** 「对话」是主入口，与「技能 / 定时任务」之间渲染一条细分隔线 */
-export const PRIMARY_DIVIDER_AFTER = 1
-
-/** 第 2 层：输入能力 —— 属于「我怎么输入」，下沉到 ChatInput 工具条 */
+/**
+ * 输入能力 —— ChatInput 工具条的语音入口。
+ * 【inc-471】/voice 同时上 rail 次组（MIDDLE_NAV）；本导出保留供工具条
+ * 使用（ChatInput.vue 引用），但不计入 ALL_NAV_PATHS 覆盖清单 ——
+ * /voice 的可达性由 MIDDLE_NAV 承载，避免重复计数。
+ */
 export const INPUT_TOOLS: NavLinkItem[] = [
   { path: '/voice', titleKey: 'nav.voice', descKey: 'nav.descVoice', icon: Microphone },
 ]
 
 /**
- * 第 3 层：配置容器 —— 从 rail / 更多里收编回设置页，不再散落三处。
- *
- * 【去重】模型管理原本既在设置页 navTabs(内嵌面板，有完整 CRUD)，又在本配置中心
- * 列了一次 → 设置页左侧出现两个「模型管理」。模型管理是设置页内建 tab，不在这里
- * 重复；配置中心只收纳 navTabs 里确实没有的配置入口。见 SETTINGS_EMBEDDED_PATHS。
+ * 配置容器 —— 设置页左侧「配置中心」的入口（Settings.vue / useSettingsNavigation
+ * 消费），与 rail 无关。模型管理不在这里重复（它是设置页内建 tab，且 v5 起
+ * 主入口在 rail 主组）。
  */
 export const SETTINGS_LINKS: NavLinkItem[] = [
   { path: '/im-management', titleKey: 'nav.imManagement', descKey: 'nav.descImManagement', icon: ChatLineRound },
@@ -95,21 +93,24 @@ export const SETTINGS_LINKS: NavLinkItem[] = [
 
 /**
  * 由设置页内嵌 tab 承载、不在配置中心重复列出的路由。
- * 仍计入 ALL_NAV_PATHS(路由可达契约)，但入口在 Settings.vue 的 navTabs 里。
+ * 【inc-471】/models 已上 rail 主组（PRIMARY_NAV），可达性由主组承载，
+ * 从本清单移除以免 ALL_NAV_PATHS 重复计数。设置页的「模型管理」tab 由
+ * settingsCatalog 的 SETTINGS_TAB_KEYS 独立维护，与本常量解耦。
+ * 仍保留导出与 ALL_NAV_PATHS 计入位，供未来内嵌入口使用。
  */
-export const SETTINGS_EMBEDDED_PATHS: string[] = ['/models']
+export const SETTINGS_EMBEDDED_PATHS: string[] = []
 
-/** 第 4 层：内容浏览 —— v4.8：单项抽屉退役，浏览项直接上 rail */
-export const BROWSE_NAV: NavLinkItem[] = [
+/** 次组：rail 底部的内容/能力入口（原型 MODULES.slice(5)：语音朗读 + 私有仓库） */
+export const MIDDLE_NAV: NavLinkItem[] = [
+  { path: '/voice', titleKey: 'nav.voice', descKey: 'nav.descVoice', icon: Microphone },
   { path: '/clawhub', titleKey: 'nav.clawhub', descKey: 'nav.descClawhub', icon: Goods },
 ]
 
-/** 四层合起来的完整可达清单（契约单测直接比对 PRODUCTION_ROUTES） */
+/** 完整可达清单（契约单测直接比对 PRODUCTION_ROUTES）。
+ *  /settings 由 PRIMARY_NAV 第五项承载；INPUT_TOOLS 不计入（见其注释）。 */
 export const ALL_NAV_PATHS: string[] = [
   ...PRIMARY_NAV.map((i) => i.path),
-  ...INPUT_TOOLS.map((i) => i.path),
+  ...MIDDLE_NAV.map((i) => i.path),
   ...SETTINGS_LINKS.map((i) => i.path),
   ...SETTINGS_EMBEDDED_PATHS,
-  SETTINGS_PATH,
-  ...BROWSE_NAV.map((i) => i.path),
 ]

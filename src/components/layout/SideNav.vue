@@ -1,65 +1,46 @@
 <!--
-  SideNav - 60px icon-only rail（v4.7 信息架构语义重组）
+  SideNav - 60px icon-only rail（v5 信息架构，inc-471 对齐已审批原型）
 
-  设计:
-  - rail 只常驻 3 个「工作对象」(对话 / 技能 / 定时任务),不再有配置类页面
-  - 输入能力(搜索 / 语音)已下沉到 ChatInput 工具条
-  - 配置类页面(模型 / IM / 权限 / 远程 / 账号)已收编进设置页的「配置中心」
-  - v4.8: 「更多」抽屉退役,内容浏览(私有技能仓库)直接上 rail
-  - 设置固定底部(大厂惯例:配置与工作视图分层)
-  - 命令面板 Ctrl+K 是所有页面的兜底入口
-  - 不删除任何路由,只把入口放回它该在的容器
+  设计（原型 .tmp-build-logs/ui-prototype-2026-12-25/ 的 buildRail 三段式）:
+  - 主组:对话 / 模型管理 / 技能 / 定时任务 / 设置(五个常驻入口,无分隔线)
+  - 弹性 spacer:把次组与主题按钮压到轨底(原型 .rail-spacer)
+  - 次组:语音朗读 / 私有仓库
+  - 底部:主题切换按钮(浅色/深色循环,appStore 接线)
 
-  本组件完全由 nav-config.ts 驱动,四层分组的增删改都在那个文件里。
+  本组件完全由 nav-config.ts 驱动,分组的增删改都在那个文件里。
 
   兼容性(重要):
-  - `nav.sidenav > a.nav-icon[href$="#/xxx"]` 仍是核心入口与设置的选择器,
+  - `nav.sidenav > a.nav-icon[href$="#/xxx"]` 仍是核心入口的选择器,
     既有 e2e 的 gotoBySideNav 无需改动即可继续工作
-  - 内容浏览入口与主导航同为 `a.nav-icon[href$="#/xxx"]`(v4.8 抽屉退役)
+  - 主组五项与次组两项都是 nav.sidenav 的直接子元素 `a.nav-icon`
   - 配置入口在设置页 `a.settings-link[href$="#/xxx"]`,由 helper 的兜底分支访问
 -->
 <template>
   <nav class="sidenav" data-testid="side-nav">
-    <div class="nav-primary">
-      <router-link
-        v-for="item in primaryFirst"
-        :key="item.path"
-        :to="item.path"
-        class="nav-icon"
-        :class="{ active: isActive(item.path) }"
-        :aria-label="t(item.titleKey)"
-        :title="t(item.titleKey)"
-      >
-        <el-icon :size="18"><component :is="item.icon" /></el-icon>
-        <span
-          v-if="badgeCount(item) > 0"
-          class="nav-badge"
-          :aria-label="t('schedule.notify.badge', { count: badgeCount(item) })"
-        >{{ badgeLabel(badgeCount(item)) }}</span>
-      </router-link>
-
-      <div class="nav-divider" role="separator" aria-orientation="horizontal" />
-
-      <router-link
-        v-for="item in primarySecond"
-        :key="item.path"
-        :to="item.path"
-        class="nav-icon"
-        :class="{ active: isActive(item.path) }"
-        :aria-label="t(item.titleKey)"
-        :title="t(item.titleKey)"
-      >
-        <el-icon :size="18"><component :is="item.icon" /></el-icon>
-        <span
-          v-if="badgeCount(item) > 0"
-          class="nav-badge"
-          :aria-label="t('schedule.notify.badge', { count: badgeCount(item) })"
-        >{{ badgeLabel(badgeCount(item)) }}</span>
-      </router-link>
-    </div>
-
+    <!-- 主组:对话 / 模型 / 技能 / 定时任务 / 设置 -->
     <router-link
-      v-for="item in BROWSE_NAV"
+      v-for="item in PRIMARY_NAV"
+      :key="item.path"
+      :to="item.path"
+      class="nav-icon"
+      :class="{ active: isActive(item.path) }"
+      :aria-label="t(item.titleKey)"
+      :title="t(item.titleKey)"
+    >
+      <el-icon :size="18"><component :is="item.icon" /></el-icon>
+      <span
+        v-if="badgeCount(item) > 0"
+        class="nav-badge"
+        :aria-label="t('schedule.notify.badge', { count: badgeCount(item) })"
+      >{{ badgeLabel(badgeCount(item)) }}</span>
+    </router-link>
+
+    <!-- 弹性 spacer:主组居顶,次组与主题按钮居底 -->
+    <div class="nav-spacer" aria-hidden="true" />
+
+    <!-- 次组:语音朗读 / 私有仓库 -->
+    <router-link
+      v-for="item in MIDDLE_NAV"
       :key="item.path"
       :to="item.path"
       class="nav-icon"
@@ -70,40 +51,61 @@
       <el-icon :size="18"><component :is="item.icon" /></el-icon>
     </router-link>
 
-
-    <router-link
-      :to="SETTINGS_PATH"
+    <!-- 底部:主题切换(浅色/深色循环;appStore 接线) -->
+    <button
+      type="button"
       class="nav-icon"
-      :class="{ active: isExactActive(SETTINGS_PATH) }"
-      :aria-label="t('nav.settings')"
-      :title="t('nav.settings')"
+      :title="themeToggleLabel"
+      :aria-label="themeToggleLabel"
+      @click="appStore.toggleTheme()"
     >
-      <el-icon :size="18"><Setting /></el-icon>
-    </router-link>
+      <el-icon :size="18"><component :is="isDark ? Sunny : Moon" /></el-icon>
+    </button>
   </nav>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Setting } from '@element-plus/icons-vue'
+import { Sunny, Moon } from '@element-plus/icons-vue'
 import {
-  PRIMARY_NAV, PRIMARY_DIVIDER_AFTER, BROWSE_NAV, SETTINGS_PATH,
+  PRIMARY_NAV, MIDDLE_NAV, SETTINGS_PATH, SETTINGS_LINKS,
 } from './nav-config'
 import type { PrimaryNavItem } from './nav-config'
 import { useScheduleNotificationsStore } from '@/stores/scheduleNotifications'
+import { useAppStore } from '@/stores/app'
 
 const { t } = useI18n()
 const route = useRoute()
 const scheduleNotifications = useScheduleNotificationsStore()
+const appStore = useAppStore()
 
-const primaryFirst = PRIMARY_NAV.slice(0, PRIMARY_DIVIDER_AFTER)
-const primarySecond = PRIMARY_NAV.slice(PRIMARY_DIVIDER_AFTER)
+/** 实际主题(解析 system 后的 light/dark) */
+const isDark = computed(() => appStore.currentTheme === 'dark')
 
-const isActive = (path: string): boolean =>
-  route.path === path || route.path.startsWith(path + '/')
+/** 主题按钮文案:描述动作本身,而非当前状态(inc-470: 主题键收进 nav 命名空间) */
+const themeToggleLabel = computed(() =>
+  isDark.value ? t('nav.themeToLight') : t('nav.themeToDark'),
+)
 
-/** 精确匹配:/settings/im-accounts 不应把底部「设置」也点亮 */
+/**
+ * 主组 active 判定:设置项用前缀匹配 —— /settings/im-accounts 等设置子页、
+ * 以及同样渲染在设置壳里的 SETTINGS_LINKS 深链路由(/im-management、
+ * /permissions)都点亮设置图标(原型 syncRail 同语义);其余主项精确匹配。
+ */
+const isActive = (path: string): boolean => {
+  if (path === SETTINGS_PATH) {
+    return (
+      route.path === SETTINGS_PATH ||
+      route.path.startsWith(`${SETTINGS_PATH}/`) ||
+      SETTINGS_LINKS.some((link) => link.path === route.path)
+    )
+  }
+  return route.path === path
+}
+
+/** 精确匹配:设置子页不应反向点亮次组项 */
 const isExactActive = (path: string): boolean => route.path === path
 
 /**
@@ -125,8 +127,8 @@ function badgeLabel(count: number): string {
 .sidenav {
   width: 60px;
   flex-shrink: 0;
-  /* 「更多」面板要浮在 main-content 之上;不抬层级会被会话栏的「新建」
-     按钮等后渲染元素盖住(实测深色/浅色截图都出现半截青色按钮压在面板上) */
+  /* 历史层级守卫:早期「更多」面板需浮在 main-content 之上;面板虽退役,
+     层级保留以免与后渲染元素产生新的叠放回归 */
   position: relative;
   z-index: 20;
   display: flex;
@@ -138,20 +140,9 @@ function badgeLabel(count: number): string {
   border-right: 1px solid var(--border-subtle);
 }
 
-.nav-primary {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-}
-
-.nav-divider {
-  width: 22px;
-  height: 1px;
-  margin: 6px 0;
-  background: var(--border-subtle);
-  flex-shrink: 0;
+.nav-spacer {
+  /* 原型 .rail-spacer:弹性占位,主组居顶、次组与主题按钮居底 */
+  flex: 1;
 }
 
 .nav-icon {
@@ -225,5 +216,4 @@ function badgeLabel(count: number): string {
   text-align: center;
   pointer-events: none;
 }
-
 </style>
