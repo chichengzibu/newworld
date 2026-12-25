@@ -1,7 +1,7 @@
 
 <template>
   <div class="task-result-card">
-    <div class="task-result-header" @click="toggleExpand">
+    <div class="task-result-header" tabindex="0" role="button" @click="toggleExpand" @keydown.enter.prevent="toggleExpand" @keydown.space.prevent="toggleExpand">
       <el-icon class="result-icon" :size="16" :class="success ? 'is-success' : 'is-failed'">
         <component :is="success ? CircleCheck : CircleClose" />
       </el-icon>

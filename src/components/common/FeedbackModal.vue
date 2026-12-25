@@ -44,7 +44,7 @@
           <div v-if="listOpen" class="crash-reports__list">
             <div v-if="reports.length === 0" class="crash-reports__empty">{{ t('feedback.noReports') }}</div>
             <div v-for="item in reports" :key="item.id" class="crash-reports__item">
-              <div class="crash-reports__head" @click="toggleDetail(item.id)">
+              <div class="crash-reports__head" tabindex="0" role="button" @click="toggleDetail(item.id)" @keydown.enter.prevent="toggleDetail(item.id)" @keydown.space.prevent="toggleDetail(item.id)">
                 <span class="crash-reports__time">{{ formatTime(item.data.timestamp) }}</span>
                 <span class="crash-reports__type">{{ typeLabel(item.data.type) }}</span>
                 <span class="crash-reports__message">{{ item.data.error?.message || t('feedback.noErrorMessage') }}</span>

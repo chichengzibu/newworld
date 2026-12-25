@@ -56,6 +56,10 @@
             class="conversation-item search-hit"
             :class="{ active: hit.conversationId === chatStore.currentConversationId }"
             @click="emit('select', hit.conversationId)"
+            tabindex="0"
+            role="button"
+            @keydown.enter.prevent="emit('select', hit.conversationId)"
+            @keydown.space.prevent="emit('select', hit.conversationId)"
           >
             <el-checkbox
               :model-value="chatStore.selectedConversations.includes(hit.conversationId)"
@@ -84,6 +88,10 @@
           :class="{ active: conv.id === chatStore.currentConversationId }"
           :title="forkChildTitle(conv)"
           @click="emit('select', conv.id)"
+          tabindex="0"
+          role="button"
+          @keydown.enter.prevent="emit('select', conv.id)"
+          @keydown.space.prevent="emit('select', conv.id)"
         >
           <el-checkbox
             :model-value="chatStore.selectedConversations.includes(conv.id)"
@@ -125,6 +133,10 @@
           :class="{ active: conv.id === chatStore.currentConversationId }"
           :title="forkChildTitle(conv)"
           @click="emit('select', conv.id)"
+          tabindex="0"
+          role="button"
+          @keydown.enter.prevent="emit('select', conv.id)"
+          @keydown.space.prevent="emit('select', conv.id)"
         >
           <el-checkbox
             :model-value="chatStore.selectedConversations.includes(conv.id)"
@@ -167,6 +179,10 @@
           :key="conv.id"
           class="conversation-item archived"
           @click="emit('select', conv.id)"
+          tabindex="0"
+          role="button"
+          @keydown.enter.prevent="emit('select', conv.id)"
+          @keydown.space.prevent="emit('select', conv.id)"
         >
           <el-icon class="conversation-icon" :size="14"><Box /></el-icon>
           <span class="conversation-title">{{ conv.title }}</span>

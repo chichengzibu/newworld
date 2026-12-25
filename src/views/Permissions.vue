@@ -35,6 +35,10 @@
               class="set-item"
               :class="{ active: set.id === permissionsStore.activeSetId }"
               @click="handleSelectSet(set)"
+              tabindex="0"
+              role="button"
+              @keydown.enter.prevent="handleSelectSet(set)"
+              @keydown.space.prevent="handleSelectSet(set)"
             >
               <div class="set-info">
                 <div class="set-header">
