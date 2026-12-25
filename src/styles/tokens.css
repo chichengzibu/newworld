@@ -43,6 +43,8 @@
   --fg-primary: rgba(31, 30, 27, 0.9);
   --fg-secondary: rgba(31, 30, 27, 0.66);
   --fg-tertiary: rgba(31, 30, 27, 0.5);  /* WCAG AA 4.5:1 on paper base (12px+) */
+  /* 像素地球墨色: 浅色主题用暖灰而非近黑, 避免品牌球体过黑 (原型审批版同款) */
+  --globe-fg: rgba(31, 30, 27, 0.62);
   --fg-quaternary: rgba(31, 30, 27, 0.22);
   --fg-inverse: #faf9f5;
   --fg-on-accent: #ffffff;
@@ -257,6 +259,7 @@
   --fg-primary: rgba(255, 255, 255, 0.92);
   --fg-secondary: rgba(255, 255, 255, 0.68);
   --fg-tertiary: rgba(255, 255, 255, 0.52);
+  --globe-fg: rgba(255, 255, 255, 0.88);
   --fg-quaternary: rgba(255, 255, 255, 0.28);
   --fg-inverse: #1f1e1b;
   --fg-on-accent: #ffffff;
@@ -357,6 +360,7 @@
     --fg-primary: rgba(255, 255, 255, 0.92);
     --fg-secondary: rgba(255, 255, 255, 0.68);
     --fg-tertiary: rgba(255, 255, 255, 0.52);
+    --globe-fg: rgba(255, 255, 255, 0.88);
     --fg-quaternary: rgba(255, 255, 255, 0.28);
     --border-subtle: rgba(255, 255, 255, 0.07);
     --border-base: rgba(255, 255, 255, 0.12);
