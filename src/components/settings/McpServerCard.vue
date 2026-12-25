@@ -250,7 +250,7 @@ function handleInspect(): void {
 <style lang="scss" scoped>
 
 .mcp-server-card {
-  transition: all 0.3s;
+  transition: box-shadow var(--duration-base) var(--ease-standard);
 }
 
 .card-header {
@@ -269,7 +269,7 @@ function handleInspect(): void {
 .server-icon {
   width: 48px;
   height: 48px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--el-color-primary-light-9);
   display: flex;
   align-items: center;

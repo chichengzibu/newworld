@@ -275,7 +275,7 @@ onMounted(() => {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--border-base);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--fg-secondary);
   font-size: var(--font-size-caption-1);
@@ -353,7 +353,7 @@ onMounted(() => {
   font-family: var(--font-family-mono);
   background: var(--bg-base);
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--fg-primary);
   resize: vertical;
 }
@@ -369,7 +369,7 @@ onMounted(() => {
   background: var(--accent-base);
   color: var(--bg-base);
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
@@ -387,6 +387,6 @@ onMounted(() => {
   font-size: var(--font-size-callout);
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 </style>

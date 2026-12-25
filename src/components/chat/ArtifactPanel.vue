@@ -82,7 +82,7 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
   margin: 6px 0;
   padding: 8px 12px;
   border: 1px solid var(--border-base);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--bg-secondary);
 }
 
@@ -121,7 +121,7 @@ async function showInFolder(a: ProducedArtifact): Promise<void> {
 .artifact-kind {
   flex: none;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--font-size-caption-2);
   background: var(--accent-soft);
   color: var(--accent-base);

@@ -543,7 +543,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
   padding: var(--space-sm);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
   margin-bottom: var(--space-xs);
 
   &:hover {
@@ -574,7 +574,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
   color: var(--accent-base);
 }
@@ -631,7 +631,7 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--accent-soft);
   color: var(--accent-base);
 }

@@ -112,7 +112,7 @@ function fmt(n: number): string {
   height: 24px;
   padding: 0 8px;
   border: 1px solid var(--border-base);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   cursor: default;
   flex-shrink: 0;
@@ -159,7 +159,7 @@ function fmt(n: number): string {
   color: var(--danger);
   background: transparent;
   border: 1px solid var(--danger);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   line-height: 16px;
 

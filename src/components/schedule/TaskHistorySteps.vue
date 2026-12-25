@@ -69,7 +69,7 @@ function stepTagType(status: string): string {
 
 .task-history-steps__step {
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
 }
 

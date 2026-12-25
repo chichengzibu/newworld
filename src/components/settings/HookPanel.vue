@@ -438,7 +438,7 @@ onMounted(load)
 .hook-panel__note code,
 .hook-form-hint code {
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-fill-color-light);
   font-size: var(--font-size-caption-2);
 }
@@ -451,7 +451,7 @@ onMounted(load)
 
 .hook-panel__empty code {
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-fill-color-light);
   font-size: var(--font-size-caption-2);
 }
@@ -469,7 +469,7 @@ onMounted(load)
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--el-bg-color);
 }
 
@@ -495,7 +495,7 @@ onMounted(load)
 .hook-card__badge {
   font-size: var(--font-size-caption-2);
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 
@@ -512,7 +512,7 @@ onMounted(load)
 .hook-card__matcher {
   font-size: var(--font-size-caption-1);
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-fill-color-light);
   word-break: break-all;
 }
@@ -546,7 +546,7 @@ onMounted(load)
 
 .hook-test-result {
   border: 1px dashed var(--el-border-color);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
@@ -575,7 +575,7 @@ onMounted(load)
   font-size: var(--font-size-caption-2);
   line-height: 1.5;
   padding: 6px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-fill-color-light);
   white-space: pre-wrap;
   word-break: break-all;

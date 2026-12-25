@@ -47,7 +47,7 @@
   gap: 2px;
   padding: 10px 12px;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--el-fill-color-blank);
 }
 
@@ -93,7 +93,7 @@
   padding: 3px 10px;
   font-size: var(--font-size-caption-1);
   border: 1px solid var(--el-border-color);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-fill-color-blank);
   color: var(--el-text-color-regular);
   cursor: pointer;
@@ -149,7 +149,7 @@
   gap: 10px;
   padding: 4px 8px;
   font-size: var(--font-size-caption-1);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .insights-trend-row.is-empty {
@@ -163,14 +163,14 @@
 
 .insights-trend-row__track {
   height: 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-fill-color-light);
   overflow: hidden;
 }
 
 .insights-trend-row__bar {
   height: 100%;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-color-primary);
 }
 
@@ -200,7 +200,7 @@
 
 .insights-run {
   border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
@@ -305,7 +305,7 @@
   gap: 10px;
   padding: 4px 8px;
   font-size: var(--font-size-caption-1);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .insights-attribution-row__label {
@@ -315,14 +315,14 @@
 
 .insights-attribution-row__track {
   height: 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-fill-color-light);
   overflow: hidden;
 }
 
 .insights-attribution-row__bar {
   height: 100%;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--el-color-danger);
 }
 
@@ -350,7 +350,7 @@
   gap: 10px;
   padding: 8px 10px;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--el-fill-color-blank);
 }
 
@@ -358,7 +358,7 @@
   flex-shrink: 0;
   padding: 1px 8px;
   font-size: var(--font-size-caption-2);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--el-color-white);
   background: var(--el-color-warning);
 }
@@ -542,7 +542,7 @@
   margin-left: 6px;
   padding: 0 6px;
   border: 1px solid var(--el-color-primary-light-5);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: var(--font-size-caption-2);
   color: var(--el-color-primary);
 }
@@ -595,7 +595,7 @@
 /* inc-463: 降级通知给容器 —— 兄弟空态均有卡片容器, 单行浮文视觉孤立(审计发现 3) */
 .insights-degraded {
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   padding: var(--space-lg);
 }

@@ -124,10 +124,10 @@ onUnmounted(() => {
   width: 240px;
   background: rgba(20, 20, 28, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   padding: 10px 12px;
   color: #cfd3dc;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
 }
 
@@ -135,7 +135,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: #9aa0ac;
   margin-bottom: 8px;
 }
@@ -144,14 +144,14 @@ onUnmounted(() => {
   border: none;
   color: #9aa0ac;
   cursor: pointer;
-  font-size: 16px;
+  font-size: 16px; /* 关闭按钮字形光学尺寸 (inc-447 先例) */
   line-height: 1;
 }
 .dev-close:hover { color: #fff; }
 
 .dev-sub {
   margin: 8px 0 4px;
-  font-size: 10px;
+  font-size: var(--font-size-caption-2);
   letter-spacing: 0.5px;
   color: #6b7280;
   text-transform: uppercase;
@@ -172,7 +172,7 @@ onUnmounted(() => {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 11px;
+  font-size: var(--font-size-caption-2);
   color: #6b7280;
 }
 .dev-route b { color: #cfd3dc; }

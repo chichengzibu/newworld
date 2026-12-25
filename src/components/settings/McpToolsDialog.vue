@@ -267,7 +267,7 @@ function handleVisibleChange(value: boolean): void {
 .mcp-tools__content {
   padding: 10px 12px;
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
 }
 
@@ -300,7 +300,7 @@ function handleVisibleChange(value: boolean): void {
 .mcp-tools__item {
   padding: 10px 12px;
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
 }
 
@@ -380,7 +380,7 @@ function handleVisibleChange(value: boolean): void {
 .mcp-tools__message {
   padding: 10px 12px;
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
 }
 

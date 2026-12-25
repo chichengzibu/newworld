@@ -252,7 +252,7 @@ watch(
 
 .section-heading h3 {
   margin: 0 0 4px;
-  font-size: 16px;
+  font-size: var(--font-size-title-3);
   color: var(--fg-primary);
 }
 
@@ -260,7 +260,7 @@ watch(
 .form-hint {
   margin: 0;
   color: var(--fg-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   line-height: 1.5;
 }
 
@@ -275,7 +275,7 @@ watch(
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .history-row {
@@ -302,14 +302,14 @@ watch(
 .history-meta span,
 .history-empty {
   color: var(--fg-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 }
 
 .history-empty {
   padding: 24px;
   text-align: center;
   border: 1px dashed var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 @media (max-width: 720px) {

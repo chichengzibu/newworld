@@ -108,7 +108,7 @@ async function handleRetry(): Promise<void> {
   padding: 14px 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
 }
 
@@ -146,7 +146,7 @@ async function handleRetry(): Promise<void> {
   height: 22px;
   flex-shrink: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-tertiary);
   cursor: pointer;

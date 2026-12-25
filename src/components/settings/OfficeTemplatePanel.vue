@@ -407,7 +407,7 @@ onMounted(load)
 .office-template-section__empty {
   padding: 14px;
   border: 1px dashed var(--el-border-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--font-size-caption-1);
   color: var(--el-text-color-secondary);
 }
@@ -419,7 +419,7 @@ onMounted(load)
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--el-bg-color);
   cursor: pointer;
   transition: border-color 0.15s ease;
@@ -455,7 +455,7 @@ onMounted(load)
 
 .office-template-card__id {
   padding: 0 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--el-fill-color-light);
   font-size: var(--font-size-caption-2);
   line-height: 16px;
@@ -469,7 +469,7 @@ onMounted(load)
 
 .office-template-card__master {
   padding: 0 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--el-color-primary-light-9);
   font-size: var(--font-size-caption-2);
   line-height: 16px;
@@ -498,7 +498,7 @@ onMounted(load)
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--el-color-danger-light-5);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--el-color-danger-light-9);
 }
 
@@ -527,7 +527,7 @@ onMounted(load)
   gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--el-fill-color-blank);
 }
 
@@ -581,7 +581,7 @@ onMounted(load)
 .office-swatch__chip {
   display: block;
   height: 22px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--el-border-color-light);
 }
 

@@ -507,7 +507,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   max-width: 844px;
   margin: 0 auto var(--space-3);
   border: 1px solid var(--border-base);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--bg-elevated);
   padding: var(--space-sm) var(--space-3);
 
@@ -593,11 +593,11 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 .model-picker {
   display: flex;
   flex-direction: column;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 
   .model-picker-title {
     padding: 10px 12px 6px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--fg-tertiary);
   }
 
@@ -613,7 +613,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 
   .model-picker-group-name {
     padding: 6px 8px 2px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
   }
 
@@ -628,10 +628,10 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     height: 32px;
     padding: 0 8px;
     border: none;
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--fg-primary);
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     text-align: left;
     cursor: pointer;
     transition: background var(--duration-fast) var(--ease-standard);
@@ -659,7 +659,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   .model-picker-empty {
     padding: 20px 12px;
     text-align: center;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--fg-tertiary);
   }
 
@@ -676,7 +676,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     border-top: 1px solid var(--border-base);
     background: transparent;
     color: var(--fg-secondary);
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     cursor: pointer;
     transition: color var(--duration-fast) var(--ease-standard),
       background var(--duration-fast) var(--ease-standard);
@@ -733,11 +733,11 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 .routing-options {
   display: flex;
   flex-direction: column;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
 
   .routing-options-title {
     padding: 10px 12px 6px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--fg-tertiary);
   }
 
@@ -751,7 +751,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     width: 100%;
     padding: 8px 12px;
     border: none;
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -779,14 +779,14 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   }
 
   .routing-option-label {
-    font-size: 13px;
+    font-size: var(--font-size-callout);
     font-weight: 500;
     color: var(--fg-primary);
   }
 
   .routing-option-state {
     margin-left: auto;
-    font-size: 11px;
+    font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
   }
 
@@ -802,7 +802,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   }
 
   .routing-option-desc {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.5;
     color: var(--fg-secondary);
   }
@@ -811,7 +811,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     margin: 4px 6px 6px;
     padding: 8px 10px 0;
     border-top: 1px solid var(--border-base);
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     line-height: 1.5;
     color: var(--fg-secondary);
   }
@@ -852,14 +852,14 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 .routing-pill {
   appearance: none;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 18px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 28px;
   padding: 0 12px;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   background: transparent;
   border: 1px solid var(--border-base);
@@ -899,13 +899,13 @@ function onCustomModelSaved(provider: ProviderConfig): void {
 .budget-pill {
   appearance: none;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 18px;
   display: inline-flex;
   align-items: center;
   height: 28px;
   padding: 0 12px;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   border: 1px solid var(--border-base);
   color: var(--fg-tertiary);
@@ -929,7 +929,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   padding: 8px 12px;
   background: var(--bg-hover);
   border-left: 3px solid var(--accent-base);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 
   .quoted-header {
     display: flex;
@@ -938,14 +938,14 @@ function onCustomModelSaved(provider: ProviderConfig): void {
     margin-bottom: 4px;
 
     .quoted-label {
-      font-size: 11px;
+      font-size: var(--font-size-caption-2);
       color: var(--fg-secondary);
       font-weight: 500;
     }
   }
 
   .quoted-content {
-    font-size: 12px;
+    font-size: var(--font-size-caption-1);
     color: var(--fg-secondary);
     line-height: 1.5;
   }
@@ -1012,7 +1012,7 @@ function onCustomModelSaved(provider: ProviderConfig): void {
   padding: 0;
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   box-shadow: 0 12px 32px rgb(0 0 0 / 12%);
   color: var(--fg-primary);
 }

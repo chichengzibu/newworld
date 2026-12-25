@@ -3311,7 +3311,7 @@ onUnmounted(() => {
   margin-bottom: 12px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--fg-secondary);
   font-size: var(--font-size-caption-1);
@@ -3336,7 +3336,7 @@ onUnmounted(() => {
   position: relative;
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 16px;
   transition: box-shadow var(--duration-base) var(--ease-standard);
   &:hover {
@@ -3362,7 +3362,7 @@ onUnmounted(() => {
     justify-content: center;
     width: 44px;
     height: 44px;
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--accent-soft);
     color: var(--accent-base);
     margin-bottom: 8px;
@@ -3399,7 +3399,7 @@ onUnmounted(() => {
   :deep(.el-statistic) {
     background: var(--bg-elevated);
     padding: 12px 16px;
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     flex: 1;
   }
 }
@@ -3408,7 +3408,7 @@ onUnmounted(() => {
 .inbound-panel {
   margin-bottom: 20px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
 }
@@ -3423,7 +3423,7 @@ onUnmounted(() => {
 .deadletter-panel {
   margin-bottom: 20px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
 }
@@ -3435,7 +3435,7 @@ onUnmounted(() => {
 .cooldown-panel {
   margin-bottom: 20px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
 }
@@ -3443,7 +3443,7 @@ onUnmounted(() => {
 .ownership-panel {
   margin-bottom: 20px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
 }
@@ -3463,7 +3463,7 @@ onUnmounted(() => {
   gap: 12px;
   margin-top: 10px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-base);
 }
 .cooldown-row-armed {
@@ -3507,7 +3507,7 @@ onUnmounted(() => {
 }
 .inbound-card {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-base);
   background: var(--bg-secondary);
 
@@ -3586,7 +3586,7 @@ onUnmounted(() => {
 .inbound-empty-tip {
   margin: 10px 0 0;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   font-size: var(--font-size-caption-1);
   line-height: 1.6;
@@ -3616,7 +3616,7 @@ onUnmounted(() => {
   padding: 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .quick-reply-panel h3 {
   margin: 0 0 12px;
@@ -3628,7 +3628,7 @@ onUnmounted(() => {
   margin-top: 12px;
   padding: 12px;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 
   h3 {
     margin: 0 0 8px;
@@ -3691,7 +3691,7 @@ onUnmounted(() => {
     font-size: var(--font-size-callout);
     padding: 2px 8px;
     border: 1px solid var(--el-border-color-light);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     cursor: default;
   }
 }
@@ -3720,7 +3720,7 @@ onUnmounted(() => {
   padding: 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .receipt-detail-panel h3 {
   margin: 0 0 12px;
@@ -3778,7 +3778,7 @@ onUnmounted(() => {
   padding: 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .inbound-media-panel h3 {
   margin: 0 0 12px;
@@ -3796,7 +3796,7 @@ onUnmounted(() => {
   gap: 6px;
   padding: 4px 10px;
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   font-size: var(--font-size-callout);
 }
@@ -3817,7 +3817,7 @@ onUnmounted(() => {
 .media-preview-image {
   max-width: 100%;
   max-height: 60vh;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .reply-target {
   display: flex;

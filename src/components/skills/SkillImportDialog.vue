@@ -256,7 +256,7 @@ const handleClosed = () => {
   padding: 40px 20px;
   text-align: center;
   cursor: pointer;
-  transition: all var(--duration-base) var(--ease-standard);
+  transition: border-color var(--duration-base) var(--ease-standard), background-color var(--duration-base) var(--ease-standard);
 
   &:hover {
     border-color: var(--el-color-primary);
@@ -275,7 +275,7 @@ const handleClosed = () => {
 }
 
 .upload-icon {
-  font-size: 48px;
+  font-size: 48px; /* 图标光学尺寸: 无精确令牌档, 保留裸值 (inc-447 先例) */
   color: var(--el-color-primary);
   margin-bottom: 16px;
 }
@@ -287,7 +287,7 @@ const handleClosed = () => {
 }
 
 .upload-tip {
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   color: var(--el-text-color-placeholder);
 }
 
@@ -319,7 +319,7 @@ const handleClosed = () => {
   align-items: center;
   gap: 6px;
   margin-top: 12px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--el-text-color-placeholder);
 }
 

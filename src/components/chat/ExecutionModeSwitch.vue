@@ -145,12 +145,12 @@ onMounted(() => { void store.fetchMode() })
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--border-base);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   cursor: pointer;
   flex-shrink: 0; /* 工具栏 flex 环境中禁止被挤压换行 */
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--font-size-caption-1);
   line-height: 18px;
   color: var(--fg-tertiary);
   transition: border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast);

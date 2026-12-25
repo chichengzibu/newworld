@@ -210,13 +210,13 @@ onMounted(() => {
   width: 30px;
   height: 30px;
   flex: 0 0 30px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .memory-audit__state,
 .memory-audit__item {
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
 }
 
@@ -259,7 +259,7 @@ onMounted(() => {
   align-items: center;
   min-height: 20px;
   padding: 0 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-tertiary);
   color: var(--fg-secondary);
   font-size: var(--font-size-caption-2);
@@ -295,7 +295,7 @@ onMounted(() => {
   div {
     min-width: 0;
     padding: 8px;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: var(--bg-tertiary);
   }
 
@@ -335,7 +335,7 @@ onMounted(() => {
   min-height: 28px;
   padding: 0 9px;
   flex: 0 0 auto;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 
   &:hover:not(:disabled) {
     border-color: var(--accent-base);

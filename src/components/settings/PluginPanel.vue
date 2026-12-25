@@ -282,7 +282,7 @@ onMounted(load)
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--el-bg-color);
 }
 
@@ -313,7 +313,7 @@ onMounted(load)
 
 .plugin-card__badge {
   padding: 1px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   font-size: var(--font-size-caption-2);
   line-height: 18px;
   background: var(--el-fill-color-light);

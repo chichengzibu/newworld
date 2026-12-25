@@ -243,7 +243,7 @@ onUnmounted(() => {
   font-size: var(--font-size-callout);
   cursor: pointer;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .browser-close:hover { background: var(--bg-hover); color: var(--fg-primary); }
 
@@ -259,7 +259,7 @@ onUnmounted(() => {
   padding: 0 8px;
   font-size: var(--font-size-caption-1);
   border: 1px solid var(--border-base);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-elevated);
   color: var(--fg-primary);
   outline: none;
@@ -271,7 +271,7 @@ onUnmounted(() => {
   padding: 0 10px;
   font-size: var(--font-size-caption-1);
   border: 1px solid var(--border-base);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-elevated);
   color: var(--fg-primary);
   cursor: pointer;
@@ -338,7 +338,7 @@ onUnmounted(() => {
   min-width: 0;
   padding: 4px 7px;
   border: 1px solid var(--border-base);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: var(--font-size-caption-2);
   color: var(--fg-primary);
   background: var(--bg-elevated);
@@ -346,7 +346,7 @@ onUnmounted(() => {
 .browser-cdp-btn {
   padding: 4px 9px;
   border: 1px solid var(--accent-base);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: var(--font-size-caption-2);
   color: var(--fg-on-accent);
   background: var(--accent-base);
@@ -355,7 +355,7 @@ onUnmounted(() => {
 .browser-cdp-error {
   margin-top: 4px;
   padding: 4px 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: var(--font-size-caption-2);
   line-height: 1.4;
   color: var(--el-color-danger);
@@ -402,7 +402,7 @@ onUnmounted(() => {
   margin-top: 14px;
   padding: 6px 12px;
   border: 1px solid var(--border-base);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
   background: var(--bg-elevated);

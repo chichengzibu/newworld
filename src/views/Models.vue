@@ -682,7 +682,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
   margin: 0 0 12px;
   padding: 10px 14px;
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   color: var(--fg-tertiary);
   font-size: var(--font-size-caption-1);
@@ -724,7 +724,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
 }
 
 .provider-card {
-  transition: all var(--duration-base) var(--ease-standard);
+  transition: border-color var(--duration-base) var(--ease-standard), background-color var(--duration-base) var(--ease-standard), opacity var(--duration-base) var(--ease-standard);
   position: relative;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-base);
@@ -790,8 +790,8 @@ async function handleDelete(id: string, name: string): Promise<void> {
 
 /* v4.4: provider-card 4 档形状 (跟 mockup 一致) */
 .shape-circle .provider-icon { border-radius: 50%; background: var(--provider-tile-emerald-bg); color: var(--provider-tile-emerald-fg); }
-.shape-square .provider-icon { border-radius: 4px; background: var(--provider-tile-violet-bg); color: var(--provider-tile-violet-fg); }
-.shape-hex .provider-icon { border-radius: 6px; background: var(--provider-tile-amber-bg); color: var(--provider-tile-amber-fg); }
+.shape-square .provider-icon { border-radius: var(--radius-xs); background: var(--provider-tile-violet-bg); color: var(--provider-tile-violet-fg); }
+.shape-hex .provider-icon { border-radius: var(--radius-sm); background: var(--provider-tile-amber-bg); color: var(--provider-tile-amber-fg); }
 .shape-rounded .provider-icon { border-radius: var(--radius-md); }
 [data-theme="dark"] .shape-rounded .provider-icon { background: var(--accent-subtle); }
 
@@ -878,7 +878,7 @@ async function handleDelete(id: string, name: string): Promise<void> {
 .iconbtn {
   width: 30px;
   height: 30px;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   border: none;
   background: transparent;
   cursor: pointer;

@@ -117,7 +117,7 @@ watch(() => props.defaultExpanded, (newVal) => {
 <style lang="scss" scoped>
 .task-result-card {
   background: var(--el-fill-color-light);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--el-border-color-light);
 }
@@ -182,7 +182,7 @@ watch(() => props.defaultExpanded, (newVal) => {
   gap: 8px;
   padding: 8px 12px;
   background: var(--el-bg-color);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--font-size-callout);
   margin-bottom: 8px;
 }
@@ -255,7 +255,7 @@ watch(() => props.defaultExpanded, (newVal) => {
 .param-item code {
   background: var(--el-fill-color);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-family: var(--font-family-mono);
   font-size: var(--font-size-caption-2);
   color: var(--el-text-color-primary);
@@ -288,7 +288,7 @@ watch(() => props.defaultExpanded, (newVal) => {
 
 .expand-enter-active,
 .expand-leave-active {
-  transition: all 0.3s ease;
+  transition: max-height var(--duration-slow) var(--ease-standard);
   overflow: hidden;
 }
 

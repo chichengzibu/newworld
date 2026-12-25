@@ -617,7 +617,7 @@ async function handleDeleteFromDetail(): Promise<void> {
 }
 
 .task-history__tf-caret {
-  font-size: 10px;
+  font-size: 10px; /* 下拉 caret 字形光学尺寸 (inc-447 先例) */
   color: var(--fg-tertiary);
 }
 
@@ -881,7 +881,7 @@ async function handleDeleteFromDetail(): Promise<void> {
   margin: 0;
   padding: 10px;
   background: var(--el-fill-color-light);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--font-size-caption-1);
   line-height: 1.5;
   max-height: 360px;

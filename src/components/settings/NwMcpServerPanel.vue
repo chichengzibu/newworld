@@ -200,7 +200,7 @@ onMounted(loadStatus);
   padding: 12px;
   overflow-x: auto;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--el-fill-color-light);
   font-family: var(--font-family-mono);
   font-size: var(--font-size-caption-1);

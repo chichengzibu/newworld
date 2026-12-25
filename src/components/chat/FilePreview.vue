@@ -82,7 +82,7 @@ function formatFileSize(bytes: number): string {
   gap: 12px;
   padding: 12px;
   background-color: var(--bg-secondary);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   margin-bottom: 12px;
   align-items: center;
 }
@@ -94,14 +94,14 @@ function formatFileSize(bytes: number): string {
   padding: 8px 12px;
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   position: relative;
 }
 
 .image-preview {
   width: 48px;
   height: 48px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   flex-shrink: 0;
 }

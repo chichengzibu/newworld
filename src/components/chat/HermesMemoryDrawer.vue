@@ -134,7 +134,7 @@ function handleCoreMemoryChange(value: string): void {
   .readonly-box {
     background: var(--el-fill-color-light);
     border: 1px solid var(--el-border-color-lighter);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     padding: 12px;
     font-size: var(--font-size-callout);
     line-height: 1.6;

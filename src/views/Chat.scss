@@ -34,7 +34,7 @@
   padding: var(--space-sm) var(--space-sm);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
   margin-bottom: var(--space-xs);
 
   &:hover {
@@ -1228,7 +1228,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-tertiary);
   font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);

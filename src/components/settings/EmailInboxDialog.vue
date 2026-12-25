@@ -371,7 +371,7 @@ function formatSize(bytes: number): string {
     text-align: left;
     padding: 8px 10px;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     cursor: pointer;
 
@@ -493,7 +493,7 @@ function formatSize(bytes: number): string {
     margin: 4px 0 0;
     padding: 6px 8px;
     background: var(--el-fill-color-light);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     white-space: pre-wrap;
     word-break: break-word;
     font-size: var(--font-size-caption-1);

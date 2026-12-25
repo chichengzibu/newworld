@@ -158,7 +158,7 @@ function badgeLabel(count: number): string {
   width: 36px;
   height: 36px;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -216,7 +216,7 @@ function badgeLabel(count: number): string {
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--danger);
   color: var(--fg-on-accent);
   font-size: var(--font-size-caption-2);

@@ -219,7 +219,7 @@ function progressPercent(entry: AgentTraceEntry): number {
   cursor: pointer;
   font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .trace-toggle:hover { background: var(--bg-hover); }
 .trace-icon { font-size: var(--font-size-callout); }
@@ -267,7 +267,7 @@ function progressPercent(entry: AgentTraceEntry): number {
   flex: 1;
   overflow: hidden;
   background: var(--bg-hover);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .trace-progress-fill {
   display: block;
@@ -296,7 +296,7 @@ function progressPercent(entry: AgentTraceEntry): number {
   margin: 4px 0 0;
   padding: 6px 8px;
   background: var(--bg-hover);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-family: var(--font-family-mono);
   font-size: var(--font-size-caption-2);
   line-height: 1.5;

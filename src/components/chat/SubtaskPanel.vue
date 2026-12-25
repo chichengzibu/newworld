@@ -57,7 +57,7 @@ function formatDuration(ms: number): string {
   margin: 6px 0;
   padding: 8px 12px;
   border: 1px solid var(--border-base);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--bg-secondary);
 }
 
@@ -99,7 +99,7 @@ function formatDuration(ms: number): string {
   flex: 0 0 18px;
   height: 18px;
   border: 1px solid var(--border-base);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   text-align: center;
   line-height: 16px;
   font-size: var(--font-size-caption-2);

@@ -193,7 +193,7 @@ onMounted(() => {
   height: 30px;
   flex: 0 0 30px;
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--fg-secondary);
   cursor: pointer;
@@ -228,7 +228,7 @@ onMounted(() => {
   align-items: center;
   min-height: 20px;
   padding: 0 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-tertiary);
   color: var(--fg-secondary);
   font-size: var(--font-size-caption-2);
@@ -248,7 +248,7 @@ onMounted(() => {
   min-height: 84px;
   padding: 16px;
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--fg-tertiary);
   font-size: var(--font-size-caption-1);
@@ -267,7 +267,7 @@ onMounted(() => {
 .error-ledger__item {
   padding: 12px;
   border: 1px solid var(--border-base);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
 }
 

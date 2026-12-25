@@ -334,7 +334,7 @@ function forkHint(conv: Conversation): string {
   margin: 0 var(--space-xs);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
   position: relative;
   font-size: var(--font-size-callout);
 

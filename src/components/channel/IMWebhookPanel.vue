@@ -493,7 +493,7 @@ onMounted(() => {
   margin-bottom: 8px;
   padding: 16px;
   border: 1px solid var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
 }
 
@@ -522,7 +522,7 @@ onMounted(() => {
   margin: 10px 0;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--fg-secondary);
   font-size: var(--font-size-caption-1);
@@ -553,7 +553,7 @@ onMounted(() => {
   code {
     padding: 5px 9px;
     border: 1px solid var(--border-base);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: var(--bg-secondary);
     color: var(--fg-primary);
     overflow-wrap: anywhere;
@@ -563,7 +563,7 @@ onMounted(() => {
 .webhook-secret-warning {
   margin: 0 0 16px;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--warning) 10%, transparent);
   color: var(--fg-secondary);
   font-size: var(--font-size-caption-1);

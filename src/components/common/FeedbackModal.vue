@@ -252,7 +252,7 @@ async function handleSubmit(): Promise<void> {
 
   &__item {
     border: 1px solid var(--el-border-color-lighter);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     padding: 8px 10px;
   }
 
@@ -296,7 +296,7 @@ async function handleSubmit(): Promise<void> {
     max-height: 160px;
     overflow: auto;
     background: var(--el-fill-color-light);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     font-size: var(--font-size-caption-2);
     white-space: pre-wrap;
     word-break: break-all;

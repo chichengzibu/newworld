@@ -214,7 +214,7 @@ const handleDelete = () => {
   background: var(--bg-elevated);
   border: 1px solid var(--border-base);
   border-radius: var(--radius-lg);
-  transition: all var(--duration-base) var(--ease-standard);
+  transition: border-color var(--duration-base) var(--ease-standard), box-shadow var(--duration-base) var(--ease-standard);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
 
   &:hover {
@@ -284,7 +284,7 @@ const handleDelete = () => {
 }
 
 .skill-name {
-  font-size: 18px;
+  font-size: var(--font-size-title-3);
   font-weight: 600;
   color: var(--fg-primary);
   margin: 0;
@@ -313,7 +313,7 @@ const handleDelete = () => {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 13px;
+  font-size: var(--font-size-callout);
   color: var(--fg-secondary);
 }
 

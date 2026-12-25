@@ -1017,14 +1017,14 @@ onMounted(loadTasks);
   gap: 2px;
   padding: 2px;
   background: var(--bg-tertiary);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   flex-wrap: wrap;
 }
 
 .seg-ctrl__btn {
   padding: 5px 12px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   font-size: var(--font-size-caption-1);
   color: var(--fg-secondary);
@@ -1059,7 +1059,7 @@ onMounted(loadTasks);
 .dlg-sec__pill {
   padding: 0 7px;
   border: 1px solid var(--accent-subtle);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent-soft);
   color: var(--accent-base);
   font-size: var(--font-size-caption-2);
@@ -1084,7 +1084,7 @@ onMounted(loadTasks);
   width: 100%;
   padding: 11px 12px;
   border: 1px dashed var(--border-base);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-secondary);
 }
 

@@ -573,7 +573,7 @@ onMounted(() => {
     flex: none;
     padding: 1px 6px;
     border: 1px solid var(--border-base);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     font-size: var(--font-size-caption-2);
     color: var(--fg-tertiary);
   }
