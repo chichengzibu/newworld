@@ -31,9 +31,9 @@
       <p class="clawhub-note__text">{{ t('clawhub.alert') }}</p>
     </div>
 
-    <!-- Voice 同族 band 分节 (循 inc-435/438 分节语言): 整页 el-card 外框退役, border-top 发丝线 + 11px 大写 0.08em 分节小标 -->
-    <section class="clawhub-band">
-      <div class="clawhub-band-head">{{ t('clawhub.bands.registry') }}</div>
+    <!-- inc-466: 分节头并入全局 section-head/section-title(title-3 粗体), 退役大写小标; band 节奏由 .page-band 承载 -->
+    <section class="page-band">
+      <div class="section-head"><h3 class="section-title">{{ t('clawhub.bands.registry') }}</h3></div>
 
       <div class="registry-header">
         <el-input
@@ -216,17 +216,6 @@ async function installFromRegistry(entry: any): Promise<void> {
     line-height: 1.65;
     color: var(--fg-secondary);
   }
-}
-/* Voice 同族 band 分节 (循 inc-435/438 分节语言): border-top 发丝线 + 小标循 .voice-band-head */
-.clawhub-band {
-  border-top: 1px solid var(--border-subtle);
-}
-.clawhub-band-head {
-  font-size: var(--font-size-caption-2);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--fg-tertiary);
-  padding: 20px 0 8px;
 }
 .clawhub-page {
   padding: var(--space-lg);

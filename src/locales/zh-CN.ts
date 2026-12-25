@@ -1522,7 +1522,7 @@ export default {
     }
   },
   clawhub: {
-    // band 分节小标 (ClawHub.vue, 循 Voice .voice-band-head 同族语言)
+    // band 分节标题 (ClawHub.vue / Voice.vue, 全局 section-title 语言)
     bands: { registry: '仓库' },
     title: '私有技能仓库',
     desc: '连接你自己托管的技能仓库（带 Ed25519 签名的 zip 包），查看并安装。',

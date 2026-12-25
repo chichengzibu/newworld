@@ -116,8 +116,8 @@
       用户项目里的技能目录完全看不到。
     -->
     <section class="skills-sec skills-dir-card">
-      <div class="dir-header">
-        <h3>{{ t('skillsView.dir.title') }}</h3>
+      <div class="section-head">
+        <h3 class="section-title">{{ t('skillsView.dir.title') }}</h3>
         <el-button size="small" @click="addSkillDirectory">
           <el-icon><Plus /></el-icon>
           {{ t('skillsView.dir.add') }}
@@ -187,8 +187,8 @@
       手动添加(本地文件/文件夹/压缩包)**任何时候都能用**。
     -->
     <section class="skills-sec skills-hub-card">
-      <div class="dir-header">
-        <h3>{{ t('skillsView.hub.title') }}</h3>
+      <div class="section-head">
+        <h3 class="section-title">{{ t('skillsView.hub.title') }}</h3>
         <el-button size="small" @click="openSourcesDialog">{{ t('skillsView.hub.manageSources') }}</el-button>
         <el-button size="small" :loading="hubRefreshing" @click="refreshHubIndex">
           <el-icon><Refresh /></el-icon>

@@ -32,8 +32,8 @@
       </div>
     </header>
 
-    <div class="voice-band">
-      <div class="voice-band-head">{{ t('nova.voice.bands.behavior') }}</div>
+    <div class="page-band">
+      <div class="section-head"><h3 class="section-title">{{ t('nova.voice.bands.behavior') }}</h3></div>
       <label class="setting-row">
         <span>{{ t('nova.voice.tts.enabled') }}</span>
         <el-switch
@@ -52,8 +52,8 @@
       </label>
     </div>
 
-    <div class="voice-band">
-      <div class="voice-band-head">{{ t('nova.voice.bands.voice') }}</div>
+    <div class="page-band">
+      <div class="section-head"><h3 class="section-title">{{ t('nova.voice.bands.voice') }}</h3></div>
       <label class="setting-row setting-row--slider">
         <span>{{ t('nova.voice.tts.rate') }}: {{ voice.settings.rate.toFixed(1) }}</span>
         <el-slider
@@ -94,8 +94,8 @@
       </label>
     </div>
 
-    <div class="voice-band voice-band--form">
-      <div class="voice-band-head">{{ t('nova.voice.bands.preview') }}</div>
+    <div class="page-band">
+      <div class="section-head"><h3 class="section-title">{{ t('nova.voice.bands.preview') }}</h3></div>
       <form class="voice-form" @submit.prevent="onSpeak">
       <textarea
         v-model="text"
@@ -293,22 +293,6 @@ onMounted(() => {
     margin-right: 0;
     font-size: var(--icon-size-sm);
   }
-}
-
-
-
-/* 【inc-422】悬浮卡改整页 band: 行与行发丝线分隔, 分组用小号大写字标;
-   底部空白消失, 浅色下同样纸感。 */
-.voice-band {
-  border-top: 1px solid var(--border-subtle);
-}
-
-.voice-band-head {
-  font-size: var(--font-size-caption-2);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--fg-tertiary);
-  padding: 20px 0 8px;
 }
 
 .setting-row {

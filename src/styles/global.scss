@@ -414,6 +414,32 @@ img {
   line-height: 1.65;
 }
 
+// ==================== 分节语言单一事实源 (inc-466) ====================
+// inc-438/435 已立 border-top 分节契约; 此处统一分节头排印: page-band 负责分节
+// 发丝线与上下节奏, section-head 负责标题左置/动作右置, section-title 为唯一
+// 标题字级(title-3 粗体)。退役 voice/clawhub 的大写小标(中文无大小写, 小标弱化
+// 扫读), 与 skills/执行记录既有 title-3 粗体节奏对齐。
+.page-band {
+  border-top: 1px solid var(--border-subtle);
+  padding: var(--space-lg) 0 var(--space-md);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+
+.section-title {
+  margin: 0;
+  font-size: var(--font-size-title-3);
+  font-weight: var(--font-weight-semibold);
+  color: var(--fg-primary);
+}
+
 // ==================== 动效基元 (v4.10 UI 重构) ====================
 // 每个 keyframe 对应用户可感知的一种语义, 不收纯装饰动画:
 //   nw-fade-rise  视图/列表入场(定向: 新内容自下方抵达)

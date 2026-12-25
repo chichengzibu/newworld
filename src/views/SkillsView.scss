@@ -170,15 +170,7 @@
   padding-top: var(--space-md);
 }
 
-.skills-sec .dir-header {
-  margin-bottom: var(--space-sm);
-}
 
-.skills-sec .dir-header h3 {
-  margin: 0;
-  font-size: var(--font-size-title-3);
-  font-weight: var(--font-weight-semibold);
-}
 
 .skills-hub-card .hub-item:last-child {
   border-bottom: 0;
@@ -240,12 +232,6 @@
   margin-top: var(--space-sm);
 }
 
-.dir-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--space-sm);
-}
 
 .dir-primary,
 .dir-extra {

@@ -1512,7 +1512,7 @@ export default {
     }
   },
   clawhub: {
-    // band section head (ClawHub.vue, same family as Voice .voice-band-head)
+    // band section title (ClawHub.vue / Voice.vue, global section-title language)
     bands: { registry: 'Registry' },
     title: 'Private Skill Registry',
     desc: 'Connect to your own self-hosted skill registry (Ed25519-signed zip packages), browse and install.',
