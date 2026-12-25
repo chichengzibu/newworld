@@ -1,14 +1,15 @@
 /**
- * New World - useSettingsNavigation 单测(自 Settings.vue 抽出)
+ * New World - useSettingsNavigation 单测(inc-474 IA 精简契约)
  *
- * 设置导航簇此前只有全视图级覆盖, 本文件补 composable 直接单测:
- * activeTab 深链初始化(仅采纳 SETTINGS_LINKS 内路径, 非法/缺省回退 basic)/
- * embeddedConfigPath 与 embeddedConfigComponent 映射(配置项→组件, 非配置项→null)/
- * selectConfig(页内切换 + router.replace 保持深链; 同路径不重复 replace;
- * 无 router 防御式口径不崩)/ 路由变化同步选中态(/settings→basic,
- * 配置路由→选中, 无关路径不动)/ navTabs 15 项与 models/mcp 计数口径/
- * focusSiblingTab(相邻切换、边界回绕、未知 tab 不动、DOM 焦点兑现)。
- * vue-router / modelsStore / SETTINGS_LINKS / 四内嵌视图全替身。
+ * composable 直接单测:
+ * activeTab 初始值(initialConfigPath 经 CONFIG_PATH_TAB 映射 / ?tab= 经 LEGACY_TAB_MAP
+ * 归一化 / 非法缺省回退 basic)/ selectEntry(im→/im-management, perm→/permissions,
+ * 其余→/settings?tab=<key>; 路径一致不重复 replace; 无 router 防御式口径不崩)/
+ * 路由 path 与 query.tab watch 同步 / navTabs 8 项平铺顺序, ext 携带 MCP 计数,
+ * notifications 携带「新」徽章 / focusSiblingTab(相邻切换, 边界回绕, 未知 tab 不动,
+ * DOM 焦点兑现)。
+ * 唯一替身为 vue-router —— models store / SETTINGS_LINKS / 内嵌组件映射
+ * 已随 IA 精简退役, 不再 mock。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { reactive, ref, nextTick } from 'vue'
@@ -16,7 +17,6 @@ import { reactive, ref, nextTick } from 'vue'
 const holder = vi.hoisted(() => ({
   route: null as any,
   router: null as any,
-  models: null as any,
 }))
 
 vi.mock('vue-router', () => ({
@@ -24,36 +24,13 @@ vi.mock('vue-router', () => ({
   useRouter: () => holder.router,
 }))
 
-vi.mock('@/stores/models', () => ({
-  useModelsStore: () => holder.models,
-}))
-
-vi.mock('@/components/layout/nav-config', () => ({
-  SETTINGS_LINKS: [
-    { path: '/im-management' },
-    { path: '/permissions' },
-    { path: '/settings/im-accounts' },
-  ],
-}))
-
-vi.mock('@/views/ImManagement.vue', () => ({ default: { name: 'ImManagementStub' } }))
-vi.mock('@/views/Permissions.vue', () => ({ default: { name: 'PermissionsStub' } }))
-vi.mock('@/views/ImAccounts.vue', () => ({ default: { name: 'ImAccountsStub' } }))
-
-import ImManagementStub from '@/views/ImManagement.vue'
-import PermissionsStub from '@/views/Permissions.vue'
 import { useSettingsNavigation } from '../../src/composables/useSettingsNavigation'
 
-const t = (key: string) => `t:${key}`
+const t = (key: string) => 't:' + key
 
-function setup(opts: { initialConfigPath?: string; routePath?: string | null; mcpCount?: number; providers?: any[]; query?: Record<string, unknown> } = {}) {
+function setup(opts: { initialConfigPath?: string; routePath?: string | null; mcpCount?: number; query?: Record<string, unknown>; noRouter?: boolean } = {}) {
   holder.route = opts.routePath === null ? undefined : reactive({ path: opts.routePath ?? '/settings', query: opts.query ?? {} })
-  holder.router = { replace: vi.fn() }
-  holder.models = {
-    providers: opts.providers ?? [],
-    enabledCount: 2,
-    totalCount: 5,
-  }
+  holder.router = opts.noRouter ? null : { replace: vi.fn() }
   const mcpServers = ref(Array.from({ length: opts.mcpCount ?? 0 }, (_, i) => ({ id: i })))
   return {
     ...useSettingsNavigation({ t, mcpServers, initialConfigPath: opts.initialConfigPath } as any),
@@ -64,154 +41,221 @@ function setup(opts: { initialConfigPath?: string; routePath?: string | null; mc
 beforeEach(() => {
   holder.route = null
   holder.router = null
-  holder.models = null
 })
 
-describe('useSettingsNavigation - activeTab 深链初始化', () => {
-  it('initialConfigPath 在 SETTINGS_LINKS 内时初始选中该项', () => {
-    const { activeTab } = setup({ initialConfigPath: '/permissions' })
-    expect(activeTab.value).toBe('/permissions')
+describe('useSettingsNavigation - 返回面契约', () => {
+  it('只暴露 activeTab/navTabs/selectEntry/focusSiblingTab(内嵌面已退役)', () => {
+    const raw = useSettingsNavigation({ t, mcpServers: ref([]) } as any)
+    expect(Object.keys(raw).sort()).toEqual(['activeTab', 'focusSiblingTab', 'navTabs', 'selectEntry'])
+  })
+})
+
+describe('useSettingsNavigation - activeTab 初始值', () => {
+  it('initialConfigPath 经 CONFIG_PATH_TAB 映射到平铺条目', () => {
+    expect(setup({ initialConfigPath: '/permissions' }).activeTab.value).toBe('perm')
+    expect(setup({ initialConfigPath: '/im-management' }).activeTab.value).toBe('im')
+    expect(setup({ initialConfigPath: '/settings/im-accounts' }).activeTab.value).toBe('im')
   })
 
   it('非法 initialConfigPath 回退 basic', () => {
-    const { activeTab } = setup({ initialConfigPath: '/not-a-link' })
-    expect(activeTab.value).toBe('basic')
+    expect(setup({ initialConfigPath: '/not-a-link' }).activeTab.value).toBe('basic')
   })
 
   it('无 initialConfigPath 回退 basic', () => {
-    const { activeTab } = setup()
-    expect(activeTab.value).toBe('basic')
-  })
-})
-
-describe('useSettingsNavigation - inc-410 ?tab= 深链初始化与 watch', () => {
-  it('合法 query.tab → 初始选中该页签', () => {
-    const { activeTab } = setup({ query: { tab: 'mcp' } })
-    expect(activeTab.value).toBe('mcp')
-  })
-
-  it('非法 query.tab → 回退 basic(fail-open)', () => {
-    const { activeTab } = setup({ query: { tab: 'not-a-tab' } })
-    expect(activeTab.value).toBe('basic')
-  })
-
-  it('非字符串 query.tab → 回退 basic', () => {
-    const { activeTab } = setup({ query: { tab: 42 } })
-    expect(activeTab.value).toBe('basic')
+    expect(setup().activeTab.value).toBe('basic')
   })
 
   it('initialConfigPath 优先于 query.tab(路由 props 深链口径不变)', () => {
     const { activeTab } = setup({ initialConfigPath: '/permissions', query: { tab: 'mcp' } })
-    expect(activeTab.value).toBe('/permissions')
-  })
-
-  it('应用内 query.tab 变化 → watch 同步选中态', async () => {
-    const { activeTab } = setup({ query: { tab: 'basic' } })
-    expect(activeTab.value).toBe('basic')
-    holder.route.query = { tab: 'memory' }
-    await nextTick()
-    expect(activeTab.value).toBe('memory')
-  })
-
-  it('应用内非法 query.tab 变化 → 不动选中态', async () => {
-    const { activeTab } = setup({ query: { tab: 'mcp' } })
-    holder.route.query = { tab: 'garbage' }
-    await nextTick()
-    expect(activeTab.value).toBe('mcp')
+    expect(activeTab.value).toBe('perm')
   })
 })
 
-describe('useSettingsNavigation - 内嵌面板映射', () => {
-  it('配置项 → 对应组件; basic → null', () => {
-    const { embeddedConfigPath, embeddedConfigComponent, activeTab } = setup()
-    expect(embeddedConfigPath.value).toBeNull()
-    expect(embeddedConfigComponent.value).toBeNull()
-    activeTab.value = '/permissions'
-    expect(embeddedConfigPath.value).toBe('/permissions')
-    expect(embeddedConfigComponent.value).toBe((PermissionsStub as any).default ?? PermissionsStub)
+describe('useSettingsNavigation - ?tab= 深链归一化(LEGACY_TAB_MAP)', () => {
+  it('现行键直达, 旧键映射到合并后条目', () => {
+    const cases: Array<[string, string]> = [
+      ['basic', 'basic'],
+      ['notifications', 'notifications'],
+      ['ext', 'ext'],
+      ['conn', 'conn'],
+      ['data', 'data'],
+      ['im', 'im'],
+      ['perm', 'perm'],
+      ['about', 'about'],
+      ['models', 'basic'],
+      ['mcp', 'ext'],
+      ['plugins', 'ext'],
+      ['officeTemplates', 'ext'],
+      ['git', 'conn'],
+      ['calendar', 'conn'],
+      ['email', 'conn'],
+      ['webdav', 'conn'],
+      ['github', 'conn'],
+      ['memory', 'data'],
+      ['insight', 'data'],
+    ]
+    for (const [raw, expected] of cases) {
+      const { activeTab } = setup({ query: { tab: raw } })
+      expect(activeTab.value, '?tab=' + raw).toBe(expected)
+    }
   })
-})
 
-describe('useSettingsNavigation - selectConfig', () => {
-  it('切换 activeTab 并 router.replace 保持深链', () => {
-    const { selectConfig, activeTab } = setup({ routePath: '/settings' })
-    selectConfig('/im-management')
-    expect(activeTab.value).toBe('/im-management')
-    expect(holder.router.replace).toHaveBeenCalledWith('/im-management')
+  it('非法 query.tab → 回退 basic(fail-open)', () => {
+    expect(setup({ query: { tab: 'not-a-tab' } }).activeTab.value).toBe('basic')
   })
 
-  it('route.path 已一致时不重复 replace', () => {
-    const { selectConfig } = setup({ routePath: '/im-management' })
-    selectConfig('/im-management')
-    expect(holder.router.replace).not.toHaveBeenCalled()
-  })
-
-  it('无 router(防御式口径)不崩且仍切换 activeTab', () => {
-    const { selectConfig, activeTab } = setup({ routePath: null })
-    expect(() => selectConfig('/im-management')).not.toThrow()
-    expect(activeTab.value).toBe('/im-management')
+  it('非字符串 query.tab → 回退 basic', () => {
+    expect(setup({ query: { tab: 42 } }).activeTab.value).toBe('basic')
   })
 })
 
 describe('useSettingsNavigation - 路由同步 watch', () => {
-  it('初始选中只认 initialConfigPath 深链, 仅 route.path 不触发(watch 无 immediate)', () => {
+  it('初始选中只认初始深链, 仅 route.path 不触发(watch 无 immediate)', () => {
     const { activeTab } = setup({ routePath: '/permissions' })
     expect(activeTab.value).toBe('basic')
   })
 
-  it('/settings 回到 basic, 配置路由选中对应项, 无关路径不动', async () => {
-    const { activeTab } = setup({ initialConfigPath: '/permissions', routePath: '/permissions' })
-    expect(activeTab.value).toBe('/permissions')
-
-    holder.route.path = '/settings'
-    await nextTick()
+  it('path 变化: 配置路由映射对应条目, /settings 读 ?tab=(归一化), 其余路径不动', async () => {
+    const { activeTab } = setup({ routePath: '/settings', query: { tab: 'basic' } })
     expect(activeTab.value).toBe('basic')
+
+    holder.route.path = '/permissions'
+    await nextTick()
+    expect(activeTab.value).toBe('perm')
 
     holder.route.path = '/im-management'
     await nextTick()
-    expect(activeTab.value).toBe('/im-management')
+    expect(activeTab.value).toBe('im')
+
+    holder.route.path = '/settings/im-accounts'
+    await nextTick()
+    expect(activeTab.value).toBe('im')
+
+    holder.route.query = { tab: 'insight' }
+    holder.route.path = '/settings'
+    await nextTick()
+    expect(activeTab.value).toBe('data')
 
     holder.route.path = '/other'
     await nextTick()
-    expect(activeTab.value).toBe('/im-management')
+    expect(activeTab.value).toBe('data')
+  })
+
+  it('/settings 下非法 ?tab= 回退 basic', async () => {
+    const { activeTab } = setup({ routePath: '/settings', query: { tab: 'ext' } })
+    expect(activeTab.value).toBe('ext')
+    holder.route.query = { tab: 'garbage' }
+    holder.route.path = '/permissions'
+    await nextTick()
+    expect(activeTab.value).toBe('perm')
+    holder.route.query = { tab: 'garbage' }
+    holder.route.path = '/settings'
+    await nextTick()
+    expect(activeTab.value).toBe('basic')
+  })
+
+  it('应用内 query.tab 变化 → watch 同步选中态(旧键归一化)', async () => {
+    const { activeTab } = setup({ query: { tab: 'basic' } })
+    expect(activeTab.value).toBe('basic')
+    holder.route.query = { tab: 'memory' }
+    await nextTick()
+    expect(activeTab.value).toBe('data')
+  })
+
+  it('应用内非法 query.tab 变化 → 不动选中态', async () => {
+    const { activeTab } = setup({ query: { tab: 'ext' } })
+    holder.route.query = { tab: 'garbage' }
+    await nextTick()
+    expect(activeTab.value).toBe('ext')
+    holder.route.query = { tab: 42 }
+    await nextTick()
+    expect(activeTab.value).toBe('ext')
+  })
+})
+
+describe('useSettingsNavigation - selectEntry', () => {
+  it('im/perm 走专属配置路由, 其余页签 ?tab= 深链', () => {
+    const im = setup({ routePath: '/settings' })
+    im.selectEntry('im')
+    expect(im.activeTab.value).toBe('im')
+    expect(holder.router.replace).toHaveBeenCalledWith('/im-management')
+
+    const perm = setup({ routePath: '/settings' })
+    perm.selectEntry('perm')
+    expect(perm.activeTab.value).toBe('perm')
+    expect(holder.router.replace).toHaveBeenCalledWith('/permissions')
+
+    const ext = setup({ routePath: '/settings', query: { tab: 'basic' } })
+    ext.selectEntry('ext')
+    expect(ext.activeTab.value).toBe('ext')
+    expect(holder.router.replace).toHaveBeenCalledWith('/settings?tab=ext')
+  })
+
+  it('路径与 query 已一致时不重复 replace', () => {
+    const im = setup({ routePath: '/im-management' })
+    im.selectEntry('im')
+    expect(holder.router.replace).not.toHaveBeenCalled()
+
+    const perm = setup({ routePath: '/permissions' })
+    perm.selectEntry('perm')
+    expect(holder.router.replace).not.toHaveBeenCalled()
+
+    const data = setup({ routePath: '/settings', query: { tab: 'data' } })
+    data.selectEntry('data')
+    expect(holder.router.replace).not.toHaveBeenCalled()
+  })
+
+  it('无 router(防御式口径)不崩且仍切换 activeTab', () => {
+    const noRoute = setup({ routePath: null })
+    expect(() => noRoute.selectEntry('ext')).not.toThrow()
+    expect(noRoute.activeTab.value).toBe('ext')
+
+    const noRouter = setup({ noRouter: true })
+    expect(() => noRouter.selectEntry('im')).not.toThrow()
+    expect(noRouter.activeTab.value).toBe('im')
   })
 })
 
 describe('useSettingsNavigation - navTabs', () => {
-  it('15 项固定顺序, 标签经注入 t 生成', () => {
+  it('8 项平铺固定顺序, 标签经注入 t 生成, 图标契约', () => {
     const { navTabs } = setup()
-    expect(navTabs.value).toHaveLength(15)
+    expect(navTabs.value).toHaveLength(8)
     expect(navTabs.value.map((x: any) => x.key)).toEqual([
-      'basic', 'notifications', 'models', 'mcp', 'git', 'calendar', 'email', 'webdav',
-      'github', 'memory', 'insight', 'plugins', 'officeTemplates', 'data', 'about',
+      'basic', 'notifications', 'ext', 'conn', 'data', 'im', 'perm', 'about',
     ])
-    expect(navTabs.value[0].label).toBe('t:settings.basicTab')
+    expect(navTabs.value.map((x: any) => x.label)).toEqual([
+      't:settings.basicTab', 't:settings.notificationsTab', 't:settings.extTab', 't:settings.connTab',
+      't:settings.dataTab', 't:settings.imTab', 't:settings.permTab', 't:settings.aboutTab',
+    ])
+    expect(navTabs.value.map((x: any) => x.icon)).toEqual([
+      'Setting', 'Bell', 'Tools', 'Connection', 'Box', 'ChatLineRound', 'Lock', 'InfoFilled',
+    ])
   })
 
-  it('models 计数: providers 为空显示空串, 非空显示 enabled/total', () => {
-    const empty = setup({ providers: [] })
-    expect(empty.navTabs.value[2].count).toBe('')
-    const filled = setup({ providers: [{}, {}] })
-    expect(filled.navTabs.value[2].count).toBe('2/5')
+  it('notifications 携带「新」徽章, 其余条目无徽章', () => {
+    const { navTabs } = setup()
+    expect(navTabs.value[1]!.badge).toBe('t:settings.navBadgeNew')
+    for (const i of [0, 2, 3, 4, 5, 6, 7]) {
+      expect(navTabs.value[i]!.badge).toBeUndefined()
+    }
   })
 
-  it('mcp 计数跟随注入 ref 动态变化', async () => {
+  it('ext 计数跟随注入 ref 动态变化(空显示空串)', async () => {
     const { navTabs, mcpServers } = setup({ mcpCount: 0 })
-    expect(navTabs.value[3].count).toBe('')
+    expect(navTabs.value[2]!.count).toBe('')
+    expect(navTabs.value[0]!.count).toBeUndefined()
     mcpServers.value = [{ id: 0 }, { id: 1 }, { id: 2 }]
     await nextTick()
-    expect(navTabs.value[3].count).toBe('3')
+    expect(navTabs.value[2]!.count).toBe('3')
   })
 })
 
 describe('useSettingsNavigation - focusSiblingTab', () => {
-  // 纸墨方向 IA(变体1「分组」): 遍历顺序 = 分组视觉顺序
-  // general[basic,notifications,about] → models[models,officeTemplates] → connect[...] → extend[...] → data[...]
-  it('向下相邻切换, 末项回绕首项', async () => {
+  it('按 navTabs 声明顺序向下相邻切换, 末项回绕首项', () => {
     const { activeTab, focusSiblingTab } = setup()
     focusSiblingTab(1)
     expect(activeTab.value).toBe('notifications')
-    activeTab.value = 'data'
+    activeTab.value = 'about'
     focusSiblingTab(1)
     expect(activeTab.value).toBe('basic')
   })
@@ -219,7 +263,7 @@ describe('useSettingsNavigation - focusSiblingTab', () => {
   it('向上切换, 首项回绕末项', () => {
     const { activeTab, focusSiblingTab } = setup()
     focusSiblingTab(-1)
-    expect(activeTab.value).toBe('data')
+    expect(activeTab.value).toBe('about')
   })
 
   it('未知 tab 不动', () => {

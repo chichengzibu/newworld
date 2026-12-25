@@ -1,9 +1,12 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 
 /**
- * T+540: Settings 模型管理完整 CRUD 真用户测试
+ * T+540: 模型管理完整 CRUD 真用户测试
  *
- * 真实场景:用户在 Settings → Models:
+ * 【inc-474 v6】模型管理已移出设置页(provider CRUD 走 /models 独立页);
+ * 本文件全部用 IPC 注入,不依赖设置页 UI 路径。
+ *
+ * 真实场景:用户在模型管理页添加 provider:
  * CR1: 添加 provider → list 中出现
  * CR2: toggle provider on/off(开关切换)
  * CR3: 编辑 provider 改名(name 改了 list 显示新名)
@@ -13,7 +16,7 @@ import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
  * 全部用 IPC 注入(避免表单填写 flaky)
  */
 
-test.describe('T+540 Settings 模型管理完整 CRUD', () => {
+test.describe('T+540 模型管理完整 CRUD(IPC 注入)', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
 

@@ -33,9 +33,9 @@ test.describe('UI interaction smoke test', () => {
   })
 
   test('navigate through main pages', async ({ window }) => {
-    // 【v5/inc-471】rail 三段式:主组 5(对话/模型/技能/定时任务/设置) + 弹性 spacer +
+    // 【v5/inc-471 + v6/inc-474】rail 三段式:主组 5(对话/模型/技能/定时任务/设置) + 弹性 spacer +
     // 次组 2(语音朗读/私有仓库),共 7 个 a.nav-icon;分隔线退役,底部主题按钮是 button 不计入。
-    // 配置容器链接收进设置页,输入能力下沉到输入区 —— 与 nav-config.ts v5 一致。
+    // 设置内嵌路由收进设置页 8 个平铺条目,输入能力下沉到输入区 —— 与 nav-config.ts v6 一致。
     const navItems = window.locator('nav.sidenav a.nav-icon')
     await expect(navItems).toHaveCount(7, { timeout: 10_000 })
 
@@ -47,7 +47,7 @@ test.describe('UI interaction smoke test', () => {
       await expect(item).toHaveAttribute('aria-label', /\S+/)
     }
 
-    // 配置容器链接不得平铺在 rail 上(模型管理 inc-471 起由 rail 主组承载,移出本清单)
+    // 设置内嵌路由不得平铺在 rail 上(模型管理 inc-471 起由 rail 主组承载,移出本清单)
     for (const p of ['#/im-management', '#/permissions']) {
       await expect(window.locator(`nav.sidenav a.nav-icon[href$="${p}"]`), `${p} 不该在 rail`).toHaveCount(0)
     }
@@ -61,21 +61,20 @@ test.describe('UI interaction smoke test', () => {
 
     await window.screenshot({ path: 'test-results/ui-smoke-sidenav.png' })
 
-    // 设置页「配置中心」集中 3 个配置入口(2f9e147 移除远程控制页后 4→3,nav-config.ts SETTINGS_LINKS 为准);
-    // 模型管理是内建 tab,不重复列出
+    // 【inc-474 v6】设置页 8 个平铺条目;「配置中心」块与分组结构退役;
+    // 模型管理页签移出设置页(inc-471 起由 rail 主组 /models 承载,上方 expectedPaths 已覆盖)。
     await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
     await window.waitForURL(/#\/settings/, { timeout: 5_000 })
     await expect(window.locator('.settings-page, [class*="settings-view"]').first()).toBeVisible({ timeout: 5_000 })
-    const configNav = window.locator('[data-testid="settings-config-nav"]')
-    await expect(configNav).toBeVisible({ timeout: 5_000 })
-    // 【inc-405】SETTINGS_LINKS 实际 3 项(im-management/permissions/im-accounts);旧断言 4 是 2f9e147
-    // 移除远程控制页前的残留,且此前 CI 总被上方 rail 断言先拦、从未跑到这行,本地实跑暴露。
-    await expect(configNav.locator('a.settings-link')).toHaveCount(3)
-    await expect(configNav.locator('a.settings-link[href$="#/models"]')).toHaveCount(0)
-
-    // 模型管理入口唯一：设置页内建 tab
-    await window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first().click()
-    await expect(window.locator('#settings-panel-models')).toBeVisible({ timeout: 5_000 })
+    const settingsTabKeys = ['basic', 'notifications', 'ext', 'conn', 'data', 'im', 'perm', 'about'] as const
+    for (const key of settingsTabKeys) {
+      await expect(window.locator(`#settings-tab-${key}`), `设置页缺平铺条目 ${key}`).toBeVisible({ timeout: 5_000 })
+    }
+    await expect(window.locator('button[id^="settings-tab-"]')).toHaveCount(settingsTabKeys.length)
+    await expect(window.locator('[data-testid="settings-config-nav"]')).toHaveCount(0)
+    await expect(window.locator('a.settings-link')).toHaveCount(0)
+    await expect(window.locator('.settings-nav__group')).toHaveCount(0)
+    await expect(window.locator('#settings-tab-models')).toHaveCount(0)
 
     // 回到 AI Chat,输入能力工具条应有联网开关 / 语音两个按钮
     await window.click('nav.sidenav a.nav-icon[href$="#/chat"]')

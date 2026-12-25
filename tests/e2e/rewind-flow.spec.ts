@@ -134,10 +134,11 @@ test.describe('inc-430 会话回退/分叉走查', () => {
       }, { timeout: 10_000 })
       await window.screenshot({ path: `${DIR}/07-forked-lineage.png` })
 
-      // ── 设置:基础设置「回退与分叉」分区(默认 tab 即 basic)──
+      // ── 设置:基础设置「对话与回退」分区(v6/inc-474:原 rewind 分区行并入 settings-sec-chat;
+      //    默认 tab 即 basic;行级锚点 settings-row-rewind-* 的 key 不变)──
       await gotoRoute(window, '/settings')
-      await window.locator('#settings-sec-rewind').scrollIntoViewIfNeeded()
-      await expect(window.locator('#settings-sec-rewind')).toBeVisible()
+      await window.locator('#settings-sec-chat').scrollIntoViewIfNeeded()
+      await expect(window.locator('#settings-sec-chat')).toBeVisible()
       await expect(window.locator('#settings-row-rewind-undo-seconds')).toBeVisible()
       await expect(window.locator('#settings-row-rewind-confirm .toggle')).toHaveAttribute('aria-pressed', 'true')
       await window.screenshot({ path: `${DIR}/09-settings-rewind.png` })

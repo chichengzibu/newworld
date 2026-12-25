@@ -122,15 +122,15 @@ test.describe('T+0 新用户首次启动旅程', () => {
     await expect(settingsLink).toBeVisible({ timeout: 5_000 })
   })
 
-  test('J13: 找 IM 管理入口(v4.7 收进设置页配置中心)', async ({ window }) => {
-    // v4.7: IM 管理属于「配置容器」,不再占 rail 一级导航。
-    // 真实路径是 设置 → 配置中心 → IM 通道接入。
+  test('J13: 找 IM 管理入口(v6/inc-474 起是设置页平铺条目)', async ({ window }) => {
+    // v4.7: IM 管理属于「配置容器」;v4.9 内嵌设置页配置中心;
+    // v6:配置中心退役,IM 是设置页 8 个平铺条目之一(settings-tab-im)。
+    // 真实路径是 设置 → IM。
     await gotoRoute(window, '/settings')
-    const configNav = window.locator('[data-testid="settings-config-nav"]')
-    await expect(configNav).toBeVisible({ timeout: 8_000 })
-    const imLink = configNav.locator('a.settings-link[href$="#/im-management"]').first()
-    await expect(imLink).toHaveCount(1)
-    await expect(imLink).toBeVisible()
+    const imTab = window.locator('#settings-tab-im')
+    await expect(imTab, '设置页缺 IM 平铺条目').toBeVisible({ timeout: 8_000 })
+    await imTab.click()
+    await expect(window.locator('#settings-panel-im')).toBeVisible({ timeout: 8_000 })
     // rail 上不该再有它
     await expect(window.locator('nav.sidenav a.nav-icon[href$="#/im-management"]')).toHaveCount(0)
   })

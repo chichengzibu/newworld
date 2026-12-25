@@ -3,7 +3,7 @@ import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 /**
  * inc-413: 用户级生命周期 Hooks 端到端
  *
- * 真实链路:设置 → 插件页签 → HookPanel 渲染;规则经 hooks IPC 落盘
+ * 真实链路:设置 → 扩展与产出页签(inc-474 起插件并入 ext) → HookPanel 渲染;规则经 hooks IPC 落盘
  * (userData/hooks.json),「试运行」走真实 spawnHookCommand 执行 echo 命令
  * —— 证明 renderer↔main↔存储↔子进程 全链接通,而不只是单测替身。
  *
@@ -15,14 +15,14 @@ import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 
 const TEST_MATCHER_PREFIX = 'e2e-hooks-'
 
-async function gotoPluginsTab(window: any): Promise<void> {
-  await window.evaluate(() => { window.location.hash = '/settings?tab=plugins' })
-  await window.waitForSelector('#settings-tab-plugins', { timeout: 15_000 })
+async function gotoExtTab(window: any): Promise<void> {
+  await window.evaluate(() => { window.location.hash = '/settings?tab=ext' })
+  await window.waitForSelector('#settings-tab-ext', { timeout: 15_000 })
   // query.tab 深链失效时点 nav 兜底(v-show 面板不可见 = 页签未激活)
   const panel = window.locator('[data-testid="hook-panel"]')
   const visible = await panel.isVisible().catch(() => false)
   if (!visible) {
-    await window.locator('#settings-tab-plugins').click()
+    await window.locator('#settings-tab-ext').click()
   }
   await window.waitForSelector('[data-testid="hook-panel"]', { state: 'visible', timeout: 15_000 })
 }
@@ -55,9 +55,9 @@ async function cleanupE2eRules(window: any): Promise<void> {
 test.describe('inc-413 设置 hooks 端到端', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
-  test('HK1: 插件页签渲染 HookPanel(空态如实)', async ({ window }) => {
+  test('HK1: 扩展与产出页签渲染 HookPanel(空态如实)', async ({ window }) => {
     await window.waitForSelector('#app', { timeout: 10_000 })
-    await gotoPluginsTab(window)
+    await gotoExtTab(window)
     await window.waitForTimeout(500)
     await expect(window.locator('[data-testid="hook-panel"]')).toBeVisible()
     await expect(window.locator('text=生命周期 Hooks')).toBeVisible()
@@ -75,7 +75,7 @@ test.describe('inc-413 设置 hooks 端到端', () => {
     try {
       id = await addE2eRule(window, 'echo nw-hooks-e2e', 'render')
       await window.reload()
-      await gotoPluginsTab(window)
+      await gotoExtTab(window)
       await window.waitForTimeout(500)
       const card = window.locator(`[data-testid="hook-card-${id}"]`)
       await expect(card).toBeVisible({ timeout: 10_000 })
@@ -92,7 +92,7 @@ test.describe('inc-413 设置 hooks 端到端', () => {
     try {
       const id = await addE2eRule(window, 'echo nw-hooks-e2e', 'testrun')
       await window.reload()
-      await gotoPluginsTab(window)
+      await gotoExtTab(window)
       await window.waitForTimeout(500)
       const testBtn = window.locator(`[data-testid="hook-test-btn-${id}"]`)
       await expect(testBtn).toBeVisible({ timeout: 10_000 })
@@ -119,7 +119,7 @@ test.describe('inc-413 设置 hooks 端到端', () => {
         if (!r?.success) throw new Error(r?.error ?? 'setEnabled failed')
       })
       await window.reload()
-      await gotoPluginsTab(window)
+      await gotoExtTab(window)
       await window.waitForTimeout(500)
       await expect(window.locator(`[data-testid="hook-card-${id}"]`)).toContainText('总开关已停用')
       // 恢复
@@ -128,7 +128,7 @@ test.describe('inc-413 设置 hooks 端到端', () => {
         if (!r?.success) throw new Error(r?.error ?? 'setEnabled failed')
       })
       await window.reload()
-      await gotoPluginsTab(window)
+      await gotoExtTab(window)
       await window.waitForTimeout(500)
       await expect(window.locator(`[data-testid="hook-card-${id}"]`)).toBeVisible()
       await expect(window.locator(`[data-testid="hook-card-${id}"]`)).not.toContainText('总开关已停用')
@@ -138,7 +138,7 @@ test.describe('inc-413 设置 hooks 端到端', () => {
         if (!r?.success) throw new Error(r?.error ?? 'remove failed')
       }, id)
       await window.reload()
-      await gotoPluginsTab(window)
+      await gotoExtTab(window)
       await window.waitForTimeout(500)
       await expect(window.locator('[data-testid="hook-empty"]')).toBeVisible({ timeout: 10_000 })
     } finally {

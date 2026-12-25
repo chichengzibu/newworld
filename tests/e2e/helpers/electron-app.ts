@@ -44,20 +44,29 @@ export async function completeFirstLaunchGuide(_window: Page): Promise<boolean> 
 /**
  * 侧栏导航 —— v4.4 起侧栏是 **icon-only rail**:`nav.sidenav > a.nav-icon`。
  *
- * v4.8 四层信息架构(「更多」抽屉已退役, 见 nav-config.ts 验收反馈):
- *   · rail    → 3 个工作对象 + 内容浏览项(私有技能仓库 ClawHub) + 底部设置(`a.nav-icon`,选择器不变)
- *   · 设置页  → 3 个配置入口(`a.settings-link`) + 内嵌模型 tab(2f9e147 后,inc-405 注释同步)
+ * v6 信息架构(inc-474 设置 IA 精简;rail 三段式见 inc-471):
+ *   · rail    → 主组 5(/chat /models /skills /schedule /settings) + 次组 2(/voice /clawhub)
+ *   · 设置页  → 8 个平铺条目(basic/notifications/ext/conn/data/im/perm/about);
+ *               「配置中心」块已退役,IM/权限改为平铺条目 settings-tab-im / settings-tab-perm;
+ *               模型管理页签移出设置页,由 rail 主组 /models 承载
  *   · 输入区  → 语音能力(`.input-tool-btn`)；联网搜索已改为「给模型用的开关」
- *   · 命令面板 Ctrl+K → 所有页面的兜底入口
- * 本 helper 按真实用户路径依次尝试 rail → 输入区 → 设置页配置中心,
+ * 本 helper 按真实用户路径依次尝试 rail → 输入区 → 设置页平铺条目,
  * 这样既有 spec 无需改动,新架构的可达性也由同一条路径验证。
- * 【inc-405】旧 tryGotoByMore 分支是 v4.7「更多」抽屉残留: 抽屉退役后函数定义已不存在,
- * 配置类路径(如 /im-management)走到该分支必抛 ReferenceError(run 49454266332 ubuntu
- * e2e im-channel-ipc IM4 实测), 已移除 —— 配置类路径直接落设置页配置中心兜底。
+ * 【inc-474】配置类路径(/im-management /permissions /settings/im-accounts)路由契约不变:
+ * 仍渲染 Settings 内嵌面板(分别选中 im / perm / im);helper 改点设置页平铺条目进入。
  */
 const INPUT_TOOL_PATHS = ['/voice']
-/** 独立路由页：入口在设置页内建 tab、命令面板或直达 hash，导航里不重复列出 */
+/** 独立路由页：rail 主组承载入口（inc-471），此处保留直达 hash 兜底 */
 const DIRECT_ROUTE_PATHS = ['/models']
+
+/** v6/inc-474: 配置类路径 → 设置页平铺条目映射(「配置中心」块已退役)。
+ * 路由契约不变: /im-management /permissions /settings/im-accounts 仍渲染 Settings
+ * 内嵌面板,分别选中 im / perm / im。 */
+const SETTINGS_TAB_BY_PATH: Record<string, string> = {
+  '/im-management': 'im',
+  '/permissions': 'perm',
+  '/settings/im-accounts': 'im',
+}
 
 export async function gotoBySideNav(window: Page, path: string): Promise<void> {
   const direct = window.locator(`nav.sidenav a.nav-icon[href$="#${path}"]`).first()
@@ -68,12 +77,15 @@ export async function gotoBySideNav(window: Page, path: string): Promise<void> {
     // 输入能力在 ChatInput 工具条,既不在 rail 也不在更多/设置页
     await gotoViaInputTool(window, path)
   } else if (DIRECT_ROUTE_PATHS.includes(path)) {
-    // /models 独立页：配置中心已去重（模型管理是设置页内建 tab），走直达路由
+    // /models 独立页:inc-471 起由 rail 主组承载(此处直达兜底几乎不会走到)
     await gotoRoute(window, path)
   } else {
-    // v4.8: 「更多」抽屉已退役, 配置类路径直接落设置页配置中心(inc-405 移除死分支)
+    // v6: 配置类路径落设置页平铺条目(IM/权限)
     await gotoViaSettings(window, path)
   }
+  // 设置页内嵌路径:点平铺条目后 hash 是否同步为路由路径由实现决定,
+  // 面板可见性已在 gotoViaSettings 内钉住,这里不再强求 URL。
+  if (SETTINGS_TAB_BY_PATH[path]) return
   await window.waitForURL(new RegExp(`#${path.replace('/', '\\/')}`), { timeout: 10_000 })
 }
 
@@ -85,12 +97,17 @@ export async function gotoViaInputTool(window: Page, path: string): Promise<void
   await tool.click()
 }
 
-/** 通过设置页「配置中心」进入配置类页面(v4.7 新增) */
+/** 通过设置页进入配置类页面(inc-474 v6 改写:配置中心退役,改点平铺条目 IM/权限) */
 export async function gotoViaSettings(window: Page, path: string): Promise<void> {
   await gotoRoute(window, '/settings')
-  const link = window.locator(`a.settings-link[href$="#${path}"]`).first()
-  await link.waitFor({ state: 'visible', timeout: 10_000 })
-  await link.click()
+  const tabKey = SETTINGS_TAB_BY_PATH[path]
+  if (!tabKey) {
+    // 未知配置路径:路由直达兜底(仍渲染 Settings 内嵌面板或独立页)
+    await gotoRoute(window, path)
+    return
+  }
+  await window.locator(`#settings-tab-${tabKey}`).click()
+  await window.waitForSelector(`#settings-panel-${tabKey}`, { state: 'visible', timeout: 10_000 })
 }
 
 /**

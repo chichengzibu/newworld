@@ -1,21 +1,24 @@
 import {
   test, expect, shouldRunElectronE2E,
-  gotoBySideNav, gotoViaSettings, gotoRoute,
+  gotoBySideNav, gotoRoute,
 } from './helpers/electron-app'
 
 /**
- * 导航信息架构 v5 回归（inc-471 rail 三段式）—— 不删任何路由
+ * 导航信息架构回归（inc-471 rail 三段式 + inc-474 设置 IA v6）—— 不删任何路由
  * ═══════════════════════════════════════════════════════════════
- * v5 信息架构(对齐已审批原型,rail 三段式,无分隔线):
+ * v6 信息架构(rail 三段式不变;设置页侧栏精简为 8 个平铺条目,无分隔线):
  *
  *   1. 主组  rail 顶部   /chat /models /skills /schedule /settings(五个常驻入口)
  *   2. 次组  rail 底部   /voice /clawhub(弹性 spacer 压下)
- *   3. 配置容器  Settings 配置中心 /im-management /permissions /settings/im-accounts
+ *   3. 设置页  8 个平铺条目(basic/notifications/ext/conn/data/im/perm/about);
+ *              「配置中心」块退役,IM/权限改为平铺条目;
+ *              路由 /im-management /permissions /settings/im-accounts 不变,
+ *              仍渲染 Settings 内嵌面板(分别选中 im / perm / im)
  *   4. 输入工具  ChatInput 工具条   联网搜索开关(/voice 亦可由次组直达)
  *   5. 主题切换  rail 底部按钮(浅色/深色循环,appStore 接线)
  *
- * 主组 5 + 次组 2 + 配置链接 3 = 恰好覆盖 10 个生产路由。清单与 nav-config.ts 的一致性由
- * tests/unit/nav-ia.test.ts 锁定,这里验证真实 Electron 里的 v5 行为。
+ * 主组 5 + 次组 2 + 设置内嵌路由 3 = 恰好覆盖 10 个生产路由。清单与 nav-config.ts 的一致性由
+ * tests/unit/nav-ia.test.ts 锁定,这里验证真实 Electron 里的 v6 行为。
  */
 const PRIMARY_ROUTES = [
   '/chat', '/models', '/skills', '/schedule', '/settings',
@@ -28,17 +31,18 @@ const RAIL_ROUTES = [...PRIMARY_ROUTES, ...MIDDLE_ROUTES] as const
 /** ChatInput 工具条的跳转入口(v5 起 /voice 亦可由次组 rail 直达,工具条按钮契约不变) */
 const INPUT_TOOL_ROUTES = ['/voice'] as const
 
-const CONFIG_CENTER_ROUTES = [
+/** 设置页内嵌面板路由(inc-474 v6:配置中心退役,但路由契约不变) */
+const SETTINGS_EMBEDDED_ROUTES = [
   '/im-management', '/permissions', '/settings/im-accounts',
 ] as const
 
 /** rail 之外、不该平铺在 rail 上的所有路径 */
-const NON_RAIL_ROUTES = [...CONFIG_CENTER_ROUTES] as const
+const NON_RAIL_ROUTES = [...SETTINGS_EMBEDDED_ROUTES] as const
 
-test.describe('Navigation IA (v5 rail three-section)', () => {
+test.describe('Navigation IA (v6: rail three-section + settings flat nav)', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
-  test('rail = 主组 5 + 次组 2，配置容器链接不平铺', async ({ window }) => {
+  test('rail = 主组 5 + 次组 2，设置内嵌路由不平铺', async ({ window }) => {
     await window.waitForSelector('nav.sidenav a.nav-icon', { timeout: 10_000 })
 
     const hrefs = await window.locator('nav.sidenav a.nav-icon').evaluateAll((els) =>
@@ -75,23 +79,32 @@ test.describe('Navigation IA (v5 rail three-section)', () => {
     await window.waitForURL(/#\/voice/, { timeout: 10_000 })
   })
 
-  test('Settings 配置中心 3 个入口，模型管理不在配置中心重复列出', async ({ window }) => {
+  test('Settings 8 个平铺条目：配置中心与模型管理页签退役（inc-474 v6）', async ({ window }) => {
     await gotoRoute(window, '/settings')
-    const configNav = window.locator('[data-testid="settings-config-nav"]')
-    await expect(configNav).toBeVisible({ timeout: 8_000 })
-    await expect(configNav.locator('a.settings-link')).toHaveCount(CONFIG_CENTER_ROUTES.length)
-    for (const route of CONFIG_CENTER_ROUTES) {
-      const link = configNav.locator(`a.settings-link[href$="#${route}"]`)
-      await expect(link, `配置中心缺 ${route}`).toHaveCount(1)
-      await expect(link.locator('.settings-link__title')).not.toHaveText(/^\s*$/)
+
+    // v6:侧栏 8 个平铺条目,按钮 id = settings-tab-<key>
+    const SETTINGS_TAB_KEYS = ['basic', 'notifications', 'ext', 'conn', 'data', 'im', 'perm', 'about'] as const
+    for (const key of SETTINGS_TAB_KEYS) {
+      await expect(window.locator(`#settings-tab-${key}`), `设置页缺平铺条目 ${key}`).toBeVisible({ timeout: 8_000 })
     }
-    // 去重钉：配置中心不得列 /models（inc-471 起由 rail 主组承载），否则左侧出现两个「模型管理」
-    await expect(configNav.locator('a.settings-link[href$="#/models"]')).toHaveCount(0)
-    // 模型管理仍作为设置页内建 tab 存在
-    await expect(window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")')).toHaveCount(1)
+    await expect(window.locator('button[id^="settings-tab-"]')).toHaveCount(SETTINGS_TAB_KEYS.length)
+
+    // 分组结构退役(SETTINGS_GROUPS 分组标题不再渲染)
+    await expect(window.locator('.settings-nav__group')).toHaveCount(0)
+    await expect(window.locator('.settings-nav__group-label')).toHaveCount(0)
+
+    // 「配置中心」块退役:IM/权限改为平铺条目 settings-tab-im / settings-tab-perm
+    await expect(window.locator('[data-testid="settings-config-nav"]')).toHaveCount(0)
+    await expect(window.locator('a.settings-link')).toHaveCount(0)
+
+    // 旧 15 页签缩到 8:被合并/退役的旧键不得再渲染
+    // (models→basic; mcp/plugins/officeTemplates→ext; git/calendar/email/webdav/github→conn; memory/insight→data)
+    for (const key of ['models', 'mcp', 'git', 'calendar', 'email', 'webdav', 'github', 'memory', 'insight', 'plugins', 'officeTemplates']) {
+      await expect(window.locator(`#settings-tab-${key}`), `旧页签 ${key} 应已退役`).toHaveCount(0)
+    }
   })
 
-  test('全部 10 个生产路由按 v5 真实路径可达，且无 JS 错误', async ({ window }) => {
+  test('全部 10 个生产路由按真实路径可达，且无 JS 错误', async ({ window }) => {
     test.setTimeout(180_000)
     const errors: string[] = []
     window.on('console', (msg) => {
@@ -125,19 +138,28 @@ test.describe('Navigation IA (v5 rail three-section)', () => {
     await window.waitForTimeout(250)
     await verifyRoute('/voice')
 
-    // 第 3 层：配置容器 —— 通过 Settings 页配置中心（3 个独立入口）
-    // v4.9：点配置入口不再整页跳走，而是留在设置页、右侧面板内切换。
-    // 故除可达性外，还要钉住「左侧选栏还在」这一内嵌语义。
-    for (const route of CONFIG_CENTER_ROUTES) {
-      await gotoViaSettings(window, route)
+    // 第 3 层：设置内嵌面板路由 —— inc-474 v6 路由契约不变:
+    // /im-management /permissions /settings/im-accounts 仍渲染 Settings 内嵌面板。
+    for (const route of SETTINGS_EMBEDDED_ROUTES) {
+      await gotoRoute(window, route)
       await window.waitForURL(new RegExp(`#${route.replace('/', '\\/')}`), { timeout: 10_000 })
       await window.waitForTimeout(250)
-      // 内嵌关键断言：设置页的左侧选栏仍挂载（没有整页替换成独立页）
+      // 内嵌关键断言：设置页的左侧导航仍挂载（没有整页替换成独立页）
       await expect(
         window.locator('nav.settings-nav'),
-        `${route} 应内嵌在设置页，左侧选栏不应消失`,
+        `${route} 应内嵌在设置页，左侧导航不应消失`,
       ).toBeVisible({ timeout: 8_000 })
       await verifyRoute(route)
+    }
+
+    // v6:真实用户路径 —— 设置页点平铺条目 IM/权限,右侧面板内切换(配置中心已退役)
+    await gotoRoute(window, '/settings')
+    for (const tabKey of ['im', 'perm'] as const) {
+      await window.locator(`#settings-tab-${tabKey}`).click()
+      await expect(
+        window.locator(`#settings-panel-${tabKey}`),
+        `平铺条目 ${tabKey} 应切换出对应面板`,
+      ).toBeVisible({ timeout: 8_000 })
     }
 
     if (errors.length > 0) {

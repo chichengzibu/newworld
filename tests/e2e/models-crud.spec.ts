@@ -1,11 +1,19 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 
+/** v6/inc-474:模型管理页签从设置页退役,走 rail 主组 /models 入口(真实用户路径)。 */
+async function gotoModelsPage(window: any): Promise<void> {
+  await window.click('nav.sidenav a.nav-icon[href$="#/models"]')
+  await window.waitForURL(/#\/models/, { timeout: 10_000 })
+  await window.waitForTimeout(500)
+}
+
 /**
- * T+60: 设置 → 模型管理 真用户 CRUD 全流程
+ * T+60: /models 模型管理 真用户 CRUD 全流程
  *
- * 用户在 Settings 添加 Ollama 真实流程:
+ * 【inc-474 v6】模型管理页签从设置页退役,provider CRUD 在 /models 独立页
+ * (inc-471 起 rail 主组承载入口)。用户添加 Ollama 真实流程:
  * M1: 进设置
- * M2: 切到模型管理 tab
+ * M2: 模型管理走 rail /models 入口(设置页不再有该页签)
  * M3: 点"添加提供商"打开对话框
  * M4: 填写表单(名称、Ollama type、URL、模型)
  * M5: 提交 → 看到成功提示 + 对话框关闭
@@ -21,7 +29,7 @@ import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
  * - 真实 UI 反馈(toast / 列表更新)
  */
 
-test.describe('T+60 设置 → 模型管理 CRUD', () => {
+test.describe('T+60 /models 模型管理 CRUD', () => {
   test.skip(!shouldRunElectronE2E, 'requires E2E_ELECTRON=1')
 
   test('M1: 进 Settings 页', async ({ window }) => {
@@ -30,23 +38,17 @@ test.describe('T+60 设置 → 模型管理 CRUD', () => {
     await expect(window.locator('h1.page-title').first()).toBeVisible({ timeout: 10_000 })
   })
 
-  test('M2: 切到模型管理 tab', async ({ window }) => {
+  test('M2: 模型管理走 rail /models 入口(inc-474 起移出设置页)', async ({ window }) => {
+    await gotoModelsPage(window)
+    await expect(window.locator('.models-page')).toBeVisible({ timeout: 10_000 })
+    // 设置页侧栏不再有模型管理页签
     await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
     await window.waitForURL(/#\/settings/)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    await window.waitForTimeout(500)
-    // 验证 active 是 models tab
-    const active = await window.locator('.settings-nav__btn.is-active').first().textContent()
-    expect(active).toMatch(/模型管理|Models/i)
+    await expect(window.locator('#settings-tab-models')).toHaveCount(0)
   })
 
   test('M3: 点"添加提供商"按钮 → 打开对话框', async ({ window }) => {
-    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
-    await window.waitForURL(/#\/settings/)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    await window.waitForTimeout(500)
+    await gotoModelsPage(window)
     const addBtn = window.locator('button:has-text("添加提供商"), button:has-text("Add Provider")').first()
     await addBtn.click()
     await window.waitForTimeout(500)
@@ -56,11 +58,7 @@ test.describe('T+60 设置 → 模型管理 CRUD', () => {
   })
 
   test('M4: 对话框有完整的表单字段(名称 / 类型 / URL / API Key / 模型)', async ({ window }) => {
-    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
-    await window.waitForURL(/#\/settings/)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    await window.waitForTimeout(500)
+    await gotoModelsPage(window)
     const addBtn = window.locator('button:has-text("添加提供商"), button:has-text("Add Provider")').first()
     await addBtn.click()
     await window.waitForTimeout(500)
@@ -74,11 +72,7 @@ test.describe('T+60 设置 → 模型管理 CRUD', () => {
   })
 
   test('M5: 必填项为空时 → 提交按钮报错(或 dialog 不关闭)', async ({ window }) => {
-    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
-    await window.waitForURL(/#\/settings/)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    await window.waitForTimeout(500)
+    await gotoModelsPage(window)
     const addBtn = window.locator('button:has-text("添加提供商"), button:has-text("Add Provider")').first()
     await addBtn.click()
     await window.waitForTimeout(500)
@@ -93,11 +87,7 @@ test.describe('T+60 设置 → 模型管理 CRUD', () => {
   })
 
   test('M6: 关闭对话框 → 取消按钮工作', async ({ window }) => {
-    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
-    await window.waitForURL(/#\/settings/)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    await window.waitForTimeout(500)
+    await gotoModelsPage(window)
     const addBtn = window.locator('button:has-text("添加提供商"), button:has-text("Add Provider")').first()
     await addBtn.click()
     await window.waitForTimeout(500)
@@ -117,11 +107,7 @@ test.describe('T+60 设置 → 模型管理 CRUD', () => {
   })
 
   test('M7: 现有 provider 列表显示 enabled/disable 状态', async ({ window }) => {
-    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
-    await window.waitForURL(/#\/settings/)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    await window.waitForTimeout(500)
+    await gotoModelsPage(window)
 
     // 验证有 provider 列表容器或空状态
     const gridOrEmpty = window.locator('.provider-grid, .empty-state').first()
@@ -129,15 +115,10 @@ test.describe('T+60 设置 → 模型管理 CRUD', () => {
   })
 
   test('M8: 现有 provider 有 toggle 开关', async ({ window }) => {
-    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
-    await window.waitForURL(/#\/settings/)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    await window.waitForTimeout(500)
+    await gotoModelsPage(window)
 
     // 找第一个 provider card 的 switch。
-    // M4.9：设置页「基础设置」新增了执行安全开关（自动审查），
-    // 全局 `.el-switch` 选择器会先匹配到它 —— 必须限定在 provider-card 内。
+    // 全局 `.el-switch` 选择器可能匹配到页面其它开关 —— 必须限定在 provider-card 内。
     const switches = window.locator('.provider-card .el-switch')
     const count = await switches.count()
     if (count > 0) {

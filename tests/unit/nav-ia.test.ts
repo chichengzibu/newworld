@@ -133,7 +133,7 @@ describe('侧栏信息架构契约 (v5 · inc-471)', () => {
       ...PRIMARY_NAV.map((i) => i.titleKey),
       ...MIDDLE_NAV.flatMap((i) => [i.titleKey, i.descKey]),
       ...SETTINGS_LINKS.flatMap((i) => [i.titleKey, i.descKey]),
-      'nav.settings', 'settings.configNavTitle',
+      'nav.settings',
       // SideNav 实际渲染用到的固定文案:定时任务角标 + 主题切换按钮(inc-470: 主题键收进 nav 命名空间)
       'schedule.notify.badge',
       'nav.themeToLight', 'nav.themeToDark',

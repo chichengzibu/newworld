@@ -166,13 +166,11 @@ test.describe('T+480 Chat 错误处理 / 降级 UX', () => {
   })
 
   test('ER4: 多个 provider 列表里 disabled 状态正确显示', async ({ window }) => {
-    // 验证 Settings → Models 列表里,enabled/disabled 状态正确
-    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
-    await window.waitForURL(/#\/settings/)
+    // 验证 /models 页 provider 列表里,enabled/disabled 状态正确
+    // (inc-474 v6:模型管理页签从设置页退役,列表在 /models 独立页,rail 主组入口)
+    await window.click('nav.sidenav a.nav-icon[href$="#/models"]')
+    await window.waitForURL(/#\/models/)
     await window.waitForTimeout(800)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    await window.waitForTimeout(500)
 
     // 至少有 1 个 provider 显示
     const cards = await window.locator('.provider-card').count()

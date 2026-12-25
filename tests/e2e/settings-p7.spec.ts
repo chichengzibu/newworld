@@ -8,7 +8,8 @@ import path from 'node:path'
  *
  * 真实测试场景 (E2E_ELECTRON=1):
  *   1. 启动 Electron renderer,导航到 /settings
- *   2. 验证 Settings.vue 渲染:基础设置 / 模型管理 / MCP 配置 / 记忆管理 标签
+ *   2. 验证 Settings.vue 渲染:8 个平铺条目(inc-474 v6:基础设置/通知/扩展与产出/
+ *      连接器/数据与观测/IM/权限管理/关于)
  *   3. 验证主题 select 可用
  *   4. 验证持久化(ConfigStore sync via IPC — 这里只验 UI 入口,
  *      完整 store 路径走 unit test:tests/unit/views/Settings.test.ts)
@@ -45,9 +46,10 @@ test.describe('Settings P7', () => {
     await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
     await window.waitForURL(/#\/settings/)
 
-    // 基础设置 / Basic tab 默认激活
-    const activeTab = window.locator('.settings-nav__btn.is-active').first()
+    // 基础设置 tab 默认激活(inc-474 v6:按钮 id 契约不变)
+    const activeTab = window.locator('#settings-tab-basic')
     await expect(activeTab).toBeVisible({ timeout: 10_000 })
+    await expect(activeTab).toHaveAttribute('aria-selected', 'true')
 
     // v4.4: 主题 row 用 setting-label "主题" + 自定义 .radio-group
     const themeLabel = window.locator(':text("主题"), :text("Theme")').first()
@@ -63,16 +65,11 @@ test.describe('Settings P7', () => {
     await expect(globalShortcutLabel).toBeVisible()
   })
 
-  test('can switch to models tab and see provider count', async ({ window }) => {
-    await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
-    await window.waitForURL(/#\/settings/)
-    const modelsTab = window.locator('.settings-nav__btn:has-text("模型管理"), .settings-nav__btn:has-text("Models")').first()
-    await modelsTab.click()
-    // 等 element-plus 切换 active + 渲染
-    await window.waitForFunction(() => {
-      const active = document.querySelector('.settings-nav__btn.is-active')
-      return active && /Models|模型管理/.test(active.textContent ?? '')
-    }, { timeout: 5_000 })
+  test('provider count lives on the /models page (models tab retired, inc-474)', async ({ window }) => {
+    // inc-474 v6:模型管理页签从设置页退役,provider 计数在 /models 独立页页头
+    await window.click('nav.sidenav a.nav-icon[href$="#/models"]')
+    await window.waitForURL(/#\/models/)
+    await expect(window.locator('.models-page')).toBeVisible({ timeout: 10_000 })
 
     // provider 计数 或 空状态(中英文)
     // strict mode 兼容:用 locator() 而不是 .first().or()
@@ -83,16 +80,12 @@ test.describe('Settings P7', () => {
     expect(text).toMatch(/已启用|Enabled/i)
   })
 
-  test('mcp tab is reachable even when empty', async ({ window }) => {
+  test('mcp section is reachable in the ext panel even when empty (inc-474)', async ({ window }) => {
+    // inc-474 v6:MCP 并入「扩展与产出」面板(ext),先进页签再在面板内操作
     await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
     await window.waitForURL(/#\/settings/)
-    const mcpTab = window.locator('.settings-nav__btn:has-text("MCP")').first()
-    await mcpTab.click()
-    // 等 element-plus 切换 active + 渲染
-    await window.waitForFunction(() => {
-      const active = document.querySelector('.settings-nav__btn.is-active')
-      return active && /MCP/.test(active.textContent ?? '')
-    }, { timeout: 5_000 })
+    await window.locator('#settings-tab-ext').click()
+    await expect(window.locator('#settings-panel-ext')).toBeVisible({ timeout: 5_000 })
 
     // 添加 MCP Server 按钮(中英文)
     const addBtn = window.locator(
@@ -107,16 +100,15 @@ test.describe('Settings P7', () => {
   }) => {
     await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
     await window.waitForURL(/#\/settings/)
-    const gitTab = window.locator(
-      '.settings-nav__btn:has-text("Git 凭据"), .settings-nav__btn:has-text("Git credentials")',
-    ).first()
-    await gitTab.click()
+    // inc-474 v6:Git 凭据并入「连接器」面板(conn)
+    await window.locator('#settings-tab-conn').click()
+    await expect(window.locator('#settings-panel-conn')).toBeVisible({ timeout: 5_000 })
     await expect(window.locator('.git-credentials h2')).toHaveText(
       /私有 Git 仓库凭据|Private Git repository credentials/,
     )
     await window.locator('.git-credentials__primary').first().click()
     await expect(window.locator('[data-testid="git-credential-editor"]')).toBeVisible()
-    // 限定在编辑器容器内断言：Email/WebDAV/GitHub 面板为常驻 v-show 挂载，各自也有密码输入框，
+    // 限定在编辑器容器内断言：连接器面板内 Email/WebDAV/GitHub 子块为常驻挂载，各自也有密码输入框，
     // 全局 locator 会触发 strict mode violation（inc-108 修复）
     await expect(window.locator('[data-testid="git-credential-editor"] input[type="password"]')).toBeVisible()
 
@@ -174,10 +166,9 @@ test.describe('Settings P7', () => {
 
     await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
     await window.waitForURL(/#\/settings/)
-    const memoryTab = window.locator(
-      '.settings-nav__btn:has-text("记忆管理"), .settings-nav__btn:has-text("Memory")',
-    ).first()
-    await memoryTab.click()
+    // inc-474 v6:记忆管理并入「数据与观测」面板(data)
+    await window.locator('#settings-tab-data').click()
+    await expect(window.locator('#settings-panel-data')).toBeVisible({ timeout: 5_000 })
 
     const panel = window.locator('.memory-audit')
     await expect(panel).toBeVisible({ timeout: 10_000 })
@@ -211,10 +202,9 @@ test.describe('Settings P7', () => {
     const secret = `sk-e2e-embedding-${randomUUID()}`
     await window.click('nav.sidenav a.nav-icon[href$="#/settings"]')
     await window.waitForURL(/#\/settings/)
-    const memoryTab = window.locator(
-      '.settings-nav__btn:has-text("记忆管理"), .settings-nav__btn:has-text("Memory")',
-    ).first()
-    await memoryTab.click()
+    // inc-474 v6:记忆管理并入「数据与观测」面板(data)
+    await window.locator('#settings-tab-data').click()
+    await expect(window.locator('#settings-panel-data')).toBeVisible({ timeout: 5_000 })
 
     const card = window.locator('[data-testid="embedding-settings"]')
     await expect(card).toBeVisible({ timeout: 10_000 })

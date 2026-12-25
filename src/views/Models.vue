@@ -135,7 +135,241 @@
           </div>
         </div>
       </div>
-    </div>
+      <!-- 【inc-474】模型进阶配置:视觉模型 + 入站语音转写 + 本地 CLI 转写(自设置页模型页签迁入,模型管理唯一入口) -->
+      <div class="models-advanced">
+      <!-- v4.14 视觉模型配置：screen / 浏览器截图理解用；走通用 config IPC -->
+      <div class="vision-config">
+        <div class="vision-config__head">{{ t('models.visionTitle') }}</div>
+        <div class="vision-config__desc">{{ t('models.visionDesc') }}</div>
+        <div class="vision-config__row">
+          <el-select v-model="visionProvider" :placeholder="t('models.visionProvider')" style="width: 200px">
+            <el-option :label="t('models.visionProviderNone')" value="" />
+            <el-option v-for="p in visionProviderOptions" :key="p.value" :label="p.label" :value="p.value" />
+          </el-select>
+          <el-input v-model="visionModel" :placeholder="t('models.visionModelPlaceholder')" style="width: 260px" />
+          <el-button @click="saveVisionSettings">{{ t('common.save') }}</el-button>
+        </div>
+      </div>
+
+      <!-- inc-343 入站语音转写配置：OpenAI 兼容转写面；走通用 config IPC -->
+      <div class="vision-config">
+        <div class="vision-config__head">{{ t('models.audioTitle') }}</div>
+        <div class="vision-config__desc">{{ t('models.audioDesc') }}</div>
+        <div class="vision-config__row">
+          <el-select v-model="audioProvider" :placeholder="t('models.audioProvider')" style="width: 200px">
+            <el-option :label="t('models.audioProviderNone')" value="" />
+            <el-option v-for="p in audioProviderOptions" :key="p.value" :label="p.label" :value="p.value" />
+          </el-select>
+          <el-input v-model="audioModel" :placeholder="t('models.audioModelPlaceholder')" style="width: 260px" />
+        </div>
+        <!-- inc-382 转写限制用户可配置面: 时长(秒) / 大小(MB) / 字数; 空或 0 = 默认上限 -->
+        <div class="vision-config__row">
+          <span class="vision-config__field">
+            <span>{{ t('models.audioMaxDuration') }}</span>
+            <el-input-number v-model="audioMaxDurationSeconds" :min="0" :step="60" :controls="false" style="width: 180px" />
+          </span>
+          <span class="vision-config__field">
+            <span>{{ t('models.audioMaxBytes') }}</span>
+            <el-input-number v-model="audioMaxBytesMb" :min="0" :step="5" :controls="false" style="width: 160px" />
+          </span>
+          <span class="vision-config__field">
+            <span>{{ t('models.audioMaxChars') }}</span>
+            <el-input-number v-model="audioMaxChars" :min="0" :step="100" :controls="false" style="width: 160px" />
+          </span>
+        </div>
+        <!-- inc-383 provider 面预归一: 关闭 = 原样直传; wav/mp3 = ffmpeg 预归一后上传 -->
+        <div class="vision-config__row">
+          <span>{{ t('models.audioNormalizeFormat') }}</span>
+          <el-select v-model="audioProviderNormalizeFormat" style="width: 220px">
+            <el-option :label="t('models.audioNormalizeOff')" value="" />
+            <el-option :label="t('models.audioNormalizeWav')" value="wav" />
+            <el-option :label="t('models.audioNormalizeMp3')" value="mp3" />
+          </el-select>
+        </div>
+        <!-- inc-386 长语音分块上传: 超限音频 ffmpeg 分段逐段转写(缺省启用; off = 旧拒绝行为) -->
+        <div class="vision-config__row">
+          <span>{{ t('models.audioChunkedUpload') }}</span>
+          <el-select v-model="audioProviderChunkedUpload" style="width: 220px">
+            <el-option :label="t('models.audioChunkedAuto')" value="auto" />
+            <el-option :label="t('models.audioChunkedOff')" value="off" />
+          </el-select>
+        </div>
+        <div class="vision-config__desc">{{ t('models.audioChunkedHint') }}</div>
+        <!-- inc-387 VAD 静音感知分段: 分块段边界落静音中点(缺省启用, 失败回退固定切分) -->
+        <div class="vision-config__row">
+          <span>{{ t('models.audioSegmentMode') }}</span>
+          <el-select v-model="audioProviderSegmentMode" style="width: 220px">
+            <el-option :label="t('models.audioSegmentAuto')" value="auto" />
+            <el-option :label="t('models.audioSegmentTime')" value="time" />
+          </el-select>
+        </div>
+        <!-- inc-395 VAD 灵敏度参数可调面: 噪声容差(dB) / 最小静音时长(秒); 空 = 跟随默认(-35dB / 0.3s) -->
+        <div class="vision-config__row">
+          <span class="vision-config__field">
+            <span>{{ t('models.audioVadNoiseDb') }}</span>
+            <el-input-number v-model="audioVadNoiseDb" :min="-90" :max="-5" :step="5" :controls="false" style="width: 160px" />
+          </span>
+          <span class="vision-config__field">
+            <span>{{ t('models.audioVadMinSilence') }}</span>
+            <el-input-number v-model="audioVadMinSilenceSeconds" :min="0.1" :max="10" :step="0.1" :controls="false" style="width: 160px" />
+          </span>
+        </div>
+        <!-- inc-396 VAD 灵敏度预设档: clean/noisy 一键具名档(WhisperJAV Sensitivity presets 同向); 显式旋钮优先于预设 -->
+        <div class="vision-config__row">
+          <span>{{ t('models.audioVadPreset') }}</span>
+          <el-select v-model="audioVadPreset" style="width: 260px">
+            <el-option :label="t('models.audioVadPresetDefault')" value="" />
+            <el-option :label="t('models.audioVadPresetClean')" value="clean" />
+            <el-option :label="t('models.audioVadPresetNoisy')" value="noisy" />
+          </el-select>
+        </div>
+        <div class="vision-config__desc">{{ t('models.audioVadPresetHint') }}</div>
+        <div class="vision-config__desc">{{ t('models.audioVadHint') }}</div>
+        <div class="vision-config__desc">{{ t('models.audioSegmentHint') }}</div>
+        <div class="vision-config__desc">{{ t('models.audioNormalizeHint') }}</div>
+        <div class="vision-config__desc">{{ t('models.audioLimitsHint') }}</div>
+        <!-- inc-400 字幕翻译产物面: CLI 字幕 sidecar 落盘后模型逐行翻译 → 译文 sidecar(时间码不动; 未设 = 关闭零回归) -->
+        <div class="vision-config__row">
+          <span>{{ t('models.audioSubtitleTranslate') }}</span>
+          <el-input v-model="subtitleTranslateTarget" :placeholder="t('models.audioSubtitleTranslatePlaceholder')" style="width: 260px" />
+        </div>
+        <div class="vision-config__desc">{{ t('models.audioSubtitleTranslateHint') }}</div>
+        <div class="vision-config__row">
+          <el-button @click="saveAudioSettings">{{ t('common.save') }}</el-button>
+        </div>
+      </div>
+
+      <!-- inc-344 入站语音本地 CLI 转写：openclaw whisper CLI 纪律融合；走通用 config IPC -->
+      <div class="vision-config">
+        <div class="vision-config__head">{{ t('models.cliTitle') }}</div>
+        <div class="vision-config__desc">{{ t('models.cliDesc') }}</div>
+        <div class="vision-config__desc">{{ t('models.cliWavRequiredDesc') }}</div>
+        <div class="vision-config__row">
+          <el-input v-model="cliCommand" :placeholder="t('models.cliCommandPlaceholder')" style="width: 220px" />
+          <el-input v-model="cliArgs" :placeholder="t('models.cliArgsPlaceholder')" style="width: 420px" />
+          <span style="display: inline-flex; align-items: center; gap: 6px"><el-switch v-model="cliWavRequired" /><span>{{ t('models.cliWavRequired') }}</span></span>
+          <el-button @click="saveAudioCliSettings">{{ t('common.save') }}</el-button>
+          <el-button :loading="cliDiagnosing" @click="runAudioCliDiagnostic">{{ t('models.cliDiagnose') }}</el-button>
+        </div>
+        <!-- inc-350 语言提示与初始提示词: whisper CLI --language / --prompt 配置面(主进程读取时归一) -->
+        <div class="vision-config__row">
+          <el-input v-model="cliLanguage" :placeholder="t('models.cliLanguagePlaceholder')" style="width: 220px" />
+          <el-input v-model="cliPrompt" :placeholder="t('models.cliPromptPlaceholder')" style="width: 420px" />
+        </div>
+        <!-- inc-396 CLI 专用 VAD 旋钮: 与共享设置解耦(未设 = 跟随共享分段模式与灵敏度) -->
+        <div class="vision-config__row">
+          <span class="vision-config__field">
+            <span>{{ t('models.cliVadSegmentMode') }}</span>
+            <el-select v-model="cliVadSegmentMode" style="width: 200px">
+              <el-option :label="t('models.cliVadSegmentFollow')" value="auto" />
+              <el-option :label="t('models.audioSegmentAuto')" value="vad" />
+              <el-option :label="t('models.audioSegmentTime')" value="time" />
+            </el-select>
+          </span>
+          <span class="vision-config__field">
+            <span>{{ t('models.cliVadNoiseDb') }}</span>
+            <el-input-number v-model="cliVadNoiseDb" :min="-90" :max="-5" :step="5" :controls="false" style="width: 140px" />
+          </span>
+          <span class="vision-config__field">
+            <span>{{ t('models.cliVadMinSilence') }}</span>
+            <el-input-number v-model="cliVadMinSilenceSeconds" :min="0.1" :max="10" :step="0.1" :controls="false" style="width: 140px" />
+          </span>
+        </div>
+        <div class="vision-config__desc">{{ t('models.cliVadHint') }}</div>
+        <!-- inc-347 音频 CLI 诊断(doctor 等价): 内联结果区; inc-349 结构化 findings(openclaw health-contract 等价)如实呈现; inc-351 面板复用: 按需与启动诊断共用单一结果面(启动来源标签声明缓存新鲜度; 启动健康静默) -->
+        <div v-if="cliActiveDiagnostic" style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-callout); line-height: 1.5;">
+          <div v-if="cliDiagnosticFromStartup" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagSourceStartup') }}<span v-if="cliStartupDiagnosticAt !== null"> · {{ formatHistoryTimestamp(cliStartupDiagnosticAt) }}</span></div>
+          <div v-if="!cliActiveDiagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</div>
+          <div v-else-if="cliActiveDiagnostic.findings.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</div>
+          <!-- inc-359 finding 过滤面: severity 复选框(带分面计数) + checkId 下拉(全部/去重) + inc-363 category 下拉(全部/去重, 本地化显示名); 过滤空态诚实不伪报健康 -->
+          <template v-else>
+            <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+              <span style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingFilterLabel') }}</span>
+              <el-checkbox v-model="cliFindingSeverityShown.error">{{ t('models.cliFindingSeverityError') }} ({{ cliFindingSeverityCounts.error }})</el-checkbox>
+              <el-checkbox v-model="cliFindingSeverityShown.warning">{{ t('models.cliFindingSeverityWarning') }} ({{ cliFindingSeverityCounts.warning }})</el-checkbox>
+              <el-checkbox v-model="cliFindingSeverityShown.info">{{ t('models.cliFindingSeverityInfo') }} ({{ cliFindingSeverityCounts.info }})</el-checkbox>
+              <el-select v-model="cliFindingCheckIdFilter" style="width: 240px">
+                <el-option :label="t('models.cliFindingFilterAll')" value="" />
+                <el-option v-for="cid in cliFindingCheckIdOptions" :key="cid" :label="cid" :value="cid" />
+              </el-select>
+              <el-select v-model="cliFindingCategoryFilter" style="width: 150px">
+                <el-option :label="t('models.cliFindingCategoryFilterAll')" value="" />
+                <el-option v-for="cat in cliFindingCategoryOptions" :key="cat" :label="formatFindingCategory(cat)" :value="cat" />
+              </el-select>
+            </div>
+            <template v-for="(finding, findingIdx) in cliPanelFindings" :key="'cli-diag-finding-' + findingIdx">
+              <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, cliActiveDiagnostic) }}</div>
+              <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
+              <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, cliActiveDiagnostic) }}</div>
+              <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px;"><a v-if="finding.docsUrl" :href="finding.docsUrl" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary); font-size: var(--font-size-caption-1);">{{ t('models.cliFindingDocs') }}</a><el-button size="small" text @click="acknowledgeCliFinding(finding.checkId)">{{ t('models.cliFindingAcknowledge') }}</el-button></div>
+            </template>
+            <div v-if="cliPanelFindings.length === 0" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingFilteredEmpty') }}</div>
+            <!-- inc-366 finding 确认面: acknowledged 汇总行 + 常显管理面(休眠确认也可管理) + 逐条取消确认 + 全部清除 -->
+            <div v-if="cliAcknowledgedCheckIds.length > 0" style="margin-top: 8px; border-top: 1px solid var(--el-border-color-lighter); padding-top: 8px;">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                <span style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingAckSummary', { count: cliAcknowledgedCheckIds.length, hidden: cliAcknowledgedHiddenCount }) }}</span>
+                <span style="display: inline-flex; gap: 4px;">
+                  <el-button size="small" text :aria-expanded="cliAcknowledgedExpanded" @click="cliAcknowledgedExpanded = !cliAcknowledgedExpanded">{{ cliAcknowledgedExpanded ? t('models.cliFindingAckCollapse') : t('models.cliFindingAckManage') }}</el-button>
+                  <el-button size="small" text @click="clearCliAcknowledgedFindings()">{{ t('models.cliFindingAckClearAll') }}</el-button>
+                </span>
+              </div>
+              <div v-if="cliAcknowledgedExpanded" style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
+                <div v-for="ackId in cliAcknowledgedCheckIds" :key="ackId" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                  <span style="font-size: var(--font-size-caption-1); color: var(--el-text-color-secondary);">{{ ackId }}</span>
+                  <el-button size="small" text @click="unacknowledgeCliFinding(ackId)">{{ t('models.cliFindingUnacknowledge') }}</el-button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+        <!-- inc-355 诊断历史对比面: 启动诊断历史读取侧(inc-354 持久化面) +
+             时间线最新在前 + 相邻条目比较(SonarQube 分析间语义: 新增/修复/一致) -->
+        <div style="margin-top: 8px;">
+          <el-button size="small" :loading="cliHistoryLoading" @click="loadAudioCliDiagnosticHistory">
+            {{ t('models.cliHistoryLoad') }}
+          </el-button>
+          <el-button size="small" :loading="cliHistoryExporting" @click="exportAudioCliDiagnosticHistory">
+            {{ t('models.cliHistoryExport') }}
+          </el-button>
+          <el-button size="small" :loading="cliHistoryImporting" @click="importAudioCliDiagnosticHistory">
+            {{ t('models.cliHistoryImport') }}
+          </el-button>
+          <!-- inc-374: 对话框记忆清除面 —— 对话框路径记忆双键的专用清除入口(Tools3000 PathMemoryManager clearRecentPaths 先例; 与 inc-371 记忆面成对闭环) -->
+          <el-button size="small" :loading="cliDialogMemoryClearing" @click="clearAudioCliDialogMemory">
+            {{ t('models.cliHistoryMemoryClear') }}
+          </el-button>
+          <div v-if="cliDiagnosticHistory !== null && cliHistoryRows.length > 0" style="margin-top: 8px; display: flex; flex-direction: column; gap: 8px; font-size: var(--font-size-callout); line-height: 1.5;">
+            <div v-for="(row, rowIdx) in cliHistoryRows" :key="'cli-hist-' + rowIdx" style="border-left: 2px solid var(--el-border-color); padding-left: 10px;">
+              <div style="display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;">
+                <span style="color: var(--el-text-color-secondary);">{{ formatHistoryTimestamp(row.recordedAt) }}</span>
+                <span style="color: var(--el-text-color-secondary);">{{ formatHistorySource(row.source) }}</span>
+                <span v-if="!row.diagnostic.configured" style="color: var(--el-text-color-secondary);">{{ t('models.cliDiagNotConfigured') }}</span>
+                <span v-else-if="row.diagnostic.findings.length === 0" style="color: var(--el-color-success);">{{ t('models.cliDiagOk') }}</span>
+                <span v-else style="color: var(--el-color-danger);">{{ t('models.cliHistoryIssues', { count: row.diagnostic.findings.length }) }}</span>
+                <el-button v-if="row.diagnostic.findings.length > 0" size="small" text :aria-expanded="cliHistoryExpandedRows.includes(rowIdx)" @click="toggleCliHistoryRow(rowIdx)">{{ cliHistoryExpandedRows.includes(rowIdx) ? t('models.cliHistoryExpand') : t('models.cliHistoryCollapse') }}</el-button>
+              </div>
+              <template v-if="row.delta">
+                <div v-if="row.delta.added.length > 0" style="color: var(--el-color-warning);">{{ t('models.cliHistoryDeltaAdded', { items: formatHistoryFindings(row.delta.added, row.diagnostic) }) }}</div>
+                <div v-if="row.delta.removed.length > 0" style="color: var(--el-color-success);">{{ t('models.cliHistoryDeltaFixed', { items: formatHistoryFindings(row.delta.removed, row.diagnostic) }) }}</div>
+                <div v-if="row.delta.added.length === 0 && row.delta.removed.length === 0" style="color: var(--el-text-color-secondary);">{{ t('models.cliHistoryDeltaNone') }}</div>
+              </template>
+              <div v-if="cliHistoryExpandedRows.includes(rowIdx)" style="margin-top: 2px; display: flex; flex-direction: column; gap: 2px;">
+                <template v-for="(finding, findingIdx) in row.diagnostic.findings" :key="'cli-hist-finding-' + rowIdx + '-' + findingIdx">
+                  <div :style="{ color: findingSeverityColor(finding.severity) }"><span style="color: var(--el-text-color-secondary);">[{{ formatFindingCategory(finding.category) }}]</span> {{ formatFindingMessage(finding, row.diagnostic) }}</div>
+                  <div v-if="finding.path" style="color: var(--el-text-color-secondary);">{{ t('models.cliFindingPath') }}: {{ finding.path }}</div>
+                  <div style="color: var(--el-text-color-secondary);">{{ formatFindingFixHint(finding, row.diagnostic) }}</div>
+                  <div v-if="finding.docsUrl" style="color: var(--el-text-color-secondary); font-size: var(--font-size-caption-1);"><a :href="finding.docsUrl" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary);">{{ t('models.cliFindingDocs') }}</a></div>
+                </template>
+              </div>
+            </div>
+          </div>
+          <div v-else-if="cliDiagnosticHistory !== null" style="margin-top: 8px; color: var(--el-text-color-secondary); font-size: var(--font-size-callout);">
+            {{ t('models.cliHistoryEmpty') }}
+          </div>
+        </div>
+      </div>
+</div>
+</div>
 
     <!-- 添加/编辑对话框 -->
     <el-dialog
@@ -307,10 +541,36 @@ import {
 } from '@/stores/models';
 import { Plus, Cpu, Box, Connection, SetUp, Download, EditPen, MoreFilled } from '@element-plus/icons-vue';
 import EmptyState from '@/components/common/EmptyState.vue';
+import { useVisionSettings } from '@/composables/useVisionSettings';
+import { useAudioSettings } from '@/composables/useAudioSettings';
+import { useAudioCliSettings } from '@/composables/useAudioCliSettings';
 
 const { t } = useI18n();
 
 const modelsStore = useModelsStore();
+
+// 视觉模型配置簇(useVisionSettings):screen/浏览器截图理解的 provider+model 选择
+const {
+  visionProviderOptions,
+  visionProvider,
+  visionModel,
+  loadVisionSettings,
+  saveVisionSettings,
+} = useVisionSettings({ t });
+
+// 入站语音转写配置簇(useAudioSettings, inc-343):OpenAI 兼容转写面 provider+model
+const { audioProviderOptions, audioProvider, audioModel, audioMaxDurationSeconds, audioMaxBytesMb, audioMaxChars, audioProviderNormalizeFormat, audioProviderChunkedUpload, audioProviderSegmentMode, audioVadNoiseDb, audioVadMinSilenceSeconds, audioVadPreset, subtitleTranslateTarget, loadAudioSettings, saveAudioSettings } = useAudioSettings({ t });
+
+// 本地 CLI 转写回退配置簇(useAudioCliSettings, inc-344):whisper 族 CLI 回退转写
+const { cliCommand, cliArgs, cliWavRequired, cliLanguage, cliPrompt, cliVadSegmentMode, cliVadNoiseDb, cliVadMinSilenceSeconds, cliDiagnosing, cliActiveDiagnostic, cliDiagnosticFromStartup, cliStartupDiagnosticAt, loadAudioCliSettings, loadAudioCliStartupDiagnostic, saveAudioCliSettings, runAudioCliDiagnostic, cliDiagnosticHistory, cliHistoryLoading, loadAudioCliDiagnosticHistory, cliHistoryRows, formatHistoryTimestamp, formatHistoryFindings, formatFindingMessage, formatFindingFixHint, formatFindingCategory, formatHistorySource, cliHistoryExpandedRows, toggleCliHistoryRow, cliHistoryExporting, exportAudioCliDiagnosticHistory, cliHistoryImporting, importAudioCliDiagnosticHistory, cliDialogMemoryClearing, clearAudioCliDialogMemory, cliFindingSeverityShown, cliFindingCheckIdFilter, cliFindingSeverityCounts, cliFindingCheckIdOptions, cliFindingCategoryFilter, cliFindingCategoryOptions, loadAudioCliFilterSettings, cliPanelFindings, cliAcknowledgedCheckIds, cliAcknowledgedExpanded, cliAcknowledgedHiddenCount, acknowledgeCliFinding, unacknowledgeCliFinding, clearCliAcknowledgedFindings, loadAudioCliAcknowledgedSettings } = useAudioCliSettings({ t });
+
+/** inc-365: finding severity 呈现色(error=danger / warning=warning / info 及其他=regular;
+ * warning 级检查面呈现闭环 —— 两渲染环活动面板与历史行展开共用)。 */
+function findingSeverityColor(severity: string): string {
+  if (severity === 'error') return 'var(--el-color-danger)'
+  if (severity === 'warning') return 'var(--el-color-warning)'
+  return 'var(--el-text-color-regular)'
+}
 
 const dialogVisible = ref(false);
 const testDialogVisible = ref(false);
@@ -368,6 +628,12 @@ onMounted(async () => {
     modelsStore.fetchProviders(),
     modelsStore.fetchProviderTemplates()
   ]);
+  void loadVisionSettings();
+  void loadAudioSettings();
+  void loadAudioCliSettings();
+  void loadAudioCliFilterSettings();
+  void loadAudioCliAcknowledgedSettings();
+  void loadAudioCliStartupDiagnostic();
 });
 
 function handleTypeChange(type: string): void {
@@ -947,4 +1213,44 @@ async function handleDelete(id: string, name: string): Promise<void> {
   display: flex;
   align-items: center;
 }
+
+/* 【inc-474】模型进阶配置(自设置页迁入):视觉/语音/CLI 配置卡,沿用设置页 vision-config 视觉语言 */
+.models-advanced {
+  margin-top: var(--space-lg);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.vision-config {
+  border: 0.5px solid var(--border-base);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+  margin-bottom: var(--space-lg);
+  background: transparent;
+}
+.vision-config__head {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--fg-primary);
+  margin-bottom: var(--space-xs);
+}
+.vision-config__desc {
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-secondary);
+  line-height: 1.6;
+  margin-bottom: var(--space-sm);
+}
+.vision-config__row {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.vision-config__field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: nowrap;
+}
+
 </style>

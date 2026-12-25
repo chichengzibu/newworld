@@ -57,8 +57,8 @@ test.describe('T+510 Auto-updater 事件流', () => {
     await window.waitForURL(/#\/settings/)
     await window.waitForTimeout(800)
 
-    // 找 About tab
-    const aboutTab = window.locator('.settings-nav__btn:has-text("关于"), .settings-nav__btn:has-text("About")').first()
+    // 找「关于」条目(inc-474 v6:平铺条目 settings-tab-about)
+    const aboutTab = window.locator('#settings-tab-about')
     if (await aboutTab.count() > 0) {
       await aboutTab.click()
       await window.waitForTimeout(500)

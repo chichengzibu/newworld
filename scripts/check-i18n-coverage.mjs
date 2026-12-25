@@ -39,7 +39,7 @@ function stripComments(src) {
 // 1) 设置目录结构契约
 const cat = fs.readFileSync(path.join(root, 'src/utils/settingsCatalog.ts'), 'utf-8')
 const titleKeys = (cat.match(/titleKey: 'catalog\./g) || []).length
-if (titleKeys < 41) fails.push(`catalog titleKey 数量 ${titleKeys} < 41`)
+if (titleKeys < 28) fails.push(`catalog titleKey 数量 ${titleKeys} < 28`)
 if (!/tr\?: \(key: string/.test(cat)) fails.push('catalog builder 缺少 tr 选项')
 
 // 2) 生产路由 meta titleKey(单行与多行 meta 都扫; devOnly 演示路由保留中文)

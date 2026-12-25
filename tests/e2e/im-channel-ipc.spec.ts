@@ -179,12 +179,10 @@ test.describe('IM 通道 IPC 真连通', () => {
     window.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
     await gotoBySideNav(window, '/im-management')
     await expect(window.locator('.im-management')).toBeVisible()
-    // v4.9：IM 管理已内嵌进设置页配置中心（隐藏自带页头避免与设置页标题重复），
-    // 因此「IM 管理」文字由设置页左侧选栏承载，不再出现在 .im-management 内部。
+    // v6/inc-474：配置中心退役,IM 是设置页平铺条目(settings-tab-im);
+    // /im-management 路由仍渲染 Settings 内嵌面板(隐藏自带页头的契约不变)。
     await expect(window.locator('nav.settings-nav')).toBeVisible({ timeout: 8_000 })
-    await expect(
-      window.locator('a.settings-link[href$="#/im-management"]'),
-    ).toHaveClass(/is-active/, { timeout: 8_000 })
+    await expect(window.locator('#settings-tab-im')).toHaveAttribute('aria-selected', 'true', { timeout: 8_000 })
     const text = await window.locator('.im-management').innerText()
     for (const tab of ['通道配置', '状态仪表板', '消息查看器', '路由规则', '入站授权']) {
       expect(text).toContain(tab)

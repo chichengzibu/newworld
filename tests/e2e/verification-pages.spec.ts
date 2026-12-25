@@ -52,7 +52,7 @@ test.describe('VERIFICATION · 剩余界面实跑', () => {
     },
     {
       name: 'IM 管理',
-      // v4.9：IM 管理内嵌在设置页配置中心（左侧选栏 + 右侧面板切换）
+      // v6/inc-474：IM 是设置页平铺条目；/im-management 路由不变，仍渲染 Settings 内嵌面板
       go: (w) => gotoRoute(w, '/im-management'),
       root: '.im-management',
       must: ['.im-tabs'],
@@ -68,7 +68,7 @@ test.describe('VERIFICATION · 剩余界面实跑', () => {
       go: (w) => gotoBySideNav(w, '/settings'),
       root: '.settings-page',
       must: [
-        '.settings-nav__btn',       // 左侧导航(基础设置/模型管理/MCP/记忆/关于)
+        '#settings-tab-basic',      // 左侧导航 v6 起 8 个平铺条目(无分组/无配置中心)
         '.radio-group',             // 主题 radio 组
       ],
     },
@@ -121,21 +121,22 @@ test.describe('VERIFICATION · 剩余界面实跑', () => {
     await window.screenshot({ path: 'test-results/page-DevPanel.png' })
   })
 
-  test('设置页五个导航页签都在,且 MCP 页签可达', async ({ window }) => {
+  test('设置页八个平铺条目都在,且逐个渲染出内容(inc-474 v6)', async ({ window }) => {
     await gotoBySideNav(window, '/settings')
     await window.waitForTimeout(800)
-    const navBtns = window.locator('.settings-nav__btn')
-    const count = await navBtns.count()
-    expect(count, '设置页导航页签数量不对').toBeGreaterThanOrEqual(4)
+
+    // v6:侧栏恰好 8 个平铺条目(旧 15 页签 + 分组 + 配置中心退役)
+    const TAB_KEYS = ['basic', 'notifications', 'ext', 'conn', 'data', 'im', 'perm', 'about'] as const
+    await expect(window.locator('button[id^="settings-tab-"]')).toHaveCount(TAB_KEYS.length, { timeout: 10_000 })
 
     // 逐个点过去,每个都要渲染出内容(不点 = 永远不知道有没有问题)
-    for (let i = 0; i < count; i++) {
-      await navBtns.nth(i).click()
+    for (const key of TAB_KEYS) {
+      await window.locator(`#settings-tab-${key}`).click()
       await window.waitForTimeout(500)
-      const panelText = (await window.locator('.settings-panels').innerText()).trim()
-      expect(panelText.length, `设置页第 ${i + 1} 个页签内容为空`).toBeGreaterThan(0)
+      const panelText = (await window.locator(`#settings-panel-${key}`).innerText()).trim()
+      expect(panelText.length, `设置页 ${key} 条目内容为空`).toBeGreaterThan(0)
       const bodyText = await window.evaluate(() => document.body.innerText)
-      expect(bodyText, `设置页第 ${i + 1} 个页签出现红屏`).not.toContain('[New World render error]')
+      expect(bodyText, `设置页 ${key} 条目出现红屏`).not.toContain('[New World render error]')
     }
   })
 })

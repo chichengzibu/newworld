@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
  * 与既有断言型 spec 的区别：
  *  - all-nav-routes / verification-pages 只断言「页面能打开、无 JS 错误」；
  *  - 本 spec 模拟真实用户动作：首次启动 → 看空态 → 配模型 → 命令面板
- *    → 新建会话 → 输入 → 切主题 → 逐页浏览 → 设置六个 tab → 真创建备份；
+ *    → 新建会话 → 输入 → 切主题 → 逐页浏览 → 设置八个平铺条目 → 真创建备份；
  *  - 每一页都截图，并采集量化指标（文本量 / 溢出 / 控件密度 / 控制台错误）
  *    落到 walkthrough-report.json，供目视评估与后续回归对比。
  *
@@ -269,15 +269,16 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     }
   })
 
-  /** U4 —— 设置页六个 tab 逐个走查 + 数据备份真功能闭环 */
-  /** U4 —— 设置页六个 tab 逐个走查 + 数据备份真功能闭环 */
-  test('U4: 设置页六个 tab + 本地备份真创建', async ({ window }) => {
+  /** U4 —— 设置页 8 个平铺条目逐个走查(inc-474 v6) + 数据备份真功能闭环 */
+  test('U4: 设置页八个平铺条目 + 本地备份真创建', async ({ window }) => {
     test.setTimeout(120_000)
     await gotoRoute(window, '/settings')
     await window.locator('.radio-group .radio').nth(1).click() // 深色
     await window.waitForTimeout(500)
 
-    const tabs = ['basic', 'models', 'mcp', 'memory', 'data', 'about'] as const
+    // inc-474 v6:8 个平铺条目(models→basic 归一;mcp/plugins/officeTemplates→ext;
+    // git/calendar/email/webdav/github→conn;memory/insight→data;新增 im/perm)
+    const tabs = ['basic', 'notifications', 'ext', 'conn', 'data', 'im', 'perm', 'about'] as const
     for (const key of tabs) {
       await window.locator(`#settings-tab-${key}`).click()
       await window.waitForTimeout(450)
@@ -340,18 +341,18 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
   })
 
   /**
-   * U6 —— 四层信息架构重组后的视觉回归（v4.8:「更多」抽屉退役）
-   * rail = 3 个工作对象 + ClawHub 浏览项 + 底部设置(共 5);输入能力下沉到 ChatInput,
-   * 配置页收进 Settings 配置中心。深浅主题各截图,供目视确认分组、间距、文字对比度是否合理。
+   * U6 —— 导航信息架构视觉回归（v5 rail 三段式 + v6/inc-474 设置平铺条目）
+   * rail = 主组 5 + 次组 2(共 7 个 a.nav-icon);输入能力下沉到 ChatInput,
+   * 设置页侧栏 8 个平铺条目(配置中心退役)。深浅主题各截图,供目视确认间距、文字对比度是否合理。
    * 【inc-405】旧 U6 钉 nav-more-trigger/panel(v4.7 残留),v4.8 抽屉已退役,对齐新 IA
    * (run 49454266332 ubuntu e2e 实测: trigger 不存在)。
    */
-  test('U6: 四层导航与 ClawHub rail 入口 —— 深浅主题截图', async ({ window }) => {
-    // 深色:rail 完整形态(5 图标 = 3 工作对象 + ClawHub + 底部设置)
+  test('U6: 导航 IA 与 ClawHub rail 入口 —— 深浅主题截图', async ({ window }) => {
+    // 深色:rail 完整形态(v5:主组 5 + 次组 2 = 7 个 a.nav-icon)
     await setThemeViaUi(window, 1)
     await gotoRoute(window, '/chat')
     await window.waitForTimeout(500)
-    await expect(window.locator('nav.sidenav a.nav-icon')).toHaveCount(5)
+    await expect(window.locator('nav.sidenav a.nav-icon')).toHaveCount(7)
     await expect(window.locator('nav.sidenav a.nav-icon[href$="#/clawhub"]')).toHaveCount(1)
     await expect(window.locator('[data-testid="nav-more-trigger"]')).toHaveCount(0)
     await window.screenshot({ path: `${DIR}/37-sidenav-rail-dark.png` })
@@ -384,13 +385,13 @@ test.describe('用户视角全量走查（真实 Electron）', () => {
     const clawhubLabel = await window.locator('nav.sidenav a.nav-icon[href$="#/clawhub"]').getAttribute('aria-label')
     expect((clawhubLabel ?? '').trim(), 'ClawHub 入口应有可读名称').not.toBe('')
 
-    // Settings 配置中心：3 个独立入口（模型管理是内建 tab，不重复列出；2f9e147 移除远程控制页后 4→3）
+    // Settings 侧栏(inc-474 v6):8 个平铺条目;配置中心/分组结构退役
     await gotoRoute(window, '/settings')
     await window.waitForTimeout(400)
-    const configNav = window.locator('[data-testid="settings-config-nav"]')
-    await expect(configNav).toBeVisible({ timeout: 8_000 })
-    await expect(configNav.locator('a.settings-link')).toHaveCount(3) // 【inc-405】对齐 SETTINGS_LINKS 实际数量
-    await window.screenshot({ path: `${DIR}/41-settings-config-nav-dark.png` })
+    await expect(window.locator('#settings-tab-basic')).toBeVisible({ timeout: 8_000 })
+    await expect(window.locator('button[id^="settings-tab-"]')).toHaveCount(8)
+    await expect(window.locator('[data-testid="settings-config-nav"]')).toHaveCount(0)
+    await window.screenshot({ path: `${DIR}/41-settings-flat-nav-dark.png` })
 
     // 浅色：rail 再截一张
     await setThemeViaUi(window, 0)

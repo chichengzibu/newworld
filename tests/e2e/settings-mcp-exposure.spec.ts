@@ -1,7 +1,8 @@
 import { test, expect, shouldRunElectronE2E } from './helpers/electron-app'
 
 /**
- * MCP 暴露面板(设置页 MCP 页签)— inc-416 G3 生态三件套验收
+ * MCP 暴露面板(inc-474 起并入设置页「扩展与产出」页签)— inc-416 G3 生态三件套验收
+ * 深链用旧键 ?tab=mcp,顺带钉住 v6 归一化契约:mcp→ext。
  *
  * 钉住:
  *   MX1: 面板存在,开关默认关闭(fail-closed 披露可见)
@@ -19,6 +20,8 @@ test.describe('MCP 暴露面板', () => {
 
     await window.evaluate(() => { window.location.hash = '/settings?tab=mcp' })
     await window.waitForURL(/#\/settings/, { timeout: 10_000 })
+    // inc-474 归一化钉:旧键 ?tab=mcp 应落到「扩展与产出」面板(ext)
+    await expect(window.locator('#settings-panel-ext')).toBeVisible({ timeout: 10_000 })
     const panel = window.locator('.nw-mcp-panel')
     await expect(panel).toBeVisible({ timeout: 15_000 })
     await expect(panel).toContainText('将 NW 暴露为 MCP Server')
