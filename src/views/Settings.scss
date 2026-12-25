@@ -11,25 +11,9 @@
   overflow: hidden;
 }
 
-.page-header {
-  flex-shrink: 0;
-}
 
-.page-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  color: var(--fg-primary);
-  margin: 0;
-  letter-spacing: -0.01em;
-}
 
 /* inc-435: 页头 desc 层(对齐效果图 panel-head 两行) */
-.page-desc {
-  margin: 4px 0 0;
-  font-size: var(--font-size-caption-1);
-  color: var(--fg-tertiary);
-  line-height: 1.65;
-}
 
 /* v4.4 重做: 2 列 grid layout (180px 左侧 nav + 1fr 内容), Linear 风格 */
 .settings-layout {

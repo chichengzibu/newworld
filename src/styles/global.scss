@@ -369,9 +369,49 @@ img {
 // ==================== Claude 式排印: 衬线标题 ====================
 // 纸墨方向: 页面标题/品牌字用衬线展示字体(与启动页/原型一致), 正文维持系统字体。
 // 各视图自带 .page-title 的字号/字重定义, 这里只统一字体族与字距。
+// ==================== 页壳: 模块页头统一 (inc-465) ====================
+// 此前七个视图各自定义 .page-header/.page-title/.page-desc, 标题字号(skills 34px 对
+// 其余 28px)、对齐(settings 无 flex、im 无布局)与间距三种 margin-bottom 互相漂移;
+// 现此处单一事实源: 两行头(标题+desc/meta)左置、动作区右置、窄窗自动换行。
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  flex-shrink: 0;
+  margin-bottom: var(--space-lg);
+}
+
+.page-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.page-header-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
 .page-title {
   font-family: var(--font-family-display);
-  letter-spacing: -0.02em;
+  font-size: var(--font-size-title-1);
+  font-weight: var(--font-weight-semibold);
+  color: var(--fg-primary);
+  margin: 0;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
+.page-desc {
+  margin: 0;
+  font-size: var(--font-size-caption-1);
+  color: var(--fg-tertiary);
+  line-height: 1.65;
 }
 
 // ==================== 动效基元 (v4.10 UI 重构) ====================

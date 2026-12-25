@@ -1,11 +1,11 @@
 <template>
   <div class="models-page">
     <div class="page-header">
-      <div class="header-left">
+      <div class="page-header-left">
         <h1 class="page-title">{{ t('models.title') }}</h1>
         <span class="provider-count">{{ t('models.providerCount', { enabled: modelsStore.enabledCount, total: modelsStore.totalCount }) }}</span>
       </div>
-      <div class="header-right">
+      <div class="page-header-right">
         <!-- 【设计审计 #P1-5】面包屑已移除: 60px 图标栏已表达位置, 页头只留主操作 -->
         <el-button type="primary" @click="handleAddProvider">
           <el-icon><Plus /></el-icon>
@@ -699,40 +699,14 @@ async function handleDelete(id: string, name: string): Promise<void> {
   overflow: hidden;
 }
 
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-shrink: 0;
-  /* 【M4-M】窄窗口下按钮换行,不被裁掉 */
-  flex-wrap: wrap;
-  gap: var(--space-sm);
-}
 
-.header-left {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-sm);
-}
 
-.page-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  color: var(--fg-primary);
-  margin: 0;
-  letter-spacing: -0.01em;
-}
 
 .provider-count {
-  font-size: var(--font-size-callout);
+  font-size: var(--font-size-caption-1);
   color: var(--fg-tertiary);
 }
 
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-}
 
 .models-content {
   flex: 1;

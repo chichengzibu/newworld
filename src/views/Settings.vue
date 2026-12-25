@@ -1,9 +1,12 @@
 <template>
   <div class="settings-page">
     <div class="page-header">
-      <h1 class="page-title">{{ t('settings.title') }}</h1>
-      <!-- inc-435: 页头 desc 层, 对齐已批准效果图 panel-head 两行结构 -->
-      <p class="page-desc">{{ t('settings.pageDesc') }}</p>
+      <div class="page-header-left">
+        <h1 class="page-title">{{ headerTitle }}</h1>
+        <!-- inc-435: 页头 desc 层, 对齐已批准效果图 panel-head 两行结构;
+             inc-465: 深链配置路由页头跟随模块身份, 不再复用「系统设置」 -->
+        <p class="page-desc">{{ headerDesc }}</p>
+      </div>
     </div>
 
     <div class="settings-layout">
@@ -1621,6 +1624,19 @@ const { t } = useI18n();
  * 不再出现「点配置入口 → 整页跳走」的割裂感。
  */
 const props = defineProps<{ initialConfigPath?: string }>();
+
+/* inc-465: 深链配置路由(/im-management、/settings/im-accounts)页头跟随模块身份,
+   消解模块页复用「系统设置」页头(实测 im 深链 h1 为系统设置) */
+const headerTitle = computed(() =>
+  props.initialConfigPath === '/im-management' || props.initialConfigPath === '/settings/im-accounts'
+    ? t('imManagement.title')
+    : t('settings.title')
+);
+const headerDesc = computed(() =>
+  props.initialConfigPath === '/im-management' || props.initialConfigPath === '/settings/im-accounts'
+    ? t('imManagement.subtitle')
+    : t('settings.pageDesc')
+);
 const route = useRoute(); // inc-410: ?sec 分区深链消费
 
 const appStore = useAppStore();

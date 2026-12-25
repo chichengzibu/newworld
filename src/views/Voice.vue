@@ -11,24 +11,25 @@
 -->
 <template>
   <div class="voice-page">
-    <header class="voice-head">
-      <!-- 【inc-443】左上角返回入口: 用户报障「语音朗读页面点进去后左上角没有返回键」
-           —— 能力型独立页与对话主页面之间的回程, 沿用工具栏 28px 圆 pill 语言,
-           hash 导航回对话页 (与 ChatInput goTool 同款, 不依赖 router 实例) -->
-      <button
-        class="voice-back"
-        :title="t('common.back')"
-        :aria-label="t('common.back')"
-        data-testid="voice-back"
-        @click="goBack"
-      >
-        <el-icon><ArrowLeft /></el-icon>
-        {{ t('common.back') }}
-      </button>
-      <h2 class="voice-title">{{ t('nova.voice.tts.title') }}</h2>
-      <p v-if="voice.state === 'speaking'" class="voice-speaking" aria-live="polite">
-        {{ t('nova.voice.tts.state.speaking') }}
-      </p>
+    <!-- inc-465: 语音页头并入统一页壳(.page-header 两行语言); 返回 pill 保留 inc-455 角钉 -->
+    <header class="page-header">
+      <div class="page-header-left">
+        <!-- 【inc-443】左上角返回入口: 能力型独立页回程, 沿用工具栏 28px 圆 pill 语言 -->
+        <button
+          class="voice-back"
+          :title="t('common.back')"
+          :aria-label="t('common.back')"
+          data-testid="voice-back"
+          @click="goBack"
+        >
+          <el-icon><ArrowLeft /></el-icon>
+          {{ t('common.back') }}
+        </button>
+        <h1 class="page-title">{{ t('nova.voice.tts.title') }}</h1>
+        <p v-if="voice.state === 'speaking'" class="page-desc" aria-live="polite">
+          {{ t('nova.voice.tts.state.speaking') }}
+        </p>
+      </div>
     </header>
 
     <div class="voice-band">
@@ -255,11 +256,6 @@ onMounted(() => {
   margin: 0 auto;
 }
 
-.voice-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
 
 /* 【inc-443】返回 pill: 与会话工具栏同款 28px 圆 pill, 发丝描边、hover accent
    接管 —— 能力型独立页的固定「回对话」入口, 左上角一眼可达 */
@@ -299,16 +295,7 @@ onMounted(() => {
   }
 }
 
-.voice-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  color: var(--fg-primary);
-}
 
-.voice-speaking {
-  font-size: var(--font-size-caption-1);
-  color: var(--fg-tertiary);
-}
 
 /* 【inc-422】悬浮卡改整页 band: 行与行发丝线分隔, 分组用小号大写字标;
    底部空白消失, 浅色下同样纸感。 */

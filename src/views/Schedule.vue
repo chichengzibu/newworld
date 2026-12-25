@@ -1,10 +1,10 @@
 <template>
   <div class="schedule-page">
     <div class="page-header">
-      <div class="header-left">
+      <div class="page-header-left">
         <h1 class="page-title">{{ t('schedule.title') }}</h1>
       </div>
-      <div class="header-right">
+      <div class="page-header-right">
         <el-button type="primary" @click="openCreateDialog">
           <el-icon><Plus /></el-icon>
           {{ t('schedule.createTask') }}
@@ -763,20 +763,7 @@ onMounted(loadTasks);
   margin-left: 4px;
 }
 
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--content-padding);
-  flex-shrink: 0;
-}
 
-.page-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  color: var(--fg-primary);
-  margin: 0;
-}
 
 .schedule-intro {
   margin-bottom: var(--content-padding);

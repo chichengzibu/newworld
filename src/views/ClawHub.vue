@@ -1,7 +1,7 @@
 <template>
   <div class="clawhub-page">
     <div class="page-header">
-      <div class="header-left">
+      <div class="page-header-left">
         <h1 class="page-title">{{ t('clawhub.title') }}</h1>
         <p class="page-desc">
           {{ t('clawhub.desc') }}
@@ -57,11 +57,9 @@
         <el-skeleton :rows="3" animated />
       </div>
 
-      <div v-else-if="registryList.length === 0" class="empty-hint">
-        <!-- 【设计审计 #P1-5】环境变量/文件路径是运维细节 → 用户视角一句话, 细节收进 hover -->
-        <p :title="t('clawhub.opsTooltip')">
-          {{ t('clawhub.emptyHint') }}
-        </p>
+      <!-- inc-465: 裸文字空态收敛到统一 EmptyState; 运维细节(环境变量/文件路径)保留在包裹层 hover -->
+      <div v-else-if="registryList.length === 0" :title="t('clawhub.opsTooltip')">
+        <EmptyState glyph="search" :title="t('clawhub.emptyTitle')" :description="t('clawhub.emptyDesc')" />
       </div>
 
       <el-row v-else :gutter="16" class="registry-grid">
@@ -117,6 +115,7 @@
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue';
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { useI18n } from 'vue-i18n';
@@ -232,24 +231,8 @@ async function installFromRegistry(entry: any): Promise<void> {
 .clawhub-page {
   padding: var(--space-lg);
 }
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: var(--space-lg);
-}
 .header-left {
   min-width: 0;
-}
-.page-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  margin: 0 0 4px;
-}
-.page-desc {
-  color: var(--fg-tertiary);
-  font-size: var(--font-size-callout);
-  margin: 0;
 }
 .registry-header {
   display: flex;
@@ -270,11 +253,6 @@ async function installFromRegistry(entry: any): Promise<void> {
 }
 .registry-meta--muted {
   opacity: 0.75;
-}
-.empty-hint {
-  color: var(--fg-tertiary);
-  font-size: var(--font-size-callout);
-  padding: var(--space-md) 0;
 }
 .registry-grid {
   margin-top: 8px;

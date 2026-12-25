@@ -1,13 +1,13 @@
 <template>
   <div class="permissions-page" :class="{ 'is-embedded': embedded }">
     <div class="page-header" :class="{ 'is-embedded': embedded }">
-      <div v-if="!embedded" class="header-left">
+      <div v-if="!embedded" class="page-header-left">
         <h1 class="page-title">{{ t('permissions.title') }}</h1>
         <el-tag v-if="permissionsStore.activeSet" type="primary" effect="dark">
           {{ t('permissions.currentLabel') }} {{ permissionsStore.activeSet.name }}
         </el-tag>
       </div>
-      <div class="header-right">
+      <div class="page-header-right">
         <!-- 【设计审计 #P1-5】面包屑已移除 -->
         <!-- 【v4.8】重置入口：IPC 一直有，但 UI 没有按钮，用户点不到 -->
         <el-button @click="handleReset">
@@ -492,13 +492,6 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
   min-height: 420px;
 }
 
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--content-padding);
-  flex-shrink: 0;
-}
 
 /* 【inc-444】embedded 态标题由设置壳承载, 但「重置/新建权限集」主操作必须恒可达
    (生产路由恒以 embedded 渲染, 旧实现把操作困在 !embedded 页头里) */
@@ -506,24 +499,8 @@ async function handleLevelChange(ruleId: string, level: PermissionLevel): Promis
   justify-content: flex-end;
 }
 
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-}
 
-.page-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  color: var(--fg-primary);
-  margin: 0;
-}
 
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-}
 
 .permissions-content {
   flex: 1;

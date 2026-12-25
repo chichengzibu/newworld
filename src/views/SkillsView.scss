@@ -10,36 +10,9 @@
   color: var(--fg-primary);
 }
 
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-shrink: 0;
-  /* 【M4-M】窄窗口下按钮换行到标题下面,而不是被裁掉看不见 */
-  flex-wrap: wrap;
-  gap: var(--space-sm);
-}
 
-.header-actions {
-  display: flex;
-  gap: var(--space-sm);
-}
 
-.header-left {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
 
-.page-title {
-  font-size: var(--font-size-display);
-  font-weight: var(--font-weight-semibold);
-  /* 【inc-451G1】!important 裁决移除: 全局唯一竞争规则为 global.scss 的
-     h1(0,0,1), 特异性低于本类选择器(0,1,0) 且同指 --fg-primary; 计算色探针
-     带/不带 !important 均为 rgba(31,30,27,0.9), 语义等价, 移除零回归。 */
-  color: var(--fg-primary);
-  margin: 0;
-}
 
 .page-desc {
   font-size: var(--font-size-body);
@@ -123,34 +96,9 @@
   gap: var(--space-3);
 }
 
-.empty-state {
-  text-align: center;
-  padding: var(--space-3xl) var(--space-lg);
-}
 
-.empty-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 80px;
-  height: 80px;
-  border-radius: 20px;
-  background: var(--bg-elevated);
-  margin-bottom: var(--space-md);
-}
 
-.empty-title {
-  font-size: var(--font-size-title-1);
-  font-weight: var(--font-weight-semibold);
-  color: var(--fg-primary);
-  margin: 0 0 var(--space-sm) 0;
-}
 
-.empty-desc {
-  font-size: var(--font-size-body);
-  color: var(--fg-secondary);
-  margin: 0 0 var(--space-lg) 0;
-}
 
 .page-footer {
   flex-shrink: 0;

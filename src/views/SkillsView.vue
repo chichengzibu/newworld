@@ -1,11 +1,11 @@
 <template>
   <div class="skills-page">
     <div class="page-header">
-      <div class="header-left">
+      <div class="page-header-left">
         <h1 class="page-title">{{ t('skillsView.title') }}</h1>
         <p class="page-desc">{{ t('skillsView.desc') }}</p>
       </div>
-      <div class="header-actions">
+      <div class="page-header-right">
         <el-button type="primary" @click="handleDeduplicate" :loading="loadingDeduplicate">
           <el-icon><MagicStick /></el-icon>
           {{ t('skillsView.dedup') }}
@@ -84,16 +84,19 @@
         />
       </div>
 
-      <div v-else class="empty-state">
-        <PixelGlyph variant="globe" :size="44" />
-        <h3 class="empty-title">{{ t('skillsView.empty.title') }}</h3>
-        <p class="empty-desc">
-          {{ t('skillsView.empty.desc') }}
-        </p>
-        <el-button type="primary" @click="showImportDialog = true">
-          {{ t('skillsView.importSkill') }}
-        </el-button>
-      </div>
+      <!-- inc-465: 手搓空态收敛到统一 EmptyState 组件(与模型/定时页同族同节奏) -->
+      <EmptyState
+        v-else
+        glyph="globe"
+        :title="t('skillsView.empty.title')"
+        :description="t('skillsView.empty.desc')"
+      >
+        <template #action>
+          <el-button type="primary" @click="showImportDialog = true">
+            {{ t('skillsView.importSkill') }}
+          </el-button>
+        </template>
+      </EmptyState>
     </div>
 
     <div v-if="skills.length > 0" class="page-footer">
@@ -738,7 +741,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { Upload, Download, MagicStick, SuccessFilled, Plus, Refresh, Search } from '@element-plus/icons-vue';
-import PixelGlyph from '@/components/common/PixelGlyph.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 import { ElMessage } from "element-plus/es/components/message/index"
 // #007 H1: 提案超时阈值 (30 分钟, 订单既定)
 const PROPOSAL_TIMEOUT_MS = 30 * 60 * 1000
